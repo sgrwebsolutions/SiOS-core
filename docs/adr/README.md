@@ -12,3 +12,4 @@
 | [0008](0008-journal-undo-trash.md) | Every change is journaled; undo is always available |
 | [0009](0009-scoreboard-gate.md) | The scoreboard gates self-improvement |
 | [0010](0010-hardware-tier-model-choice.md) | The hardware tier picks the local model |
+| [0011](0011-comfort-budget-resource-scheduler.md) | Comfort budget and resource scheduler for the local AI |

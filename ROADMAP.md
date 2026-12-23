@@ -23,7 +23,25 @@
 - Scoreboard gate in the improvement loop; failed tasks can become cases
 - 63 tests
 
-## Next (milestone 2 ideas)
+## Next milestone: comfort budget and resource scheduler (core principle)
+
+**Core principle:** the system must never lag because of the AI, on any PC.
+
+- The local AI uses every resource available: CPU, GPU or integrated GPU,
+  NPU, and the SSD (memory-mapped or streamed weights) when RAM is short.
+- A resource scheduler applies a **comfort budget**: it always reserves
+  headroom for the user, drops AI work to low priority while the user is
+  active, and is thermal- and battery-aware.
+- On strong hardware it scales up automatically: bigger models,
+  parallelism, speculative decoding.
+- The scoreboard also measures speed and responsiveness (time to first
+  reply, task time, slowdown while the user is active), so SiOS can tune
+  these settings per machine through the safe improvement loop.
+
+See [ADR 0011](docs/adr/0011-comfort-budget-resource-scheduler.md).
+
+## After that (milestone 3 ideas)
+
 
 - Run the scoreboard with the real model as a second gate signal, and let
   SiOS propose skill changes from failed scoreboard tasks
