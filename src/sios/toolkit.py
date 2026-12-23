@@ -650,6 +650,43 @@ def tool_change_setting(args: dict[str, Any]) -> str:
 # ---------------------------------------------------------------- web
 
 
+class _DDGLiteParser(HTMLParser):
+    """Parses DuckDuckGo lite results (result-link / result-snippet)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.results: list[dict[str, str]] = []
+        self._in_link = False
+        self._in_snip = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        cls = a.get("class") or ""
+        if tag == "a" and "result-link" in cls:
+            href = a.get("href") or ""
+            if href.startswith("//"):
+                href = "https:" + href
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+            self.results.append({"title": "", "url": qs.get("uddg", [href])[0], "snippet": ""})
+            self._in_link = True
+        elif tag == "td" and "result-snippet" in cls and self.results:
+            self._in_snip = True
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            self._in_link = False
+        if tag == "td":
+            self._in_snip = False
+
+    def handle_data(self, data: str) -> None:
+        if not self.results:
+            return
+        if self._in_link:
+            self.results[-1]["title"] += data
+        elif self._in_snip:
+            self.results[-1]["snippet"] += data
+
+
 class _DDGParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
@@ -689,16 +726,28 @@ def tool_web_search(args: dict[str, Any]) -> str:
     query = str(args.get("query") or "").strip()
     if not query:
         return "What should I search for?"
-    url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": query})
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (SiOS)"})
-    try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            html = resp.read(500_000).decode("utf-8", errors="replace")
-    except (urllib.error.URLError, TimeoutError, OSError):
+    html = ""
+    reached = False
+    results: list[dict[str, str]] = []
+    for base, parser_cls in (
+        ("https://lite.duckduckgo.com/lite/?", _DDGLiteParser),
+        ("https://html.duckduckgo.com/html/?", _DDGParser),
+    ):
+        url = base + urllib.parse.urlencode({"q": query})
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) SiOS"})
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                html = resp.read(800_000).decode("utf-8", errors="replace")
+            reached = True
+        except (urllib.error.URLError, TimeoutError, OSError):
+            continue
+        parser = parser_cls()
+        parser.feed(html)
+        results = [r for r in parser.results if r["title"].strip()]
+        if results:
+            break
+    if not reached:
         return "I couldn't reach the web search right now. Check the internet connection."
-    parser = _DDGParser()
-    parser.feed(html)
-    results = [r for r in parser.results if r["title"].strip()]
     if not results:
         return f"I found no web results for '{query}'."
     lines = []

@@ -7,42 +7,68 @@ You should almost never need to think about technical details.
 
 ## Quick start
 
-You need Python 3.10 or newer. Nothing else is required for the skeleton.
+You need Python 3.10 or newer.
 
 ```bash
-git clone https://origin.cursor.com/git/cherniuksasha/tmp-31289524bea6f69c.git sios
 cd sios
-./scripts/test.sh
-./scripts/demo.sh
+./scripts/test.sh     # run the tests
+./scripts/demo.sh     # hardware, chat, one safe improvement, rollback
+PYTHONPATH=src python3 -m sios chat
 ```
 
-The demo detects this machine, chats in mock mode (no AI model needed),
-runs one safe self-improvement, then rolls it back.
+Just type what you want. SiOS picks the best available brain by itself:
+a local AI model (Ollama) if one is installed, otherwise an online API if a
+key is set, otherwise a simple built-in helper that needs no model.
 
-Talk to SiOS:
+To install the `sios` command: `python3 -m pip install -e .`
+
+### Optional: a local AI model
 
 ```bash
-PYTHONPATH=src python3 -m sios chat --mock
+curl -fsSL https://ollama.com/install.sh | sh
+ollama pull qwen2.5:3b      # typical PCs
+ollama pull qwen2.5:1.5b    # modest PCs
+PYTHONPATH=src python3 -m sios model   # shows what SiOS picked
 ```
 
-Or install the command:
-
-```bash
-python3 -m pip install -e .
-sios chat --mock
-```
+SiOS starts Ollama's models through the local Ollama server
+(`ollama serve`). If the Ollama registry is blocked on your network, import
+the GGUF files from Hugging Face instead (see
+[docs/MODELS.md](docs/MODELS.md)).
 
 ## What you can say
 
-- `Hello`
-- `What hardware am I running on?`
-- `List files`
-- `What mode are you in?`
-- `Switch to connected mode`
-- `Improve yourself`
-- `Rollback`
+- "How much RAM do I have?" / "What's taking up my disk space?"
+- "Find the file tax-report" / "Read the file Downloads/notes.txt"
+- "Organize my Downloads by type" / "Move Downloads/notes.txt to Documents/"
+- "Delete file Downloads/song.mp3"
+- "Install VLC" / "Uninstall htop" / "Search for software gimp"
+- "Search the web for debian linux" / "Open https://example.com"
+- "Remember that my name is Alex" / "What is my name?"
+- "undo" — undoes the last change SiOS made
+- "What mode are you in?" / "Improve yourself" / "Rollback"
 
-Risky actions ask first.
+Deleting moves files to the SiOS trash, so "undo" brings them back.
+SiOS asks before deleting, installing, removing software, writing files, or
+running commands, and refuses commands that could damage the computer.
+
+## Scoreboard
+
+```bash
+PYTHONPATH=src python3 -m sios bench                 # 23 everyday tasks, no model needed
+PYTHONPATH=src python3 -m sios bench --backend ollama --verbose
+```
+
+Every task runs in a throwaway sandbox (fake home folder, simulated
+software installs) and is checked automatically. A self-improvement is only
+kept if the scoreboard does not go down.
+
+Turn a real request into a new scoreboard task:
+
+```bash
+PYTHONPATH=src python3 -m sios bench --add "How much RAM do I have?" --expect-reply "GB"
+PYTHONPATH=src python3 -m sios bench --add-failed    # adds tasks that failed in chat
+```
 
 ## Improvement modes
 
@@ -65,18 +91,25 @@ PYTHONPATH=src python3 -m sios contribute --allow
 ```
 
 The intended long-term mother repository is under the GitHub account
-`sgrwebsolutions`. This skeleton does not hard-code that remote.
+`sgrwebsolutions`. SiOS does not hard-code that remote.
 
 ## Useful commands
 
 | Command | What it does |
 | --- | --- |
+| `sios chat` | Talk to SiOS (picks the model automatically) |
 | `sios chat --mock` | Talk to SiOS without a model |
+| `sios undo` | Undo the last change SiOS made |
+| `sios changes` | List recent changes |
+| `sios memory` | Show what SiOS remembers about you |
+| `sios history` | Show past tasks |
+| `sios model` | Show which model SiOS picked for this machine |
+| `sios bench` | Run the scoreboard and print a score |
 | `sios hardware` | Show the machine and chosen profile |
 | `sios first-boot` | Detect hardware and write the adaptive config |
 | `sios mode local` / `sios mode connected` | Switch improvement mode |
 | `sios improve` | Run one safe improvement cycle |
-| `sios rollback` | Restore the previous version |
+| `sios rollback` | Restore the previous SiOS version |
 | `sios recover` | Minimal recovery path |
 | `sios installer --choice dual-boot` | Print an install plan; change no disks |
 | `sios demo` | Run the end-to-end demo |
@@ -85,22 +118,30 @@ The intended long-term mother repository is under the GitHub account
 
 SiOS picks a backend automatically:
 
-1. A local Ollama server, if the machine is strong enough and Ollama is running
+1. A local Ollama model, if Ollama is running and the machine is strong
+   enough. The hardware tier picks the size: modest PCs prefer
+   `qwen2.5:1.5b`, typical PCs `qwen2.5:3b`, strong PCs `qwen2.5:7b` if
+   installed. If the preferred model is missing, SiOS uses the best
+   installed one.
 2. An OpenAI-compatible API, if `SIOS_LLM_API_KEY` is set
-3. Mock mode, so everything still works with no model
+3. The built-in helper (mock mode), so everything still works with no model
 
-Force mock mode with `--mock` or `SIOS_LLM=mock`.
+Force a backend with `--mock`, `SIOS_LLM=mock|ollama|openai`, or pick a
+model with `SIOS_LLM_MODEL`.
 
 ## Safety
 
 Self-changes are tested in a sandbox first. SiOS keeps the change only if
-tests pass and a measured score improves. Every applied change has a
-snapshot. `sios rollback` restores it. The recovery core is not an
+tests pass, the scoreboard does not regress, and a measured score improves.
+Every applied change has a snapshot. `sios rollback` restores it. Every
+change SiOS makes to your files, settings, or software is journaled, and
+`sios undo` reverses it where possible. The recovery core is not an
 improvement target.
 
 ## Docs
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit
+- [docs/MODELS.md](docs/MODELS.md) — local models and offline import
 - [docs/INSTALLER.md](docs/INSTALLER.md) — USB installer concept and ISO path
 - [docs/adr/](docs/adr/) — decisions
 - [ROADMAP.md](ROADMAP.md) — what comes next

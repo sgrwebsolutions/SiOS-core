@@ -9,3 +9,6 @@
 | [0005](0005-sandbox-measure-rollback.md) | Sandbox, measure, and rollback |
 | [0006](0006-installer-dry-run-first.md) | Installer is dry-run first |
 | [0007](0007-chat-first-protected-core.md) | Chat first, with a protected recovery core |
+| [0008](0008-journal-undo-trash.md) | Every change is journaled; undo is always available |
+| [0009](0009-scoreboard-gate.md) | The scoreboard gates self-improvement |
+| [0010](0010-hardware-tier-model-choice.md) | The hardware tier picks the local model |
