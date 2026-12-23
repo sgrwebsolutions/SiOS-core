@@ -190,6 +190,26 @@ def _copy_project(src: Path, dest: Path) -> None:
     shutil.copytree(src, dest, ignore=ignore, dirs_exist_ok=False)
 
 
+def run_scoreboard(root: Path, backend: str = "mock") -> dict[str, Any]:
+    """Run the bench scoreboard against a tree (live or sandbox) and return its report."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(root / "src")
+    env["SIOS_ROOT"] = str(root)
+    env["SIOS_HOME"] = str(Path(tempfile.mkdtemp(prefix="sios-bench-home-")))
+    env.pop("SIOS_BENCH_CHILD", None)
+    code = (
+        "import json; from sios.bench import run_bench; "
+        f"r = run_bench({backend!r}, include_extra=True); "
+        "print('SIOS_SCORE ' + json.dumps({'score': r['score'], 'passed': r['passed'], 'total': r['total'], "
+        "'failed': [x['id'] for x in r['results'] if not x['passed']]}))"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], cwd=str(root), env=env, check=False, capture_output=True, text=True)
+    for line in proc.stdout.splitlines():
+        if line.startswith("SIOS_SCORE "):
+            return json.loads(line[len("SIOS_SCORE "):])
+    return {"score": 0.0, "passed": 0, "total": 0, "failed": ["scoreboard crashed"]}
+
+
 def propose_demo(root: Path | None = None) -> Proposal:
     root = root or project_root()
     target = "src/sios/lab/workload.py"
@@ -317,8 +337,16 @@ def run_improvement_cycle(
     demo: bool = False,
     root: Path | None = None,
     keep_sandbox: bool = False,
+    use_scoreboard: bool = True,
+    require_improvement: bool = True,
 ) -> CycleResult:
-    """Run one observe → propose → sandbox → measure → apply/reject cycle."""
+    """Run one observe → propose → sandbox → measure → apply/reject cycle.
+
+    With use_scoreboard (default), the bench scoreboard is measured before and
+    after the change in the sandbox, and the change is rejected if the score
+    goes down. With require_improvement, the change must also raise the lab
+    workload score or the scoreboard score.
+    """
     ensure_home()
     root = (root or project_root()).resolve()
     if proposal is None or demo:
@@ -349,15 +377,34 @@ def run_improvement_cycle(
         tests_passed, test_output = run_sandbox_tests(sandbox)
         candidate = measure_workload(sandbox) if tests_passed else 0.0
         improved = candidate > baseline + 1e-9
-        accepted = bool(tests_passed and improved)
+        board_before: dict[str, Any] = {}
+        board_after: dict[str, Any] = {}
+        regressed = False
+        board_improved = False
+        if use_scoreboard and tests_passed:
+            board_before = run_scoreboard(root)
+            board_after = run_scoreboard(sandbox)
+            regressed = board_after["score"] < board_before["score"] - 1e-9
+            board_improved = board_after["score"] > board_before["score"] + 1e-9
+        gained = improved or board_improved
+        accepted = bool(tests_passed and not regressed and (gained or not require_improvement))
         snapshot_id = None
         if accepted:
             snapshot_id = f"{_now_id()}-{proposal.id}"
             snapshot_files(root, list(proposal.files), snapshot_id)
             apply_files(root, proposal.files)
-            reason = "Sandbox tests passed and the measured score improved."
+            reason = "Sandbox tests passed, the scoreboard did not regress, and a measured score improved."
+            if not use_scoreboard:
+                reason = "Sandbox tests passed and the measured score improved."
         elif not tests_passed:
             reason = "Sandbox tests failed, so the change was rejected."
+        elif regressed:
+            newly = sorted(set(board_after.get("failed", [])) - set(board_before.get("failed", [])))
+            reason = (
+                f"The scoreboard went down ({board_before['score']:.2f} → {board_after['score']:.2f}"
+                + (f", newly failing: {', '.join(newly)}" if newly else "")
+                + "), so the change was rejected."
+            )
         else:
             reason = "The measured score did not improve, so the change was rejected."
 
@@ -375,6 +422,8 @@ def run_improvement_cycle(
                 "source": proposal.source,
                 "elapsed_s": round(time.time() - started, 3),
                 "test_output_tail": test_output[-1500:],
+                "scoreboard_before": board_before,
+                "scoreboard_after": board_after,
             },
         )
         append_log(

@@ -1,0 +1,183 @@
+"""Action journal and trash: every state change is recorded and undoable where possible.
+
+The journal lives in $SIOS_HOME/journal.jsonl. Deleted or overwritten files go
+to $SIOS_HOME/trash/<entry-id>/ so "undo" can bring them back.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from sios.paths import ensure_home, sios_home
+
+
+def journal_path() -> Path:
+    ensure_home()
+    return sios_home() / "journal.jsonl"
+
+
+def trash_root() -> Path:
+    root = sios_home() / "trash"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def read_entries() -> list[dict[str, Any]]:
+    path = journal_path()
+    if not path.is_file():
+        return []
+    entries = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            entries.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return entries
+
+
+def _write_entries(entries: list[dict[str, Any]]) -> None:
+    path = journal_path()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(json.dumps(e, sort_keys=True) + "\n" for e in entries), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def new_id() -> str:
+    return datetime.now().strftime("%Y%m%dT%H%M%S") + f"-{time.time_ns() % 1_000_000:06d}"
+
+
+def record(
+    action: str,
+    description: str,
+    undo: dict[str, Any] | None,
+    *,
+    entry_id: str | None = None,
+    request: str = "",
+) -> dict[str, Any]:
+    """Append a journal entry. `undo` is None when the action cannot be undone."""
+    entry = {
+        "id": entry_id or new_id(),
+        "time": datetime.now().isoformat(timespec="seconds"),
+        "action": action,
+        "description": description,
+        "undo": undo,
+        "undone": False,
+        "request": request,
+    }
+    with journal_path().open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, sort_keys=True) + "\n")
+    return entry
+
+
+def move_to_trash(path: Path, entry_id: str) -> Path:
+    """Move a file or folder into the trash for this entry and return its trash path."""
+    dest_dir = trash_root() / entry_id
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / path.name
+    counter = 1
+    while dest.exists():
+        dest = dest_dir / f"{counter}-{path.name}"
+        counter += 1
+    shutil.move(str(path), str(dest))
+    return dest
+
+
+def _restore_from_trash(trash: str, original: str) -> None:
+    src = Path(trash)
+    dst = Path(original)
+    if not src.exists():
+        raise FileNotFoundError(f"the saved copy of {dst.name} is missing")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        # Something new sits where the old file was; keep it aside in trash.
+        move_to_trash(dst, new_id())
+    shutil.move(str(src), str(dst))
+
+
+def _apply_undo(undo: dict[str, Any]) -> str:
+    kind = undo.get("type")
+    if kind == "restore_trash":
+        # Items that were deleted or overwritten.
+        for item in reversed(undo.get("items") or []):
+            _restore_from_trash(item["trash"], item["original"])
+        for mv in reversed(undo.get("then_move_back") or []):
+            src, dst = Path(mv["to"]), Path(mv["from"])
+            if src.exists() and not dst.exists():
+                shutil.move(str(src), str(dst))
+        # Files or folders that were newly created by the action.
+        for created in undo.get("created") or []:
+            p = Path(created)
+            if p.is_dir() and not any(p.iterdir()):
+                p.rmdir()
+            elif p.is_file():
+                move_to_trash(p, new_id())
+        return undo.get("message") or "Restored."
+    if kind == "move_back":
+        done = 0
+        for mv in reversed(undo.get("moves") or []):
+            src, dst = Path(mv["to"]), Path(mv["from"])
+            if src.exists() and not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+                done += 1
+        for folder in undo.get("created_dirs") or []:
+            p = Path(folder)
+            if p.is_dir() and not any(p.iterdir()):
+                p.rmdir()
+        return undo.get("message") or f"Moved {done} item(s) back."
+    if kind == "config":
+        from sios.config import update_config
+
+        update_config(**(undo.get("previous") or {}))
+        return undo.get("message") or "Restored the previous setting."
+    if kind == "package":
+        from sios.toolkit import package_undo
+
+        return package_undo(undo)
+    raise ValueError("I do not know how to undo that.")
+
+
+def undo_last() -> str:
+    """Undo the most recent action that can be undone."""
+    entries = read_entries()
+    skipped: list[str] = []
+    for index in range(len(entries) - 1, -1, -1):
+        entry = entries[index]
+        if entry.get("undone") or entry.get("action") == "undo":
+            continue
+        if not entry.get("undo"):
+            skipped.append(entry.get("description", "an action"))
+            continue
+        try:
+            message = _apply_undo(entry["undo"])
+        except Exception as exc:  # Keep the chat alive.
+            return f"I could not undo '{entry.get('description')}': {exc}."
+        entries[index]["undone"] = True
+        _write_entries(entries)
+        record("undo", f"Undid: {entry.get('description')}", None)
+        return f"Undone: {entry.get('description')}. {message}".strip()
+    if skipped:
+        return "The last actions can't be undone (" + "; ".join(skipped[:3]) + ")."
+    return "There is nothing to undo."
+
+
+def recent(limit: int = 10) -> list[dict[str, Any]]:
+    return [e for e in read_entries() if e.get("action") != "undo"][-limit:]
+
+
+def format_recent(limit: int = 10) -> str:
+    items = recent(limit)
+    if not items:
+        return "I have not changed anything yet."
+    lines = []
+    for e in items:
+        mark = " (undone)" if e.get("undone") else ""
+        can = "" if e.get("undo") else " [cannot undo]"
+        lines.append(f"{e.get('time')}: {e.get('description')}{mark}{can}")
+    return "Recent changes:\n" + "\n".join(lines)
