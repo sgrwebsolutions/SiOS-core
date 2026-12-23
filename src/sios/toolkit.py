@@ -164,7 +164,13 @@ def tool_file_info(args: dict[str, Any]) -> str:
 
 def _dir_size(path: Path) -> int:
     total = 0
-    for dirpath, _dirnames, filenames in os.walk(path, onerror=lambda _e: None):
+    for dirpath, dirnames, filenames in os.walk(path, onerror=lambda _e: None):
+        # Skip kernel file systems and other mounted drives: only this disk counts.
+        dirnames[:] = [
+            d for d in dirnames
+            if os.path.join(dirpath, d) not in {"/proc", "/sys", "/dev", "/run"}
+            and not os.path.ismount(os.path.join(dirpath, d))
+        ]
         for name in filenames:
             try:
                 total += (Path(dirpath) / name).lstat().st_size
