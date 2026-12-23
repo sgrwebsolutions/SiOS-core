@@ -505,7 +505,7 @@ def select_backend(force: str | None = None) -> LLMBackend:
     api_key = os.environ.get("SIOS_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
     base_url = os.environ.get("SIOS_LLM_BASE_URL") or cfg.get("llm_base_url") or ""
     model = os.environ.get("SIOS_LLM_MODEL") or cfg.get("llm_model") or ""
-    ollama_base = base_url.removesuffix("/v1") if base_url and "11434" in base_url else OLLAMA_BASE
+    ollama_base = base_url.removesuffix("/v1") if base_url and choice == "ollama" else OLLAMA_BASE
 
     def ollama_backend(require_enabled: bool) -> LLMBackend | None:
         if require_enabled and not adaptive.get("enable_local_llm", True):

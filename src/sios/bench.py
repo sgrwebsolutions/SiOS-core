@@ -391,6 +391,10 @@ def run_case_sandboxed(case: BenchCase, backend_name: str, root: Path, timeout: 
     tmp = Path(tempfile.mkdtemp(prefix="sios-bench-"))
     home = tmp / "home"
     home.mkdir()
+    extra = extra_cases_path()
+    if extra.is_file():  # user-added cases must be visible inside the sandbox
+        (tmp / "state" / "bench").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(extra, tmp / "state" / "bench" / "extra_cases.json")
     env = os.environ.copy()
     env.update(
         {
