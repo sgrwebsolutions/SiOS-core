@@ -164,6 +164,8 @@ def tool_file_info(args: dict[str, Any]) -> str:
 
 def _dir_size(path: Path) -> int:
     total = 0
+    if str(path) in {"/proc", "/sys", "/dev", "/run"}:
+        return 0
     for dirpath, dirnames, filenames in os.walk(path, onerror=lambda _e: None):
         # Skip kernel file systems and other mounted drives: only this disk counts.
         dirnames[:] = [
@@ -197,6 +199,8 @@ def tool_disk_usage(args: dict[str, Any]) -> str:
             children = []
         for child in children:
             try:
+                if str(child) in {"/proc", "/sys", "/dev", "/run"}:
+                    continue
                 size = _dir_size(child) if child.is_dir() and not child.is_symlink() else child.lstat().st_size
             except OSError:
                 continue
