@@ -99,6 +99,11 @@ def _check_write(path: Path) -> str | None:
     allowed, reason = agent_may_write(path)
     if not allowed:
         return f"I will not change that: {reason}."
+    resolved = path.resolve()
+    if resolved == Path("/etc") or str(resolved).startswith("/etc/"):
+        return "I will not change that: it is a system settings file."
+    if not os.access(resolved if resolved.exists() else resolved.parent, os.W_OK):
+        return f"I will not change {resolved}: you don't have permission to change it."
     try:
         path.resolve().relative_to(journal.trash_root().resolve())
         return "I will not change the undo trash directly."
@@ -391,7 +396,9 @@ def _sim_save(state: dict[str, Any]) -> None:
 
 def normalize_package(name: str) -> str:
     raw = (name or "").strip().strip("'\"").lower()
-    raw = re.sub(r"\b(the|app|application|program|player)\b", " ", raw).strip()
+    if raw in PACKAGE_ALIASES:
+        return PACKAGE_ALIASES[raw]
+    raw = re.sub(r"\b(the|app|application|program|media player|player)\b", " ", raw).strip()
     raw = re.sub(r"\s+", " ", raw)
     return PACKAGE_ALIASES.get(raw, raw.replace(" ", "-"))
 
