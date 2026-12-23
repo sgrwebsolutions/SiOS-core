@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -11,6 +13,15 @@ from sios.tools import TOOLS, describe_action, tool_catalog
 
 ConfirmFn = Callable[[str], bool]
 PrintFn = Callable[[str], None]
+
+MAX_STEPS = 6
+MAX_HISTORY = 24
+
+UNDO_PHRASES = re.compile(
+    r"^\s*(please\s+)?(undo|undo that|undo it|undo the last( thing| action| change)?|revert( that)?|"
+    r"put (it|that|everything) back|bring (it|that) back|restore that)\s*[.!]*\s*$",
+    re.I,
+)
 
 
 def default_confirm(prompt: str) -> bool:
@@ -35,6 +46,7 @@ class AgentTurn:
     reply: str
     tool_results: list[str] = field(default_factory=list)
     backend: str = "mock"
+    tools_used: list[str] = field(default_factory=list)
 
 
 class Agent:
@@ -43,6 +55,7 @@ class Agent:
         backend: LLMBackend | None = None,
         confirm: ConfirmFn | None = None,
         auto_confirm: bool = False,
+        use_memory: bool = True,
     ) -> None:
         run_first_boot()
         self.backend = backend or select_backend()
@@ -50,31 +63,99 @@ class Agent:
             self.confirm = always_confirm
         else:
             self.confirm = confirm or default_confirm
-        self.history: list[dict[str, str]] = []
+        self.use_memory = use_memory
+        self.history: list[dict[str, Any]] = []
+
+    # ------------------------------------------------------------ context
+
+    def _context(self) -> list[dict[str, Any]]:
+        history = self.history[-MAX_HISTORY:]
+        # Never start the window in the middle of a tool exchange.
+        while history and history[0].get("role") == "tool":
+            history = history[1:]
+        if not self.use_memory:
+            return list(history)
+        from sios.memory import memory_context
+
+        mem = memory_context()
+        return ([{"role": "memory", "content": mem}] if mem else []) + list(history)
+
+    # ------------------------------------------------------------ main loop
 
     def handle(self, user_text: str) -> AgentTurn:
+        # "Undo" must always work, whatever model is behind the chat.
+        if UNDO_PHRASES.match(user_text or ""):
+            from sios.journal import undo_last
+
+            self.history.append({"role": "user", "content": user_text})
+            reply = undo_last()
+            self.history.append({"role": "assistant", "content": reply})
+            self._log(user_text, reply, ["undo"])
+            return AgentTurn(user_text, reply, [reply], getattr(self.backend, "name", "unknown"), ["undo"])
+
         self.history.append({"role": "user", "content": user_text})
-        response = self.backend.complete(self.history, tool_catalog())
+        native = bool(getattr(self.backend, "supports_native_tools", False))
         tool_results: list[str] = []
+        tools_used: list[str] = []
+        reply = ""
+        seen: set[str] = set()
 
-        for call in response.tool_calls:
-            result = self._run_tool(call)
-            tool_results.append(result)
-            self.history.append({"role": "tool", "content": result, "name": call.name})
-
-        if response.tool_calls:
-            follow = self.backend.complete(self.history, tool_catalog())
-            reply = follow.text or "\n".join(tool_results)
+        for _step in range(MAX_STEPS):
+            response = self.backend.complete(self._context(), tool_catalog())
+            if not response.tool_calls:
+                reply = response.text
+                break
+            if native:
+                self.history.append(
+                    {
+                        "role": "assistant",
+                        "content": response.text or "",
+                        "tool_calls": [{"name": c.name, "arguments": c.arguments} for c in response.tool_calls],
+                    }
+                )
+            repeated = False
+            for call in response.tool_calls[:3]:
+                key = call.name + json.dumps(call.arguments, sort_keys=True, default=str)
+                if key in seen and call.name not in {"undo"}:
+                    repeated = True
+                    continue
+                seen.add(key)
+                result = self._run_tool(call)
+                tool_results.append(result)
+                tools_used.append(call.name)
+                self.history.append({"role": "tool", "content": result, "name": call.name})
+            if repeated and not tool_results[-1:] == []:
+                # The model is looping on the same call: answer with what we have.
+                reply = tool_results[-1] if tool_results else response.text
+                break
         else:
-            reply = response.text or "I am not sure how to help with that yet."
+            reply = tool_results[-1] if tool_results else ""
 
+        if not reply:
+            reply = tool_results[-1] if tool_results else "I am not sure how to help with that yet."
         self.history.append({"role": "assistant", "content": reply})
+        self._log(user_text, reply, tools_used)
         return AgentTurn(
             user=user_text,
             reply=reply,
             tool_results=tool_results,
             backend=getattr(self.backend, "name", "unknown"),
+            tools_used=tools_used,
         )
+
+    def _log(self, user: str, reply: str, tools: list[str]) -> None:
+        if not self.use_memory:
+            return
+        try:
+            from sios.memory import log_task
+
+            failed = any(
+                marker in reply.lower()
+                for marker in ("not sure how to help", "that action failed", "i do not have a tool")
+            )
+            log_task(user, reply, tools, ok=not failed)
+        except Exception:
+            pass
 
     def _run_tool(self, call: ToolCall) -> str:
         spec = TOOLS.get(call.name)
@@ -89,7 +170,8 @@ class Agent:
             if not self.confirm(prompt):
                 return "Okay, I will not do that."
         try:
-            return spec.handler(call.arguments)
+            args = call.arguments if isinstance(call.arguments, dict) else {}
+            return spec.handler(args)
         except Exception as exc:  # Keep the chat alive if a tool fails.
             return f"That action failed: {exc}"
 

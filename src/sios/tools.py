@@ -7,7 +7,7 @@ import re
 import subprocess
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +35,7 @@ class ToolSpec:
     description: str
     risk: Risk
     handler: Callable[[dict[str, Any]], str]
+    parameters: dict[str, Any] = field(default_factory=lambda: {"type": "object", "properties": {}})
 
 
 class _TitleParser(HTMLParser):
@@ -111,7 +112,9 @@ def tool_hardware_info(_: dict[str, Any]) -> str:
 
 
 def tool_list_dir(args: dict[str, Any]) -> str:
-    path = _resolve_user_path(str(args.get("path") or "."))
+    from sios.toolkit import resolve_path
+
+    path = resolve_path(str(args.get("path") or "."))
     if is_system_protected(path) and str(path) not in {"/"}:
         # Listing /usr is noisy but not destructive; still keep boot paths closed.
         if str(path).startswith("/boot") or str(path).startswith("/etc/shadow"):
@@ -151,12 +154,29 @@ def tool_write_file(args: dict[str, Any]) -> str:
     allowed, reason = agent_may_write(path)
     if not allowed:
         return f"I will not write that file: {reason}."
+    from sios import journal
+
     content = str(args.get("content") or "")
+    if args.get("append") in (True, "true", "yes") and path.is_file():
+        content = path.read_text(encoding="utf-8", errors="replace") + content
+    entry_id = journal.new_id()
+    items = []
+    created = []
+    if path.exists():
+        items.append({"original": str(path), "trash": str(journal.move_to_trash(path, entry_id))})
+    else:
+        created.append(str(path))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
     except OSError as exc:
         return f"I could not write {path}: {exc}"
+    journal.record(
+        "write",
+        f"{'Changed' if items else 'Created'} the file {path.name}",
+        {"type": "restore_trash", "items": items, "created": created},
+        entry_id=entry_id,
+    )
     return f"Wrote {path}."
 
 
@@ -208,6 +228,9 @@ def tool_install_software(args: dict[str, Any]) -> str:
     package = str(args.get("package") or "").strip()
     if not package or not re.fullmatch(r"[A-Za-z0-9.+_-]+", package):
         return "Please name a single software package."
+    from sios.toolkit import tool_install_software as _install
+
+    return _install(args)
     if os.environ.get("SIOS_ALLOW_INSTALL") == "1":
         proc = subprocess.run(
             ["sudo", "-n", "apt-get", "install", "-y", package],
@@ -225,7 +248,18 @@ def tool_install_software(args: dict[str, Any]) -> str:
 
 
 def tool_set_mode(args: dict[str, Any]) -> str:
-    return set_mode(str(args.get("mode") or ""))
+    from sios import journal
+
+    previous = load_config().get("mode")
+    result = set_mode(str(args.get("mode") or ""))
+    current = load_config().get("mode")
+    if current != previous:
+        journal.record(
+            "setting",
+            f"Switched to {current} mode",
+            {"type": "config", "previous": {"mode": previous}},
+        )
+    return result
 
 
 def tool_mode_status(_: dict[str, Any]) -> str:
@@ -258,39 +292,102 @@ def tool_settings(_: dict[str, Any]) -> str:
     )
 
 
+def _S(desc: str, **props: str) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {k: {"type": "string", "description": v} for k, v in props.items()},
+        "required": [k for k, v in props.items() if v.startswith("!")],
+    }
+
+
+from sios import toolkit as tk  # noqa: E402
+
 TOOLS: dict[str, ToolSpec] = {
     spec.name: spec
     for spec in [
-        ToolSpec("hardware_info", "Describe this machine and the chosen profile.", "safe", tool_hardware_info),
-        ToolSpec("list_dir", "List files in a folder.", "safe", tool_list_dir),
-        ToolSpec("read_file", "Read a text file.", "safe", tool_read_file),
-        ToolSpec("write_file", "Write a text file.", "confirm", tool_write_file),
-        ToolSpec("run_command", "Run a shell command.", "confirm", tool_run_command),
-        ToolSpec("browse", "Fetch a web page title and short summary.", "safe", tool_browse),
-        ToolSpec("install_software", "Install a software package.", "confirm", tool_install_software),
-        ToolSpec("set_mode", "Switch local or connected improvement mode.", "safe", tool_set_mode),
-        ToolSpec("mode_status", "Show the current improvement mode.", "safe", tool_mode_status),
-        ToolSpec("improve_self", "Run one safe self-improvement cycle.", "confirm", tool_improve_self),
-        ToolSpec("rollback", "Restore the last snapshot.", "confirm", tool_rollback),
+        ToolSpec("hardware_info", "Describe this computer and the chosen profile.", "safe", tool_hardware_info),
+        ToolSpec("system_info", "Show memory (RAM), CPU, storage, battery or uptime.", "safe", tk.tool_system_info,
+                 _S("What to show.", topic="all, memory, cpu, disk, battery, uptime or os")),
+        ToolSpec("disk_usage", "Show what is taking disk space: free space and the biggest files/folders.", "safe", tk.tool_disk_usage,
+                 _S("Folder to inspect.", path="folder, e.g. home or Downloads (default: home)")),
+        ToolSpec("list_dir", "List files in a folder.", "safe", tool_list_dir,
+                 _S("Folder.", path="folder path or name like Downloads")),
+        ToolSpec("find_files", "Find files or folders by name.", "safe", tk.tool_find_files,
+                 _S("Search.", query="!part of the file name or a pattern like *.pdf", path="folder to search (default: home)")),
+        ToolSpec("read_file", "Read a text file.", "safe", tool_read_file,
+                 _S("File.", path="!file path")),
+        ToolSpec("file_info", "Show a file's size and date.", "safe", tk.tool_file_info,
+                 _S("File.", path="!file path")),
+        ToolSpec("write_file", "Create or change a text file (the old version can be restored with undo).", "confirm", tool_write_file,
+                 _S("File.", path="!file path", content="!text to write")),
+        ToolSpec("make_folder", "Create a folder.", "safe", tk.tool_make_folder,
+                 _S("Folder.", path="!folder path")),
+        ToolSpec("move_file", "Move or rename a file or folder.", "safe", tk.tool_move_file,
+                 _S("Move.", source="!file to move", destination="!new path or folder")),
+        ToolSpec("copy_file", "Copy a file or folder.", "safe", tk.tool_copy_file,
+                 _S("Copy.", source="!file to copy", destination="!new path or folder")),
+        ToolSpec("delete_file", "Delete a file or folder (moved to the SiOS trash, undoable).", "confirm", tk.tool_delete_file,
+                 _S("Delete.", path="!file or folder to delete")),
+        ToolSpec("organize_folder", "Sort the loose files in a folder into subfolders by type (Images, Documents, ...).", "safe", tk.tool_organize_folder,
+                 _S("Folder.", path="folder to organize (default: Downloads)")),
+        ToolSpec("undo", "Undo the last change SiOS made (files, settings, installed software).", "safe", tk.tool_undo),
+        ToolSpec("recent_changes", "List recent changes SiOS made.", "safe", tk.tool_recent_changes),
+        ToolSpec("run_command", "Run a shell command.", "confirm", tool_run_command,
+                 _S("Command.", command="!shell command")),
+        ToolSpec("browse", "Fetch a web page title and short summary.", "safe", tool_browse,
+                 _S("Page.", url="!web address starting with http")),
+        ToolSpec("web_search", "Search the web.", "safe", tk.tool_web_search,
+                 _S("Search.", query="!what to search for")),
+        ToolSpec("search_software", "Search for software that can be installed.", "safe", tk.tool_search_software,
+                 _S("Search.", query="!software name")),
+        ToolSpec("install_software", "Install a software package.", "confirm", tool_install_software,
+                 _S("Package.", package="!software name, e.g. vlc")),
+        ToolSpec("remove_software", "Remove an installed software package.", "confirm", tk.tool_remove_software,
+                 _S("Package.", package="!software name")),
+        ToolSpec("list_installed", "List or check installed software.", "safe", tk.tool_list_installed,
+                 _S("Filter.", query="optional name filter")),
         ToolSpec("settings", "Show simple SiOS settings.", "safe", tool_settings),
+        ToolSpec("change_setting", "Change a SiOS setting.", "safe", tk.tool_change_setting,
+                 _S("Setting.", name="!confirmations or model", value="!new value")),
+        ToolSpec("set_mode", "Switch local or connected improvement mode.", "safe", tool_set_mode,
+                 _S("Mode.", mode="!local or connected")),
+        ToolSpec("mode_status", "Show the current improvement mode.", "safe", tool_mode_status),
+        ToolSpec("remember", "Save a fact or preference about the user for later.", "safe", tk.tool_remember,
+                 _S("Memory.", fact="!what to remember")),
+        ToolSpec("recall", "Recall saved facts and preferences about the user.", "safe", tk.tool_recall,
+                 _S("Memory.", query="optional topic")),
+        ToolSpec("forget", "Forget saved facts about the user.", "safe", tk.tool_forget,
+                 _S("Memory.", query="!what to forget")),
+        ToolSpec("improve_self", "Run one safe self-improvement cycle.", "confirm", tool_improve_self),
+        ToolSpec("rollback", "Restore the previous SiOS version.", "confirm", tool_rollback),
     ]
 }
 
 
 def tool_catalog() -> list[dict[str, Any]]:
     return [
-        {"name": spec.name, "description": spec.description, "risk": spec.risk}
+        {
+            "name": spec.name,
+            "description": spec.description,
+            "risk": spec.risk,
+            "parameters": spec.parameters,
+        }
         for spec in TOOLS.values()
     ]
 
 
 def describe_action(name: str, arguments: dict[str, Any]) -> str:
+    a = arguments
     if name == "write_file":
-        return f"write the file {arguments.get('path')}"
+        return f"write the file {a.get('path')}"
     if name == "run_command":
-        return f"run `{arguments.get('command')}`"
+        return f"run `{a.get('command')}`"
     if name == "install_software":
-        return f"install {arguments.get('package')}"
+        return f"install {tk.normalize_package(str(a.get('package') or ''))}"
+    if name == "remove_software":
+        return f"remove {tk.normalize_package(str(a.get('package') or ''))}"
+    if name == "delete_file":
+        return f"delete {a.get('path')} (it goes to the trash, so it can be restored)"
     if name == "improve_self":
         return "try a self-improvement"
     if name == "rollback":

@@ -58,6 +58,9 @@ def cmd_first_boot(args: argparse.Namespace) -> int:
 def cmd_chat(args: argparse.Namespace) -> int:
     run_first_boot()
     agent = build_agent(mock=args.mock, auto_confirm=args.yes)
+    from sios.llm import describe_backend
+
+    chat_backend = describe_backend(agent.backend)
     if args.voice:
         _print("Voice is planned. Using chat for now.")
     messages = list(args.once or [])
@@ -66,7 +69,9 @@ def cmd_chat(args: argparse.Namespace) -> int:
             turn = agent.handle(message)
             _print(f"SiOS: {turn.reply}")
         return 0
-    _print("SiOS is ready. Type a message, or 'quit' to leave.")
+    _print("SiOS is ready. Type a message, or 'quit' to leave. Say 'undo' to undo the last change.")
+    if args.verbose:
+        _print(f"(using {chat_backend})")
     while True:
         try:
             user = input("You: ").strip()
@@ -78,8 +83,15 @@ def cmd_chat(args: argparse.Namespace) -> int:
         if user.lower() in {"quit", "exit", "bye"}:
             _print("SiOS: Goodbye.")
             break
+        if user.lower() in {"history", "recent changes"}:
+            from sios.journal import format_recent
+
+            _print(f"SiOS: {format_recent()}")
+            continue
         turn = agent.handle(user)
         _print(f"SiOS: {turn.reply}")
+        if args.verbose and turn.tools_used:
+            _print(f"(tools: {', '.join(turn.tools_used)})")
     return 0
 
 
@@ -173,6 +185,81 @@ def cmd_status(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_undo(_: argparse.Namespace) -> int:
+    from sios.journal import undo_last
+
+    _print(undo_last())
+    return 0
+
+
+def cmd_changes(args: argparse.Namespace) -> int:
+    from sios.journal import format_recent
+
+    _print(format_recent(args.limit))
+    return 0
+
+
+def cmd_memory(args: argparse.Namespace) -> int:
+    from sios.memory import forget, recall, remember
+
+    if args.forget:
+        _print(forget(args.forget))
+    elif args.remember:
+        _print(remember(args.remember))
+    else:
+        _print(recall())
+    return 0
+
+
+def cmd_history(args: argparse.Namespace) -> int:
+    from sios.memory import read_history
+
+    items = read_history(args.limit)
+    if not items:
+        _print("No past tasks yet.")
+    for h in items:
+        mark = "" if h.get("ok", True) else "  [failed]"
+        _print(f"{h.get('time')}: {h.get('user')}{mark}")
+    return 0
+
+
+def cmd_model(_: argparse.Namespace) -> int:
+    from sios.llm import describe_backend, ollama_models, select_backend
+
+    run_first_boot()
+    cfg = load_config()
+    installed = ollama_models()
+    _print("Ollama: " + ("running, models: " + (", ".join(installed) or "none") if installed is not None else "not running"))
+    _print(f"Hardware profile: {(cfg.get('adaptive') or {}).get('tier', 'unknown')}")
+    _print(f"SiOS would chat with: {describe_backend(select_backend())}")
+    return 0
+
+
+def cmd_bench(args: argparse.Namespace) -> int:
+    from sios.bench import add_case, add_failed_tasks, format_bench, run_bench, save_report
+
+    if args.add:
+        cid = add_case(
+            args.add,
+            expect_tools=[t.strip() for t in (args.expect_tool or "").split(",") if t.strip()],
+            reply_contains=[t.strip() for t in (args.expect_reply or "").split("|") if t.strip()],
+        )
+        _print(f"Added bench case {cid}.")
+        return 0
+    if args.add_failed:
+        added = add_failed_tasks()
+        _print(f"Added {len(added)} failed task(s) as bench cases." if added else "No failed tasks found.")
+        return 0
+    backend = "mock" if args.mock else (args.backend or "mock")
+    report = run_bench(backend, only=args.only.split(",") if args.only else None)
+    save_report(report)
+    if args.json:
+        _print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        _print(format_bench(report, verbose=args.verbose))
+    return 0 if report["passed"] == report["total"] else 1
+
+
 def cmd_demo(_: argparse.Namespace) -> int:
     return run_demo()
 
@@ -198,6 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_chat.add_argument("--yes", action="store_true", help="Auto-confirm risky actions")
     p_chat.add_argument("--once", action="append", help="Send one message and exit (repeatable)")
     p_chat.add_argument("--voice", action="store_true", help="Voice is planned; chat is used")
+    p_chat.add_argument("--verbose", action="store_true", help="Show which model and tools are used")
     p_chat.set_defaults(func=cmd_chat)
 
     p_mode = sub.add_parser("mode", help="Show or switch local/connected mode")
@@ -242,6 +330,37 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_st = sub.add_parser("status", help="Show a short status summary")
     p_st.set_defaults(func=cmd_status)
+
+    p_undo = sub.add_parser("undo", help="Undo the last change SiOS made")
+    p_undo.set_defaults(func=cmd_undo)
+
+    p_changes = sub.add_parser("changes", help="List recent changes SiOS made")
+    p_changes.add_argument("--limit", type=int, default=10)
+    p_changes.set_defaults(func=cmd_changes)
+
+    p_mem = sub.add_parser("memory", help="Show, add, or forget what SiOS remembers about you")
+    p_mem.add_argument("--remember")
+    p_mem.add_argument("--forget")
+    p_mem.set_defaults(func=cmd_memory)
+
+    p_hist = sub.add_parser("history", help="Show past tasks")
+    p_hist.add_argument("--limit", type=int, default=20)
+    p_hist.set_defaults(func=cmd_history)
+
+    p_model = sub.add_parser("model", help="Show which language model SiOS picked for this machine")
+    p_model.set_defaults(func=cmd_model)
+
+    p_bench = sub.add_parser("bench", help="Run the scoreboard of everyday tasks and print a score")
+    p_bench.add_argument("--mock", action="store_true", help="Use the no-model planner (default)")
+    p_bench.add_argument("--backend", choices=["mock", "ollama", "openai", "auto"], help="Backend to score")
+    p_bench.add_argument("--only", help="Comma-separated case ids")
+    p_bench.add_argument("--verbose", action="store_true", help="Show SiOS replies")
+    p_bench.add_argument("--json", action="store_true")
+    p_bench.add_argument("--add", metavar="REQUEST", help="Add a real user request as a bench case")
+    p_bench.add_argument("--expect-tool", help="With --add: comma-separated tools that should be used")
+    p_bench.add_argument("--expect-reply", help="With --add: text the reply should contain (| for alternatives)")
+    p_bench.add_argument("--add-failed", action="store_true", help="Add failed tasks from history as bench cases")
+    p_bench.set_defaults(func=cmd_bench)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)

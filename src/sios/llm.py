@@ -190,6 +190,14 @@ class MockLLM:
                 backend=self.name,
             )
 
+        if re.search(r"^(uninstall|remove)\s+", lower) and "file" not in lower:
+            pkg = re.sub(r"^(uninstall|remove)\s+(the\s+)?", "", text, flags=re.I).strip(" .!")
+            return LLMResponse(
+                text="Removing software needs your confirmation.",
+                tool_calls=[ToolCall("remove_software", {"package": pkg})],
+                backend=self.name,
+            )
+
         if "install" in lower:
             pkg = text.split()[-1]
             return LLMResponse(
@@ -198,6 +206,11 @@ class MockLLM:
                 backend=self.name,
             )
 
+        # ---- Milestone 1 rules: everyday tasks (checked before the generic fallback) ----
+        rule = self._m1_rules(text, lower)
+        if rule is not None:
+            return rule
+
         return LLMResponse(
             text=(
                 "I can check this machine, list or read files, switch improvement mode, "
@@ -205,6 +218,78 @@ class MockLLM:
             ),
             backend=self.name,
         )
+
+    def _m1_rules(self, text: str, lower: str) -> LLMResponse | None:
+        def call(name: str, /, **args: Any) -> LLMResponse:
+            return LLMResponse(text="", tool_calls=[ToolCall(name, args)], backend=self.name)
+
+        def path_in(default: str = "") -> str:
+            m = re.search(r"\b(downloads|documents|desktop|pictures|home)\b", lower)
+            if m:
+                return m.group(1)
+            m = re.search(r"(?:in|from|of|inside)\s+(?:the\s+)?(?:folder\s+)?([~./][\w./~-]+)", text)
+            return m.group(1) if m else default
+
+        if re.search(r"\b(remember|note that)\b", lower) and not lower.startswith("do you remember"):
+            fact = re.sub(r"^.*?\b(remember( that)?|note that)\b[:,]?\s*", "", text, flags=re.I).strip()
+            return call("remember", fact=fact)
+        if re.search(r"what do you (remember|know) about me|what('s| is) my name|do you remember|my preferences", lower):
+            q = "name" if "name" in lower else ""
+            return call("recall", query=q)
+        if lower.startswith("forget"):
+            return call("forget", query=re.sub(r"^forget( about)?\s*", "", text, flags=re.I))
+
+        if re.search(r"recent changes|what did you change|what have you changed|history of changes", lower):
+            return call("recent_changes")
+
+        if re.search(r"disk space|taking (up )?(my |the )?(disk|space|storage)|biggest (files|folders)|large files|what.s using.*disk", lower):
+            return call("disk_usage", path=path_in("home"))
+        if re.search(r"\bram\b|memory do i have|how much memory", lower):
+            return call("system_info", topic="memory")
+        if re.search(r"\bcpu\b|processor", lower) and "hardware" not in lower:
+            return call("system_info", topic="cpu")
+        if re.search(r"battery", lower):
+            return call("system_info", topic="battery")
+        if re.search(r"free (disk )?space|disk free|storage left|how much (disk|storage)", lower):
+            return call("system_info", topic="disk")
+
+        if re.search(r"organi[sz]e|sort .* by type|tidy( up)?", lower):
+            return call("organize_folder", path=path_in("Downloads"))
+
+        m = re.search(r"(?:find|search for|where is|locate)\s+(?:the\s+|my\s+)?(?:file\s+)?(?:called\s+|named\s+)?(.+?)(?:\s+(?:in|inside)\s+.+)?[?.!]*$", text, re.I)
+        if m and not re.search(r"\b(software|app|program|package|web|online|internet)\b", lower):
+            return call("find_files", query=m.group(1).strip("'\""))
+
+        m = re.search(r"(?:move|rename)\s+(?:the\s+)?(?:file\s+)?(\S+)\s+(?:to|as|into)\s+(\S+)", text, re.I)
+        if m:
+            return call("move_file", source=m.group(1), destination=m.group(2))
+        m = re.search(r"copy\s+(?:the\s+)?(?:file\s+)?(\S+)\s+(?:to|into)\s+(\S+)", text, re.I)
+        if m:
+            return call("copy_file", source=m.group(1), destination=m.group(2))
+        m = re.search(r"(?:delete|remove)\s+(?:the\s+)?file\s+(\S+)", text, re.I)
+        if m:
+            return call("delete_file", path=m.group(1).rstrip(".?!"))
+        m = re.search(r"(?:create|make)\s+(?:a\s+)?folder\s+(?:called\s+|named\s+)?(\S+)", text, re.I)
+        if m:
+            return call("make_folder", path=m.group(1).rstrip(".?!"))
+
+        m = re.search(r"(?:search|look)\s+(?:the\s+web\s+)?(?:for\s+)?(?:software|apps?|programs?|packages?)\s+(?:for\s+|called\s+)?(.+)", text, re.I)
+        if m:
+            return call("search_software", query=m.group(1).strip("?.! "))
+        if re.search(r"^(uninstall|remove)\s+", lower) and "file" not in lower:
+            pkg = re.sub(r"^(uninstall|remove)\s+(the\s+)?", "", text, flags=re.I).strip(" .!")
+            return call("remove_software", package=pkg)
+        if re.search(r"is .* installed|what.*installed|installed (software|packages|apps)", lower):
+            m = re.search(r"is\s+(.+?)\s+installed", text, re.I)
+            return call("list_installed", query=m.group(1).strip() if m else "")
+        if "install" in lower:
+            pkg = re.sub(r"^.*?\binstall\s+(the\s+)?", "", text, flags=re.I).strip(" .!?")
+            return call("install_software", package=pkg)
+
+        m = re.search(r"(?:search|google|look up)\s+(?:the web |online |the internet )?(?:for\s+)?(.+)", text, re.I)
+        if m:
+            return call("web_search", query=m.group(1).strip("?.! "))
+        return None
 
 
 class OpenAICompatLLM:
@@ -250,12 +335,163 @@ class OpenAICompatLLM:
         return _parse_model_json(content or "", self.name)
 
 
-def _ollama_available(base: str = "http://127.0.0.1:11434") -> bool:
+OLLAMA_BASE = "http://127.0.0.1:11434"
+
+# Model choice per hardware tier size (see hardware.adapt).
+MODEL_PREFERENCES: dict[str, list[str]] = {
+    "tiny": ["qwen2.5:1.5b", "qwen2.5:0.5b", "llama3.2:1b", "qwen2.5:3b"],
+    "small": ["qwen2.5:3b", "qwen2.5:1.5b", "llama3.2", "llama3.2:1b"],
+    "medium": ["qwen2.5:7b", "qwen2.5:3b", "llama3.1", "qwen2.5:1.5b"],
+}
+
+AGENT_SYSTEM_PROMPT = """You are SiOS, a calm and friendly assistant that runs this Linux computer for the user.
+Rules:
+- Use a tool whenever the user wants information about the computer or wants something done. Never guess facts about the computer or files; call a tool.
+- Use one tool at a time, then look at its result.
+- When the tool result answers the request, reply to the user in one or two short, plain sentences. No jargon.
+- If a tool says something failed or was refused, tell the user simply and suggest what to do next.
+- If the user tells you something about themselves (name, preferences), call remember.
+- Reply in the user's language.
+"""
+
+
+def ollama_models(base: str = OLLAMA_BASE, timeout: float = 0.8) -> list[str] | None:
+    """Installed Ollama model names, or None if Ollama is not running."""
     try:
-        with urllib.request.urlopen(base + "/api/tags", timeout=0.6) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return False
+        with urllib.request.urlopen(base + "/api/tags", timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return None
+    names = []
+    for m in data.get("models") or []:
+        name = m.get("name") or m.get("model")
+        if name:
+            names.append(str(name))
+    return names
+
+
+def _ollama_available(base: str = OLLAMA_BASE) -> bool:
+    return ollama_models(base) is not None
+
+
+def choose_ollama_model(installed: list[str], size: str | None, override: str | None = None) -> str | None:
+    """Pick the best installed model for the hardware size."""
+    have = set(installed) | {n.split(":")[0] for n in installed if n.endswith(":latest")}
+    if override:
+        return override if (override in have or f"{override}:latest" in installed) else None
+    for candidate in MODEL_PREFERENCES.get(size or "small", MODEL_PREFERENCES["small"]):
+        if candidate in have:
+            return candidate
+    # Fall back to any installed model, smallest name first.
+    if installed:
+        return sorted(installed)[0]
+    return None
+
+
+def _tools_payload(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for t in tools:
+        params = json.loads(json.dumps(t.get("parameters") or {"type": "object", "properties": {}}))
+        for prop in (params.get("properties") or {}).values():
+            if isinstance(prop.get("description"), str):
+                prop["description"] = prop["description"].lstrip("!")
+        out.append(
+            {
+                "type": "function",
+                "function": {"name": t["name"], "description": t.get("description", ""), "parameters": params},
+            }
+        )
+    return out
+
+
+def _native_messages(messages: list[dict[str, Any]], system: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = [{"role": "system", "content": system}]
+    for m in messages:
+        role = m.get("role", "user")
+        item: dict[str, Any] = {"role": role, "content": m.get("content") or ""}
+        if role == "assistant" and m.get("tool_calls"):
+            item["tool_calls"] = [
+                {"type": "function", "function": {"name": c["name"], "arguments": c.get("arguments") or {}}}
+                for c in m["tool_calls"]
+            ]
+        out.append(item)
+    return out
+
+
+class OllamaLLM:
+    """Local Ollama backend using native tool calling (/api/chat with tools)."""
+
+    name = "ollama"
+    supports_native_tools = True
+
+    def __init__(self, model: str, base: str = OLLAMA_BASE, timeout: float = 180.0, num_ctx: int = 8192):
+        self.model = model
+        self.base = base.rstrip("/")
+        self.timeout = timeout
+        self.num_ctx = num_ctx
+        self.last_stats: dict[str, Any] = {}
+
+    def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
+        system = AGENT_SYSTEM_PROMPT
+        extra = [m for m in messages if m.get("role") == "memory"]
+        if extra:
+            system += "\nWhat you know about the user:\n" + "\n".join(m.get("content", "") for m in extra)
+        convo = [m for m in messages if m.get("role") != "memory"]
+        body = {
+            "model": self.model,
+            "messages": _native_messages(convo, system),
+            "tools": _tools_payload(tools),
+            "stream": False,
+            "keep_alive": "30m",
+            "options": {"temperature": 0.1, "num_ctx": self.num_ctx},
+        }
+        req = urllib.request.Request(
+            self.base + "/api/chat",
+            data=json.dumps(body).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+            # Friendly fallback: the rule-based planner keeps the chat working.
+            fallback = MockLLM().complete(convo, tools)
+            fallback.backend = "mock (ollama unavailable)"
+            return fallback
+        self.last_stats = {
+            k: raw.get(k)
+            for k in ("total_duration", "load_duration", "prompt_eval_count", "eval_count", "eval_duration")
+        }
+        message = raw.get("message") or {}
+        calls: list[ToolCall] = []
+        for c in message.get("tool_calls") or []:
+            fn = c.get("function") or {}
+            args = fn.get("arguments") or {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            if fn.get("name"):
+                calls.append(ToolCall(name=str(fn["name"]), arguments=args if isinstance(args, dict) else {}))
+        content = (message.get("content") or "").strip()
+        if not calls and content.startswith("{") and "tool_calls" in content:
+            return _parse_model_json(content, self.name)
+        if not calls and "<tool_call>" in content:
+            for block in re.findall(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", content, re.S):
+                try:
+                    obj = json.loads(block)
+                    calls.append(ToolCall(str(obj.get("name")), obj.get("arguments") or {}))
+                except (json.JSONDecodeError, AttributeError):
+                    continue
+            content = re.sub(r"<tool_call>.*?</tool_call>", "", content, flags=re.S).strip()
+        return LLMResponse(text=content, tool_calls=calls, backend=self.name)
+
+
+def describe_backend(backend: LLMBackend) -> str:
+    model = getattr(backend, "model", "")
+    return f"{backend.name}{f' ({model})' if model else ''}"
 
 
 def select_backend(force: str | None = None) -> LLMBackend:
@@ -267,36 +503,45 @@ def select_backend(force: str | None = None) -> LLMBackend:
         return MockLLM()
 
     api_key = os.environ.get("SIOS_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
-    base_url = (
-        os.environ.get("SIOS_LLM_BASE_URL")
-        or cfg.get("llm_base_url")
-        or ""
-    )
-    model = os.environ.get("SIOS_LLM_MODEL") or cfg.get("llm_model") or "gpt-4o-mini"
+    base_url = os.environ.get("SIOS_LLM_BASE_URL") or cfg.get("llm_base_url") or ""
+    model = os.environ.get("SIOS_LLM_MODEL") or cfg.get("llm_model") or ""
+    ollama_base = base_url.removesuffix("/v1") if base_url and "11434" in base_url else OLLAMA_BASE
+
+    def ollama_backend(require_enabled: bool) -> LLMBackend | None:
+        if require_enabled and not adaptive.get("enable_local_llm", True):
+            return None
+        installed = ollama_models(ollama_base)
+        if installed is None:
+            return None
+        picked = choose_ollama_model(installed, adaptive.get("local_model_size"), model or None)
+        if not picked:
+            return None
+        return OllamaLLM(picked, base=ollama_base)
 
     if choice in {"openai", "remote"}:
         url = base_url or "https://api.openai.com/v1"
-        return OpenAICompatLLM(url, model, api_key=api_key, name="openai")
+        return OpenAICompatLLM(url, model or "gpt-4o-mini", api_key=api_key, name="openai")
 
     if choice == "ollama":
-        url = base_url or "http://127.0.0.1:11434/v1"
-        local_model = model if model != "gpt-4o-mini" else "llama3.2"
-        return OpenAICompatLLM(url, local_model, api_key=api_key or "ollama", name="ollama")
+        backend = ollama_backend(require_enabled=False)
+        if backend:
+            return backend
+        if api_key:
+            return OpenAICompatLLM(base_url or "https://api.openai.com/v1", model or "gpt-4o-mini", api_key=api_key, name="openai")
+        return MockLLM()
 
-    # auto
-    if adaptive.get("enable_local_llm") and _ollama_available():
-        local_model = {
-            "tiny": "llama3.2:1b",
-            "small": "llama3.2",
-            "medium": "llama3.1",
-        }.get(adaptive.get("local_model_size") or "small", "llama3.2")
-        return OpenAICompatLLM(
-            "http://127.0.0.1:11434/v1",
-            os.environ.get("SIOS_LLM_MODEL") or local_model,
-            api_key="ollama",
-            name="ollama",
-        )
+    # auto: local model sized for this hardware tier -> remote API -> mock
+    if not adaptive:
+        try:
+            from sios.hardware import adapt, detect_hardware
+
+            adaptive = adapt(detect_hardware()).to_dict()
+        except Exception:
+            adaptive = {}
+    backend = ollama_backend(require_enabled=True)
+    if backend:
+        return backend
     if api_key:
         url = base_url or "https://api.openai.com/v1"
-        return OpenAICompatLLM(url, model, api_key=api_key, name="openai")
+        return OpenAICompatLLM(url, model or "gpt-4o-mini", api_key=api_key, name="openai")
     return MockLLM()
