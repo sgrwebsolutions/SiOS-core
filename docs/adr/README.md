@@ -1,0 +1,11 @@
+# Architecture decisions
+
+| ADR | Title |
+| --- | --- |
+| [0001](0001-linux-userland-python.md) | Linux userland and Python agent |
+| [0002](0002-hardware-tiers.md) | Hardware tiers drive adaptation |
+| [0003](0003-pluggable-llm-mock-fallback.md) | Pluggable LLM with a mock fallback |
+| [0004](0004-user-controlled-improvement-modes.md) | User-controlled local and connected modes |
+| [0005](0005-sandbox-measure-rollback.md) | Sandbox, measure, and rollback |
+| [0006](0006-installer-dry-run-first.md) | Installer is dry-run first |
+| [0007](0007-chat-first-protected-core.md) | Chat first, with a protected recovery core |

@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.sios/
+.sios-demo/
+.sios-state/
+.pytest_cache/
+.coverage
+htmlcov/
+*.log
+.DS_Store
