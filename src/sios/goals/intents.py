@@ -250,12 +250,13 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
     music_cue = bool(
         re.search(
             r"\b(song|music|track|album|playlist|listen to|spotify|youtube music|"
-            r"chanson|musique|écouter|mets\s+|песн|музык|включи|поставь|послушать)\b",
+            r"chanson|musique|écouter|песн\w*|музык\w*|трек\w*|послушать)\b",
             lower,
         )
         or any(ext in lower for ext in AUDIO_EXTS)
     )
-    game_cue = bool(
+    is_emulator_req = bool(re.search(r"\b(emulator|emulateur|émulateur|эмулятор)\b", lower))
+    game_cue = (not is_emulator_req) and bool(
         re.search(
             r"\b(game|steam|gog|epic|heroic|lutris|battle\.net|proton|jouer\s+à|поиграть\s+в|играть\s+в)\b",
             lower,
@@ -264,11 +265,13 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
 
     m_play = re.search(
         r"(?:i\s+(?:wanna|want\s+to)\s+play|let'?s\s+play|play|launch\s+game|"
-        r"listen\s+to|je\s+veux\s+jouer\s+à|jou(?:es?|tes?)|mets|écouter|"
-        r"хочу\s+поиграть\s+в|поиграть\s+в|играть\s+в|включи|поставь)\s+(.+)",
+        r"listen\s+to|je\s+veux\s+jouer\s+à|jou(?:es?|tes?)|écouter|"
+        r"хочу\s+поиграть\s+в|поиграть\s+в|играть\s+в)\s+(.+)",
         raw,
         re.I,
     )
+    if m_play is None and music_cue:
+        m_play = re.search(r"(?:mets|включи|поставь)\s+(.+)", raw, re.I)
     if m_play:
         target = m_play.group(1).strip().rstrip(".!?")
         # Strip leading filler words
@@ -329,13 +332,25 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
         )
 
     # 6. Open / edit any file (reuses the open-anything ladder)
+    # Guard: do not hijack transformation/analysis/processing requests that merely mention a filename.
+    _TRANSFORM_VERBS = re.compile(
+        r"\b(convert|extract|trim|cut|split|merge|combine|concat|compress|zip|unzip|unpack|"
+        r"encrypt|decrypt|compare|diff|verify|checksum|hash|count|search|grep|find|rotate|"
+        r"resize|shrink|strip|remove|normalize|louder|rename|translate|turn\s+.*\s+into|"
+        r"tourne|convertis|extrais|compresse|décompresse|fusionne|traduis|chiffre|"
+        r"конвертируй|извлеки|обрежь|склей|сделай\s+звук|распакуй|переведи|посчитай)\b",
+        re.I,
+    )
     m_edit = re.search(
-        r"\b(?:edit|open|view|show|ouvre|modifier|открой|редактируй)\s+(?:this\s+|the\s+|my\s+|ce\s+|этот\s+)?(.+)",
+        r"\b(?:edit|open|view|show|launch|run|ouvre|modifier|открой|редактируй)\s+(?:this\s+|the\s+|my\s+|ce\s+|этот\s+)?(.+)",
         raw,
         re.I,
     )
     m_file = FILE_EXT_RE.search(raw)
-    if m_file or (m_edit and re.search(r"\b(photo|image|document|pdf|docx|file|spreadsheet)\b", lower)):
+    bare_file = bool(m_file and len(raw.split()) <= 3)
+    if (m_file and (m_edit or bare_file) and not _TRANSFORM_VERBS.search(lower)) or (
+        m_edit and not _TRANSFORM_VERBS.search(lower) and re.search(r"\b(photo|image|document|pdf|docx|file|spreadsheet)\b", lower)
+    ):
         target = m_file.group(1) if m_file else m_edit.group(1).strip().rstrip(".!?")  # type: ignore[union-attr]
         t_low = target.lower()
         if t_low.endswith(".docx"):

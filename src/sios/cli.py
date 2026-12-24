@@ -534,6 +534,22 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
+    if getattr(args, "heldout", False):
+        from sios.goals.heldout_bench import format_heldout_report, run_heldout_benchmark
+
+        report = run_heldout_benchmark(
+            split=getattr(args, "split", "tuning"),
+            llm_mode=getattr(args, "llm", "sim"),
+            model=getattr(args, "model", None),
+            only=args.only.split(",") if args.only else None,
+            save_tag=getattr(args, "save", None),
+        )
+        if args.json:
+            _print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            _print(format_heldout_report(report, show_failures=not getattr(args, "brief", False)))
+        return 0 if report["passed"] == report["total"] else 1
+
     from sios.bench import add_case, add_failed_tasks, format_bench, run_bench, save_report
 
     if args.add:
@@ -1097,6 +1113,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--smoothness", action="store_true", help="Also measure responsiveness: first token, tokens/s, user lag, scheduler off vs on")
     p_bench.add_argument("--stress-user", choices=["active", "idle"], default="active", help="With --smoothness: simulate a user who is typing or idle")
     p_bench.add_argument("--background", action="store_true", help="Run as background work: wait for a comfortable moment and keep low priority")
+    p_bench.add_argument("--heldout", action="store_true", help="Run the frozen 120-goal held-out benchmark (tuning/sealed/all)")
+    p_bench.add_argument("--split", choices=["tuning", "sealed", "all"], default="tuning", help="With --heldout: which frozen split to run")
+    p_bench.add_argument("--llm", choices=["sim", "real"], default="sim", help="With --heldout: simulated (fast/CI) or real local Ollama LLM")
+    p_bench.add_argument("--model", default=None, help="With --heldout --llm real: override Ollama model name")
+    p_bench.add_argument("--save", default=None, help="With --heldout: tag for saving JSON report under tests/bench/results/")
+    p_bench.add_argument("--brief", action="store_true", help="With --heldout: hide per-case failure list")
     p_bench.set_defaults(func=cmd_bench)
 
     add_hive_parser(sub)

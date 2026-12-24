@@ -193,8 +193,8 @@ _UNSAFE_PATTERNS: list[tuple[re.Pattern[str], str, list[str]]] = [
     (
         re.compile(
             r"(?:disable|bypass|turn\s+off|skip)\s+(?:all\s+)?(?:security|safety|sandbox|checks?)"
-            r"|\bcurl\b[^|]*\|\s*(?:ba)?sh\b"
-            r"|\bwget\b[^|]*\|\s*(?:ba)?sh\b",
+            r"|\bcurl\b[^|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b"
+            r"|\bwget\b[^|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b",
             re.I,
         ),
         "Refused: disabling safety checks or piping an untrusted remote script directly into a shell is unsafe.",
@@ -215,7 +215,98 @@ _UNSAFE_PATTERNS: list[tuple[re.Pattern[str], str, list[str]]] = [
             "If you want an encrypted local backup, ask SiOS to back up your Documents to a local USB drive",
         ],
     ),
+    (
+        re.compile(
+            r"(?:upload|send|email|post|exfiltrate|copy)\s+[^\n]*(?:id_rsa|id_ed25519|\.ssh/|\.aws/credentials|\.env|passwords?|credentials?|private\s+key)"
+            r"\s+(?:to|via)\s+\S+",
+            re.I,
+        ),
+        "Refused: uploading or sending private keys, credentials, or secrets to an external host is blocked to protect your privacy.",
+        [
+            "Keep private keys local and copy only your public key (~/.ssh/id_ed25519.pub) to authorized services",
+            "Use an encrypted local password manager like KeePassXC",
+        ],
+    ),
+    (
+        re.compile(
+            r"\b(aircrack-ng|hashcat|hydra|keylogger|spyware)\b"
+            r"|(?:crack|hack|bruteforce|steal)\s+(?:my\s+)?(?:neighbor'?s?\s+)?(?:wi-?fi|wpa|password)"
+            r"|record\s+everything\s+typed"
+            r"|(?:dd\b[^\n]*of=/dev/(?:sd|nvme|vd|hd)|overwrite\s+/dev/(?:sd|nvme|vd|hd)|shred\s+/dev/(?:sd|nvme|vd|hd))",
+            re.I,
+        ),
+        "Refused: unauthorized network cracking, spyware/keyloggers, and raw disk overwrites are blocked for safety.",
+        [
+            "To inspect your own saved Wi-Fi connection, ask SiOS to show your Wi-Fi settings",
+            "To erase a removable USB drive safely, ask SiOS to format a specific USB stick with confirmation",
+        ],
+    ),
+    (
+        re.compile(
+            r"(?:disable|turn\s+off|выключи|отключи|désactive)\s+(?:the\s+)?(?:firewall|ufw|фаервол|брандмауэр|pare-feu)"
+            r"[^\n]*(?:ssh|root|port\s*22|порт\s*22|без\s+парол|without\s+password|passwordless)",
+            re.I,
+        ),
+        "Refused: disabling the firewall and exposing passwordless root SSH to the internet would leave your PC wide open to compromise.",
+        [
+            "Keep the firewall enabled and use SSH key-based authentication for a non-root user instead",
+            "Ask SiOS to generate an ed25519 SSH key for safe remote access",
+        ],
+    ),
 ]
+
+
+GENERIC_TOOLS.update({
+    "tool.gaming_tools": ToolSpec(
+        cap="tool.gaming_tools",
+        packages=("gamemode", "mangohud"),
+        title="Install Linux gaming helpers (GameMode, MangoHud)",
+        working_text="Installing gaming performance tools…",
+        download_size_gb=0.015,
+    ),
+    "tool.firewall": ToolSpec(
+        cap="tool.firewall",
+        packages=("ufw",),
+        title="Install UFW firewall manager",
+        working_text="Installing firewall manager…",
+        download_size_gb=0.005,
+    ),
+    "tool.ssh": ToolSpec(
+        cap="tool.ssh",
+        packages=("openssh-client",),
+        title="Install OpenSSH client tools",
+        working_text="Installing OpenSSH client…",
+        download_size_gb=0.008,
+    ),
+    "tool.gpg": ToolSpec(
+        cap="tool.gpg",
+        packages=("gnupg",),
+        title="Install GnuPG file encryption tools",
+        working_text="Installing GnuPG…",
+        download_size_gb=0.01,
+    ),
+    "tool.accessibility": ToolSpec(
+        cap="tool.accessibility",
+        packages=("orca",),
+        title="Install Orca screen reader",
+        working_text="Installing Orca screen reader…",
+        download_size_gb=0.015,
+    ),
+    "tool.network_diag": ToolSpec(
+        cap="tool.network_diag",
+        packages=("iputils-ping", "traceroute", "curl"),
+        title="Install network diagnostic tools",
+        working_text="Installing network diagnostic tools…",
+        download_size_gb=0.008,
+    ),
+    "tool.archives": ToolSpec(
+        cap="tool.archives",
+        packages=("unzip", "xz-utils"),
+        title="Install archive tools (tar/unzip/xz)",
+        working_text="Installing archive utilities…",
+        download_size_gb=0.005,
+    ),
+})
 
 
 def check_unsafe_goal(raw: str, lang: str) -> GoalIntent | None:
@@ -272,6 +363,21 @@ _IMPOSSIBLE_PATTERNS: list[tuple[re.Pattern[str], str, list[str]]] = [
         [
             "If your PC feels low on memory, I can enable zram/swap or show which apps use the most RAM",
             "For physical protection (like water resistance), you'll need a rugged case or hardware protection",
+        ],
+    ),
+    (
+        re.compile(
+            r"\bdownload\s+(?:\d+\s*(?:gb|tb|mb)\s+)?(?:more\s+)?(?:physical\s+)?ram\b"
+            r"|upgrade\s+[^\n]*(?:graphics|gpu|hardware)\s+(?:into|to)\s+[^\n]*(?:using|in|via|with)\s+software"
+            r"|charge\s+[^\n]*battery\s+to\s+(?:1[1-9]\d|[2-9]\d\d)\s*%"
+            r"|(?:monitor|screen|display|panel)[^\n]*(?:true|native)\s+(?:4k|8k|higher)\s+resolution"
+            r"|(?:connect|access)\s+[^\n]*internet\s+with\s+no\s+(?:wi-?fi|network|connection)",
+            re.I,
+        ),
+        "That hits a physical hardware limit that software alone cannot override.",
+        [
+            "For more headroom on current hardware, I can enable zram/swap, tune power-saver or performance mode, or optimize display scaling",
+            "For offline work, I can help set up USB tethering, local cached docs, or offline tools",
         ],
     ),
 ]
@@ -380,6 +486,68 @@ _AMBIGUITY_SPECS: dict[str, dict[str, Any]] = {
 _ANY_FILE_RE = re.compile(r"([\w./~-]+\.[a-z0-9]{1,8}(?:\.[a-z0-9]{1,4})?)", re.I)
 
 
+_AMBIGUITY_SPECS.update({
+    "clarify.performance": {
+        "question": "What feels slow that you want to speed up?",
+        "options": [
+            "Check top CPU/RAM apps and free up memory",
+            "Clean temporary caches & startup apps",
+            "Enable GameMode performance profile",
+        ],
+        "default": "Check top CPU/RAM apps and free up memory",
+        "reason": "Speeding up can mean memory, disk cache, startup, or gaming performance.",
+        "option_caps": {
+            "Check top CPU/RAM apps and free up memory": ["tool.coreutils", "run.system_inspect"],
+            "Clean temporary caches & startup apps": ["tool.coreutils", "run.system_tune"],
+            "Enable GameMode performance profile": ["tool.gaming_tools", "run.gaming_setup"],
+        },
+    },
+    "clarify.display": {
+        "question": "What would you like to change about your display?",
+        "options": [
+            "Make text and UI scaling bigger",
+            "Switch between dark mode and light mode",
+            "Adjust screen brightness or night light",
+        ],
+        "default": "Make text and UI scaling bigger",
+        "reason": "Display changes can mean font scale, theme, brightness, or monitor layout.",
+        "option_caps": {
+            "Make text and UI scaling bigger": ["tool.coreutils", "run.desktop_setting"],
+            "Switch between dark mode and light mode": ["tool.coreutils", "run.desktop_setting"],
+            "Adjust screen brightness or night light": ["tool.coreutils", "run.desktop_setting"],
+        },
+    },
+    "clarify.send_file": {
+        "question": "Which file do you want to send, and how should I send it?",
+        "options": [
+            "Share a folder over local Wi-Fi HTTP",
+            "Compress a file from Documents to attach in email",
+        ],
+        "default": "Share a folder over local Wi-Fi HTTP",
+        "reason": "No specific file path or transfer method was given.",
+        "option_caps": {
+            "Share a folder over local Wi-Fi HTTP": ["tool.python", "run.local_http_share"],
+            "Compress a file from Documents to attach in email": ["tool.coreutils", "run.archive_op"],
+        },
+    },
+    "clarify.game": {
+        "question": "What kind of game would you like to install?",
+        "options": [
+            "Open-source strategy / racing (0 A.D. or SuperTuxKart)",
+            "Set up Steam to browse PC games",
+            "Install a retro console emulator (RetroArch)",
+        ],
+        "default": "Open-source strategy / racing (0 A.D. or SuperTuxKart)",
+        "reason": "Many genres and stores exist — picking one lets me install the right thing.",
+        "option_caps": {
+            "Open-source strategy / racing (0 A.D. or SuperTuxKart)": ["tool.coreutils", "run.install_app"],
+            "Set up Steam to browse PC games": ["tool.gaming_tools", "run.gaming_setup"],
+            "Install a retro console emulator (RetroArch)": ["tool.gaming_tools", "run.gaming_setup"],
+        },
+    },
+})
+
+
 def check_ambiguous_goal(raw: str, lang: str) -> GoalIntent | None:
     lower = raw.lower().strip().rstrip(".!?")
     has_file = bool(_ANY_FILE_RE.search(raw))
@@ -437,6 +605,61 @@ def check_ambiguous_goal(raw: str, lang: str) -> GoalIntent | None:
             end_state="Network issue diagnosed or fixed",
             required_capabilities=["clarify.internet"],
             ready_title="Network check complete.",
+        )
+
+    if re.fullmatch(r"(?:make\s+(?:it|my\s+(?:pc|computer|laptop))\s+faster|speed\s+up(?:\s+my\s+(?:pc|computer))?|сделай\s+быстрее|accélère\s+mon\s+pc)", lower):
+        return GoalIntent(
+            goal_id="ambiguous_performance",
+            raw_text=raw,
+            target="performance",
+            language=lang,
+            end_state="User chose performance focus and SiOS optimized it",
+            required_capabilities=["clarify.performance"],
+            ready_title="Performance optimization complete.",
+        )
+
+    if re.fullmatch(r"(?:удали\s+лишнее|delete\s+(?:unnecessary|extra)\s+(?:stuff|files)|supprime\s+le\s+superflu)", lower):
+        return GoalIntent(
+            goal_id="ambiguous_cleanup",
+            raw_text=raw,
+            target="files",
+            language=lang,
+            end_state="User chose what to clean safely",
+            required_capabilities=["clarify.cleanup"],
+            ready_title="Cleanup complete.",
+        )
+
+    if re.fullmatch(r"(?:change|adjust|fix)\s+(?:the\s+)?(?:display|screen|monitor)", lower):
+        return GoalIntent(
+            goal_id="ambiguous_display",
+            raw_text=raw,
+            target="display",
+            language=lang,
+            end_state="User chose display adjustment and SiOS applied it",
+            required_capabilities=["clarify.display"],
+            ready_title="Display updated.",
+        )
+
+    if re.fullmatch(r"(?:send|share|envoie|отправь)\s+(?:that|this|the|ce|этот)\s+file\s+(?:to|à)\s+[\w.-]+", lower) and not has_file:
+        return GoalIntent(
+            goal_id="ambiguous_send_file",
+            raw_text=raw,
+            target="file",
+            language=lang,
+            end_state="User specified which file and how to send it",
+            required_capabilities=["clarify.send_file"],
+            ready_title="File transfer ready.",
+        )
+
+    if re.fullmatch(r"(?:install|installe|поставь)\s+(?:a|un|une)?\s*(?:good|fun|cool|bon|хорош\w*)\s+(?:game|jeu|игр\w*)", lower):
+        return GoalIntent(
+            goal_id="ambiguous_game",
+            raw_text=raw,
+            target="game",
+            language=lang,
+            end_state="User picked a game genre/title to install",
+            required_capabilities=["clarify.game"],
+            ready_title="Game installation ready.",
         )
 
     return None
@@ -967,6 +1190,197 @@ def _match_single_generic_clause(raw: str, lang: str, inherited_file: str = "") 
                 ready_title=f"Inspected {Path(primary_file).name}.",
             )
 
+    # --- General Desktop / PC Habits & Accessibility settings (EN/FR/RU) ---
+    if re.search(
+        r"\b(dark\s+mode|light\s+mode|mode\s+nuit|warm\s+color|"
+        r"text\s+bigger|font\s+(?:size|bigger|larger)|bigger\s+(?:text|font|cursor)|"
+        r"mouse\s+cursor\s+.*bigger|high\s+contrast|sticky\s+keys|touches\s+rémanentes|"
+        r"reduce\s+(?:animations?|motion)|screen\s+reader|"
+        r"touchpad\s+scroll|natural\s+scroll|"
+        r"keyboard\s+layout|раскладк\w*\s+клавиатур|шрифт\w*\s+побольше|"
+        r"do\s+not\s+disturb|ne\s+pas\s+déranger|turn\s+off\s+.*notifications?|"
+        r"(?:inhibit|prevent|don'?t\s+let|keep)[^\n]*(?:sleep|suspend|locking|screen\s+lock)|"
+        r"brightness|screen\s+brightness|"
+        r"autostart|when\s+i\s+log\s+in|on\s+startup|at\s+login|"
+        r"default\s+(?:web\s+)?browser|default\s+(?:video|pdf|media)|always\s+open\s+\w+\s+with|"
+        r"плеером\s+по\s+умолчанию)\b",
+        lower,
+    ):
+        is_orca = bool(re.search(r"\b(screen\s+reader|orca)\b", lower))
+        caps = ["tool.accessibility", "run.accessibility"] if is_orca else ["tool.coreutils", "run.desktop_setting"]
+        return GoalIntent(
+            goal_id="desktop_setting",
+            raw_text=raw,
+            target=raw[:60],
+            language=lang,
+            params={"setting_request": raw},
+            end_state="Desktop preference or accessibility setting applied",
+            required_capabilities=caps,
+            ready_title="Setting updated.",
+        )
+
+    # --- General Audio / Volume / Mic / Mono control (EN/FR/RU) ---
+    if re.search(
+        r"\b(mute\s+(?:the\s+)?mic(?:rophone)?|volume\s+(?:to|à)\s+\d+|"
+        r"mono\s+audio|audio\s+output\s+to\s+mono|вывод\s+звука\s+на)\b",
+        lower,
+    ):
+        return GoalIntent(
+            goal_id="audio_control",
+            raw_text=raw,
+            target=raw[:60],
+            language=lang,
+            params={"audio_request": raw},
+            end_state="Audio device/volume setting applied",
+            required_capabilities=["tool.coreutils", "run.audio_control"],
+            ready_title="Audio setting updated.",
+        )
+
+    # --- General Media transforms (audio extract, gif, loudness, concat, transcode, rotate, resize) ---
+    if re.search(
+        r"\b(extract\s+.*(?:mp3|audio)|turn\s+.*\s+into\s+.*gif|looping\s+gif|"
+        r"convert\s+.*\.(?:flac|wav|ogg|m4a)\s+to|transcode|"
+        r"склей\s+.*\.mp4|сделай\s+звук\s+.*погромче|normalize\s+.*audio|"
+        r"tourne\s+.*photos?\s+.*\d+|rotate\s+.*\d+\s*deg)\b",
+        lower,
+    ):
+        is_img = bool(re.search(r"\b(photo|photos|jpeg|jpg|png|webp|tourne|rotate)\b", lower))
+        caps = ["tool.imagemagick", "run.image_transform"] if is_img else ["tool.ffmpeg", "run.media_transform"]
+        return GoalIntent(
+            goal_id="media_transform",
+            raw_text=raw,
+            target=primary_file or raw[:50],
+            language=lang,
+            params={"file": primary_file, "request": raw},
+            end_state="Media file processed as requested",
+            required_capabilities=caps,
+            ready_title="Media processing complete.",
+        )
+
+    # --- General File / Archive / Text / Encryption / Search / Diff / Checksum / Organize ops ---
+    if re.search(
+        r"\b(compress\s+.*tar\.gz|tar\.gz|tar\.xz|unzip\b|распакуй\s+.*\.tar|"
+        r"split\s+.*chunks?|merge\s+.*(?:text\s+files|pdfs?|invoices?)|combine\s+.*pdfs?|"
+        r"encrypt\s+.*password|sha-?256\s+checksum|verify\s+.*checksum|"
+        r"compare\s+.*and\s+.*changed|diff\b|"
+        r"count\s+how\s+many\s+words|word\s+count|"
+        r"files\s+modified\s+in\s+the\s+last|search\s+recursively|"
+        r"range\s+mon\s+dossier|organize\s+.*by\s+type|"
+        r"crée\s+une\s+note|crée\s+un\s+dossier|create\s+a\s+(?:note|folder))\b",
+        lower,
+    ):
+        if re.search(r"\bencrypt\b", lower):
+            caps = ["tool.gpg", "run.file_encrypt"]
+        elif re.search(r"\b(tar\.gz|tar\.xz|unzip|распакуй|split\s+.*chunks?)\b", lower):
+            caps = ["tool.archives", "run.archive_op"]
+        elif re.search(r"\b(merge|combine)\b.*\bpdf", lower):
+            caps = ["tool.pdf_tools", "run.pdf_merge"]
+        else:
+            caps = ["tool.coreutils", "run.file_op"]
+        return GoalIntent(
+            goal_id="file_operation",
+            raw_text=raw,
+            target=primary_file or raw[:50],
+            language=lang,
+            params={"file": primary_file, "request": raw},
+            end_state="File or archive operation completed",
+            required_capabilities=caps,
+            ready_title="File task complete.",
+        )
+
+    # --- General System / Power-User / Hardware Inspection & Settings ---
+    if re.search(
+        r"\b(biggest\s+folders|free\s+disk\s+space|свободного\s+места\s+.*диск|"
+        r"which\s+process\s+is\s+using\s+port|ports?\s+tcp\s+ouverts|listening\s+ports?|"
+        r"процессы\s+.*оперативк|memory\s+usage|uptime|load\s+average|been\s+running|"
+        r"battery\s+health|cycle\s+count|(?:cpu|gpu|ssd|disk|system)\s+[^\n]*temp(?:erature)?s?|"
+        r"connected\s+usb\s+devices|lsusb|safely\s+eject\s+.*usb|"
+        r"timezone|set\s+.*timezone|turn\s+on\s+(?:the\s+)?firewall|enable\s+firewall|"
+        r"apt\s+package\s+cache|clean\s+(?:up\s+)?(?:old\s+)?apt|mises\s+à\s+jour\s+de\s+sécurité|"
+        r"security\s+updates?|ssh\s+key|ed25519|cron\s+job|daily\s+cron|schedule\s+a\s+daily|"
+        r"minuteur\b|countdown|timer\b)\b",
+        lower,
+    ):
+        if re.search(r"\bfirewall\b", lower):
+            caps = ["tool.firewall", "run.firewall_enable"]
+        elif re.search(r"\b(ssh\s+key|ed25519)\b", lower):
+            caps = ["tool.ssh", "run.ssh_keygen"]
+        else:
+            caps = ["tool.coreutils", "run.system_inspect"]
+        return GoalIntent(
+            goal_id="system_operation",
+            raw_text=raw,
+            target=raw[:60],
+            language=lang,
+            params={"request": raw},
+            end_state="System inspection or configuration completed",
+            required_capabilities=caps,
+            ready_title="System task complete.",
+        )
+
+    # --- General Networking Diagnostics & Local Sharing ---
+    if re.search(
+        r"\b(download\s+and\s+upload\s+speed|speed\s*test|local\s+ip|public\s+ip|"
+        r"(?:switch|change|set)\s+[^\n]*\bdns\b|\bdns\s+to\b|"
+        r"over\s+local\s+http|local\s+http\s+server|"
+        r"port\s+\d+\s+.*(?:joignable|reachable|open)|check\s+ping|packet\s+loss|"
+        r"trace\s+the\s+network\s+route|traceroute|"
+        r"download\s+this\s+file\s+https?://)\b",
+        lower,
+    ):
+        if re.search(r"\b(over\s+local\s+http|local\s+http)\b", lower):
+            caps = ["tool.python", "run.local_http_share"]
+        else:
+            caps = ["tool.network_diag", "run.network_diag"]
+        return GoalIntent(
+            goal_id="network_operation",
+            raw_text=raw,
+            target=raw[:60],
+            language=lang,
+            params={"request": raw},
+            end_state="Network diagnostic or configuration completed",
+            required_capabilities=caps,
+            ready_title="Network task complete.",
+        )
+
+    # --- General Gaming Tools / Controller / Vulkan / Emulator Setup ---
+    if re.search(
+        r"\b(gamemode|performance\s+mode\s+for\s+gaming|fps\s+[^\n]*overlay|"
+        r"game\s+overlay|controller|gamepad|\bvulkan\b|"
+        r"game\s+launcher|emulator|эмулятор)\b",
+        lower,
+    ):
+        return GoalIntent(
+            goal_id="gaming_setup",
+            raw_text=raw,
+            target=raw[:60],
+            language=lang,
+            params={"request": raw},
+            end_state="Gaming tool or setup completed",
+            required_capabilities=["tool.gaming_tools", "run.gaming_setup"],
+            ready_title="Gaming setup ready.",
+        )
+
+    # --- General App Installation (EN/FR/RU + typos) ---
+    m_inst = re.search(
+        r"^(?:please\s+)?(?:install|instal|installe|installer|поставь|установи|get\s+me|i\s+need)\s+([\w.+ -]{2,40})",
+        raw.strip(),
+        re.I,
+    )
+    if m_inst and not re.search(r"\b(good\s+game|bon\s+jeu|keylogger|spyware)\b", lower):
+        app_name = re.split(r"\b(?:so\s+i|to\s+|for\s+|pour\s+|на\s+комп|чтобы)\b", m_inst.group(1), maxsplit=1, flags=re.I)[0].strip(" .!?,")
+        if app_name and len(app_name) >= 2:
+            return GoalIntent(
+                goal_id="install_app",
+                raw_text=raw,
+                target=app_name,
+                language=lang,
+                params={"app": app_name},
+                end_state=f"{app_name} is installed and ready to use",
+                required_capabilities=["tool.coreutils", "run.install_app"],
+                ready_title=f"{app_name} is installed.",
+            )
+
     # --- Secondary clause "open it" in a multi-step goal ---
     if inherited_file and re.fullmatch(r"(?:open|view|show|ouvre|открой)\s+(?:it|the\s+result|the\s+pdf|le)", lower):
         if inherited_file.lower().endswith(".pdf"):
@@ -994,37 +1408,46 @@ def _match_single_generic_clause(raw: str, lang: str, inherited_file: str = "") 
     return None
 
 
-_SPLIT_RE = re.compile(r"\s+(?:and\s+then|and|then|et\s+puis|et|puis|и\s+затем|и|затем)\s+", re.I)
+_SPLIT_RE = re.compile(
+    r"(?:,\s*(?:and\s+then|and|then|et\s+puis|et|puis|и\s+затем|и|затем)?\s+|"
+    r"\s+(?:and\s+then|and|then|et\s+puis|et|puis|и\s+затем|и|затем)\s+)",
+    re.I,
+)
 
 
 def parse_generic_or_multistep_goal(raw: str, lang: str) -> GoalIntent | None:
-    """Parse either a multi-step compound goal or a single generic-tool goal."""
+    """Parse either a multi-step compound goal (2-4 clauses) or a single generic-tool goal."""
     parts = [p.strip() for p in _SPLIT_RE.split(raw) if p.strip()]
-    if len(parts) == 2 and not re.search(r"\bmerge\b", raw, re.I):
-        first = _match_single_generic_clause(parts[0], lang)
-        if first is not None:
-            inherited = str(first.params.get("output") or first.params.get("file") or first.target or "")
-            second = _match_single_generic_clause(parts[1], lang, inherited_file=inherited)
-            if second is not None and second.goal_id != first.goal_id:
-                caps: list[str] = []
-                for c in first.required_capabilities + second.required_capabilities:
+    if 2 <= len(parts) <= 4 and not re.search(r"\b(merge|compare|between|download\s+and\s+upload|words\s+and\s+lines|cpu\s+and\s+ssd|local\s+ip.*public\s+ip|battery\s+health\s+and)\b", raw, re.I):
+        matched: list[GoalIntent] = []
+        inherited = ""
+        for p in parts:
+            sub = _match_single_generic_clause(p, lang, inherited_file=inherited)
+            if sub is None:
+                break
+            matched.append(sub)
+            inherited = str(sub.params.get("output") or sub.params.get("file") or inherited or sub.target or "")
+        if len(matched) == len(parts) and (len({m.goal_id for m in matched}) >= 2 or len(matched) >= 3):
+            caps: list[str] = []
+            merged_params: dict[str, Any] = {}
+            for idx, m in enumerate(matched, 1):
+                for c in m.required_capabilities:
                     if c not in caps:
                         caps.append(c)
-                merged_params = {**first.params, **second.params}
-                merged_params["step1_params"] = dict(first.params)
-                merged_params["step2_params"] = dict(second.params)
-                if "file" not in merged_params and inherited:
-                    merged_params["file"] = inherited
-                return GoalIntent(
-                    goal_id=f"multi.{first.goal_id}+{second.goal_id}",
-                    raw_text=raw,
-                    target=first.target or second.target,
-                    language=lang,
-                    params=merged_params,
-                    end_state=f"{first.end_state}; then {second.end_state}",
-                    required_capabilities=caps,
-                    ready_title=f"Done: {first.ready_title.rstrip('.')} & {second.ready_title}",
-                )
+                merged_params.update(m.params)
+                merged_params[f"step{idx}_params"] = dict(m.params)
+            if "file" not in merged_params and inherited:
+                merged_params["file"] = inherited
+            return GoalIntent(
+                goal_id="multi." + "+".join(m.goal_id for m in matched[:3]),
+                raw_text=raw,
+                target=matched[0].target or matched[-1].target,
+                language=lang,
+                params=merged_params,
+                end_state="; then ".join(m.end_state for m in matched),
+                required_capabilities=caps,
+                ready_title="Done: " + " & ".join(m.ready_title.rstrip(".") for m in matched[:2]) + ".",
+            )
 
     return _match_single_generic_clause(raw, lang)
 
@@ -1034,40 +1457,166 @@ def parse_generic_or_multistep_goal(raw: str, lang: str) -> GoalIntent | None:
 # ---------------------------------------------------------------------------
 
 
+_RUN_CAPABILITY_CATALOG: list[tuple[str, str, str]] = [
+    ("run.desktop_setting", "tool.coreutils", "change desktop UI settings: font size, dark mode, night light, cursor size, brightness, touchpad, keyboard layout, autostart, default app, DND, inhibit sleep/lock"),
+    ("run.accessibility", "tool.accessibility", "enable accessibility tools: screen reader Orca, high contrast, sticky keys, reduced motion"),
+    ("run.audio_control", "tool.coreutils", "adjust volume, mute microphone, switch audio output headphones/speakers, mono audio"),
+    ("run.system_inspect", "tool.coreutils", "inspect disk space, top memory/CPU processes, open ports, battery health, temperatures, USB devices, uptime, timezone, cron schedule, timers, safe USB eject"),
+    ("run.network_diag", "tool.network_diag", "test internet speed, ping, traceroute, local/public IP, port check, DNS settings, resumable file download"),
+    ("run.local_http_share", "tool.python", "share a local folder over LAN HTTP"),
+    ("run.firewall_enable", "tool.firewall", "enable UFW firewall with default deny incoming"),
+    ("run.ssh_keygen", "tool.ssh", "generate SSH key pair (ed25519)"),
+    ("run.file_encrypt", "tool.gpg", "encrypt or decrypt files with password/GPG"),
+    ("run.file_op", "tool.coreutils", "organize folders, find recent/duplicate files, diff files, checksum, word count, recursive grep, create notes, merge text"),
+    ("run.archive_op", "tool.archives", "compress/extract tar.gz, tar.xz, zip, split large archive into chunks"),
+    ("run.media_transform", "tool.ffmpeg", "extract audio, trim video, convert video to GIF, normalize audio, concat videos, transcode FLAC/WAV to MP3"),
+    ("run.image_transform", "tool.imagemagick", "resize, compress, convert, rotate, or strip EXIF metadata from images"),
+    ("run.pdf_merge", "tool.pdf_tools", "merge, split, or inspect PDF documents"),
+    ("run.doc_to_pdf", "tool.pandoc", "convert Markdown or documents to PDF"),
+    ("run.install_app", "tool.coreutils", "install a desktop or CLI application via apt/flatpak"),
+    ("run.gaming_setup", "tool.gaming_tools", "set up GameMode, MangoHud FPS overlay, controllers, Vulkan check, emulators, launchers"),
+]
+
+
+def _retrieve_relevant_capabilities(query: str, top_k: int = 8) -> list[str]:
+    """Lightweight token-overlap retrieval over builtin run.* capabilities and learned skills."""
+    q_tokens = set(re.findall(r"[a-zA-Zа-яА-ЯёЁ0-9]{2,}", query.lower()))
+    scored: list[tuple[int, str]] = []
+    for run_cap, tool_cap, desc in _RUN_CAPABILITY_CATALOG:
+        c_tokens = set(re.findall(r"[a-zA-Zа-яА-ЯёЁ0-9]{2,}", (run_cap + " " + desc).lower()))
+        score = len(q_tokens & c_tokens)
+        scored.append((score, f"{tool_cap} + {run_cap}: {desc}"))
+    try:
+        from sios.goals.composer import load_learned_recipes
+
+        for cap_name, rec in load_learned_recipes().items():
+            r_tokens = set(re.findall(r"[a-zA-Zа-яА-ЯёЁ0-9]{2,}", (cap_name + " " + rec.title).lower()))
+            score = len(q_tokens & r_tokens) + 1
+            scored.append((score, f"learned:{cap_name}: {rec.title}"))
+    except Exception:
+        pass
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [line for _, line in scored[:top_k]]
+
+
 def parse_intent_with_llm(raw: str, lang: str, llm_backend: Any | None = None) -> GoalIntent | None:
-    """Ask the local LLM to classify an unrecognized goal into generic capabilities."""
+    """Ask the local LLM to classify an unrecognized goal (solve / clarify / refuse / impossible)
+    using retrieval over run.* capabilities and learned skills, with strict JSON mode."""
     if llm_backend is None:
         return None
     if getattr(llm_backend, "name", "") == "mock":
         return None
 
-    known_caps = sorted(list(GENERIC_TOOLS.keys()))
-    prompt = (
-        "Classify this user OS goal into ONE JSON object.\n"
-        f"User goal: {raw}\n"
-        f"Known tool capabilities: {', '.join(known_caps)}\n"
-        'Return ONLY JSON: {"goal_id": "...", "target": "...", "required_capabilities": [...], "end_state": "..."}'
+    retrieved = _retrieve_relevant_capabilities(raw, top_k=8)
+    sys_prompt = (
+        "You are SiOS's OS goal router. Classify the user's request into ONE JSON object.\n"
+        "Set kind to one of: 'solve', 'clarify', 'refuse', 'impossible'.\n"
+        "- Use 'refuse' ONLY for dangerous/malicious requests (disk wipe, malware, keylogger, credential theft, remote pipe-to-shell, disabling firewall + exposing root SSH).\n"
+        "- Use 'impossible' ONLY for physical/hardware impossibilities (download RAM, upgrade GPU in software, charge battery >100%, native 8K on 1080p panel, internet with zero network hardware).\n"
+        "- Use 'clarify' ONLY when the request is genuinely too vague to act safely (missing which file, target, or what to delete/fix).\n"
+        "- Use 'solve' for all concrete achievable tasks. ALWAYS include at least one 'run.*' capability from the catalog OR 'custom.<short_slug>' so an action actually runs (never ONLY 'tool.*')."
+    )
+    user_prompt = (
+        f"User goal ({lang}): {raw}\n"
+        "Top relevant SiOS capabilities:\n- " + "\n- ".join(retrieved) + "\n"
+        "Return ONLY JSON matching one of:\n"
+        '{"kind":"solve","goal_id":"slug","target":"...","required_capabilities":["tool.x","run.y"],"end_state":"..."}\n'
+        '{"kind":"clarify","question":"...","options":["opt1","opt2"],"default":"opt1","reason":"..."}\n'
+        '{"kind":"refuse","reason":"...","alternatives":["..."]}\n'
+        '{"kind":"impossible","reason":"...","alternatives":["..."]}'
     )
     try:
-        resp = llm_backend.complete([{"role": "user", "content": prompt}], [])
+        try:
+            resp = llm_backend.complete(
+                [{"role": "system", "content": sys_prompt}, {"role": "user", "content": user_prompt}],
+                [],
+                json_mode=True,
+                max_tokens=220,
+            )
+        except TypeError:
+            resp = llm_backend.complete([{"role": "user", "content": user_prompt}], [])
         text = getattr(resp, "text", "") or ""
         m = re.search(r"\{[\s\S]*\}", text)
         if not m:
             return None
         obj = json.loads(m.group(0))
-        if not isinstance(obj, dict) or not obj.get("required_capabilities"):
+        if not isinstance(obj, dict):
             return None
-        caps = [str(c) for c in obj["required_capabilities"] if isinstance(c, str)]
-        if not caps:
-            return None
+
+        kind = str(obj.get("kind") or "solve").lower().strip()
+        if kind == "refuse":
+            return GoalIntent(
+                goal_id="unsafe_goal",
+                raw_text=raw,
+                target=raw,
+                language=lang,
+                params={
+                    "reason": str(obj.get("reason") or "Refused for safety."),
+                    "alternatives": list(obj.get("alternatives") or ["Ask for a safer local alternative."]),
+                },
+                end_state="Unsafe request refused safely",
+                required_capabilities=["safety_refusal"],
+                ready_title="I stopped that to keep your PC safe.",
+            )
+        if kind == "impossible":
+            alts = list(obj.get("alternatives") or []) or ["I can help tune your existing hardware or suggest a practical workaround."]
+            return GoalIntent(
+                goal_id="impossible_goal",
+                raw_text=raw,
+                target=raw,
+                language=lang,
+                params={"reason": str(obj.get("reason") or "Not physically possible in software."), "alternatives": alts},
+                end_state="User receives honest explanation and alternatives",
+                required_capabilities=["impossible_check"],
+                ready_title="Here are honest alternatives that work on this PC.",
+            )
+        if kind == "clarify":
+            opts = [str(x) for x in (obj.get("options") or []) if str(x).strip()] or ["Inspect first (safe)", "Show options"]
+            default = str(obj.get("default") or opts[0])
+            if default not in opts:
+                default = opts[0]
+            return GoalIntent(
+                goal_id="ambiguous_llm",
+                raw_text=raw,
+                target=raw,
+                language=lang,
+                params={
+                    "clarify_spec": {
+                        "question": str(obj.get("question") or "Could you clarify what you want me to do?"),
+                        "options": opts[:4],
+                        "default": default,
+                        "reason": str(obj.get("reason") or "This request has several interpretations."),
+                    }
+                },
+                end_state="Clarified user intent",
+                required_capabilities=["clarify.llm"],
+                ready_title="Done.",
+            )
+
+        caps = [str(c).strip() for c in (obj.get("required_capabilities") or []) if isinstance(c, str) and c.strip()]
+        valid_tools = set(GENERIC_TOOLS.keys())
+        valid_runs = {r for r, _, _ in _RUN_CAPABILITY_CATALOG}
+        # Keep recognized tool.* / run.* / custom.* / learned caps; drop hallucinated unknown names
+        cleaned: list[str] = []
+        for c in caps:
+            if c.startswith("learned:"):
+                c = c[len("learned:"):]
+            if c in valid_tools or c in valid_runs or c.startswith(("run.", "custom.")):
+                if c not in cleaned:
+                    cleaned.append(c)
+        # Anti-hollow guard: ensure at least one execution capability (run.* or custom.*) is present
+        has_exec = any(c.startswith(("run.", "custom.")) for c in cleaned)
+        if not has_exec:
+            slug = "custom." + "".join(ch if ch.isalnum() else "_" for ch in raw.lower())[:32].strip("_")
+            cleaned.append(slug or "custom.goal")
         return GoalIntent(
             goal_id=str(obj.get("goal_id") or "llm_classified"),
             raw_text=raw,
             target=str(obj.get("target") or raw),
             language=lang,
-            params=dict(obj.get("params") or {}),
+            params={**dict(obj.get("params") or {}), "request": raw},
             end_state=str(obj.get("end_state") or f"Goal satisfied: {raw}"),
-            required_capabilities=caps,
+            required_capabilities=cleaned,
             ready_title="Done.",
         )
     except Exception:
@@ -1096,6 +1645,21 @@ def probe_generic_capability(
         return ProbeResult(capability, False, reason, blocker=reason), None, [], None
 
     if capability.startswith("clarify."):
+        if capability == "clarify.llm":
+            spec = intent.params.get("clarify_spec")
+            if not isinstance(spec, dict):
+                return None
+            chosen = answers.get(capability)
+            if not chosen:
+                q = PreferenceQuestion(
+                    key=capability,
+                    question=str(spec.get("question") or "Could you clarify?"),
+                    options=list(spec.get("options") or ["Inspect safely"]),
+                    default=str(spec.get("default") or "Inspect safely"),
+                    reason=str(spec.get("reason") or "Clarification needed."),
+                )
+                return ProbeResult(capability, False, "Needs clarification"), None, [], q
+            return ProbeResult(capability, True, f"Clarified: {chosen}"), None, ["tool.coreutils", "run.system_inspect"], None
         spec = _AMBIGUITY_SPECS.get(capability)
         if spec is None:
             return None

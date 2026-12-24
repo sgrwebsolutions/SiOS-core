@@ -179,16 +179,25 @@ class GoalEngine:
 
             # If capability is unsatisfied and no builtin recipe exists, invoke the LLM composer hook!
             if not probe.satisfied and step is None and not sub_caps and not probe.blocker:
-                composed, reason = compose_recipe(cap, intent.raw_text, llm_backend=self.llm_backend)
-                if composed is None:
-                    composed_b, reason_b, _meta_b = compose_script_recipe(
+                tier_b_on = bool(getattr(self, "allow_tier_b", False))
+                if tier_b_on and cap.startswith("custom."):
+                    composed, reason, _meta_b = compose_script_recipe(
                         cap,
                         intent.raw_text,
                         llm_backend=self.llm_backend,
-                        allow_tier_b=bool(getattr(self, "allow_tier_b", False)),
+                        allow_tier_b=True,
                     )
-                    if composed_b is not None:
-                        composed, reason = composed_b, reason_b
+                else:
+                    composed, reason = compose_recipe(cap, intent.raw_text, llm_backend=self.llm_backend)
+                    if composed is None and tier_b_on:
+                        composed_b, reason_b, _meta_b = compose_script_recipe(
+                            cap,
+                            intent.raw_text,
+                            llm_backend=self.llm_backend,
+                            allow_tier_b=True,
+                        )
+                        if composed_b is not None:
+                            composed, reason = composed_b, reason_b
                 if composed is not None:
                     ctx["composed_recipes"][composed.id] = composed.to_dict()
                     step = PlanStep(
