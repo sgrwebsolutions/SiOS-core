@@ -40,3 +40,6 @@
 | [0037](0037-manual-mode-shell-and-helper-polish.md) | Complete Breath evolved Manual Mode shell & "Do you want some help?" helper polish |
 | [0038](0038-hardware-autopilot-v2.md) | Hardware Autopilot v2: deep inventory, offline-first fix recipes, reboot watchdog & proactive boot/hot-plug |
 | 0039 | [Open Anything Hardened (.exe, .dmg, Odd Formats)](0039-open-anything-hardened.md) | Accepted |
+| 0040 | [Stage A: Mother-Repo Signed Updates (TUF + Transparency Log)](0040-signed-updates-tuf-tlog.md) | Accepted |
+| 0041 | [Stage B: Ants Chain (Peer-Attested Update Blockchain)](0041-ants-chain-consensus.md) | Accepted |
+| 0042 | [Automatic Update Governance Transition (MOTHER_ONLY -> HYBRID -> ANTS_PRIMARY)](0042-update-governance-transition.md) | Accepted |
