@@ -70,16 +70,19 @@
 - Mixed-level multi-mirror swarm simulation (`sios ants simulate`); 156 tests
 - See [docs/ANTS.md](docs/ANTS.md) and [ADR 0014](docs/adr/0014-ants-v1-integrated.md)
 
-## Next milestone: Bootable USB installer
+## Done (milestone 6 / Stage 4: Bootable USB installer & USB Maker)
 
-- Debian live-build (or similar) ISO
-- USB writer instructions for Windows, macOS, and Linux
-- Real partitioning behind explicit real-mode flags
-- Boot menu with only `SiOS` and `Your old OS`
+- Hybrid Debian 13 minbase ISO (~792 MB, well under GitHub's 2 GB cap) with UEFI Secure Boot (`shimx64.efi` + `grubx64.efi`), Legacy BIOS El Torito / isohybrid boot, Ollama CPU/Vulkan runtime, and pre-imported offline fallback AI (`qwen2.5:0.5b`)
+- First-boot hardware-matched model downloader from Hugging Face with pinned SHA-256 manifest (`sios model fetch`)
+- Smart "alongside" & "replace" installer (`src/sios/install/`): pre-checks for low space, SMART health, AC power, Windows BitLocker, and Windows Fast Startup / hibernation; dry-run `ntfsresize --no-action` first; in-place GPT partition shrink (never deletes existing partitions); reuses existing ESP and preserves `bootmgfw.efi`; 2-entry GRUB menu (`SiOS` and `Your old OS`); Btrfs `@`/`@home`/`@snapshots` with instant rollback
+- Cross-platform **SiOS USB Maker** (`tools/usb-maker/`, pure-Go single binaries for Linux, Windows, macOS): lists only removable USB drives, downloads ISO + `.sha256` from GitHub Releases (or local ISO), verifies SHA-256, one elevation prompt, raw write + read-back SHA-256 verification
+- End-to-end QEMU verification suite in `tests/vm/` (UEFI Secure Boot, Legacy BIOS, alongside Windows shrink + file checksum integrity, replace + Btrfs rollback, safety aborts, USB Maker loop-device write + QEMU USB boot)
+- Note: Apple Silicon (M-series) Macs can run SiOS USB Maker to create sticks for x86_64 PCs, but cannot natively boot x86_64 Linux USBs (VM option planned later)
+- See [docs/INSTALLER.md](docs/INSTALLER.md) and [ADR 0015](docs/adr/0015-bootable-usb-installer-and-maker.md)
 
-## After that, in order
+## Next milestone (Stage 5): Voice, fresh abstract design, hidden desktop & manual-mode helper
 
-1. **Voice and the hidden desktop.** Voice in and out on machines that can afford it; a hidden desktop for apps that need windows.
+1. **Voice, fresh abstract design, and the hidden desktop.** Voice in and out on machines that can afford it; a calm, fresh abstract visual design (living breathing light, no mascots or desktop clutter); a hidden desktop for apps that need windows; and the manual-mode **"Need a hand?"** helper bubble that notices when a user hits trouble (e.g. a failing `.exe` or repeated error), asks once *"You're trying to do X, right?"*, and handles it on one click.
 2. **Ants scaling & discovery (v2 → v3):**
    - **v1 (now):** seed list of free mirrors (GitHub/GitLab/Codeberg) as meeting points; anyone can add a mirror.
    - **v2:** direct P2P via libp2p (Kademlia DHT for discovery, NAT hole punching, volunteer relay ants that opt in because they accept connections, mDNS LAN discovery); small table-of-contents index held by everyone, recipe bodies fetched on demand by content hash, multi-signed checkpoints so new nodes start from the latest state.

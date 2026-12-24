@@ -1,81 +1,71 @@
-# SiOS installer concept
+# SiOS Bootable USB Installer & USB Maker
 
-The installer must stay extremely simple.
+Installing SiOS is designed to be as simple as plugging in a USB stick and answering **one question**.
 
-When the user boots from USB, SiOS:
+## The 4-step journey (and where each piece comes from)
 
-1. Detects existing operating systems.
-2. Asks **one** question:
-   - Install SiOS alongside your current OS
-   - Replace everything with SiOS only
-3. Installs with as little further interaction as possible.
-4. After install, the boot menu shows:
-   - `SiOS`
-   - `Your old OS` (only if dual-boot was chosen)
+SiOS runs **zero custom servers** — every piece comes from a well-known, verifiable public source:
 
-## What exists today
+| Step | What happens | Where it comes from | Integrity check |
+| --- | --- | --- | --- |
+| **1. Make the USB** | Download **SiOS USB Maker** (Windows, macOS, or Linux), plug in a USB stick, pick it, click **Make SiOS USB**. | **GitHub Releases** (both the USB Maker app and the ~792 MB SiOS ISO) | Verified against the release's `.sha256` file before writing, plus full read-back SHA-256 verification after writing to USB. |
+| **2. Boot & Install** | Restart from the USB stick. Answer **one question**: *Install alongside your current OS* or *Replace everything with SiOS only*. | **The USB stick itself** (works 100% offline — includes Debian 13 base, SiOS, and a tiny offline AI fallback `qwen2.5:0.5b`). | Signed Debian `shimx64.efi` + `grubx64.efi` for UEFI Secure Boot; Legacy BIOS El Torito/isohybrid for older PCs. |
+| **3. First Start** | SiOS checks your CPU, RAM, GPU, and storage, and picks the right AI model for your hardware. | **Hugging Face** (official open-weight GGUF models, e.g. Qwen 2.5 1.5B / 3B / 7B). Offline? Keeps working with the bundled `qwen2.5:0.5b` and upgrades later. | Pinned SHA-256 manifest in `src/sios/models_manifest.json` — a tampered model is rejected. |
+| **4. Everyday Use** | Install apps, run Windows `.exe` files, update SiOS, or share/receive recipes. | **Debian / Flathub** (apps & Wine on demand), **GitHub** (SiOS updates in connected mode), **Ants mirrors** (optional recipes, off by default). | Debian package signatures, git/mirror hash-chain verification, and sandboxed scoreboard gates. |
 
-`installer/dry-run.sh` and `sios installer` implement the planner:
+## SiOS USB Maker (`tools/usb-maker/`)
 
-- Read disks with `lsblk`
-- Read the current OS from `/etc/os-release`
-- Use `os-prober` when it is installed
-- Treat NTFS / Windows labels as another OS
-- Print the plan, boot menu, and warnings
-- Change no disks
+SiOS USB Maker is a single, zero-dependency app built in Go for Windows, macOS, and Linux:
+
+- **Only shows removable USB drives** — your internal SSD/HDD is never listed and the writer refuses any non-USB device.
+- **One click in a local web UI** (or scriptable CLI with `--list` / `--write`).
+- **Automatic download & SHA-256 verification** from GitHub Releases (supports a token while the repo is private, or a local `.iso` file).
+- **One system permission prompt** when writing raw sectors (Windows UAC, macOS Touch ID / password, Linux `pkexec` / `sudo`).
+- **Full read-back verification**: after `fsync`, reads the written bytes back from the USB stick and confirms the SHA-256 matches before saying *"Done! Plug it into any PC and restart."*
+
+### Building the cross-platform binaries
 
 ```bash
-./installer/dry-run.sh --choice dual-boot
-./installer/dry-run.sh --choice replace
+cd tools/usb-maker
+./build.sh /workspace/sios-iso/usb-maker
 ```
 
-`--real` exists so the future installer has a clear switch. In this
-skeleton, real mode still refuses to write disks, even with
-`--i-understand-this-will-modify-disks`.
+Produces single binaries for `linux/amd64`, `linux/arm64`, `windows/amd64`, `darwin/amd64` (Intel Mac), and `darwin/arm64` (Apple Silicon Mac).
 
-## USB from Windows, macOS, or Linux
+## Smart "Alongside" Partitioning & Safety Checks
 
-A later release will ship one ISO. Users write it with a simple tool:
+When you choose **Install alongside your current OS**, SiOS handles disk repartitioning automatically on the spot — no third-party partition tool needed:
 
-- Windows: Rufus or the built-in restore flow, documented as “write this
-  image to USB”
-- macOS: `dd` or a small signed helper
-- Linux: `dd` or GNOME Disks / Fedora Media Writer
+1. **Pre-checks before touching a single byte:**
+   - **Disk space**: ensures enough room for SiOS and leaves comfortable free space for your existing OS.
+   - **SMART disk health**: warns/stops on failing disks.
+   - **AC power check**: warns if on low battery.
+   - **Windows BitLocker**: detects BitLocker headers and stops unless you confirm you have your recovery key.
+   - **Windows Fast Startup / Hibernation**: detects dirty/hibernated NTFS (`hiberfil.sys`) and stops with clear instructions to do a full Windows shutdown first.
+2. **Only shrink, never delete:**
+   - Runs `ntfsresize --no-action` (dry run) first. If anything looks wrong, aborts with zero disk changes.
+   - Shrinks the NTFS filesystem, then shrinks the GPT partition entry **in place** (`sfdisk --no-act` + `sfdisk -N`, or `parted ---pretend-input-tty` without `-s`), preserving the partition's start sector and GPT unique GUID.
+3. **Reuses your existing EFI System Partition (ESP):**
+   - Keeps `/EFI/Microsoft/Boot/bootmgfw.efi` untouched.
+   - Installs Debian's Microsoft-signed `shimx64.efi` + `grubx64.efi` so **Secure Boot stays enabled**.
+4. **Simple 2-entry boot menu:**
+   - After installation, the boot menu shows **only**:
+     - `SiOS`
+     - `Your old OS`
+5. **Btrfs snapshots for instant rollback:**
+   - SiOS installs onto Btrfs with `@`, `@home`, and `@snapshots` subvolumes and immediately creates an `install-clean` snapshot. Any broken update or self-improvement can roll back in seconds (`sios snapshots rollback`).
 
-The live system boots from that USB on any of those machines’ PCs.
+## Building the SiOS ISO
 
-## Path to a real ISO
-
-1. **Base:** Debian live-build (or Ubuntu live) with a minimal package
-   set: Linux kernel, systemd, GRUB, Python 3, and the SiOS userland.
-2. **Live hook:** on boot, start the installer UI (text first, later a
-   simple graphical one-question screen).
-3. **Detect:** `lsblk`, `os-prober`, EFI variables, and mounted
-   filesystems.
-4. **Partition:**
-   - Dual-boot: keep existing OS partitions; use free space or a safe
-     shrink; create SiOS root (and keep the existing EFI partition).
-   - Replace: use the chosen disk for SiOS only.
-5. **Install:** debootstrap or unpack a squashfs root, install GRUB,
-   write `/etc/sios` first-boot marker.
-6. **GRUB:** generate a menu with the two friendly labels. Hide
-   advanced entries by default.
-7. **First boot:** run hardware detection, write the adaptive config,
-   start chat.
-
-Example GRUB idea (not installed by the skeleton):
-
-```
-menuentry "SiOS" { ... }
-menuentry "Your old OS" { ... }   # dual-boot only
+```bash
+sudo ./scripts/build_iso.sh
 ```
 
-## Safety rules for the real installer
+Produces `/workspace/sios-iso/sios-0.1.0-amd64.iso` (~792 MB, well under GitHub's 2 GB release asset cap) plus `.sha256`.
 
-- Dry-run remains the default in developer tools.
-- Real mode requires an explicit flag and a clear confirmation.
-- Dual-boot never deletes the other OS.
-- Replace is the only path that removes other systems, and only after
-  the one question.
-- A failed install must leave the previous OS bootable whenever
-  dual-boot was chosen.
+## Hardware compatibility & honest limits
+
+- **Works on:** x86_64 PCs (UEFI Secure Boot, standard UEFI, and Legacy BIOS) and older Intel Macs.
+- **Apple Silicon (M-series Macs):** SiOS USB Maker runs natively on M-series Macs so you can create a USB stick for another PC, but M-series Macs cannot natively boot standard Linux x86_64 USB sticks. A VM option for M-series Macs is planned later.
+- **OS "unknown developer" warnings:** Windows SmartScreen and macOS Gatekeeper will show a first-open warning until Apple Developer / Windows Authenticode code-signing certificates are purchased for public release.
+- **Testing scope:** Linux ISO build, UEFI Secure Boot boot, Legacy BIOS boot, offline AI chat, `replace` + Btrfs rollback, safety aborts (low space, Fast Startup, BitLocker), `alongside` install with Windows file & `bootmgfw.efi` SHA-256 verification, and Linux USB Maker loop-device write + QEMU USB boot were all tested end-to-end. Windows and macOS USB Maker binaries were cross-compiled and syntax/type-checked, but not yet run on physical Windows or macOS hardware.

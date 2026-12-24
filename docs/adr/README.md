@@ -16,3 +16,4 @@
 | [0012](0012-hive-proof-of-verification.md) | The Hive: opt-in sharing of improvements with proof of verification |
 | [0013](0013-open-anything.md) | Open anything |
 | [0014](0014-ants-v1-integrated.md) | Ants v1 (formerly Hive v1): integrated collective learning network |
+| [0015](0015-bootable-usb-installer-and-maker.md) | Bootable USB installer, smart partitioning, and SiOS USB Maker |
