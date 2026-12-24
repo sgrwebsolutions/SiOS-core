@@ -149,6 +149,19 @@ the last snapshot. Git HEAD is recorded when the tree is a checkout.
 Only `src/sios/lab/` and `src/sios/skills/` are improvement targets.
 The recovery core, CLI, agent, and improvement loop itself are not.
 
+### The Hive (opt-in)
+
+`sios.hive` lets installs share tested improvements. It is off by default
+and paused in local mode. Packets are signed, scrubbed locally, limited to
+`lab/` and `skills/`, stored in an append-only hash-chained log, and
+re-tested in a sandbox against the local scoreboard before a bee publishes
+a verdict. An improvement is sealed only after bees on weak, mid and strong
+hardware confirm it; a sealed cell is re-tested again before use and
+journaled so `undo` reverts it. See [docs/HIVE.md](docs/HIVE.md).
+
+Hive state lives in `$SIOS_HOME/hive/` (settings, identity key, sharing
+log, applied list).
+
 ### Protected core
 
 `sios.core` and a small set of runtime modules are the recovery path.

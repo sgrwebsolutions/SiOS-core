@@ -93,6 +93,21 @@ PYTHONPATH=src python3 -m sios contribute --allow
 The intended long-term mother repository is under the GitHub account
 `sgrwebsolutions`. SiOS does not hard-code that remote.
 
+## The Hive (optional)
+
+The Hive lets SiOS computers share small, tested improvements with each
+other. It is off by default and never shares your files or chats.
+
+```bash
+PYTHONPATH=src python3 -m sios hive status
+PYTHONPATH=src python3 -m sios hive join --yes   # opt in (connected mode)
+PYTHONPATH=src python3 -m sios hive preview     # see exactly what would be shared
+PYTHONPATH=src python3 -m sios hive leave       # opt out
+./scripts/hive_sim.sh                           # local swarm simulation
+```
+
+See [docs/HIVE.md](docs/HIVE.md).
+
 ## Useful commands
 
 | Command | What it does |
@@ -113,6 +128,7 @@ The intended long-term mother repository is under the GitHub account
 | `sios recover` | Minimal recovery path |
 | `sios installer --choice dual-boot` | Print an install plan; change no disks |
 | `sios demo` | Run the end-to-end demo |
+| `sios hive ...` | The Hive: opt-in sharing of tested improvements |
 
 ## Language models
 
@@ -143,5 +159,6 @@ improvement target.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit
 - [docs/MODELS.md](docs/MODELS.md) — local models and offline import
 - [docs/INSTALLER.md](docs/INSTALLER.md) — USB installer concept and ISO path
+- [docs/HIVE.md](docs/HIVE.md) — the Hive: sharing tested improvements safely
 - [docs/adr/](docs/adr/) — decisions
 - [ROADMAP.md](ROADMAP.md) — what comes next
