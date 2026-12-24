@@ -494,3 +494,123 @@ def fetch_first_boot_model(
         verified_sha256=verified,
         bytes_downloaded=total_written,
     )
+
+
+# --- Voice model manifest & fetcher (Stage 5) ---
+
+@dataclass
+class VoiceModelSpec:
+    name: str
+    engine: str
+    label: str
+    repo: str
+    license: str
+    min_ram_gb: int
+    size_bytes: int
+    parts: list[ModelPart] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def load_voice_manifest(path: Path | None = None) -> dict[str, VoiceModelSpec]:
+    manifest_file = path or MANIFEST_PATH
+    raw = json.loads(manifest_file.read_text(encoding="utf-8"))
+    out: dict[str, VoiceModelSpec] = {}
+    for name, entry in (raw.get("voice_models") or {}).items():
+        parts = [
+            ModelPart(
+                filename=p["filename"],
+                url=p["url"],
+                size_bytes=int(p["size_bytes"]),
+                sha256=str(p["sha256"]).lower(),
+            )
+            for p in (entry.get("parts") or [])
+        ]
+        out[name] = VoiceModelSpec(
+            name=name,
+            engine=str(entry.get("engine") or ""),
+            label=str(entry.get("label") or name),
+            repo=str(entry.get("repo") or ""),
+            license=str(entry.get("license") or ""),
+            min_ram_gb=int(entry.get("min_ram_gb") or 1),
+            size_bytes=int(entry.get("size_bytes") or 0),
+            parts=parts,
+        )
+    return out
+
+
+def fetch_voice_model(
+    name: str = "supertonic-3",
+    *,
+    dest_dir: Path | None = None,
+    dry_run: bool = False,
+    manifest_path: Path | None = None,
+    comfort_check: Callable[[], bool] | None = None,
+    online_check: Callable[[], bool] | None = None,
+    progress_cb: Callable[[int, int | None], None] | None = None,
+) -> FetchResult:
+    """Download and SHA-256 verify a pinned voice model (e.g. supertonic-3)."""
+    specs = load_voice_manifest(manifest_path)
+    if name not in specs:
+        return FetchResult(status="error", model=name, message=f"Unknown voice model: {name}")
+    spec = specs[name]
+    target_dir = dest_dir or (sios_home() / "voice" / spec.engine)
+
+    # Check if already installed and verified
+    if spec.parts and all(verify_sha256(target_dir / p.filename, p.sha256) for p in spec.parts):
+        return FetchResult(
+            status="already_installed",
+            model=name,
+            message=f"{spec.label} is already installed and verified at {target_dir}.",
+            verified_sha256=[p.sha256 for p in spec.parts],
+        )
+
+    if dry_run:
+        return FetchResult(
+            status="dry_run",
+            model=name,
+            message=f"Would fetch {spec.label} ({len(spec.parts)} files, {spec.size_bytes // (1024*1024)} MiB) into {target_dir}.",
+            verified_sha256=[p.sha256 for p in spec.parts],
+        )
+
+    check_online = online_check or is_online
+    if not check_online():
+        return FetchResult(
+            status="offline_fallback",
+            model=name,
+            message=f"Offline — keeping bundled Piper voice fallback; will retry fetching {name} later.",
+            fallback_model="piper-en-clean",
+            retry_later=True,
+        )
+
+    total_written = 0
+    verified: list[str] = []
+    check_comfort = comfort_check or _default_comfort_allows
+    try:
+        for part in spec.parts:
+            dest = target_dir / part.filename
+            total_written += download_resumable(
+                part.url,
+                dest,
+                part.sha256,
+                progress_cb=progress_cb,
+                comfort_check=check_comfort,
+            )
+            verified.append(part.sha256)
+    except Exception as exc:
+        return FetchResult(
+            status="error",
+            model=name,
+            message=f"Failed fetching {name}: {exc}",
+            fallback_model="piper-en-clean",
+            retry_later=True,
+        )
+
+    return FetchResult(
+        status="fetched",
+        model=name,
+        message=f"Downloaded and verified {spec.label} ({len(verified)} files) into {target_dir}.",
+        verified_sha256=verified,
+        bytes_downloaded=total_written,
+    )

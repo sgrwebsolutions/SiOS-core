@@ -58,5 +58,105 @@
       "min_ram_gb": 16,
       "offline_fallback": false
     }
+  },
+  "voice_models": {
+    "supertonic-3": {
+      "engine": "supertonic",
+      "label": "Supertonic 3 (primary offline TTS)",
+      "repo": "Supertone/supertonic-3",
+      "license": "OpenRAIL-M (model), MIT (code)",
+      "min_ram_gb": 4,
+      "size_bytes": 399234944,
+      "parts": [
+        {
+          "filename": "onnx/duration_predictor.onnx",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/onnx/duration_predictor.onnx",
+          "size_bytes": 3700147,
+          "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+        },
+        {
+          "filename": "onnx/text_encoder.onnx",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/onnx/text_encoder.onnx",
+          "size_bytes": 36416150,
+          "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+        },
+        {
+          "filename": "onnx/vector_estimator.onnx",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/onnx/vector_estimator.onnx",
+          "size_bytes": 256534781,
+          "sha256": "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c"
+        },
+        {
+          "filename": "onnx/vocoder.onnx",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/onnx/vocoder.onnx",
+          "size_bytes": 101424195,
+          "sha256": "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba"
+        },
+        {
+          "filename": "onnx/tts.json",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/onnx/tts.json",
+          "size_bytes": 8253,
+          "sha256": "42078d3aef1cd43ab43021f3c54f47d2d75ceb4e75f627f118890128b06a0d09"
+        },
+        {
+          "filename": "onnx/unicode_indexer.json",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/onnx/unicode_indexer.json",
+          "size_bytes": 277676,
+          "sha256": "9bf7346e43883a81f8645c81224f786d43c5b57f3641f6e7671a7d6c493cb24f"
+        },
+        {
+          "filename": "voice_styles/M5.json",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/voice_styles/M5.json",
+          "size_bytes": 291469,
+          "sha256": "dd22b92740314321f8ae11c5e87f8dd60d060f15dd3a632b5adf77f471f77af2"
+        },
+        {
+          "filename": "voice_styles/F3.json",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/voice_styles/F3.json",
+          "size_bytes": 290794,
+          "sha256": "12f6ef2573baa2defa1128069cb59f203e3ab67c92af77b42df8a0e3a2f7c6ab"
+        },
+        {
+          "filename": "voice_styles/F5.json",
+          "url": "https://huggingface.co/Supertone/supertonic-3/resolve/main/voice_styles/F5.json",
+          "size_bytes": 291479,
+          "sha256": "45966e73316415626cf41a7d1c6f3b4c70dbc1ba2bee5c1978ef0ce33244fc8d"
+        }
+      ]
+    },
+    "piper-en-clean": {
+      "engine": "piper",
+      "label": "Piper clean-licensed English fallback voices (joe CC0 + kristin public domain)",
+      "repo": "rhasspy/piper-voices",
+      "license": "CC0 / Public Domain",
+      "min_ram_gb": 1,
+      "size_bytes": 126764615,
+      "parts": [
+        {
+          "filename": "en_US-joe-medium.onnx",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx",
+          "size_bytes": 63221984,
+          "sha256": "abf4b998e34045cbd00eaf050de2de620f81ded6eb8b85a24b022a1c2b3f08d2"
+        },
+        {
+          "filename": "en_US-joe-medium.onnx.json",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/joe/medium/en_US-joe-medium.onnx.json",
+          "size_bytes": 6284,
+          "sha256": "9b91a652090ffa8a49e36569afa9acc8ead2b3a22a950e8e6ca11914f3e85d56"
+        },
+        {
+          "filename": "en_US-kristin-medium.onnx",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/kristin/medium/en_US-kristin-medium.onnx",
+          "size_bytes": 63531379,
+          "sha256": "5849957f929cbf720c258f8458692d6103fff2f0e3d3b19c8259474bb06a18d4"
+        },
+        {
+          "filename": "en_US-kristin-medium.onnx.json",
+          "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/kristin/medium/en_US-kristin-medium.onnx.json",
+          "size_bytes": 4968,
+          "sha256": "5681426d4aead22195de70531eeeeddb46493cfaffc5764b2ea3db73428b651c"
+        }
+      ]
+    }
   }
 }

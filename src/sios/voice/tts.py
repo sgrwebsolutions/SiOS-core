@@ -1,0 +1,524 @@
+"""Offline TTS synthesis: Supertonic 3 primary + Piper clean-licensed fallback."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Sequence
+
+from sios.paths import sios_home
+from sios.voice.config import PIPER_CLEAN_VOICES, VoicePreset, VoiceSettings, load_voice_settings
+
+
+@dataclass
+class TTSResult:
+    ok: bool
+    engine: str
+    voice_label: str
+    output_path: str
+    latency_s: float
+    audio_duration_s: float
+    sample_rate: int
+    message: str = ""
+
+    @property
+    def rtf(self) -> float:
+        if self.audio_duration_s <= 0:
+            return 0.0
+        return round(self.latency_s / self.audio_duration_s, 3)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["rtf"] = self.rtf
+        return d
+
+
+def _weighted_average_nested(items: Sequence[tuple[Any, float]]) -> Any:
+    """Recursively compute weighted average of nested lists/numbers or numpy arrays."""
+    total_w = sum(w for _, w in items)
+    if total_w <= 0:
+        raise ValueError("Total blend weight must be positive")
+    first = items[0][0]
+    # Fast path for numpy arrays if available
+    if hasattr(first, "dtype") and hasattr(first, "shape"):
+        acc = first * (items[0][1] / total_w)
+        for val, w in items[1:]:
+            acc = acc + val * (w / total_w)
+        return acc.astype(first.dtype)
+    if isinstance(first, (list, tuple)):
+        return [
+            _weighted_average_nested([(val[i], w) for val, w in items])
+            for i in range(len(first))
+        ]
+    return sum(float(val) * w for val, w in items) / total_w
+
+
+def blend_style_vectors(
+    styles_and_weights: Sequence[tuple[dict[str, Any], float]],
+) -> dict[str, Any]:
+    """Blend Supertonic style vectors (ttl, dp) using exact weighted averaging.
+
+    Example: 2x F3 + 1x F5 -> weights [(F3, 2.0), (F5, 1.0)] produces (2*F3 + 1*F5) / 3.
+    Works with either plain nested Python lists or numpy arrays so it can be unit-tested
+    without heavy runtime dependencies.
+    """
+    if not styles_and_weights:
+        raise ValueError("At least one style vector is required")
+    for _, w in styles_and_weights:
+        if w < 0:
+            raise ValueError("Style weights must be non-negative")
+    total_w = sum(w for _, w in styles_and_weights)
+    if total_w <= 0:
+        raise ValueError("Total style weight must be positive")
+
+    ttl = _weighted_average_nested([(s["ttl"], w) for s, w in styles_and_weights])
+    dp = _weighted_average_nested([(s["dp"], w) for s, w in styles_and_weights])
+    return {"ttl": ttl, "dp": dp}
+
+
+def comfort_threads(comfort_mode: str = "balanced", cpu_cores: int | None = None) -> int:
+    cores = cpu_cores or os.cpu_count() or 2
+    mode = (comfort_mode or "balanced").lower()
+    if mode == "quiet":
+        return max(1, min(2, cores))
+    if mode == "turbo":
+        return max(1, min(8, cores))
+    return max(1, min(4, cores))
+
+
+def find_supertonic_model_dir() -> Path | None:
+    candidates = [
+        os.environ.get("SIOS_SUPERTONIC_DIR"),
+        str(sios_home() / "voice" / "supertonic"),
+        "/opt/sios/voice/supertonic",
+        "/usr/share/sios/voice/supertonic",
+        "/workspace/sios-voice/models/supertonic",
+    ]
+    for raw in candidates:
+        if not raw:
+            continue
+        p = Path(raw)
+        if (p / "onnx" / "vocoder.onnx").is_file() and (p / "voice_styles" / "M5.json").is_file():
+            return p
+    return None
+
+
+def find_piper_model_path(voice_name: str) -> Path | None:
+    if voice_name not in PIPER_CLEAN_VOICES:
+        raise ValueError(
+            f"Refusing Piper voice {voice_name!r}: not in clean-licensed allowlist {sorted(PIPER_CLEAN_VOICES)}"
+        )
+    candidates = [
+        os.environ.get("SIOS_PIPER_DIR"),
+        str(sios_home() / "voice" / "piper"),
+        "/opt/sios/voice/piper",
+        "/usr/share/sios/voice/piper",
+        "/workspace/sios-voice/models/piper",
+    ]
+    fname = f"{voice_name}.onnx"
+    for raw in candidates:
+        if not raw:
+            continue
+        p = Path(raw) / fname
+        if p.is_file() and Path(str(p) + ".json").is_file():
+            return p
+    return None
+
+
+def find_supertonic_python() -> str | None:
+    env_py = os.environ.get("SIOS_SUPERTONIC_PYTHON")
+    if env_py and Path(env_py).is_file():
+        return env_py
+    for cand in (
+        "/opt/sios/venvs/supertonic/bin/python",
+        "/workspace/sios-voice/supertonic-venv/bin/python",
+    ):
+        if Path(cand).is_file():
+            return cand
+    try:
+        import importlib.util
+        if importlib.util.find_spec("supertonic") is not None:
+            return sys.executable
+    except Exception:
+        pass
+    return None
+
+
+def find_piper_python() -> str | None:
+    env_py = os.environ.get("SIOS_PIPER_PYTHON")
+    if env_py and Path(env_py).is_file():
+        return env_py
+    for cand in (
+        "/opt/sios/venvs/piper/bin/python",
+        "/workspace/sios-voice/venv/bin/python",
+    ):
+        if Path(cand).is_file():
+            return cand
+    try:
+        import importlib.util
+        if importlib.util.find_spec("piper") is not None:
+            return sys.executable
+    except Exception:
+        pass
+    return None
+
+
+def available_tts_engines() -> set[str]:
+    found: set[str] = set()
+    if find_supertonic_model_dir() is not None and find_supertonic_python() is not None:
+        found.add("supertonic")
+    if (find_piper_model_path("en_US-joe-medium") is not None or find_piper_model_path("en_US-kristin-medium") is not None) and (
+        find_piper_python() is not None or shutil.which("piper") is not None
+    ):
+        found.add("piper")
+    return found
+
+
+def select_tts_engine(
+    settings: VoiceSettings,
+    *,
+    ram_gb: float = 8.0,
+    comfort_mode: str = "balanced",
+    available: set[str] | None = None,
+) -> str:
+    """Choose the best offline TTS engine respecting user settings, RAM, and comfort budget.
+
+    Returns "supertonic", "piper", or "off".
+    """
+    norm = settings.normalized()
+    if not norm.enabled or norm.engine == "off":
+        return "off"
+
+    avail = available if available is not None else available_tts_engines()
+
+    if norm.engine == "supertonic":
+        if "supertonic" in avail:
+            return "supertonic"
+        return "piper" if "piper" in avail else "off"
+
+    if norm.engine == "piper":
+        return "piper" if "piper" in avail else "off"
+
+    # Auto mode:
+    # - Weak / low-RAM PCs (< 4 GB) or quiet mode on modest RAM (< 6 GB) -> prefer Piper (no lag / no OOM)
+    # - Otherwise prefer Supertonic 3 when installed, falling back seamlessly to Piper
+    low_ram = ram_gb < 4.0 or (comfort_mode == "quiet" and ram_gb < 6.0)
+    if low_ram:
+        if "piper" in avail:
+            return "piper"
+        return "supertonic" if "supertonic" in avail else "off"
+
+    if "supertonic" in avail:
+        return "supertonic"
+    if "piper" in avail:
+        return "piper"
+    return "off"
+
+
+def _wav_duration(path: Path) -> tuple[float, int]:
+    with wave.open(str(path), "rb") as wf:
+        frames = wf.getnframes()
+        rate = wf.getframerate()
+        return (round(frames / float(rate), 3) if rate else 0.0), rate
+
+
+def _synthesize_supertonic(
+    text: str,
+    output_path: Path,
+    preset: VoicePreset,
+    speed: float,
+    threads: int,
+    model_dir: Path,
+    python_bin: str,
+) -> TTSResult:
+    """Run Supertonic 3 synthesis with exact style blending (e.g. M5 or 2xF3 + 1xF5)."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+
+    if python_bin == sys.executable:
+        import numpy as np
+        from supertonic import TTS
+        from supertonic.core import Style
+
+        tts = TTS(
+            model_dir=str(model_dir),
+            intra_op_num_threads=threads,
+            inter_op_num_threads=1,
+        )
+        pairs = []
+        for style_name, weight in preset.supertonic_weights.items():
+            s = tts.get_voice_style(style_name)
+            pairs.append(({"ttl": s.ttl, "dp": s.dp}, float(weight)))
+        blended = blend_style_vectors(pairs)
+        style_obj = Style(
+            np.asarray(blended["ttl"], dtype=np.float32),
+            np.asarray(blended["dp"], dtype=np.float32),
+        )
+        wav, _ = tts.synthesize(
+            text,
+            voice_style=style_obj,
+            lang=preset.language,
+            total_steps=preset.supertonic_steps,
+            speed=speed,
+        )
+        arr = np.asarray(wav).squeeze().astype(np.float32)
+        pcm = np.clip(arr, -1.0, 1.0)
+        pcm16 = (pcm * 32767.0).astype(np.int16)
+        with wave.open(str(output_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(44100)
+            wf.writeframes(pcm16.tobytes())
+    else:
+        worker = '''
+import json, sys, wave, numpy as np
+from supertonic import TTS
+from supertonic.core import Style
+cfg = json.loads(sys.argv[1])
+tts = TTS(model_dir=cfg['model_dir'], intra_op_num_threads=cfg['threads'], inter_op_num_threads=1)
+weights = cfg['weights']
+tot = sum(weights.values())
+styles = [(tts.get_voice_style(k), float(v)) for k, v in weights.items()]
+ttl = sum(s.ttl * w for s, w in styles) / tot
+dp = sum(s.dp * w for s, w in styles) / tot
+st = Style(ttl.astype(np.float32), dp.astype(np.float32))
+wav, _ = tts.synthesize(cfg['text'], voice_style=st, lang=cfg['lang'], total_steps=cfg['steps'], speed=cfg['speed'])
+arr = np.asarray(wav).squeeze().astype(np.float32)
+pcm16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype(np.int16)
+with wave.open(cfg['out'], 'wb') as wf:
+    wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(44100); wf.writeframes(pcm16.tobytes())
+'''
+        payload = json.dumps(
+            {
+                "model_dir": str(model_dir),
+                "threads": threads,
+                "weights": preset.supertonic_weights,
+                "text": text,
+                "lang": preset.language,
+                "steps": preset.supertonic_steps,
+                "speed": speed,
+                "out": str(output_path),
+            }
+        )
+        env = dict(os.environ)
+        env["OMP_NUM_THREADS"] = str(threads)
+        proc = subprocess.run(
+            [python_bin, "-c", worker, payload],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=env,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Supertonic synthesis failed: {(proc.stderr or proc.stdout).strip()}")
+
+    dt = round(time.perf_counter() - t0, 3)
+    dur, sr = _wav_duration(output_path)
+    return TTSResult(
+        ok=True,
+        engine="supertonic",
+        voice_label=f"Supertonic 3 ({preset.label})",
+        output_path=str(output_path),
+        latency_s=dt,
+        audio_duration_s=dur,
+        sample_rate=sr,
+        message="Synthesized with Supertonic 3",
+    )
+
+
+def _synthesize_piper(
+    text: str,
+    output_path: Path,
+    preset: VoicePreset,
+    length_scale: float,
+    model_path: Path,
+    python_bin: str | None,
+) -> TTSResult:
+    """Run Piper clean-licensed fallback voice synthesis."""
+    if preset.piper_voice not in PIPER_CLEAN_VOICES:
+        raise ValueError(f"Disallowed Piper voice: {preset.piper_voice}")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    t0 = time.perf_counter()
+
+    if python_bin:
+        worker = '''
+import json, sys, wave
+from piper import PiperVoice, SynthesisConfig
+cfg = json.loads(sys.argv[1])
+voice = PiperVoice.load(cfg['model'])
+sc = SynthesisConfig(length_scale=cfg['length_scale'])
+with wave.open(cfg['out'], 'wb') as wf:
+    voice.synthesize_wav(cfg['text'], wf, syn_config=sc)
+'''
+        payload = json.dumps(
+            {
+                "model": str(model_path),
+                "length_scale": length_scale,
+                "text": text,
+                "out": str(output_path),
+            }
+        )
+        proc = subprocess.run(
+            [python_bin, "-c", worker, payload],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Piper synthesis failed: {(proc.stderr or proc.stdout).strip()}")
+    else:
+        piper_bin = shutil.which("piper")
+        if not piper_bin:
+            raise RuntimeError("Neither piper Python package nor piper binary found")
+        proc = subprocess.run(
+            [piper_bin, "--model", str(model_path), "--length_scale", str(length_scale), "--output_file", str(output_path)],
+            input=text,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"Piper CLI failed: {(proc.stderr or proc.stdout).strip()}")
+
+    dt = round(time.perf_counter() - t0, 3)
+    dur, sr = _wav_duration(output_path)
+    return TTSResult(
+        ok=True,
+        engine="piper",
+        voice_label=f"Piper ({preset.piper_voice})",
+        output_path=str(output_path),
+        latency_s=dt,
+        audio_duration_s=dur,
+        sample_rate=sr,
+        message="Synthesized with Piper fallback",
+    )
+
+
+def play_wav(path: Path, *, blocking: bool = False) -> bool:
+    """Play a WAV file via PipeWire/PulseAudio/ALSA if an audio device exists."""
+    for cmd in (
+        ["pw-play", str(path)],
+        ["paplay", str(path)],
+        ["aplay", "-q", str(path)],
+    ):
+        if shutil.which(cmd[0]):
+            try:
+                if blocking:
+                    res = subprocess.run(cmd, capture_output=True, timeout=60)
+                    return res.returncode == 0
+                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            except Exception:
+                continue
+    return False
+
+
+class VoiceSynthesizer:
+    """High-level SiOS TTS facade with comfort-budget & fallback selection."""
+
+    def __init__(
+        self,
+        settings: VoiceSettings | None = None,
+        *,
+        ram_gb: float | None = None,
+        comfort_mode: str = "balanced",
+    ) -> None:
+        self.settings = (settings or load_voice_settings()).normalized()
+        if ram_gb is None:
+            try:
+                from sios.hardware import detect_hardware
+                ram_gb = detect_hardware().ram_mb / 1024.0
+            except Exception:
+                ram_gb = 8.0
+        self.ram_gb = ram_gb
+        self.comfort_mode = comfort_mode
+
+    def chosen_engine(self) -> str:
+        return select_tts_engine(
+            self.settings,
+            ram_gb=self.ram_gb,
+            comfort_mode=self.comfort_mode,
+        )
+
+    def synthesize_to_wav(self, text: str, output_path: Path | str) -> TTSResult:
+        out = Path(output_path)
+        engine = self.chosen_engine()
+        preset = self.settings.preset()
+        if engine == "off":
+            return TTSResult(
+                ok=False,
+                engine="off",
+                voice_label=preset.label,
+                output_path=str(out),
+                latency_s=0.0,
+                audio_duration_s=0.0,
+                sample_rate=0,
+                message="Voice output is disabled or no TTS engine is installed.",
+            )
+
+        threads = comfort_threads(self.comfort_mode)
+        if engine == "supertonic":
+            model_dir = find_supertonic_model_dir()
+            py_bin = find_supertonic_python()
+            if model_dir and py_bin:
+                try:
+                    return _synthesize_supertonic(
+                        text=text,
+                        output_path=out,
+                        preset=preset,
+                        speed=self.settings.effective_supertonic_speed(),
+                        threads=threads,
+                        model_dir=model_dir,
+                        python_bin=py_bin,
+                    )
+                except Exception as exc:
+                    # Graceful fallback to Piper if Supertonic fails
+                    piper_model = find_piper_model_path(preset.piper_voice)
+                    if piper_model:
+                        res = _synthesize_piper(
+                            text=text,
+                            output_path=out,
+                            preset=preset,
+                            length_scale=self.settings.effective_piper_length_scale(),
+                            model_path=piper_model,
+                            python_bin=find_piper_python(),
+                        )
+                        res.message = f"Supertonic failed ({exc}); used Piper fallback"
+                        return res
+                    raise
+
+        piper_model = find_piper_model_path(preset.piper_voice)
+        if not piper_model:
+            return TTSResult(
+                ok=False,
+                engine="off",
+                voice_label=preset.label,
+                output_path=str(out),
+                latency_s=0.0,
+                audio_duration_s=0.0,
+                sample_rate=0,
+                message=f"Piper voice model {preset.piper_voice} not found.",
+            )
+        return _synthesize_piper(
+            text=text,
+            output_path=out,
+            preset=preset,
+            length_scale=self.settings.effective_piper_length_scale(),
+            model_path=piper_model,
+            python_bin=find_piper_python(),
+        )
+
+    def speak(self, text: str, *, blocking: bool = False) -> TTSResult:
+        tmp = Path(tempfile.gettempdir()) / f"sios-tts-{os.getpid()}.wav"
+        res = self.synthesize_to_wav(text, tmp)
+        if res.ok:
+            play_wav(tmp, blocking=blocking)
+        return res
