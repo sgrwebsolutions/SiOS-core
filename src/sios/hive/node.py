@@ -1,8 +1,14 @@
 """A bee: one SiOS install taking part in the Hive (only if the user opted in).
 
-Transport in v0 is a shared local folder (which can be a git checkout used
-as a mirror). The bee only reads that folder and appends signed packets to
-it; it never accepts inbound connections. Network transports come in v1.
+Levels:
+  - off (default): fully private and offline.
+  - receive: pull sealed recipes and improvements only; share and publish
+    nothing (not even verifications, heads, or acknowledgements).
+  - full: receive, verify others' improvements, and share tested fixes.
+
+Transport: pull-only from local folder, git, or HTTP(S) mirrors, with
+multi-mirror split-view detection. Full bees submit signed packets to the
+configured relay/git inbox or shared local log. No inbound connections.
 """
 
 from __future__ import annotations
@@ -13,11 +19,10 @@ from pathlib import Path
 from typing import Any
 
 from sios import journal
-from sios.hive import log as hlog
-from sios.hive import quorum, settings
+from sios.hive import impact, quorum, settings, tierproof, transport
 from sios.hive.log import HiveLog
-from sios.hive.packet import check_signature, make_packet, packet_id
-from sios.hive.scrub import injection_findings, privacy_findings, scrub_value
+from sios.hive.packet import make_packet, packet_id
+from sios.hive.scrub import scrub_value
 from sios.hive.signing import backend_name
 from sios.hive.verifier import sandbox_retest, static_checks
 from sios.improve import append_log, apply_files, snapshot_files
@@ -37,13 +42,58 @@ def open_log() -> HiveLog:
     return log
 
 
-def gate() -> str | None:
-    """Why this bee may not take part right now, or None if it may."""
-    if not settings.is_joined():
-        return "The Hive is off. Turn it on with: sios hive join --yes"
+def pull_gate() -> str | None:
+    """Why this bee may not pull right now, or None if it may (receive or full)."""
+    level = settings.get_level()
+    if level == "off":
+        return "The Hive is off. Turn it on with: sios hive level receive (or full)"
     if settings.mode() == "local":
         return "Local mode is fully offline, so the Hive is paused. Switch to connected mode to use it."
     return None
+
+
+def publish_gate() -> str | None:
+    """Why this bee may not publish right now, or None if it may (full only)."""
+    level = settings.get_level()
+    if level == "off":
+        return "The Hive is off. Turn it on with: sios hive level full"
+    if level == "receive":
+        return "Hive level is 'receive' (pull-only): this computer shares and publishes nothing. Switch to 'full' to share or verify."
+    if settings.mode() == "local":
+        return "Local mode is fully offline, so the Hive is paused. Switch to connected mode to use it."
+    return None
+
+
+def gate() -> str | None:
+    """Compatibility alias for publish_gate()."""
+    return publish_gate()
+
+
+def _tier_proof(tier: str) -> dict[str, Any]:
+    simulated = bool(settings.load_settings().get("tier_override"))
+    return tierproof.measure(tier, simulated=simulated)
+
+
+def _publish_packet(log: HiveLog, packet: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None]:
+    """Append to local log and (if configured) submit to HTTP relay or git mirror."""
+    sub = settings.submit_url()
+    if sub:
+        if transport.is_http_mirror(sub):
+            ok, msg, entry = transport.submit_http(sub, packet)
+            if not ok:
+                return False, msg, None
+            if not any(e.get("packet_id") == packet_id(packet) for e in log.entries()):
+                log.append(packet)
+            return True, msg, entry or {"packet_id": packet_id(packet)}
+        if transport.is_git_mirror(sub):
+            ok, msg, entry = transport.submit_git(sub, packet)
+            if not ok:
+                return False, msg, None
+            if not any(e.get("packet_id") == packet_id(packet) for e in log.entries()):
+                log.append(packet)
+            return True, msg, entry or {"packet_id": packet_id(packet)}
+    entry = log.append(packet)
+    return True, "appended locally", entry
 
 
 # ------------------------------------------------------------------ sharing
@@ -117,7 +167,8 @@ def build_share_packet(title: str | None = None) -> tuple[dict[str, Any] | None,
     leaks = _file_privacy_findings(files)
     if leaks:
         return None, {"error": "Not shared: the improvement's files contain personal data (" + ", ".join(leaks) + ")."}
-    packet = make_packet(settings.identity(), "improvement", settings.hardware_class(), scrubbed)
+    tier = settings.hardware_class()
+    packet = make_packet(settings.identity(), "improvement", tier, scrubbed, tier_proof=_tier_proof(tier))
     return packet, {"scrubbed": removed}
 
 
@@ -130,7 +181,7 @@ def preview() -> dict[str, Any]:
 
 
 def share() -> tuple[bool, str]:
-    blocked = gate()
+    blocked = publish_gate()
     if blocked:
         return False, blocked
     packet, info = build_share_packet()
@@ -144,8 +195,10 @@ def share() -> tuple[bool, str]:
     ok, why = log.verify()
     if not ok:
         return False, f"The shared log failed its integrity check ({why}). Nothing was shared."
-    entry = log.append(packet)
-    pid = entry["packet_id"]
+    ok_pub, pub_msg, entry = _publish_packet(log, packet)
+    if not ok_pub or entry is None:
+        return False, f"Could not publish: {pub_msg}"
+    pid = str(entry.get("packet_id") or packet_id(packet))
     settings.sharing_log("share", "Shared an improvement packet.", packet_id=pid, scrubbed=info.get("scrubbed", []), content=packet)
     return True, f"Shared improvement {pid[:12]}. Other bees will test it on their own computers."
 
@@ -169,8 +222,19 @@ def _remember_head(log: HiveLog) -> None:
     settings.update_settings(known_size=size, known_head=head)
 
 
-def verify(target: str | None = None, publish: bool = True) -> list[dict[str, Any]]:
-    """Re-test new (or one chosen) improvement packets locally and publish verdicts."""
+def verify(
+    target: str | None = None,
+    publish: bool = True,
+    *,
+    force: bool = False,
+    respect_comfort: bool = True,
+) -> list[dict[str, Any]]:
+    """Re-test new (or one chosen) improvement packets locally and publish verdicts.
+
+    Only Full bees publish verdicts. Respects the comfort budget between packets.
+    """
+    if publish and settings.get_level() != "full":
+        return []
     log = open_log()
     me = settings.identity()
     tier = settings.hardware_class()
@@ -188,8 +252,18 @@ def verify(target: str | None = None, publish: bool = True) -> list[dict[str, An
             continue
         if packet["author"] == me.public:
             continue
-        if pid in already and not target:
+        if pid in already and not (target or force):
             continue
+        if respect_comfort:
+            try:
+                from sios.comfort import jobs
+
+                ok_c, why_c = jobs.comfortable_for_background()
+                if not ok_c:
+                    results.append({"packet_id": pid, "title": packet["body"].get("title", ""), "verdict": "deferred", "reason": why_c})
+                    break
+            except Exception:
+                pass
         verdict = sandbox_retest(packet)
         record = {"packet_id": pid, "title": packet["body"].get("title", ""), **verdict}
         if publish:
@@ -202,23 +276,40 @@ def verify(target: str | None = None, publish: bool = True) -> list[dict[str, An
                 "scoreboard_before": verdict.get("scoreboard_before"),
                 "scoreboard_after": verdict.get("scoreboard_after"),
             }
-            log.append(make_packet(me, "verification", tier, body))
-        settings.sharing_log(
-            "verify",
-            f"Tested {pid[:12]} locally: {verdict['verdict']} ({verdict['reason']})",
-            packet_id=pid,
-        )
+            vpkt = make_packet(me, "verification", tier, body, tier_proof=_tier_proof(tier))
+            ok_pub, _, entry = _publish_packet(log, vpkt)
+            vpid = str((entry or {}).get("packet_id") or packet_id(vpkt))
+            if ok_pub:
+                settings.sharing_log(
+                    "verify",
+                    f"Tested {pid[:12]} locally: {verdict['verdict']} ({verdict['reason']})",
+                    packet_id=vpid,
+                    target=pid,
+                    content=vpkt,
+                )
+        else:
+            settings.sharing_log(
+                "verify-local",
+                f"Tested {pid[:12]} locally (not published): {verdict['verdict']} ({verdict['reason']})",
+                packet_id=pid,
+            )
         results.append(record)
     return results
 
 
-def apply_sealed(log: HiveLog) -> list[dict[str, Any]]:
-    """Apply sealed improvements that beat this machine's current version."""
+def apply_sealed(log: HiveLog, *, acknowledge: bool = False) -> list[dict[str, Any]]:
+    """Apply sealed improvements that beat this machine's current version.
+
+    When acknowledge is True (Full bees only), publishes an optional anonymous
+    'applied' acknowledgement packet so contributors can see how many bees
+    benefited. Receive-only bees NEVER publish acknowledgements.
+    """
     root = project_root()
     applied_path = settings.hive_dir() / "applied.json"
     applied = json.loads(applied_path.read_text(encoding="utf-8")) if applied_path.is_file() else {}
     imps = quorum.improvements(log)
     out = []
+    can_ack = acknowledge and settings.can_publish()
     for pid in quorum.sealed_ids(log):
         if pid in applied:
             continue
@@ -246,30 +337,62 @@ def apply_sealed(log: HiveLog) -> list[dict[str, Any]]:
         append_log({"event": "hive-apply", "packet_id": pid, "snapshot_id": snapshot_id})
         settings.sharing_log("apply", f"Used sealed improvement {pid[:12]}.", packet_id=pid, snapshot_id=snapshot_id)
         applied[pid] = snapshot_id
+        if can_ack and packet.get("author") != settings.identity().public:
+            tier = settings.hardware_class()
+            ack = make_packet(settings.identity(), "applied", tier, {"target": pid}, tier_proof=_tier_proof(tier))
+            ok_pub, _, entry = _publish_packet(log, ack)
+            if ok_pub:
+                apid = str((entry or {}).get("packet_id") or packet_id(ack))
+                settings.sharing_log("ack", f"Acknowledged using sealed improvement {pid[:12]}.", packet_id=apid, target=pid, content=ack)
         out.append({"packet_id": pid, "applied": True, "snapshot_id": snapshot_id})
     applied_path.write_text(json.dumps(applied, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return out
 
 
-def pull() -> tuple[bool, str, dict[str, Any]]:
-    blocked = gate()
+def pull(*, acknowledge: bool = True, respect_comfort: bool = True) -> tuple[bool, str, dict[str, Any]]:
+    blocked = pull_gate()
     if blocked:
         return False, blocked, {}
     log = open_log()
+    mirrors = settings.configured_mirrors()
+    mirror_note = ""
+    if mirrors:
+        s = settings.load_settings()
+        ok_m, msg_m, _ = transport.sync_mirrors(
+            log,
+            mirrors,
+            known_size=int(s.get("known_size") or 0),
+            known_head=str(s.get("known_head") or ""),
+        )
+        if not ok_m:
+            settings.sharing_log("pull-refused", msg_m)
+            return False, msg_m, {}
+        mirror_note = msg_m
+
     problem = _check_log(log)
     if problem:
         settings.sharing_log("pull-refused", problem)
         return False, problem, {}
-    verified = verify()
-    applied = apply_sealed(log)
-    log.publish_head(settings.identity())
+
+    level = settings.get_level()
+    verified: list[dict[str, Any]] = []
+    if level == "full":
+        verified = verify(publish=True, respect_comfort=respect_comfort)
+        applied = apply_sealed(log, acknowledge=acknowledge)
+        log.publish_head(settings.identity())
+    else:
+        # Receive-only bee: pull sealed fixes only; share/publish NOTHING.
+        applied = apply_sealed(log, acknowledge=False)
+
     _remember_head(log)
     status = quorum.cell_status(log)
-    lines = [f"Looked at the Hive log: {len(status)} improvement(s)."]
+    lines = [f"Looked at the Hive log: {len(status)} improvement(s) (level: {level})."]
+    if mirror_note:
+        lines.append("  " + mirror_note)
     for r in verified:
         lines.append(f"  tested {r['packet_id'][:12]} ({r['title']}): {r['verdict']} - {r['reason']}")
-    for pid, s in status.items():
-        lines.append(f"  {pid[:12]} {s['title']}: {s['status']}" + (f" ({'; '.join(s['reasons'])})" if s["reasons"] else ""))
+    for pid, st in status.items():
+        lines.append(f"  {pid[:12]} {st['title']}: {st['status']}" + (f" ({'; '.join(st['reasons'])})" if st["reasons"] else ""))
     for a in applied:
         if a["applied"]:
             lines.append(f"  used sealed improvement {a['packet_id'][:12]}. Say 'undo' or run 'sios rollback' to revert.")
@@ -280,14 +403,18 @@ def pull() -> tuple[bool, str, dict[str, Any]]:
 
 def delete_contributions() -> tuple[bool, str]:
     """Publish a signed GDPR request to withdraw everything this bee shared."""
-    blocked = gate()
+    blocked = publish_gate()
     if blocked:
         return False, blocked
     log = open_log()
     me = settings.identity()
     targets = [packet_id(p) for _, p in log.packets() if p["author"] == me.public and p["type"] != "delete"]
-    log.append(make_packet(me, "delete", settings.hardware_class(), {"targets": targets}))
-    settings.sharing_log("delete", f"Asked the Hive to delete {len(targets)} contribution(s).", targets=targets)
+    pkt = make_packet(me, "delete", settings.hardware_class(), {"targets": targets})
+    ok_pub, pub_msg, entry = _publish_packet(log, pkt)
+    if not ok_pub:
+        return False, f"Could not publish delete request: {pub_msg}"
+    dpid = str((entry or {}).get("packet_id") or packet_id(pkt))
+    settings.sharing_log("delete", f"Asked the Hive to delete {len(targets)} contribution(s).", packet_id=dpid, targets=targets, content=pkt)
     return True, (
         f"Asked the Hive to delete your {len(targets)} contribution(s). "
         "Bees honouring the request stop using them. Copies already downloaded by others "
@@ -300,15 +427,26 @@ def delete_contributions() -> tuple[bool, str]:
 
 def status_text() -> str:
     s = settings.load_settings()
-    joined = bool(s.get("joined"))
+    level = settings.get_level()
+    level_label = {
+        "off": "off (default)",
+        "receive": "receive (pull tested fixes only; shares nothing)",
+        "full": "full (receive, verify, and share)",
+    }[level]
     lines = [
-        f"Hive: {'joined' if joined else 'off (default)'}",
+        f"Hive: {level_label}",
         f"Mode: {settings.mode()}" + (" (local mode keeps the Hive paused and offline)" if settings.mode() == "local" else ""),
         f"Signing: {backend_name()}",
     ]
-    if joined:
+    consent = s.get("consent") or {}
+    if consent.get("at"):
+        lines.append(f"Consent recorded: level={consent.get('level')} at {consent.get('at')} ({consent.get('version', 'v1')})")
+    if level == "full":
         lines.append(f"Bee id: {settings.identity().node_id}")
         lines.append(f"Hardware class shared: {settings.hardware_class()}")
+    mirrors = settings.configured_mirrors()
+    if mirrors:
+        lines.append(f"Mirrors: {', '.join(mirrors)}")
     log = HiveLog(log_dir())
     size, _, root = log.head()
     ok, why = log.verify()
@@ -317,6 +455,10 @@ def status_text() -> str:
         cells = quorum.cell_status(log)
         counts = {k: sum(1 for c in cells.values() if c["status"] == k) for k in ("sealed", "pending", "rejected")}
         lines.append(f"Improvements: {counts['sealed']} sealed, {counts['pending']} pending, {counts['rejected']} rejected")
+    if level == "full" and settings.has_identity():
+        imp = impact.my_impact(log)
+        badge = " | Genesis Bee" if imp["genesis"] else ""
+        lines.append(f"Rank: {imp['rank']} ({imp['honey']} honey points{badge})")
     return "\n".join(lines)
 
 
@@ -332,6 +474,8 @@ def log_text(limit: int = 30) -> str:
             extra = f" '{p['body'].get('title', '')}' -> {cells.get(pid, {}).get('status', 'withdrawn')}"
         elif p["type"] == "verification":
             extra = f" of {str(p['body'].get('target', ''))[:12]}: {p['body'].get('verdict')}"
+        elif p["type"] == "applied":
+            extra = f" {str(p['body'].get('target', ''))[:12]}"
         elif p["type"] == "bulletin":
             extra = f" {p['body'].get('kind')}: {p['body'].get('topic')}"
         lines.append(f"  #{e['index']} {pid[:12]} {label} by {p['author_id']} ({p['tier']}){extra}")

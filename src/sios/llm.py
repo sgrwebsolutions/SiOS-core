@@ -139,6 +139,21 @@ class MockLLM:
                 backend=self.name,
             )
 
+        if "hive" in lower or "honey" in lower:
+            if re.search(r"(off|disable|turn off|stop|leave)", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "off"})], backend=self.name)
+            if re.search(r"(receive|just receive|pull only|receive only)", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "receive"})], backend=self.name)
+            if re.search(r"(full|full bee|join)", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "full"})], backend=self.name)
+            if re.search(r"(what .* shared|did i share|shared)", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "shared"})], backend=self.name)
+            if re.search(r"(audit|privacy check|scan)", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "audit"})], backend=self.name)
+            if re.search(r"(impact|honey|rank|badge|genesis)", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "impact"})], backend=self.name)
+            return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "status"})], backend=self.name)
+
         comfort_set = re.search(r"\b(quiet|balanced|turbo)(?: mode)?\b", lower)
         if comfort_set and re.search(r"\b(mode|comfort|no-lag|no lag|switch|set|use)\b", lower):
             from sios.comfort.budget import set_mode as _set_comfort

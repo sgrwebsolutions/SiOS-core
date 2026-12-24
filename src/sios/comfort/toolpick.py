@@ -22,7 +22,7 @@ GROUPS: dict[str, tuple[set[str], str]] = {
         r"move|rename|copy|delete|remove|organize|sort|tidy|write|save|create|trash|disk|space|storage)\b",
     ),
     "system": (
-        {"hardware_info", "system_info", "disk_usage", "list_installed", "comfort_status"},
+        {"hardware_info", "system_info", "disk_usage", "list_installed", "comfort_status", "hive_control"},
         r"\b(computer|machine|hardware|ram|memory|cpu|battery|uptime|specs?|ordinateur|память|компьютер|"
         r"slow|lag|performance)\b",
     ),
@@ -37,7 +37,7 @@ GROUPS: dict[str, tuple[set[str], str]] = {
     "settings": (
         {"settings", "change_setting", "set_mode", "mode_status", "recall", "forget", "recent_changes", "comfort_status"},
         r"\b(setting|settings|mode|confirm|confirmation|remember|recall|forget|preference|language|comfort|"
-        r"quiet|turbo|balanced|réglage|настрой)\w*",
+        r"quiet|turbo|balanced|hive|honey|shared|audit|réglage|настрой)\w*",
     ),
     "improve": (
         {"improve_self", "rollback", "recent_changes"},

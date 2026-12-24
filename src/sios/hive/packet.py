@@ -31,7 +31,7 @@ from sios.hive import TIERS
 from sios.hive.signing import Signer, verify_signature
 
 FORMAT_VERSION = 1
-PACKET_TYPES = ("improvement", "verification", "bulletin", "delete", "recipe")
+PACKET_TYPES = ("improvement", "verification", "bulletin", "delete", "recipe", "applied")
 IMPROVEMENT_KINDS = ("skill", "prompt", "recipe", "lab")
 MAX_PACKET_BYTES = 256 * 1024
 MAX_FILES = 10
@@ -60,7 +60,14 @@ def _unsigned(packet: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in packet.items() if k != "sig"}
 
 
-def make_packet(signer: Signer, ptype: str, tier: str, body: dict[str, Any], day: str | None = None) -> dict[str, Any]:
+def make_packet(
+    signer: Signer,
+    ptype: str,
+    tier: str,
+    body: dict[str, Any],
+    day: str | None = None,
+    tier_proof: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     if ptype not in PACKET_TYPES:
         raise ValueError(f"unknown packet type {ptype}")
     if tier not in TIERS:
@@ -76,6 +83,8 @@ def make_packet(signer: Signer, ptype: str, tier: str, body: dict[str, Any], day
         "time": day or date.today().isoformat(),
         "body": body,
     }
+    if tier_proof is not None:
+        packet["tier_proof"] = tier_proof
     packet["sig"] = signer.sign(canonical(packet))
     return packet
 
@@ -101,6 +110,12 @@ def check_signature(packet: dict[str, Any]) -> tuple[bool, str]:
         return False, "packet is too large"
     if not verify_signature(author, canonical(_unsigned(packet)), str(packet["sig"]), str(packet["alg"])):
         return False, "bad signature"
+    if "tier_proof" in packet:
+        from sios.hive.tierproof import check_plausible
+
+        ok_tp, why_tp = check_plausible(str(packet["tier"]), packet["tier_proof"])
+        if not ok_tp:
+            return False, why_tp
     return True, ""
 
 
