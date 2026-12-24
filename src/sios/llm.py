@@ -139,6 +139,18 @@ class MockLLM:
                 backend=self.name,
             )
 
+        comfort_set = re.search(r"\b(quiet|balanced|turbo)(?: mode)?\b", lower)
+        if comfort_set and re.search(r"\b(mode|comfort|no-lag|no lag|switch|set|use)\b", lower):
+            from sios.comfort.budget import set_mode as _set_comfort
+
+            _set_comfort(comfort_set.group(1))
+            return LLMResponse(text=f"No-lag mode set to {comfort_set.group(1)}.", backend=self.name)
+        if re.search(r"\b(comfort|no-lag|no lag|lagging|is it laggy|holding back)\b", lower) or lower in {"lag", "comfort"}:
+            from sios.comfort.budget import compute, describe, get_mode
+            from sios.comfort.sensors import sample
+
+            return LLMResponse(text=describe(compute(sample(), get_mode())), backend=self.name)
+
         if "hardware" in lower or "this machine" in lower or "what computer" in lower:
             return LLMResponse(
                 text="I will check this machine.",

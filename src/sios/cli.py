@@ -372,11 +372,18 @@ def cmd_bench(args: argparse.Namespace) -> int:
             return 0
         _renice_background()
     report = run_bench(backend, only=args.only.split(",") if args.only else None)
+    if getattr(args, "smoothness", False):
+        from sios.comfort.smooth import format_smoothness, run_smoothness
+
+        report["smoothness"] = run_smoothness(user=getattr(args, "stress_user", "active"))
     save_report(report)
     if args.json:
         _print(json.dumps(report, indent=2, ensure_ascii=False))
     else:
         _print(format_bench(report, verbose=args.verbose))
+        if "smoothness" in report:
+            _print("")
+            _print(format_smoothness(report["smoothness"]))
     return 0 if report["passed"] == report["total"] else 1
 
 
@@ -514,6 +521,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--expect-tool", help="With --add: comma-separated tools that should be used")
     p_bench.add_argument("--expect-reply", help="With --add: text the reply should contain (| for alternatives)")
     p_bench.add_argument("--add-failed", action="store_true", help="Add failed tasks from history as bench cases")
+    p_bench.add_argument("--smoothness", action="store_true", help="Also measure responsiveness: first token, tokens/s, user lag, scheduler off vs on")
+    p_bench.add_argument("--stress-user", choices=["active", "idle"], default="active", help="With --smoothness: simulate a user who is typing or idle")
     p_bench.add_argument("--background", action="store_true", help="Run as background work: wait for a comfortable moment and keep low priority")
     p_bench.set_defaults(func=cmd_bench)
 
