@@ -75,6 +75,25 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     sim.add_argument("--nodes", type=int, default=6)
     sim.add_argument("--keep", action="store_true", help="Keep the temporary simulation folder")
 
+    led = hs.add_parser("ledger", help="'What left my PC': inspect & verify the hash-chained outgoing P2P ledger")
+    led.add_argument("--raw", action="store_true", help="Include raw JSON wire payloads")
+    led.add_argument("--verify", action="store_true", help="Verify hash chain, open schema, byte hashes, and zero PII")
+    led.add_argument("--limit", type=int, default=30)
+
+    hs.add_parser("proof", help="Show the verifiable Ants Privacy Proof (open schema, ledger, how to verify)")
+    hs.add_parser("peers", help="List cached P2P peers and configured bootstrap seeds")
+
+    sds = hs.add_parser("seeds", help="Manage community P2P bootstrap seed peers")
+    sds.add_argument("action", nargs="?", choices=["list", "add"], default="list")
+    sds.add_argument("target", nargs="?", help="Seed host:port (for add)")
+
+    sd = hs.add_parser("seed", help="Run this machine as an opt-in community P2P seed peer")
+    sd.add_argument("--host", default="127.0.0.1")
+    sd.add_argument("--port", type=int, default=47770)
+
+    nt = hs.add_parser("net-test", help="Run a multi-node localhost UDP P2P proof (bootstrap, gossip, privacy ledger)")
+    nt.add_argument("--nodes", type=int, default=6)
+
     p.set_defaults(func=cmd_hive)
 
 
@@ -241,5 +260,120 @@ def cmd_hive(args: argparse.Namespace) -> int:
         from sios.hive.simulate import run_simulation
 
         return run_simulation(nodes=args.nodes, keep=args.keep)
+    if cmd == "ledger":
+        from sios.ants.ledger import PrivacyLedger
+
+        led = PrivacyLedger()
+        if getattr(args, "verify", False):
+            rep = led.verify_chain()
+            print(json.dumps(rep, indent=2, ensure_ascii=False))
+            return 0 if rep["ok"] else 1
+        print(led.format_human(limit=args.limit, raw=args.raw))
+        return 0
+    if cmd == "proof":
+        from sios.ants.ledger import privacy_proof_report
+
+        print(privacy_proof_report())
+        return 0
+    if cmd == "peers":
+        from sios.ants.seeds import PeerCache, load_configured_seeds
+
+        cached = PeerCache().load()
+        seeds = load_configured_seeds()
+        print(f"Cached Ants P2P peers ({len(cached)}):")
+        for p in cached:
+            print(f"  - {p.node_id[:16]}... @ {p.ip}:{p.port} (rtt={p.rtt_ms:.1f}ms)")
+        print(f"Configured bootstrap seeds ({len(seeds)}):")
+        for sp in seeds:
+            print(f"  - {sp.host}:{sp.port} ({sp.label})")
+        if not cached and not seeds:
+            print("  (none yet — LAN multicast discovery or 'sios ants seeds add host:port' will populate peers)")
+        return 0
+    if cmd == "seeds":
+        from sios.ants.seeds import add_configured_seed, load_configured_seeds
+
+        if args.action == "add":
+            if not args.target or ":" not in args.target:
+                print("Usage: sios ants seeds add host:port")
+                return 1
+            h, ps = args.target.rsplit(":", 1)
+            add_configured_seed(h.strip(), int(ps))
+            print(f"Added Ants seed: {h.strip()}:{int(ps)}")
+            return 0
+        for sp in load_configured_seeds():
+            print(f"  - {sp.host}:{sp.port} ({sp.label})")
+        return 0
+    if cmd == "seed":
+        import asyncio
+        from sios.ants.daemon import AntsNode
+
+        async def _run_seed() -> None:
+            nd = AntsNode(host=args.host, port=args.port, level="full", enable_lan_multicast=True)
+            await nd.start()
+            print(f"SiOS Ants community seed peer running on {nd.host}:{nd.port} (node_id={nd.node_id[:16]}..., Ctrl-C to stop)")
+            try:
+                while True:
+                    await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                pass
+            finally:
+                await nd.stop()
+
+        try:
+            asyncio.run(_run_seed())
+        except KeyboardInterrupt:
+            pass
+        return 0
+    if cmd == "net-test":
+        import asyncio
+        import tempfile
+        from pathlib import Path
+        from sios.ants.daemon import AntsNode
+        from sios.hive.packet import make_packet
+
+        async def _run_net_test() -> int:
+            n_total = max(3, int(args.nodes))
+            with tempfile.TemporaryDirectory(prefix="sios-ants-net-") as td:
+                root = Path(td)
+                nodes = [
+                    AntsNode(port=0, level="full", data_dir=root / f"n{i}", run_goal_sandbox=False)
+                    for i in range(n_total)
+                ]
+                for nd in nodes:
+                    await nd.start()
+                seed = nodes[0]
+                for nd in nodes[1:]:
+                    await nd.bootstrap(seeds=[seed.addr], use_cache=False)
+                pkt = make_packet(
+                    nodes[1].signer,
+                    "model_fit",
+                    "mid",
+                    {
+                        "model_id": "qwen2.5-7b-instruct",
+                        "quant": "Q4_K_M",
+                        "hw_bucket": "mid-8c-16g-cpu",
+                        "hw_class": "mid",
+                        "fits": True,
+                        "tokens_per_sec": 21.0,
+                        "eval_score": 86.0,
+                    },
+                )
+                pub = await nodes[1].publish_packet(pkt)
+                await seed.stop()
+                for _ in range(2):
+                    for nd in nodes[1:]:
+                        await nd.sync_once(force=True)
+                have_pkt = sum(1 for nd in nodes[1:] if pub["packet_id"] in nd.packets)
+                ledger_ok = all(nd.verify_privacy_ledger()["ok"] for nd in nodes[1:])
+                total_b = sum(nd.wire_bytes_sent for nd in nodes)
+                for nd in nodes[1:]:
+                    await nd.stop()
+                print(
+                    f"Ants P2P net-test ({n_total} nodes, seed stopped mid-run): "
+                    f"propagated={have_pkt}/{n_total - 1}, privacy_ledger_exact={ledger_ok}, total_wire_bytes={total_b}"
+                )
+                return 0 if (have_pkt == n_total - 1 and ledger_ok) else 1
+
+        return asyncio.run(_run_net_test())
     print("Unknown hive command.")
     return 2

@@ -774,6 +774,40 @@ def launch_breath_ui(
             except Exception:
                 pass
 
+            # Ants P2P network toggle (Off / Receive / Full) + 'What Ants sent' privacy ledger
+            try:
+                from sios.ants.ledger import PrivacyLedger
+                from sios.hive import settings as ants_settings
+
+                arow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                cur_lvl = ants_settings.get_level()
+                ants_btn = Gtk.Button(label=f"Ants: {cur_lvl.title()}")
+                ants_btn.add_css_class("sios-pill-btn")
+
+                def _cycle_ants(_b: Gtk.Button) -> None:
+                    order = ["off", "receive", "full"]
+                    cur = ants_settings.get_level()
+                    nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "off"
+                    ants_settings.set_level(nxt, confirm=True)
+                    ants_btn.set_label(f"Ants: {nxt.title()}")
+
+                ants_btn.connect("clicked", _cycle_ants)
+                arow.append(ants_btn)
+
+                sent_btn = Gtk.Button(label="What Ants sent")
+                sent_btn.add_css_class("sios-pill-btn")
+
+                def _show_ants_sent(_b: Gtk.Button) -> None:
+                    report = PrivacyLedger().format_human(limit=15)
+                    ctrl.reply_text = report
+                    self._sync_ui()
+
+                sent_btn.connect("clicked", _show_ants_sent)
+                arow.append(sent_btn)
+                card.append(arow)
+            except Exception:
+                pass
+
             return card
 
         def _toggle_settings(self) -> None:
