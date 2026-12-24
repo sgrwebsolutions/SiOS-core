@@ -21,6 +21,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     hs.add_parser("share", help="Share the last kept improvement")
     hs.add_parser("pull", help="Read the Hive log, test new improvements, use sealed ones")
     v = hs.add_parser("verify", help="Re-test improvements from the Hive locally")
+    v.add_argument("--now", action="store_true", help="Run now, without waiting for a comfortable moment")
     v.add_argument("packet", nargs="?", help="Packet id (prefix); default: all new ones")
     lg = hs.add_parser("log", help="Show the Hive log and what this computer shared")
     lg.add_argument("--limit", type=int, default=30)
@@ -86,6 +87,12 @@ def cmd_hive(args: argparse.Namespace) -> int:
         if problem:
             print(problem)
             return 1
+        if not getattr(args, "now", False):
+            from sios.cli import _background_gate, _renice_background
+
+            if not _background_gate("the Hive verification"):
+                return 0
+            _renice_background()
         results = node.verify(args.packet)
         if not results:
             print("No new improvements to test.")

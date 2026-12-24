@@ -83,6 +83,20 @@ class Agent:
     # ------------------------------------------------------------ main loop
 
     def handle(self, user_text: str) -> AgentTurn:
+        from contextlib import nullcontext
+
+        guard: Any = nullcontext()
+        try:
+            from sios.comfort import enforce
+
+            if enforce.enabled():
+                guard = enforce.interactive()
+        except Exception:
+            pass
+        with guard:
+            return self._handle(user_text)
+
+    def _handle(self, user_text: str) -> AgentTurn:
         # "Undo" must always work, whatever model is behind the chat.
         if UNDO_PHRASES.match(user_text or ""):
             from sios.journal import undo_last
