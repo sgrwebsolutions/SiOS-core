@@ -16,6 +16,12 @@ PENALTIES: dict[str, float] = {
     "malicious_recipe": -50.0,
     "rate_limit": -10.0,
     "replay_or_stale": -10.0,
+    "encryption_downgrade": -45.0,
+    "bad_handshake": -30.0,
+    "bad_aead": -25.0,
+    "replay_frame": -20.0,
+    "relay_drop": -15.0,
+    "relay_abuse": -40.0,
 }
 
 REWARDS: dict[str, float] = {
@@ -23,6 +29,7 @@ REWARDS: dict[str, float] = {
     "valid_message": 0.25,
     "valid_packet": 2.0,
     "sandbox_passed": 5.0,
+    "relay_success": 0.5,
 }
 
 BAN_THRESHOLD = -30.0

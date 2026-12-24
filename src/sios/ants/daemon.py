@@ -1,13 +1,18 @@
-"""Real asyncio UDP P2P daemon for SiOS Ants (v2).
+"""Real asyncio UDP P2P daemon for SiOS Ants (v3).
 
 Features:
+  - Mandatory Noise_XX_25519_ChaChaPoly_SHA256 transport encryption over UDP
+    with Ed25519 -> X25519 cryptographic identity binding, forward secrecy,
+    automatic session rekeying, 64-bit sliding-window replay protection, and
+    strict downgrade-attack rejection
   - Serverless Kademlia DHT over UDP (PING, FIND_NODE, FIND_VALUE, STORE, PEX)
   - Zero-config LAN UDP multicast discovery (anonymous signed beacons)
-  - Signed seed list + persistent peer cache (survives seed shutdown & restarts)
+  - Signed seed list + DNS TXT bootstrap + persistent peer cache
   - Serverless NAT traversal: STUN-like observed-address reflection in PONG +
     UDP hole-punch coordination (PUNCH_REQ -> PUNCH_NOTIFY -> simultaneous PING)
   - Strict outgoing schema allow-list + hash-chained PrivacyLedger + exact
-    socket byte-counter proof (ledger_bytes == socket_bytes_sent)
+    socket byte-counter proof (ledger_bytes == socket_bytes_sent, even when
+    encrypted)
   - Per-peer reputation, rate limiting, and auto-banning of malicious peers
   - Local re-sandboxing of incoming recipes/improvements before acceptance
   - Comfort-budget & metered-connection backoff
@@ -16,13 +21,29 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import socket
 import struct
 import time
 from pathlib import Path
 from typing import Any
 
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
 from sios.ants.comfort_gate import ComfortGate
+from sios.ants.crypto import (
+    DEFAULT_REKEY_AFTER_MESSAGES,
+    DEFAULT_REKEY_AFTER_SECONDS,
+    FRAME_DATA,
+    FRAME_HS1,
+    FRAME_HS2,
+    FRAME_HS3,
+    NoiseSession,
+    NoiseXXHandshake,
+    is_encrypted_frame,
+    pack_handshake_frame,
+    parse_encrypted_frame,
+)
 from sios.ants.dht import ALPHA, K_BUCKET_SIZE, KademliaTable, PeerInfo, ProviderStore
 from sios.ants.ledger import PrivacyLedger
 from sios.ants.reputation import ReputationStore
@@ -62,7 +83,7 @@ class _MulticastProtocol(asyncio.DatagramProtocol):
 
 
 class AntsNode:
-    """One real SiOS Ants P2P node running over asyncio UDP."""
+    """One real SiOS Ants P2P node running over asyncio UDP with Noise_XX encryption."""
 
     def __init__(
         self,
@@ -80,6 +101,9 @@ class AntsNode:
         mcast_port: int = DEFAULT_MCAST_PORT,
         mcast_iface: str = "127.0.0.1",
         run_goal_sandbox: bool = True,
+        require_encryption: bool = True,
+        rekey_after_messages: int = DEFAULT_REKEY_AFTER_MESSAGES,
+        rekey_after_seconds: float = DEFAULT_REKEY_AFTER_SECONDS,
     ) -> None:
         self.signer = signer or Signer.generate()
         self.node_id = derive_node_id(self.signer.public)
@@ -107,6 +131,21 @@ class AntsNode:
         self.mcast_iface = mcast_iface
         self.run_goal_sandbox = run_goal_sandbox
 
+        # Noise_XX transport encryption state
+        self.require_encryption = require_encryption
+        self.rekey_after_messages = rekey_after_messages
+        self.rekey_after_seconds = rekey_after_seconds
+        self._static_x25519 = X25519PrivateKey.generate()
+        self._sessions_by_id: dict[bytes, NoiseSession] = {}
+        self._sessions_by_addr: dict[tuple[str, int], NoiseSession] = {}
+        self._sessions_by_node: dict[str, NoiseSession] = {}
+        self._resp_handshakes: dict[bytes, tuple[NoiseXXHandshake, tuple[str, int], float]] = {}
+        self._init_hs2_waiters: dict[bytes, asyncio.Future[bytes]] = {}
+        self._handshake_locks: dict[tuple[str, int], asyncio.Lock] = {}
+        self.downgrade_rejections: int = 0
+        self.handshake_failures: int = 0
+        self.aead_failures: int = 0
+
         # Exact wire counters for verifiable privacy ledger proof
         self.wire_bytes_sent: int = 0
         self.wire_packets_sent: int = 0
@@ -127,6 +166,7 @@ class AntsNode:
         self._transport: asyncio.DatagramTransport | None = None
         self._mcast_transport: asyncio.DatagramTransport | None = None
         self._pending: dict[str, asyncio.Future[tuple[dict[str, Any], tuple[str, int]]]] = {}
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._started = False
 
     def _load_existing_packets(self) -> None:
@@ -139,6 +179,11 @@ class AntsNode:
     @property
     def addr(self) -> tuple[str, int]:
         return (self.host, self.port)
+
+    def _spawn_bg(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
 
     async def start(self) -> None:
         """Start UDP socket (and optional LAN multicast). Does NOTHING if level=='off'."""
@@ -185,10 +230,19 @@ class AntsNode:
         """Persist peer cache and close sockets cleanly."""
         if self.table.peer_count() > 0:
             self.peer_cache.save(self.table.all_peers())
+        for task in list(self._bg_tasks):
+            if not task.done():
+                task.cancel()
+        self._bg_tasks.clear()
         for fut in list(self._pending.values()):
             if not fut.done():
                 fut.cancel()
         self._pending.clear()
+        for fut in list(self._init_hs2_waiters.values()):
+            if not fut.done():
+                fut.cancel()
+        self._init_hs2_waiters.clear()
+        self._resp_handshakes.clear()
         if self._mcast_transport is not None:
             self._mcast_transport.close()
             self._mcast_transport = None
@@ -197,13 +251,125 @@ class AntsNode:
             self._transport = None
         self._started = False
 
+    # ------------------------------------------------------------ Noise_XX session management
+
+    def get_session(self, addr: tuple[str, int]) -> NoiseSession | None:
+        return self._sessions_by_addr.get(addr)
+
+    def _register_session(self, session: NoiseSession, addr: tuple[str, int]) -> None:
+        self._sessions_by_id[session.session_id] = session
+        self._sessions_by_addr[addr] = session
+        self._sessions_by_node[session.peer_node_id] = session
+
+    def _send_control_frame(
+        self,
+        op: str,
+        frame_bytes: bytes,
+        dest: tuple[str, int],
+        *,
+        summary: str,
+        session_id: bytes,
+    ) -> bool:
+        """Send an encrypted Noise handshake control frame through the audited choke-point."""
+        if not self._started or self._transport is None:
+            return False
+        if self.level == "off" or self.os_mode == "local":
+            return False
+        if not self.comfort.consume_bandwidth(len(frame_bytes)):
+            return False
+        dest_label = f"{dest[0]}:{dest[1]}"
+        self.ledger.record_control(op, frame_bytes, dest_label, summary=summary, session_id=session_id.hex())
+        self._transport.sendto(frame_bytes, dest)
+        self.wire_bytes_sent += len(frame_bytes)
+        self.wire_packets_sent += 1
+        return True
+
+    async def ensure_session(self, dest: tuple[str, int], *, timeout: float = 1.5) -> NoiseSession | None:
+        """Ensure an authenticated, forward-secret Noise_XX session exists with dest."""
+        if not self._started or self._transport is None:
+            return None
+        existing = self._sessions_by_addr.get(dest)
+        if existing is not None:
+            return existing
+
+        lock = self._handshake_locks.setdefault(dest, asyncio.Lock())
+        async with lock:
+            existing = self._sessions_by_addr.get(dest)
+            if existing is not None:
+                return existing
+
+            hs = NoiseXXHandshake(
+                initiator=True,
+                signer=self.signer,
+                static_priv=self._static_x25519,
+                rekey_after_messages=self.rekey_after_messages,
+                rekey_after_seconds=self.rekey_after_seconds,
+            )
+            msg1 = hs.write_msg1()
+            frame1 = pack_handshake_frame(FRAME_HS1, hs.session_id, msg1)
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[bytes] = loop.create_future()
+            self._init_hs2_waiters[hs.session_id] = fut
+            try:
+                sent = self._send_control_frame(
+                    "NOISE_HS_1",
+                    frame1,
+                    dest,
+                    summary=f"Initiated Noise_XX encrypted handshake with {dest[0]}:{dest[1]}",
+                    session_id=hs.session_id,
+                )
+                if not sent:
+                    return None
+                msg2 = await asyncio.wait_for(fut, timeout=timeout)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                return None
+            finally:
+                self._init_hs2_waiters.pop(hs.session_id, None)
+
+            ok, err = hs.read_msg2(msg2)
+            if not ok:
+                self.handshake_failures += 1
+                self.reputation.penalize(f"{dest[0]}:{dest[1]}", "bad_handshake")
+                return None
+            if hs.peer_node_id == self.node_id or self.reputation.is_banned(hs.peer_node_id):
+                return None
+
+            msg3, session = hs.write_msg3()
+            frame3 = pack_handshake_frame(FRAME_HS3, hs.session_id, msg3)
+            sent3 = self._send_control_frame(
+                "NOISE_HS_3",
+                frame3,
+                dest,
+                summary=f"Completed Noise_XX mutual authentication with {dest[0]}:{dest[1]}",
+                session_id=hs.session_id,
+            )
+            if not sent3:
+                return None
+            self._register_session(session, dest)
+            return session
+
+    def _prune_stale_handshakes(self) -> None:
+        now = time.monotonic()
+        stale = [sid for sid, (_, _, ts) in self._resp_handshakes.items() if now - ts > 15.0]
+        for sid in stale:
+            self._resp_handshakes.pop(sid, None)
+
     # ------------------------------------------------------------ sending (single audited choke-point)
 
-    def _send_wire(self, op: str, body: dict[str, Any], dest: tuple[str, int], *, is_multicast: bool = False) -> dict[str, Any] | None:
-        """THE single choke-point for all outgoing bytes.
+    def _send_wire(
+        self,
+        op: str,
+        body: dict[str, Any],
+        dest: tuple[str, int],
+        *,
+        is_multicast: bool = False,
+    ) -> dict[str, Any] | None:
+        """THE single choke-point for all outgoing application messages.
 
-        Enforces: level gate -> bandwidth cap -> schema allow-list -> Ed25519 sign ->
-        PrivacyLedger record -> socket send -> exact byte counter increment.
+        Enforces: level gate -> schema allow-list -> Ed25519 sign ->
+        Noise_XX encryption (mandatory for unicast) -> bandwidth cap ->
+        PrivacyLedger record (plaintext + exact wire bytes) -> socket send ->
+        exact byte counter increment.
         """
         if not self._started or self._transport is None:
             return None
@@ -213,27 +379,53 @@ class AntsNode:
             return None
 
         msg = make_wire_message(self.signer, op, body)
-        raw = encode_wire_message(msg)
-
-        if not self.comfort.consume_bandwidth(len(raw)):
-            return None
-
-        dest_label = f"multicast:{dest[0]}:{dest[1]}" if is_multicast else f"{dest[0]}:{dest[1]}"
-        self.ledger.record_outgoing(msg, raw, dest_label)
+        plain_raw = encode_wire_message(msg)
 
         if is_multicast:
+            if not self.comfort.consume_bandwidth(len(plain_raw)):
+                return None
+            dest_label = f"multicast:{dest[0]}:{dest[1]}"
+            self.ledger.record_outgoing(msg, plain_raw, dest_label, encrypted=False)
             tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
             try:
                 tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(self.mcast_iface))
                 tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
                 tx.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
-                tx.sendto(raw, dest)
+                tx.sendto(plain_raw, dest)
             finally:
                 tx.close()
-        else:
-            self._transport.sendto(raw, dest)
+            self.wire_bytes_sent += len(plain_raw)
+            self.wire_packets_sent += 1
+            return msg
 
-        self.wire_bytes_sent += len(raw)
+        if self.require_encryption:
+            session = self._sessions_by_addr.get(dest)
+            if session is None:
+                return None
+            wire_raw = session.encrypt_frame(plain_raw)
+            if not self.comfort.consume_bandwidth(len(wire_raw)):
+                return None
+            dest_label = f"{dest[0]}:{dest[1]}"
+            self.ledger.record_outgoing(
+                msg,
+                wire_raw,
+                dest_label,
+                encrypted=True,
+                plaintext_bytes=len(plain_raw),
+                plaintext_sha256=hashlib.sha256(plain_raw).hexdigest(),
+            )
+            self._transport.sendto(wire_raw, dest)
+            self.wire_bytes_sent += len(wire_raw)
+            self.wire_packets_sent += 1
+            return msg
+
+        # Legacy unencrypted mode (only when require_encryption=False explicitly)
+        if not self.comfort.consume_bandwidth(len(plain_raw)):
+            return None
+        dest_label = f"{dest[0]}:{dest[1]}"
+        self.ledger.record_outgoing(msg, plain_raw, dest_label, encrypted=False)
+        self._transport.sendto(plain_raw, dest)
+        self.wire_bytes_sent += len(plain_raw)
         self.wire_packets_sent += 1
         return msg
 
@@ -245,7 +437,11 @@ class AntsNode:
         *,
         timeout: float = 1.5,
     ) -> tuple[dict[str, Any], tuple[str, int]] | None:
-        """Send an RPC and await a matching reply (correlated by nonce -> reply_to)."""
+        """Establish Noise_XX session if needed, send RPC, and await correlated reply."""
+        if self.require_encryption:
+            sess = await self.ensure_session(dest, timeout=timeout)
+            if sess is None:
+                return None
         msg = self._send_wire(op, body, dest)
         if msg is None:
             return None
@@ -288,6 +484,101 @@ class AntsNode:
             self.reputation.penalize(ip_key, "oversized_frame")
             return
 
+        if is_encrypted_frame(data):
+            self._handle_encrypted_datagram(data, addr, ip_key)
+            return
+
+        if self.require_encryption:
+            # Strict downgrade-attack rejection: plaintext unicast is forbidden.
+            self.downgrade_rejections += 1
+            self.reputation.penalize(ip_key, "encryption_downgrade")
+            return
+
+        self._handle_plaintext_message(data, addr, ip_key, bound_node_id=None)
+
+    def _handle_encrypted_datagram(self, data: bytes, addr: tuple[str, int], ip_key: str) -> None:
+        parsed, perr = parse_encrypted_frame(data)
+        if parsed is None:
+            self.handshake_failures += 1
+            self.reputation.penalize(ip_key, "bad_handshake")
+            return
+
+        if parsed.frame_type == FRAME_HS1:
+            self._prune_stale_handshakes()
+            hs = NoiseXXHandshake(
+                initiator=False,
+                signer=self.signer,
+                static_priv=self._static_x25519,
+                session_id=parsed.session_id,
+                rekey_after_messages=self.rekey_after_messages,
+                rekey_after_seconds=self.rekey_after_seconds,
+            )
+            ok, _ = hs.read_msg1(parsed.payload)
+            if not ok:
+                self.handshake_failures += 1
+                self.reputation.penalize(ip_key, "bad_handshake")
+                return
+            msg2 = hs.write_msg2()
+            frame2 = pack_handshake_frame(FRAME_HS2, parsed.session_id, msg2)
+            self._resp_handshakes[parsed.session_id] = (hs, addr, time.monotonic())
+            self._send_control_frame(
+                "NOISE_HS_2",
+                frame2,
+                addr,
+                summary=f"Responded to Noise_XX handshake from {addr[0]}:{addr[1]}",
+                session_id=parsed.session_id,
+            )
+            return
+
+        if parsed.frame_type == FRAME_HS2:
+            fut = self._init_hs2_waiters.get(parsed.session_id)
+            if fut is not None and not fut.done():
+                fut.set_result(parsed.payload)
+            return
+
+        if parsed.frame_type == FRAME_HS3:
+            entry = self._resp_handshakes.pop(parsed.session_id, None)
+            if entry is None:
+                self.handshake_failures += 1
+                self.reputation.penalize(ip_key, "bad_handshake")
+                return
+            hs, _orig_addr, _ts = entry
+            session, serr = hs.read_msg3(parsed.payload)
+            if session is None:
+                self.handshake_failures += 1
+                self.reputation.penalize(ip_key, "bad_handshake")
+                return
+            if session.peer_node_id == self.node_id or self.reputation.is_banned(session.peer_node_id):
+                return
+            self._register_session(session, addr)
+            return
+
+        if parsed.frame_type == FRAME_DATA:
+            session = self._sessions_by_id.get(parsed.session_id)
+            if session is None:
+                self.aead_failures += 1
+                self.reputation.penalize(ip_key, "bad_aead")
+                return
+            pt, derr = session.decrypt_frame(data)
+            if pt is None:
+                self.aead_failures += 1
+                if "replayed" in derr:
+                    self.reputation.penalize(ip_key, "replay_frame")
+                else:
+                    self.reputation.penalize(ip_key, "bad_aead")
+                return
+            # Update session address mapping on authenticated traffic (handles NAT rebind)
+            self._sessions_by_addr[addr] = session
+            self._handle_plaintext_message(pt, addr, ip_key, bound_node_id=session.peer_node_id)
+
+    def _handle_plaintext_message(
+        self,
+        data: bytes,
+        addr: tuple[str, int],
+        ip_key: str,
+        *,
+        bound_node_id: str | None,
+    ) -> None:
         msg, err = decode_wire_message(data)
         if msg is None:
             if "signature" in err:
@@ -303,6 +594,10 @@ class AntsNode:
             return
 
         sender_id = msg["sender_id"]
+        if bound_node_id is not None and sender_id != bound_node_id:
+            # Prevent cross-session identity spoofing
+            self.reputation.penalize(ip_key, "node_id_mismatch")
+            return
         if sender_id == self.node_id:
             return
         if self.reputation.is_banned(sender_id):
@@ -414,8 +709,8 @@ class AntsNode:
             peer_ip = body["peer_ip"]
             peer_port = int(body["peer_port"])
             self.punch_events.append((peer_id, peer_ip, peer_port))
-            # Immediately send a UDP PING to punch through our NAT toward the peer
-            self._send_wire("PING", {"level_cap": "full" if self.level == "full" else "receive"}, (peer_ip, peer_port))
+            # Immediately initiate an encrypted UDP PING to punch through our NAT
+            self._spawn_bg(self.ping((peer_ip, peer_port), timeout=1.0))
 
     # ------------------------------------------------------------ high-level P2P operations
 
@@ -427,7 +722,7 @@ class AntsNode:
             return False
         msg = self._send_wire(
             "LAN_BEACON",
-            {"listen_port": self.port, "proto": "sios-ants-v2"},
+            {"listen_port": self.port, "proto": "sios-ants-v3"},
             (self.mcast_group, self.mcast_port),
             is_multicast=True,
         )
@@ -583,7 +878,6 @@ class AntsNode:
         if pid in self.packets:
             return VerificationResult(True, pid, str(self.packets[pid].get("type", "")), "already stored locally")
 
-        # 1. Query closest peers with FIND_VALUE
         candidates = self.table.closest(pid[:40], k=ALPHA)
         for peer in candidates:
             res = await self.send_rpc("FIND_VALUE", {"key": pid, "k": K_BUCKET_SIZE}, peer.addr, timeout=timeout)
@@ -650,9 +944,12 @@ class AntsNode:
         return {"synced": True, "reason": "ok", "fetched": fetched, "rejected": rejected}
 
     async def coordinate_hole_punch(self, relay_addr: tuple[str, int], target_node_id: str, target_addr: tuple[str, int]) -> bool:
-        """Ask mutually known peer to notify target, then send simultaneous UDP PING."""
+        """Ask mutually known peer to notify target, then send simultaneous encrypted UDP PING."""
         if not self._started:
             return False
+        if self.require_encryption:
+            if await self.ensure_session(relay_addr, timeout=1.0) is None:
+                return False
         self._send_wire("PUNCH_REQ", {"target_id": target_node_id}, relay_addr)
         await asyncio.sleep(0.03)
         peer = await self.ping(target_addr, timeout=1.0)
