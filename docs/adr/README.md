@@ -39,3 +39,4 @@
 | [0035](0035-held-out-goal-benchmark.md) | Held-out goal benchmark: 120 independent goals (84 tuning + 36 sealed), frozen by SHA-256, sim & real-LLM results |
 | [0037](0037-manual-mode-shell-and-helper-polish.md) | Complete Breath evolved Manual Mode shell & "Do you want some help?" helper polish |
 | [0038](0038-hardware-autopilot-v2.md) | Hardware Autopilot v2: deep inventory, offline-first fix recipes, reboot watchdog & proactive boot/hot-plug |
+| 0039 | [Open Anything Hardened (.exe, .dmg, Odd Formats)](0039-open-anything-hardened.md) | Accepted |

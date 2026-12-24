@@ -96,3 +96,101 @@ MAC_ALTERNATIVES: dict[str, str] = {
     "sketch": "Inkscape",
     "pixelmator": "GIMP",
 }
+
+
+# --- ADR 0039: Hardened Open-Anything format & decision-ladder additions ---
+
+NATIVE_HANDLERS.update({
+    "font": ["org.gnome.font-viewer", "font-manager"],
+    "ebook": ["com.github.johnfactotum.Foliate", "calibre-ebook-viewer", "okular"],
+    "cad_3d": ["blender", "freecad", "meshlab"],
+    "raw_photo": ["darktable", "rawtherapee", "gimp"],
+    "design_image": ["gimp", "krita"],
+    "torrent": ["transmission-gtk", "qbittorrent"],
+    "calendar_contact": ["thunderbird", "org.gnome.Calendar", "org.gnome.Contacts"],
+    "subtitle": ["org.xfce.mousepad", "subtitleeditor", "aegisub"],
+    "disk_image": ["gnome-disk-image-mounter", "org.gnome.DiskUtility"],
+})
+
+NATIVE_COMMANDS.update({
+    "font": ["gnome-font-viewer", "font-manager"],
+    "ebook": ["foliate", "ebook-viewer", "okular"],
+    "cad_3d": ["blender", "freecad", "meshlab"],
+    "raw_photo": ["darktable", "rawtherapee", "gimp"],
+    "design_image": ["gimp", "krita"],
+    "torrent": ["transmission-gtk", "qbittorrent"],
+    "calendar_contact": ["thunderbird", "gnome-calendar"],
+    "subtitle": ["mousepad", "subtitleeditor", "gedit"],
+    "disk_image": ["gnome-disks"],
+})
+
+KIND_PACKAGES.update({
+    "font": "gnome-font-viewer",
+    "ebook": "foliate",
+    "cad_3d": "blender",
+    "raw_photo": "darktable",
+    "design_image": "gimp",
+    "torrent": "transmission-gtk",
+    "calendar_contact": "thunderbird",
+    "subtitle": "mousepad",
+    "disk_image": "gnome-disk-utility",
+})
+
+# Apps available natively via Flatpak (Flathub ID) when not in apt
+FLATPAK_APPS: dict[str, str] = {
+    "discord": "com.discordapp.Discord",
+    "spotify": "com.spotify.Client",
+    "slack": "com.slack.Slack",
+    "obsidian": "md.obsidian.Obsidian",
+    "steam": "com.valvesoftware.Steam",
+    "zoom": "us.zoom.Zoom",
+    "bitwarden": "com.bitwarden.desktop",
+    "keepassxc": "org.keepassxc.KeePassXC",
+    "vlc": "org.videolan.VLC",
+    "gimp": "org.gimp.GIMP",
+    "blender": "org.blender.Blender",
+    "obs": "com.obsproject.Studio",
+}
+
+# Official web apps (rung 2 of the program decision ladder)
+WEB_APPS: dict[str, tuple[str, str]] = {
+    "figma": ("Figma Web", "https://www.figma.com"),
+    "notion": ("Notion Web", "https://www.notion.so"),
+    "canva": ("Canva Web", "https://www.canva.com"),
+    "photoshop": ("Photopea (Photoshop-compatible web editor)", "https://www.photopea.com"),
+    "slack": ("Slack Web", "https://app.slack.com"),
+    "discord": ("Discord Web", "https://discord.com/app"),
+    "spotify": ("Spotify Web Player", "https://open.spotify.com"),
+    "microsoft office": ("Office on the Web", "https://www.office.com"),
+    "word": ("Word on the Web", "https://www.office.com"),
+    "excel": ("Excel on the Web", "https://www.office.com"),
+}
+
+# Known Windows game keywords/titles that prefer Proton over plain Wine
+PROTON_GAMES: set[str] = {
+    "steam", "epic", "cyberpunk", "elden ring", "gta", "witcher", "skyrim",
+    "counter-strike", "dota", "baldur", "hades", "stardew", "minecraft",
+    "factorio", "terraria", "hollow knight", "valorant", "doom", "fallout",
+}
+
+# Known-good per-app Wine recipes (auto winetricks + DXVK hints)
+KNOWN_GOOD_WINE_RECIPES: dict[str, dict[str, object]] = {
+    "notepad++": {"winetricks": ["corefonts"], "dxvk": False},
+    "foobar2000": {"winetricks": ["corefonts"], "dxvk": False},
+    "irfanview": {"winetricks": ["corefonts"], "dxvk": False},
+    "rufus": {"winetricks": [], "dxvk": False, "native_note": "Use SiOS USB Maker / gnome-disks natively on Linux instead."},
+    "paint.net": {"winetricks": ["dotnet48", "corefonts"], "dxvk": True},
+    "mp3tag": {"winetricks": ["vcrun2019", "corefonts"], "dxvk": False},
+    "heidisql": {"winetricks": ["corefonts"], "dxvk": False},
+}
+
+MAC_ALTERNATIVES.update({
+    "finder": "Files (Thunar / Nautilus)",
+    "preview": "Evince / Ristretto",
+    "garageband": "LMMS / Ardour",
+    "logic pro": "Ardour / Reaper",
+    "xcode": "VS Code + GCC/Clang",
+    "iterm2": "GNOME Terminal / Kitty",
+    "transmit": "FileZilla",
+    "alfred": "SiOS Goal Bar / Ulauncher",
+})
