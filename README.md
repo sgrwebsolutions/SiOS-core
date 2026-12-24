@@ -208,3 +208,10 @@ improvement target.
 - [docs/ANTS.md](docs/ANTS.md) — Ants: collective learning with proof of verification
 - [docs/adr/](docs/adr/) — decisions
 - [ROADMAP.md](ROADMAP.md) — what comes next
+
+## Stage 5 — Breath evolved UI, Offline Voice & "Need a hand?" Helper
+
+- **Breath evolved shell (`sios ui`, ADR 0016):** fullscreen daylight frosted-glass Wayland shell (`labwc` + GTK4 + Cairo) with a wide rounded coral→periwinkle pebble light form (breathes when idle, shimmers when listening, fills from the bottom with a clear fill line while working, blooms when ready), main bar ("What do you want to do today?"), hidden desktop, and Manual Mode with original SiOS SVG folder and file icons.
+- **Crash-safe session (`sios-session`):** first boot lands in Breath evolved; auto-restarts on crash and falls back to plain TTY `sios chat` after 3 crashes in 60 s so the user can always talk to SiOS.
+- **Offline voice (`sios voice`, ADR 0017):** Supertonic 3 primary TTS — Male default (`M5` @ 0.95) and Female (`2×F3 + 1×F5` @ 0.88) fetched post-install with pinned SHA-256 hashes (`sios model fetch-voice`); clean-licensed Piper fallback (`en_US-joe-medium` CC0, `en_US-kristin-medium` Public Domain) bundled in the ISO for instant offline speech and weak PCs. Push-to-talk offline STT (`faster-whisper` `tiny.en`/`base.en`, Vosk fallback); wake word optional and off by default.
+- **"Need a hand?" helper (`sios helper`, ADR 0018):** 100% local struggle detector (failed app/.exe launches, error dialogs, repeated failed commands, 3× repeated actions, settings wandering) with fullscreen/game/call suppression, cooldown, exponential back-off on "No thanks", per-task mute, global off switch, explicit intent + plan confirmation, and undo-backed execution.

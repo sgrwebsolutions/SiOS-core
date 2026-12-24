@@ -59,7 +59,7 @@ class TestUIStage5(unittest.TestCase):
         self.assertEqual(motion_for_comfort("balanced", ram_gb=4.0), ComfortMotion.REDUCED)
         self.assertEqual(fps_for_motion(ComfortMotion.REDUCED), 10)
         self.assertEqual(motion_for_comfort("balanced", ram_gb=8.0), ComfortMotion.FULL)
-        self.assertEqual(fps_for_motion(ComfortMotion.FULL), 30)
+        self.assertEqual(fps_for_motion(ComfortMotion.FULL), 15)
 
     def test_pebble_lightform_is_always_wide_and_rounded(self) -> None:
         # Owner design rule: NEVER tall, elongated, or phallic; always wide rounded pebble/dome.

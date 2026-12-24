@@ -60,8 +60,12 @@ def run_live_session() -> int:
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     os.makedirs(env["XDG_RUNTIME_DIR"], mode=0o700, exist_ok=True)
     # Software fallback safe defaults for GPU-less / weak PCs (overridden if DRM GPU exists)
-    if not os.path.exists("/dev/dri/renderD128"):
+    env.setdefault("GTK_A11Y", "none")
+    env.setdefault("SIOS_UI_STATE_FILE", "/tmp/sios-ui-screen")
+    has_hw_gl = os.path.exists("/dev/dri/renderD128") and os.path.isdir("/usr/lib/x86_64-linux-gnu/dri")
+    if not has_hw_gl:
         env.setdefault("WLR_RENDERER", "pixman")
+        env.setdefault("WLR_NO_HARDWARE_CURSORS", "1")
         env.setdefault("GSK_RENDERER", "cairo")
 
     def _launch_ui() -> int:

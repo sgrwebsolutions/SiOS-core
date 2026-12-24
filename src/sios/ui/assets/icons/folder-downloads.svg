@@ -11,7 +11,7 @@
     </linearGradient>
   </defs>
   <path d="M10 20 C10 15.5 13.5 12 18 12 L27 12 C29.2 12 31 13.3 32 15 L33.5 17.5 L48 17.5 C51.5 17.5 54 20.2 54 23.8 L54 46 C54 50 50.8 53 46.8 53 L17.2 53 C13.2 53 10 50 10 46 Z" fill="url(#gSoft)" stroke="url(#g)" stroke-width="2.6" stroke-linejoin="round"/>
-  <line x1="32" y1="24" x2="32" y2="41" stroke="url(#g)" stroke-width="3.2" stroke-linecap="round"/>
+  <rect x="30.4" y="23.5" width="3.2" height="17" rx="1.6" fill="url(#g)"/>
   <path d="M24.5 34.5 L32 42 L39.5 34.5" fill="none" stroke="url(#g)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="22" y1="46.5" x2="42" y2="46.5" stroke="url(#g)" stroke-width="3" stroke-linecap="round"/>
+  <rect x="21" y="45" width="22" height="3.2" rx="1.6" fill="url(#g)"/>
 </svg>

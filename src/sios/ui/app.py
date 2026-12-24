@@ -331,6 +331,10 @@ def launch_breath_ui(
                 GLib.timeout_add(250, self._poll_state_file)
 
             win.present()
+            try:
+                Path("/tmp/sios-ui-ready").write_text("ready\n", encoding="utf-8")
+            except OSError:
+                pass
 
         def _make_lightform_area(self, key: str, w: int, h: int, state_override: str | None = None) -> Gtk.DrawingArea:
             da = Gtk.DrawingArea()
@@ -421,6 +425,7 @@ def launch_breath_ui(
 
             cfg_btn = Gtk.Button(label="Settings")
             cfg_btn.add_css_class("sios-subtle-pill")
+            cfg_btn.set_valign(Gtk.Align.CENTER)
             cfg_btn.connect("clicked", lambda _b: self._toggle_settings())
             footer.append(cfg_btn)
 
@@ -485,6 +490,7 @@ def launch_breath_ui(
 
             term_btn = Gtk.Button(label="Terminal")
             term_btn.add_css_class("sios-subtle-pill")
+            term_btn.set_valign(Gtk.Align.CENTER)
             term_btn.connect("clicked", lambda _b: self._launch_terminal())
             top.append(term_btn)
 
@@ -894,6 +900,10 @@ def launch_breath_ui(
                     ctrl.show_helper_offer(dec.offer)
                     ctrl.accept_helper_pill()
             self._sync_ui()
+            try:
+                Path("/tmp/sios-ui-screen-done").write_text(token + "\n", encoding="utf-8")
+            except OSError:
+                pass
 
         def _poll_state_file(self) -> bool:
             if state_watch_path and state_watch_path.is_file():

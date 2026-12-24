@@ -17,3 +17,6 @@
 | [0013](0013-open-anything.md) | Open anything |
 | [0014](0014-ants-v1-integrated.md) | Ants v1 (formerly Hive v1): integrated collective learning network |
 | [0015](0015-bootable-usb-installer-and-maker.md) | Bootable USB installer, smart partitioning, and SiOS USB Maker |
+- [0016 — "Breath evolved" UI Stack (labwc + GTK4 + Cairo)](0016-breath-evolved-ui-stack.md)
+- [0017 — Offline Voice Stack (Supertonic 3 + Piper Fallback + Push-to-Talk STT)](0017-offline-voice-stack.md)
+- [0018 — "Need a hand?" Local Struggle Helper](0018-need-a-hand-helper.md)
