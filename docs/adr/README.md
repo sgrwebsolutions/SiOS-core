@@ -21,3 +21,4 @@
 - [0017 — Offline Voice Stack (Supertonic 3 + Piper Fallback + Push-to-Talk STT)](0017-offline-voice-stack.md)
 - [0018 — "Need a hand?" Local Struggle Helper](0018-need-a-hand-helper.md)
 - [0019 — Liquid-glass form renderer (GPU shader + pre-rendered fallback)](0019-liquid-glass-form-renderer.md)
+- [0020 — General Goal Engine (Recursive Capability Resolution)](0020-goal-engine.md)

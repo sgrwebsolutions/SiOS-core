@@ -368,7 +368,10 @@ def tool_organize_folder(args: dict[str, Any]) -> str:
     return f"I sorted {len(moves)} files in {root.name} by type: {summary}. Say 'undo' to put everything back."
 
 
-def tool_undo(_: dict[str, Any]) -> str:
+def tool_undo(args: dict[str, Any]) -> str:
+    goal = str(args.get("goal") or "").strip()
+    if goal:
+        return journal.undo_goal(goal)
     return journal.undo_last()
 
 

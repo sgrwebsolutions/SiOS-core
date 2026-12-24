@@ -131,3 +131,12 @@
 - Offline TTS (Supertonic 3 M5 @ 0.95 / 2×F3+1×F5 @ 0.88 + pinned manifest; clean-licensed Piper fallback bundled in ISO) and push-to-talk offline STT (ADR 0017).
 - Local "Need a hand?" struggle helper with anti-annoyance suppression, back-off, intent/plan confirmation, and undo-backed execution (ADR 0018).
 - Rebuilt hybrid UEFI/BIOS live ISO (< 1 GB) verified booting directly into Breath evolved in QEMU UEFI.
+
+## Stage 6 — General Goal Engine & "Just Works" Flows — **IN PROGRESS (Core Done)**
+- Recursive **Goal Engine** (ADR 0020): any user sentence becomes a goal with a concrete end state, resolved through capability probes, declarative Ants-shareable provider recipes, and post-step re-probing.
+- Preference questions asked only for genuine user choices (browser, music service, video call app) and remembered in `sios.memory`; technical decisions (drivers, firmware, multiarch, Proton versions) handled automatically.
+- All system changes journaled with full `sios undo` rollback; risky changes (NVIDIA proprietary driver) require explicit confirmation and preserve a safe fallback boot entry.
+- Seven goal packs shipped with simulation tests across hardware profiles (NVIDIA, AMD, Intel iGPU, no GPU, no audio firmware, muted, HDMI vs speakers, Bluetooth headset, low disk, offline):
+  - `play_music`, `play_game` (Steam + Proton + hardware fit + store plugin interface for GOG/Epic/Lutris), `open_web`, `fix_sound`, `print_document`, `video_call`, `open_file` (reusing open-anything).
+- Breath evolved UI wired for preference question cards, Goal Plan cards, live Working step progress, Ready/Done screen with remembered "Later", and helper suppression during games/calls.
+- Next in Stage 6: old-OS file import, helper window-title detection, physical-hardware verification, and rebuilding the USB ISO at the end of Stage 6.

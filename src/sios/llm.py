@@ -277,6 +277,14 @@ class MockLLM:
         if lower.startswith("forget"):
             return call("forget", query=re.sub(r"^forget( about)?\s*", "", text, flags=re.I))
 
+        m_ug = re.search(
+            r"(?:undo\s+everything(?:\s+you\s+did)?\s+for|undo\s+goal|annule\s+tout(?:\s+ce\s+que\s+tu\s+as\s+fait)?\s+pour|отмени\s+вс[её](?:\s+что\s+ты\s+сделал)?\s+для)\s+(.+)",
+            text,
+            re.I,
+        )
+        if m_ug:
+            return call("undo", goal=m_ug.group(1).strip(" .!?"))
+
         if re.search(r"recent changes|what did you change|what have you changed|history of changes", lower):
             return call("recent_changes")
 
@@ -327,6 +335,12 @@ class MockLLM:
         m = re.search(r"(?:search|google|look up)\s+(?:the web |online |the internet )?(?:for\s+)?(.+)", text, re.I)
         if m:
             return call("web_search", query=m.group(1).strip("?.! "))
+
+        from sios.goals.intents import parse_goal_intent
+
+        goal_intent = parse_goal_intent(text)
+        if goal_intent is not None and goal_intent.goal_id != "open_file":
+            return call("run_goal", goal=text)
         return None
 
 
