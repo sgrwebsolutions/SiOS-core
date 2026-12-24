@@ -132,6 +132,24 @@ PYTHONPATH=src python3 -m sios comfort quiet|balanced|turbo
 
 See [docs/NO_LAG.md](docs/NO_LAG.md).
 
+## Bootable USB installer
+
+SiOS builds a hybrid BIOS + UEFI Secure Boot live/install ISO (~792 MB, under
+GitHub's 2 GB release cap) with a bundled tiny offline AI (`qwen2.5:0.5b`),
+smart "alongside" repartitioning (BitLocker, Fast Startup, and low-space
+safety checks; only-shrink-never-delete; 2-entry boot menu `SiOS` /
+`Your old OS`; Btrfs snapshot rollback), and a cross-platform **SiOS USB Maker**
+app (`tools/usb-maker/`) for Windows, macOS, and Linux.
+
+```bash
+sudo ./scripts/build_iso.sh                    # build hybrid SiOS ISO (< 2 GB)
+cd tools/usb-maker && ./build.sh               # cross-compile USB Maker binaries
+PYTHONPATH=src python3 -m sios install --interactive
+PYTHONPATH=src python3 -m sios model fetch     # first-boot pinned Hugging Face model
+```
+
+See [docs/INSTALLER.md](docs/INSTALLER.md) and [ADR 0015](docs/adr/0015-bootable-usb-installer-and-maker.md).
+
 ## Useful commands
 
 | Command | What it does |
