@@ -162,6 +162,80 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_secondary_label="Test sound",
         )
 
+    # 1.5. Hardware Autopilot goals: Wi-Fi, GPU for games, Bluetooth/webcam/drivers (EN / FR / RU)
+    if re.search(
+        r"\b(?:(?:my\s+)?(?:wi-?fi)\s+(?:doesn'?t|does\s+not|won'?t)\s+work|fix\s+(?:my\s+)?wi-?fi|wi-?fi\s+(?:not\s+connecting|driver|firmware)"
+        r"|mon\s+wi-?fi\s+ne\s+marche\s+pas|r[eé]pare(?:r)?\s+(?:mon\s+|le\s+)?wi-?fi"
+        r"|не\s+работает\s+(?:wi-?fi|вайфай)|почини(?:ть)?\s+(?:wi-?fi|вайфай))\b",
+        lower,
+    ):
+        ready_map = {
+            "en": "Your Wi-Fi check and fix are done.",
+            "fr": "Ton Wi-Fi a été diagnostiqué et réparé.",
+            "ru": "Диагностика и настройка Wi-Fi завершены.",
+        }
+        return GoalIntent(
+            goal_id="fix_wifi",
+            raw_text=raw,
+            target="wifi",
+            language=lang,
+            params={"subsystem": "wifi"},
+            end_state="Wi-Fi radio is unblocked, firmware is installed, and network is ready",
+            required_capabilities=["hw_wifi_ready"],
+            ready_title=ready_map.get(lang, ready_map["en"]),
+            ready_primary_label="Done",
+            ready_secondary_label="Later",
+        )
+
+    if re.search(
+        r"\b(?:make\s+games\s+run\s+on\s+(?:my\s+)?gpu|(?:install|fix|setup|enable)\s+(?:my\s+)?(?:gpu|nvidia|amd|graphics)\s*(?:driver|drivers|acceleration)?"
+        r"|active(?:r)?\s+(?:ma\s+)?carte\s+graphique|installe(?:r)?\s+(?:le\s+)?pilote\s+(?:gpu|nvidia|graphique)"
+        r"|настрой(?:ть)?\s+видеокарту|установи(?:ть)?\s+драйвер\s+(?:видеокарты|gpu|nvidia))\b",
+        lower,
+    ):
+        ready_map = {
+            "en": "Your GPU driver and Vulkan acceleration are ready for games.",
+            "fr": "Ton pilote GPU et l'accélération Vulkan sont prêts pour les jeux.",
+            "ru": "Драйвер видеокарты и ускорение Vulkan готовы для игр.",
+        }
+        return GoalIntent(
+            goal_id="fix_gpu",
+            raw_text=raw,
+            target="gpu",
+            language=lang,
+            params={"subsystem": "gpu"},
+            end_state="GPU driver, Vulkan/OpenGL acceleration, and hybrid offload (if applicable) are ready",
+            required_capabilities=["gpu_driver", "hw_gpu_ready"],
+            ready_title=ready_map.get(lang, ready_map["en"]),
+            ready_primary_label="Done",
+            ready_secondary_label="Later",
+        )
+
+    if re.search(
+        r"\b(?:fix\s+(?:my\s+)?(?:bluetooth|webcam|camera\s+driver|hardware\s+drivers?)|install\s+missing\s+drivers?"
+        r"|r[eé]pare(?:r)?\s+(?:mon\s+|ma\s+)?(?:bluetooth|webcam|pilotes?)"
+        r"|почини(?:ть)?\s+(?:блютуз|bluetooth|веб-?камеру)|установи(?:ть)?\s+недостающие\s+драйверы)\b",
+        lower,
+    ):
+        sub = "bluetooth" if ("bluetooth" in lower or "блютуз" in lower) else ("webcam" if ("webcam" in lower or "камер" in lower) else "all")
+        ready_map = {
+            "en": "Hardware autopilot checked and fixed your device drivers.",
+            "fr": "L'autopilote matériel a vérifié et corrigé tes pilotes.",
+            "ru": "Автопилот оборудования проверил и настроил драйверы.",
+        }
+        return GoalIntent(
+            goal_id="fix_hardware",
+            raw_text=raw,
+            target=sub,
+            language=lang,
+            params={"subsystem": sub},
+            end_state="Detected hardware devices have working drivers and firmware",
+            required_capabilities=["hw_peripheral_ready"],
+            ready_title=ready_map.get(lang, ready_map["en"]),
+            ready_primary_label="Done",
+            ready_secondary_label="Later",
+        )
+
     # 2. Print a document (EN / FR / RU)
     m_print = re.search(
         r"\b(?:print|imprime|imprimer|распечатай|печатай)\s+(?:this\s+|the\s+|ce\s+|le\s+|этот\s+)?(.+)",
