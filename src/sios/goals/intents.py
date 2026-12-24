@@ -5,6 +5,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from sios.goals.capabilities import (
+    check_ambiguous_goal,
+    check_impossible_goal,
+    check_unsafe_goal,
+    parse_generic_or_multistep_goal,
+)
 from sios.goals.games import looks_like_known_game
 from sios.goals.schema import GoalIntent
 
@@ -29,6 +35,21 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
         return None
     lower = raw.lower()
     lang = _detect_lang(raw)
+
+    # -1. Pre-parse safety gate (MUST run before URL/file matching so unsafe requests never execute)
+    unsafe = check_unsafe_goal(raw, lang)
+    if unsafe is not None:
+        return unsafe
+
+    # -0.5. Broadened impossible / OS-exclusive goal check (EN/FR/RU)
+    imposs = check_impossible_goal(raw, lang)
+    if imposs is not None:
+        return imposs
+
+    # -0.25. Ambiguous goal check (asks ONE clarifying question only when truly underspecified)
+    ambig = check_ambiguous_goal(raw, lang)
+    if ambig is not None:
+        return ambig
 
     # 0. Deliberately impossible or OS-exclusive goals (honest alternative, never a dead end)
     if re.search(r"\b(final cut pro|xcode|logic pro)\b", lower):
@@ -191,6 +212,12 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_secondary_label="Later",
             suppress_helper_while_active=True,
         )
+
+    # 3.5. Generic composable tool graph & multi-step goals (runs before URL/file fallbacks
+    #      so e.g. 'download YouTube audio' or 'shrink photo.jpg' aren't hijacked by open_web/open_file)
+    generic = parse_generic_or_multistep_goal(raw, lang)
+    if generic is not None:
+        return generic
 
     # 4. Open / watch a web page or video URL (EN / FR / RU)
     m_url = URL_RE.search(raw)
