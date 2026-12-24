@@ -1,14 +1,18 @@
-"""Work out what the user wants to open: a file (by magic bytes and
-extension) or an app name."""
+"""Work out what the user wants to open: a file (by magic bytes, libmagic
+fallback, and extension) or an app name (ADR 0024 + ADR 0039)."""
 
 from __future__ import annotations
 
 import os
 import re
+import shutil
 import struct
+import subprocess
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from sios.opener.security import format_hexdump_preview, inspect_pe_authenticode
 from sios.toolkit import resolve_path, user_home
 
 # kind -> human label
@@ -16,17 +20,29 @@ LABELS = {
     "windows_exe": "a Windows program",
     "windows_msi": "a Windows installer",
     "windows_dll": "a Windows library",
+    "windows_lnk": "a Windows shortcut (.lnk)",
+    "windows_script": "a Windows script",
     "macos_dmg": "a Mac disk image",
     "macos_pkg": "a Mac installer",
     "macos_app": "a Mac app",
     "appimage": "a Linux AppImage program",
     "deb": "a Debian software package",
     "rpm": "an RPM software package",
+    "snap": "a Snap software package",
     "flatpakref": "a Flatpak app reference",
     "android_apk": "an Android app package (.apk)",
     "java_jar": "a Java application (.jar)",
     "linux_elf": "a Linux program",
     "shell_script": "a script",
+    "disk_image": "a disk image (.iso/.img)",
+    "font": "a font file",
+    "ebook": "an eBook",
+    "cad_3d": "a 3D / CAD model",
+    "raw_photo": "a RAW camera photo",
+    "design_image": "a layered design image (.psd/.xcf)",
+    "torrent": "a BitTorrent file",
+    "calendar_contact": "a calendar or contact file (.ics/.vcf)",
+    "subtitle": "a subtitle file",
     "pdf": "a PDF document",
     "text": "a text file",
     "office": "an office document",
@@ -41,26 +57,41 @@ LABELS = {
 }
 
 EXT_KIND = {
-    ".exe": "windows_exe", ".msi": "windows_msi", ".dll": "windows_dll", ".bat": "windows_exe",
+    ".exe": "windows_exe", ".msi": "windows_msi", ".dll": "windows_dll",
+    ".lnk": "windows_lnk",
+    ".bat": "windows_script", ".cmd": "windows_script", ".ps1": "windows_script", ".vbs": "windows_script",
     ".dmg": "macos_dmg", ".pkg": "macos_pkg", ".app": "macos_app",
-    ".appimage": "appimage", ".deb": "deb", ".rpm": "rpm", ".flatpakref": "flatpakref",
+    ".appimage": "appimage", ".deb": "deb", ".rpm": "rpm", ".snap": "snap", ".flatpakref": "flatpakref",
     ".apk": "android_apk", ".jar": "java_jar",
     ".sh": "shell_script", ".run": "linux_elf",
+    ".iso": "disk_image", ".img": "disk_image", ".qcow2": "disk_image", ".vdi": "disk_image", ".vhd": "disk_image",
+    ".ttf": "font", ".otf": "font", ".woff": "font", ".woff2": "font",
+    ".epub": "ebook", ".mobi": "ebook", ".azw3": "ebook", ".fb2": "ebook",
+    ".stl": "cad_3d", ".obj": "cad_3d", ".blend": "cad_3d", ".step": "cad_3d", ".stp": "cad_3d", ".gltf": "cad_3d", ".glb": "cad_3d",
+    ".cr2": "raw_photo", ".nef": "raw_photo", ".arw": "raw_photo", ".dng": "raw_photo", ".orf": "raw_photo", ".rw2": "raw_photo",
+    ".psd": "design_image", ".xcf": "design_image",
+    ".torrent": "torrent",
+    ".ics": "calendar_contact", ".vcf": "calendar_contact",
+    ".srt": "subtitle", ".vtt": "subtitle", ".ass": "subtitle", ".ssa": "subtitle",
     ".pdf": "pdf",
     ".txt": "text", ".md": "text", ".log": "text", ".csv": "text", ".json": "text", ".py": "text",
     ".ini": "text", ".cfg": "text", ".yml": "text", ".yaml": "text", ".xml": "text", ".html": "text",
     ".doc": "office", ".docx": "office", ".odt": "office", ".rtf": "office", ".xls": "office",
     ".xlsx": "office", ".ods": "office", ".ppt": "office", ".pptx": "office", ".odp": "office",
     ".jpg": "image", ".jpeg": "image", ".png": "image", ".gif": "image", ".bmp": "image",
-    ".webp": "image", ".svg": "image", ".tif": "image", ".tiff": "image", ".heic": "image",
+    ".webp": "image", ".svg": "image", ".tif": "image", ".tiff": "image", ".heic": "image", ".heif": "image",
     ".mp3": "audio", ".wav": "audio", ".flac": "audio", ".ogg": "audio", ".m4a": "audio", ".aac": "audio",
     ".mp4": "video", ".mkv": "video", ".avi": "video", ".mov": "video", ".webm": "video", ".wmv": "video",
     ".zip": "archive", ".tar": "archive", ".gz": "archive", ".tgz": "archive", ".bz2": "archive",
-    ".xz": "archive", ".7z": "archive", ".rar": "archive",
+    ".xz": "archive", ".7z": "archive", ".rar": "archive", ".zst": "archive",
     ".url": "web_link", ".desktop": "linux_elf",
 }
 
-EXECUTABLE_KINDS = {"windows_exe", "windows_msi", "appimage", "linux_elf", "shell_script", "deb", "rpm", "flatpakref", "android_apk", "java_jar"}
+EXECUTABLE_KINDS = {
+    "windows_exe", "windows_msi", "windows_lnk", "windows_script",
+    "appimage", "linux_elf", "shell_script", "deb", "rpm", "snap",
+    "flatpakref", "android_apk", "java_jar",
+}
 
 
 @dataclass
@@ -104,47 +135,178 @@ def _pe_info(data: bytes) -> dict[str, str]:
         if data[offset:offset + 4] == b"PE\0\0":
             machine = struct.unpack_from("<H", data, offset + 4)[0]
             info["arch"] = {0x14C: "x86", 0x8664: "x86-64", 0xAA64: "arm64"}.get(machine, hex(machine))
-            subsystem = struct.unpack_from("<H", data, offset + 24 + 68)[0]
-            info["subsystem"] = "console" if subsystem == 3 else "gui"
+            opt_off = offset + 24
+            magic = struct.unpack_from("<H", data, opt_off)[0]
+            info["pe_format"] = "PE32+" if magic == 0x20B else "PE32" if magic == 0x10B else "PE"
+            if len(data) > opt_off + 70:
+                subsystem = struct.unpack_from("<H", data, opt_off + 68)[0]
+                info["subsystem"] = "console" if subsystem == 3 else "gui"
+            clr_off = opt_off + (208 if magic == 0x10B else 224 if magic == 0x20B else 0)
+            if clr_off > opt_off and len(data) >= clr_off + 8:
+                clr_rva, clr_size = struct.unpack_from("<II", data, clr_off)
+                if clr_rva > 0 and clr_size > 0:
+                    info["dotnet"] = "true"
     except (struct.error, IndexError):
         pass
+
+    if "dotnet" not in info and (b"mscoree.dll" in data.lower() or b"BSJB" in data):
+        info["dotnet"] = "true"
+
+    if b"NullsoftInst" in data or b"Nullsoft.NSIS" in data or b"NSIS Error" in data:
+        info["installer"] = "nsis"
+    elif b"Inno Setup Setup Data" in data or b"Inno Setup Messages" in data:
+        info["installer"] = "inno"
+    elif b"InstallShield" in data or b"ISSetupStream" in data:
+        info["installer"] = "installshield"
+
+    signed, publisher = inspect_pe_authenticode(data)
+    info["signed"] = "true" if signed else "false"
+    if publisher:
+        info["publisher"] = publisher
     return info
+
+
+def _libmagic_mime(path: Path) -> str:
+    """Optional libmagic fallback via file --brief --mime-type when available."""
+    if not shutil.which("file"):
+        return ""
+    try:
+        out = subprocess.run(
+            ["file", "--brief", "--mime-type", str(path)],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+        return (out.stdout or "").strip() if out.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def _inspect_zip_kind(path: Path, ext: str) -> tuple[str, dict[str, str]]:
+    """Inspect ZIP-based container formats by internal manifest rather than extension alone."""
+    detail: dict[str, str] = {}
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = set(zf.namelist()[:200])
+            if "AndroidManifest.xml" in names:
+                return "android_apk", detail
+            if "mimetype" in names:
+                try:
+                    mt = zf.read("mimetype").decode("ascii", errors="ignore").strip()
+                    if mt == "application/epub+zip":
+                        return "ebook", {"format": "epub"}
+                    if mt.startswith("application/vnd.oasis.opendocument."):
+                        return "office", detail
+                except Exception:
+                    pass
+            if "META-INF/MANIFEST.MF" in names or ext == ".jar":
+                return "java_jar", detail
+            if any(n.startswith(("word/", "xl/", "ppt/")) for n in names):
+                return "office", detail
+            nested = [n for n in names if n.lower().endswith((".zip", ".tar", ".gz", ".7z", ".rar"))]
+            if nested:
+                detail["nested_archives"] = ",".join(nested[:5])
+    except (zipfile.BadZipFile, OSError):
+        pass
+    if ext == ".apk":
+        return "android_apk", detail
+    if ext == ".jar":
+        return "java_jar", detail
+    if ext == ".epub":
+        return "ebook", {"format": "epub"}
+    if ext in {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}:
+        return "office", detail
+    return "archive", detail
 
 
 def sniff(path: Path) -> tuple[str | None, dict[str, str]]:
     """Return (kind from magic bytes or None, details)."""
     try:
         with path.open("rb") as fh:
-            head = fh.read(4096)
+            head = fh.read(65536)
             size = path.stat().st_size
             tail = b""
             if size >= 512:
                 fh.seek(-512, os.SEEK_END)
                 tail = fh.read(512)
+            iso_sig = b""
+            if size >= 0x8006:
+                fh.seek(0x8001)
+                iso_sig = fh.read(5)
     except OSError:
         return None, {}
+
     ext = path.suffix.lower()
+
     if head.startswith(b"MZ"):
         info = _pe_info(head)
-        return ("windows_msi" if ext == ".msi" else "windows_dll" if ext == ".dll" else "windows_exe"), info
-    if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") and ext == ".msi":
-        return "windows_msi", {}
+        kind = "windows_msi" if ext == ".msi" else "windows_dll" if ext == ".dll" else "windows_exe"
+        return kind, info
+    if head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        if ext == ".msi" or b"Windows Installer" in head or (b"SummaryInformation" in head and ext == ".msi"):
+            return "windows_msi", {"installer": "msi"}
+        if ext in {".doc", ".xls", ".ppt"}:
+            return "office", {}
+    if head.startswith(b"\x4c\x00\x00\x00\x01\x14\x02\x00"):
+        return "windows_lnk", {}
+
     if tail.startswith(b"koly") or head.startswith(b"koly"):
         return "macos_dmg", {}
     if head.startswith(b"xar!"):
         return "macos_pkg", {}
+
     if head.startswith(b"\x7fELF"):
-        if len(head) > 10 and head[8:11] == b"AI\x02" or (len(head) > 10 and head[8:10] == b"AI"):
+        if (len(head) > 10 and head[8:11] == b"AI\x02") or (len(head) > 10 and head[8:10] == b"AI"):
             return "appimage", {}
         return "linux_elf", {}
     if head.startswith(b"!<arch>"):
         return ("deb" if ext == ".deb" or b"debian" in head[:80] else "archive"), {}
     if head.startswith(b"\xed\xab\xee\xdb"):
         return "rpm", {}
+    if head.startswith(b"hsqs") and ext == ".snap":
+        return "snap", {}
+
+    if iso_sig == b"CD001":
+        return "disk_image", {"format": "iso9660"}
+    if head.startswith(b"QFI\xfb"):
+        return "disk_image", {"format": "qcow2"}
+
+    if head.startswith(b"\x00\x01\x00\x00\x00") and ext == ".ttf":
+        return "font", {"format": "ttf"}
+    if head.startswith(b"OTTO"):
+        return "font", {"format": "otf"}
+    if head.startswith(b"wOFF"):
+        return "font", {"format": "woff"}
+    if head.startswith(b"wOF2"):
+        return "font", {"format": "woff2"}
+
+    if len(head) >= 68 and head[60:68] == b"BOOKMOBI":
+        return "ebook", {"format": "mobi"}
+
+    if head.startswith(b"BLENDER"):
+        return "cad_3d", {"format": "blender"}
+    if head.startswith(b"glTF"):
+        return "cad_3d", {"format": "glb"}
+
+    if head.startswith(b"8BPS"):
+        return "design_image", {"format": "psd"}
+    if head.startswith(b"gimp xcf "):
+        return "design_image", {"format": "xcf"}
+
+    if head.startswith((b"II*\x00", b"MM\x00*")):
+        if len(head) >= 10 and head[8:10] == b"CR":
+            return "raw_photo", {"format": "cr2"}
+        if ext in {".cr2", ".nef", ".arw", ".dng", ".orf", ".rw2"}:
+            return "raw_photo", {"format": ext.lstrip(".")}
+
+    if head.startswith(b"d8:announce") or (head.startswith(b"d") and b":announce" in head[:64]):
+        return "torrent", {}
+
     if head.startswith(b"%PDF"):
         return "pdf", {}
     if head.startswith(b"\x89PNG") or head.startswith(b"\xff\xd8\xff") or head[:6] in (b"GIF87a", b"GIF89a") or head.startswith(b"BM"):
         return "image", {}
+    if head.startswith(b"RIFF") and head[8:12] == b"WEBP":
+        return "image", {"format": "webp"}
+
     if head.startswith(b"ID3") or (len(head) > 1 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
         return "audio", {}
     if head.startswith(b"fLaC") or (head.startswith(b"RIFF") and head[8:12] == b"WAVE"):
@@ -152,37 +314,54 @@ def sniff(path: Path) -> tuple[str | None, dict[str, str]]:
     if head.startswith(b"OggS"):
         return ("video" if ext in {".ogv"} else "audio"), {}
     if head[4:8] == b"ftyp":
+        brand = head[8:12]
+        if brand in (b"heic", b"heix", b"hevc", b"mif1", b"msf1") or ext in {".heic", ".heif"}:
+            return "image", {"format": "heic"}
         return ("audio" if ext in {".m4a", ".m4b"} else "video"), {}
     if head.startswith(b"\x1aE\xdf\xa3"):
         return ("audio" if ext == ".weba" else "video"), {}
     if head.startswith(b"RIFF") and head[8:12] == b"AVI ":
         return "video", {}
+
     if head.startswith(b"7z\xbc\xaf\x27\x1c") or head.startswith(b"Rar!"):
         return "archive", {}
     if head.startswith(b"PK\x03\x04"):
-        if ext == ".apk":
-            return "android_apk", {}
-        if ext == ".jar":
-            return "java_jar", {}
-        if ext in {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}:
-            return "office", {}
-        return "archive", {}
-    if head.startswith(b"\x1f\x8b") or head.startswith(b"BZh") or head.startswith(b"\xfd7zXZ"):
+        return _inspect_zip_kind(path, ext)
+    if head.startswith(b"\x1f\x8b") or head.startswith(b"BZh") or head.startswith(b"\xfd7zXZ") or head.startswith(b"\x28\xb5\x2f\xfd"):
         return "archive", {}
     if len(head) > 262 and head[257:262] == b"ustar":
         return "archive", {}
+
     if head.startswith(b"#!"):
         return "shell_script", {}
     if ext == ".flatpakref" and b"[Flatpak Ref]" in head:
         return "flatpakref", {}
+    if head.startswith(b"BEGIN:VCALENDAR") or head.startswith(b"BEGIN:VCARD"):
+        return "calendar_contact", {"format": "ics" if b"VCALENDAR" in head[:32] else "vcf"}
+    if head.startswith(b"WEBVTT"):
+        return "subtitle", {"format": "vtt"}
+    if head.startswith(b"solid ") and ext == ".stl":
+        return "cad_3d", {"format": "stl"}
+
     if head and b"\0" not in head:
         try:
-            head.decode("utf-8")
+            text_head = head.decode("utf-8")
+            if ext in {".bat", ".cmd", ".ps1", ".vbs"}:
+                return "windows_script", {}
+            if ext in {".srt", ".ass", ".ssa"} or re.match(r"^\s*1\r?\n\d{2}:\d{2}:\d{2},\d{3}\s*-->", text_head):
+                return "subtitle", {"format": ext.lstrip(".") or "srt"}
+            if ext in {".obj", ".step", ".stp"}:
+                return "cad_3d", {"format": ext.lstrip(".")}
             if ext in EXT_KIND and EXT_KIND[ext] not in {"text"}:
-                return EXT_KIND[ext] if EXT_KIND[ext] in {"office", "web_link"} else "text", {}
+                return EXT_KIND[ext] if EXT_KIND[ext] in {"office", "web_link", "calendar_contact", "subtitle"} else "text", {}
             return "text", {}
         except UnicodeDecodeError:
             pass
+
+    mime = _libmagic_mime(path)
+    if mime and mime not in ("application/octet-stream", "inode/x-empty"):
+        return None, {"mime": mime}
+
     return None, {}
 
 
@@ -200,7 +379,6 @@ def _find_file(text: str) -> Path | None:
             continue
         if p.exists():
             return p
-        # bare file name: look in common folders
         if "/" not in cand:
             for folder in (Path.cwd(), user_home() / "Downloads", user_home() / "Documents", user_home() / "Desktop"):
                 q = folder / cand
@@ -222,21 +400,45 @@ def detect(request: str) -> Target:
     if path is not None:
         if path.is_dir():
             kind = "macos_app" if path.suffix.lower() == ".app" else "folder"
-            return Target(text, kind, path)
+            detail: dict[str, str] = {}
+            app_guess = ""
+            if kind == "macos_app":
+                app_guess = normalize_app(path.stem)
+                plist = path / "Contents" / "Info.plist"
+                if plist.is_file():
+                    try:
+                        pt = plist.read_text(errors="ignore")
+                        m = re.search(r"<key>CFBundle(?:Display)?Name</key>\s*<string>([^<]+)</string>", pt)
+                        if m:
+                            app_guess = normalize_app(m.group(1))
+                            detail["bundle_name"] = m.group(1).strip()
+                    except OSError:
+                        pass
+            return Target(text, kind, path, app=app_guess, detail=detail)
+
         kind, detail = sniff(path)
-        ext_kind = EXT_KIND.get(path.suffix.lower())
+        ext = path.suffix.lower()
+        ext_kind = EXT_KIND.get(ext)
         if kind is None:
             kind = ext_kind or "unknown"
         elif ext_kind in {"macos_dmg", "macos_pkg", "appimage", "flatpakref"} and kind in {"archive", "unknown", "text"}:
-            kind = ext_kind  # compressed dmgs and text refs: trust the extension
+            kind = ext_kind
         elif ext_kind == "windows_msi" and kind == "archive":
             kind = "windows_msi"
+        elif ext_kind and ext_kind != kind:
+            detail["mislabeled"] = "true"
+            detail["claimed_ext"] = ext
+            detail["claimed_kind"] = ext_kind
+
+        if kind == "unknown":
+            detail["hexdump"] = format_hexdump_preview(path, 128)
+
         target = Target(text, kind, path, detail=detail)
         stem = re.sub(r"[-_ ]+(setup|install(er)?|x64|x86|win64|latest|\d+(\.\d+)*)$", "", path.stem, flags=re.I)
         if kind in {"windows_exe", "windows_msi", "macos_dmg", "macos_pkg", "appimage"} and stem:
             target.app = normalize_app(stem)
         return target
-    # Not a file: maybe a missing file name with a known extension.
+
     m = re.search(r"(\S+\.[A-Za-z0-9]{1,9})\b", text)
     if m and Path(m.group(1)).suffix.lower() in EXT_KIND and not text.lower().startswith(("i need", "i want")):
         return Target(text, "missing", None, app=m.group(1))

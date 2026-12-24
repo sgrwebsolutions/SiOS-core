@@ -459,6 +459,17 @@ def double_click_open(
         simulate = os.environ.get("SIOS_OPEN") == "simulate" or os.environ.get("SIOS_GOALS_SIMULATE", "1") != "0"
 
     target = detect(target_str)
+    if target.path and target.path.is_file():
+        from sios.opener.security import scan_file_safety
+        _verdict = scan_file_safety(target.path, detected_kind=target.kind)
+        if _verdict.action == "refuse":
+            return DoubleClickResult(
+                ok=False,
+                kind=target.kind,
+                strategy="refused_safety",
+                reply=_verdict.explanation,
+                details={"safety": _verdict.to_dict()},
+            )
     if target.path is not None:
         if target.kind in ("windows_exe", "windows_msi"):
             return handle_windows_binary(target, confirm=confirm, simulate=simulate, manual=manual)

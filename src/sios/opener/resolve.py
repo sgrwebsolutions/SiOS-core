@@ -86,6 +86,11 @@ class Opener:
             if newest is None:
                 return Result("Which file should I open? Tell me its name.", False, target=target)
             target = detect(str(newest))
+        if target.path and target.path.is_file():
+            from sios.opener.security import scan_file_safety
+            _verdict = scan_file_safety(target.path, detected_kind=target.kind)
+            if _verdict.action == "refuse":
+                return Result(_verdict.explanation, False, strategy="refused_safety", target=target, details={"safety": _verdict.to_dict()})
         tried: list[str] = []
         notes: list[str] = []
 
