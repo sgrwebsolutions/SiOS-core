@@ -38,3 +38,4 @@
 | [0034](0034-unseen-goal-stress-test-and-generic-capability-graph.md) | Unseen-goal stress test (66 goals EN/FR/RU), generic composable tool capability graph, pre-parse safety gate & Tier B sandbox repair |
 | [0035](0035-held-out-goal-benchmark.md) | Held-out goal benchmark: 120 independent goals (84 tuning + 36 sealed), frozen by SHA-256, sim & real-LLM results |
 | [0037](0037-manual-mode-shell-and-helper-polish.md) | Complete Breath evolved Manual Mode shell & "Do you want some help?" helper polish |
+| [0038](0038-hardware-autopilot-v2.md) | Hardware Autopilot v2: deep inventory, offline-first fix recipes, reboot watchdog & proactive boot/hot-plug |
