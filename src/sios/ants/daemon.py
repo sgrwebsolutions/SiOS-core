@@ -57,7 +57,7 @@ from sios.ants.schema import (
     encode_wire_message,
     make_wire_message,
 )
-from sios.ants.seeds import DEFAULT_MCAST_GROUP, DEFAULT_MCAST_PORT, PeerCache, SeedPeer
+from sios.ants.seeds import DEFAULT_MCAST_GROUP, DEFAULT_MCAST_PORT, PeerCache, SeedPeer, resolve_dns_seeds
 from sios.ants.verify_incoming import VerificationResult, verify_incoming_packet
 from sios.hive.log import HiveLog
 from sios.hive.packet import packet_id
@@ -894,10 +894,12 @@ class AntsNode:
         self,
         *,
         seeds: list[SeedPeer] | list[tuple[str, int]] | None = None,
+        dns_seeds: list[str] | None = None,
+        dns_resolver: Any = None,
         use_cache: bool = True,
         timeout: float = 1.0,
     ) -> dict[str, Any]:
-        """Multi-layer zero-server bootstrap: peer cache -> LAN multicast -> seeds -> Kademlia + PEX."""
+        """Multi-layer zero-server bootstrap: peer cache -> LAN multicast -> DNS TXT -> signed seeds -> Kademlia + PEX."""
         if not self._started:
             return {"bootstrapped": False, "peers": 0, "reason": "node not started (level off or local mode)"}
 
@@ -912,6 +914,16 @@ class AntsNode:
         if self.enable_lan_multicast and self.level == "full":
             self.announce_lan()
             await asyncio.sleep(0.05)
+
+        dns_hits = 0
+        if dns_seeds and self.os_mode != "local":
+            for ds in resolve_dns_seeds(dns_seeds, resolver=dns_resolver, timeout=timeout):
+                addr = (ds.host, ds.port)
+                if addr == self.addr:
+                    continue
+                p = await self.ping(addr, timeout=timeout)
+                if p is not None:
+                    dns_hits += 1
 
         seed_hits = 0
         if seeds:
@@ -932,6 +944,7 @@ class AntsNode:
             "bootstrapped": self.table.peer_count() > 0,
             "peers": self.table.peer_count(),
             "cached_hits": cached_hits,
+            "dns_hits": dns_hits,
             "seed_hits": seed_hits,
             "observed_addr": self.observed_addr,
         }
