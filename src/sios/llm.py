@@ -561,28 +561,47 @@ class OllamaLLM:
             pass
         return options, keep_alive
 
-    def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
-        system = AGENT_SYSTEM_PROMPT
-        extra = [m for m in messages if m.get("role") == "memory"]
-        if extra:
-            system += "\nWhat you know about the user:\n" + "\n".join(m.get("content", "") for m in extra)
-        convo = [m for m in messages if m.get("role") != "memory"]
-        try:
-            from sios.comfort.toolpick import pick
+    def complete(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        json_mode: bool = False,
+        max_tokens: int | None = None,
+    ) -> LLMResponse:
+        caller_system = next((m.get("content") or "" for m in messages if m.get("role") == "system"), None)
+        if caller_system is not None and not tools:
+            system = caller_system
+            convo = [m for m in messages if m.get("role") not in ("memory", "system")]
+        else:
+            system = AGENT_SYSTEM_PROMPT
+            extra = [m for m in messages if m.get("role") == "memory"]
+            if extra:
+                system += "\nWhat you know about the user:\n" + "\n".join(m.get("content", "") for m in extra)
+            convo = [m for m in messages if m.get("role") != "memory"]
+        if tools:
+            try:
+                from sios.comfort.toolpick import pick
 
-            tools = pick(convo, tools)
-        except Exception:
-            pass
+                tools = pick(convo, tools)
+            except Exception:
+                pass
         options, keep_alive = self._plan()
-        stream = self.on_token is not None and os.environ.get("SIOS_STREAM", "on") != "off"
-        body = {
+        if max_tokens is not None:
+            options = dict(options)
+            options["num_predict"] = int(max_tokens)
+        stream = (not json_mode) and self.on_token is not None and os.environ.get("SIOS_STREAM", "on") != "off"
+        body: dict[str, Any] = {
             "model": self.model,
             "messages": _native_messages(convo, system),
-            "tools": _tools_payload(tools),
             "stream": stream,
             "keep_alive": keep_alive,
             "options": options,
         }
+        if tools:
+            body["tools"] = _tools_payload(tools)
+        if json_mode:
+            body["format"] = "json"
         started = time.monotonic()
         first_token_s: float | None = None
         req = urllib.request.Request(

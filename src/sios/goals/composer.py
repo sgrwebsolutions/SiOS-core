@@ -157,6 +157,24 @@ def sandbox_dry_run_recipe(
     return ok, detail
 
 
+def _llm_complete_json(llm_backend: Any, system_prompt: str, user_prompt: str, *, max_tokens: int = 512) -> str:
+    """Call llm_backend with structured JSON mode when supported, falling back cleanly for stubs/mocks."""
+    msgs = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    try:
+        resp = llm_backend.complete(msgs, [], json_mode=True, max_tokens=max_tokens)
+    except TypeError:
+        resp = llm_backend.complete([{"role": "user", "content": user_prompt}], [])
+    return getattr(resp, "text", "") or ""
+
+
+def _safe_recipe_id(capability: str, prefix: str = "composed") -> str:
+    slug = "".join(ch if ch.isalnum() else "_" for ch in capability.lower()).strip("_")[:36] or "goal"
+    return f"{prefix}_{slug}"
+
+
 def compose_recipe(
     capability: str,
     goal_text: str,
@@ -178,8 +196,12 @@ def compose_recipe(
         "Return ONLY valid JSON."
     )
     try:
-        resp = llm_backend.complete([{"role": "user", "content": prompt}], [])
-        raw_text = getattr(resp, "text", "") or ""
+        raw_text = _llm_complete_json(
+            llm_backend,
+            "You are SiOS's declarative recipe composer. Return ONLY a single valid JSON object matching the requested schema.",
+            prompt,
+            max_tokens=320,
+        )
     except Exception as exc:
         return None, f"Local composer unavailable ({exc})."
 
@@ -187,7 +209,12 @@ def compose_recipe(
     if data is None:
         return None, "Could not parse a structured recipe from the local model."
 
-    data.setdefault("capability", capability)
+    data["capability"] = str(data.get("capability") or capability)
+    data["id"] = str(data.get("id") or _safe_recipe_id(capability, "tier_a"))
+    data["title"] = str(data.get("title") or f"Handle {goal_text[:50]}")
+    data["working_text"] = str(data.get("working_text") or f"Working on {goal_text[:45]}…")
+    if not isinstance(data.get("params"), dict):
+        data["params"] = {}
     data["tier"] = "A"
     data["risk_level"] = "confirm"
     data.setdefault("confirmation_reason", "This step was composed by SiOS for your request and sandbox-tested.")
@@ -239,9 +266,14 @@ def compose_script_recipe(
         "Compose ONE Tier B script recipe JSON for SiOS Goal Engine.\n"
         f"Missing capability: {capability}\n"
         f"User goal: {goal_text}\n"
-        'Return ONLY JSON with keys: id, capability, title, working_text, action ("script_recipe"), '
-        'allow_network (bool), params ({"language": "bash"|"python", "script": "..."}).\n'
-        "Keep the script minimal, safe, idempotent, and self-contained."
+        "Rules for the script:\n"
+        "- Prefer python3 or bash using standard Linux CLI tools.\n"
+        "- NEVER use sudo, rm -rf /, curl|sh, dd to /dev/, or exfiltrate secrets.\n"
+        "- The script will be dry-run verified inside an isolated sandbox with no root and no network unless allow_network=true.\n"
+        "- Make it safe and idempotent: if a target file or desktop/hardware daemon isn't present in the sandbox, print a clear status message and exit 0 rather than crashing.\n"
+        'Return ONLY JSON: {"id": "recipe_slug", "capability": "' + capability + '", "title": "Short title", '
+        '"working_text": "Doing task...", "action": "script_recipe", "allow_network": false, '
+        '"params": {"language": "bash", "script": "#!/usr/bin/env bash\nset -e\n..."}}'
     )
 
     last_err = ""
@@ -262,8 +294,12 @@ def compose_script_recipe(
                 "Fix the root cause and return a corrected, safe JSON recipe."
             )
         try:
-            resp = llm_backend.complete([{"role": "user", "content": prompt}], [])
-            raw_text = getattr(resp, "text", "") or ""
+            raw_text = _llm_complete_json(
+                llm_backend,
+                "You are SiOS's safe script recipe composer. Return ONLY a single valid JSON object with a minimal, safe, sandbox-testable bash or python script.",
+                prompt,
+                max_tokens=512,
+            )
         except Exception as exc:
             return None, f"Local composer unavailable ({exc}).", last_meta
 
@@ -272,14 +308,25 @@ def compose_script_recipe(
             last_err = "Could not parse a structured script recipe from the local model."
             continue
 
-        cand.setdefault("capability", capability)
+        cand["capability"] = str(cand.get("capability") or capability)
+        cand["id"] = str(cand.get("id") or _safe_recipe_id(capability, "tier_b"))
+        cand["title"] = str(cand.get("title") or f"Run solution for {goal_text[:50]}")
+        cand["working_text"] = str(cand.get("working_text") or f"Running solution for {goal_text[:45]}…")
         cand["action"] = "script_recipe"
         cand["tier"] = "B"
         cand["risk_level"] = "confirm"
         allow_net = bool(cand.get("allow_network", False))
         params = dict(cand.get("params") or {})
-        script = str(params.get("script") or "")
-        language = str(params.get("language") or "bash").lower()
+        script = str(params.get("script") or cand.get("script") or "")
+        language = str(params.get("language") or cand.get("language") or "bash").lower()
+        if language not in ("bash", "python"):
+            language = "python" if "import " in script or "python" in language else "bash"
+        params["language"] = language
+        params["script"] = script
+        cand["params"] = params
+        if not script.strip():
+            last_err = "Composed JSON had an empty script."
+            continue
 
         safety = check_script_safety(script, language, allow_network=allow_net)
         last_meta["safety"] = safety.to_dict()
