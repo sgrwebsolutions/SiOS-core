@@ -87,6 +87,9 @@ RECEIVE_ONLY_ALLOWED_OPS = frozenset(
         "GET_INV",
         "GET_PACKET",
         "PUNCH_REQ",
+        "NOISE_HS_1",
+        "NOISE_HS_2",
+        "NOISE_HS_3",
     }
 )
 
@@ -283,8 +286,8 @@ def _validate_body(op: str, body: dict[str, Any]) -> tuple[bool, str]:
     elif op == "LAN_BEACON":
         if not is_valid_port(body.get("listen_port")):
             return False, "LAN_BEACON.listen_port invalid"
-        if body.get("proto") != "sios-ants-v2":
-            return False, "LAN_BEACON.proto must be 'sios-ants-v2'"
+        if body.get("proto") not in ("sios-ants-v2", "sios-ants-v3"):
+            return False, "LAN_BEACON.proto must be 'sios-ants-v2' or 'sios-ants-v3'"
 
     return True, ""
 
