@@ -302,6 +302,19 @@ def _S(desc: str, **props: str) -> dict[str, Any]:
 
 from sios import toolkit as tk  # noqa: E402
 
+def tool_open_anything(args: dict[str, Any]) -> str:
+    from sios.opener.resolve import open_anything
+
+    target = str(args.get("target") or args.get("path") or args.get("app") or "").strip()
+    if not target:
+        return "What should I open?"
+    return open_anything(target, confirm=OPEN_CONFIRM).reply
+
+
+# Set by the agent for each turn so the opener can ask its one plain question.
+OPEN_CONFIRM = None
+
+
 TOOLS: dict[str, ToolSpec] = {
     spec.name: spec
     for spec in [
@@ -360,6 +373,9 @@ TOOLS: dict[str, ToolSpec] = {
                  _S("Memory.", query="!what to forget")),
         ToolSpec("improve_self", "Run one safe self-improvement cycle.", "confirm", tool_improve_self),
         ToolSpec("rollback", "Restore the previous SiOS version.", "confirm", tool_rollback),
+        ToolSpec("open_anything", "Open a file, run a downloaded program, or get an app the user asks for. "
+                 "SiOS finds the best way by itself: a native Linux app, a Linux alternative, or Windows compatibility (Wine).",
+                 "safe", tool_open_anything, _S("What to open.", target="!file path, app name, or the user's request")),
     ]
 }
 

@@ -136,6 +136,25 @@ def _apply_undo(undo: dict[str, Any]) -> str:
 
         update_config(**(undo.get("previous") or {}))
         return undo.get("message") or "Restored the previous setting."
+    if kind == "opener_sim_package":
+        from sios.opener.system import SimulatedSystem
+
+        pkg = str(undo.get("package"))
+        sim = SimulatedSystem()
+        state = sim._state()
+        state["installed"] = [p for p in state.get("installed", []) if p != pkg]
+        sim._save(state)
+        return f"{pkg} was removed."
+    if kind == "opener_folder":
+        target = Path(str(undo.get("path", "")))
+        root = sios_home() / "opener"
+        try:
+            target.resolve().relative_to(root.resolve())
+        except ValueError:
+            raise ValueError("that folder is not managed by SiOS")
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        return undo.get("message") or "Removed."
     if kind == "hive_snapshot":
         from sios.improve import rollback_to
 

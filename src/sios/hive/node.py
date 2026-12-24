@@ -174,7 +174,7 @@ def verify(target: str | None = None, publish: bool = True) -> list[dict[str, An
     log = open_log()
     me = settings.identity()
     tier = settings.hardware_class()
-    imps = quorum.improvements(log)
+    imps = quorum.improvements(log)  # includes recipe packets
     verifs = quorum.collect_verifications(log)
     already = {
         str(v["body"].get("target"))
@@ -223,6 +223,8 @@ def apply_sealed(log: HiveLog) -> list[dict[str, Any]]:
         if pid in applied:
             continue
         packet = imps[pid]
+        if packet.get("type") == "recipe":
+            continue  # recipes are fetched on demand, never applied
         files = packet["body"]["files"]
         if all((root / r).is_file() and (root / r).read_text(encoding="utf-8") == c for r, c in files.items()):
             applied[pid] = "already present"
@@ -326,7 +328,7 @@ def log_text(limit: int = 30) -> str:
         pid = e["packet_id"]
         label = p["type"]
         extra = ""
-        if p["type"] == "improvement":
+        if p["type"] in {"improvement", "recipe"}:
             extra = f" '{p['body'].get('title', '')}' -> {cells.get(pid, {}).get('status', 'withdrawn')}"
         elif p["type"] == "verification":
             extra = f" of {str(p['body'].get('target', ''))[:12]}: {p['body'].get('verdict')}"
