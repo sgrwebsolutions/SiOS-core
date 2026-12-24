@@ -149,6 +149,13 @@ the last snapshot. Git HEAD is recorded when the tree is a checkout.
 Only `src/sios/lab/` and `src/sios/skills/` are improvement targets.
 The recovery core, CLI, agent, and improvement loop itself are not.
 
+### Open anything
+
+`sios.opener` detects what the user wants to open and walks a ladder of
+strategies (recipe, installed app, native package, Linux equivalent, Wine
+in a sandbox, alternative), verifies the result, and saves recipes. See
+[docs/OPEN_ANYTHING.md](docs/OPEN_ANYTHING.md).
+
 ### The Hive (opt-in)
 
 `sios.hive` lets installs share tested improvements. It is off by default

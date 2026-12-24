@@ -1,0 +1,105 @@
+# Open anything
+
+The user says "open this", "run setup.exe" or "I need Photoshop", and SiOS
+finds a way by itself. It does not build a new system to open things: if a
+Linux way exists, it uses it; if not, it tries Windows compatibility (Wine)
+or a good alternative. It never just says "error": it either opens the
+thing or explains the closest option in one friendly sentence.
+
+## How it decides
+
+1. **Detect.** Is it a file or an app name? For files, the content
+   (magic bytes) and the extension say what it is: Windows .exe/.msi,
+   Mac .dmg/.pkg/.app, AppImage, .deb, Flatpak reference, PDF, text,
+   office documents, images, audio, video, archives, folders.
+2. **Recipe first.** If SiOS already opened this kind of thing
+   successfully, it reuses the saved recipe. If the Hive is on, it also
+   looks for a sealed recipe for this target only.
+3. **Ladder, cheapest and most native first:**
+   - an app already installed (desktop defaults, xdg-open, known native apps);
+   - a native package from the official distro repository (apt);
+   - a known Linux equivalent (for example Photoshop → GIMP, or the Linux
+     version of the same app, such as PuTTY);
+   - Wine for Windows programs, in a separate Wine prefix per app;
+   - a web version or the closest alternative, explained in one sentence.
+4. **Verify.** After starting, SiOS checks that it worked: a new window
+   appeared (error windows do not count), the process is still alive after
+   a few seconds, or it finished normally. Without a screen, it checks the
+   file with a native command-line tool (for example pdftotext). If a
+   strategy fails, it tries the next one.
+5. **Learn.** A verified success is saved as a local recipe in
+   `$SIOS_HOME/opener/recipes.json`: what was detected, the strategy and
+   settings, and the hardware class it was verified on.
+
+### Mac files
+
+Apple's license does not allow running macOS on non-Apple hardware, and
+the Darling project is not mature enough. For .dmg/.pkg/.app, SiOS looks
+for the same app's Linux version (or a Windows version through Wine), or
+suggests the best alternative, and says so honestly in one line.
+
+## Safety
+
+- Installs from trusted sources (official distro repository, Wine from the
+  distro) happen without asking at every step. Every install and every new
+  Wine prefix is journaled, so `sios undo` reverts it.
+- A downloaded Windows program asks **once**, in plain words: "setup.exe is
+  a Windows program from a download. May I run it in a protected space?"
+  Downloaded .deb packages and unknown Linux programs also ask once.
+- Windows programs run in a **per-app Wine prefix**. When bubblewrap is
+  available, they also run in a bubblewrap sandbox: the system is
+  read-only, the home folder (including ~/.ssh) is hidden, and only the
+  program's own folder and its SiOS-managed folder are writable.
+  `sios open <file> --explain` shows the isolation level reached.
+- The existing refusal rules stay in place (for example dangerous shell
+  commands are still refused).
+
+Isolation limits: network is still available inside the sandbox, the X
+display is shared (needed to show windows), and IPC is shared because Wine
+windows use X shared memory. If bubblewrap is missing, only the per-app
+Wine prefix is used, and `--explain` says so.
+
+## Hive recipes
+
+Recipes can be shared as a Hive packet of type `recipe`. A recipe is data
+only, checked against a declarative schema:
+
+- allowed strategy names only;
+- package names must be valid and exist in the repository;
+- Wine settings from an allowlist (`arch`, `windows_version`);
+- no commands, scripts or extra fields.
+
+Recipe packets go through the same scrubber, signatures, hash-chained log,
+verification packets and weak/mid/strong quorum as improvements. Recipes
+are only looked up when the user asks to open something, and only for that
+target. A sealed recipe lets SiOS skip trial and error; it is still
+verified locally when used.
+
+## Use
+
+```bash
+sios open Downloads/notes.txt
+sios open Downloads/setup.exe --explain
+sios open "I need Photoshop"
+sios recipes
+```
+
+In chat: "open notes.txt", "run setup.exe", "I need Photoshop".
+
+## Real test on the development machine
+
+Debian 13, 8 cores, 15 GB RAM, no GPU, X display available. Wine 10.0 was
+installed from apt (plus wine32 for 32-bit programs).
+
+| Request | Result |
+| --- | --- |
+| `sios open a57d80.txt` | Opened with LibreOffice Writer (window "a57d80.txt — LibreOffice Writer") |
+| `sios open sample.pdf` | Opened with Google Chrome, the default PDF app |
+| `sios open putty.exe` (official PuTTY 64-bit) | PuTTY has a Linux version, so SiOS installed it from apt and opened "PuTTY Configuration" |
+| `sios open HelloSiOS.exe` (64-bit Windows program built with mingw) | Ran through Wine in a bubblewrap sandbox; it wrote its message file and showed its window |
+| `sios open 7z-x64.exe` (official 7-Zip 24.09, 32-bit installer) | Ran through Wine in a bubblewrap sandbox; window "7-Zip 24.09 (x64) Setup" appeared |
+| `sios open SampleApp.dmg` | "Mac apps can't run on Linux …", with the closest option |
+| headless (`DISPLAY=`) .pdf and .txt | Checked with pdftotext / readable text, with a friendly note that there is no screen |
+
+Inside the sandbox, `/home/box` and `/root` were empty, the program's
+folder was writable, and `/etc` was read-only.
