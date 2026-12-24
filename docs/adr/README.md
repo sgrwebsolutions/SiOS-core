@@ -24,3 +24,8 @@
 - [0020 — General Goal Engine (Recursive Capability Resolution)](0020-goal-engine.md)
 - [0021 — Model Scout & Evolving Local Brain](0021-model-scout.md)
 - [0022 — Self-Written Recipes, Static Safety Checker & OS Sandbox](0022-self-written-recipes-sandbox.md)
+- [0023 — Real Goal Engine Executor Backend & Clean Debian 13 End-to-End Proof](0023-real-goal-executor-and-e2e.md)
+- [0024 — Any App From a Double-Click (XDG Handler, Per-App Wine, FUSE-Free AppImage, APK/JAR/DMG)](0024-any-app-double-click.md)
+- [0025 — Hardware Autopilot (Debian Driver/Firmware Detection & Boot-Safe Rollback)](0025-hardware-autopilot.md)
+- [0026 — Screen-Aware "Need a hand?" Helper (Wayland wlr-foreign-toplevel, X11, AT-SPI)](0026-screen-aware-helper.md)
+- [0027 — Optional Old-OS File Import (Read-Only, Copy-Only, Resumable, Undoable)](0027-optional-old-os-file-import.md)

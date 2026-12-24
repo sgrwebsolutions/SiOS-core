@@ -366,6 +366,11 @@ BUILTIN_CASES: list[BenchCase] = [
               expect_tools=["brain_control"], reply_contains=["rolled back", "already on"]),
     BenchCase("goal_fortnite_anticheat", "I wanna play Fortnite", None, _goal_game_fixture,
               expect_tools=["run_goal"], reply_contains=["anti-cheat", "geforce now"]),
+    # Stage 7: Real-world core (Hardware Autopilot, Optional Old-OS File Import)
+    BenchCase("stage7_drivers_scan", "Check my drivers", None, _home_fixture,
+              expect_tools=["hardware_autopilot"], reply_contains=["hardware autopilot"]),
+    BenchCase("stage7_old_os_import", "Bring over my files from Windows", None, _home_fixture,
+              expect_tools=["old_os_import"], reply_contains=["bring over your files", "read-only"]),
 ]
 
 
