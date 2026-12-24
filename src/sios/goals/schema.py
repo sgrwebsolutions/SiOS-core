@@ -31,6 +31,9 @@ ALLOWED_ACTIONS = (
     "set_setting",
     "allowlisted_cmd",
     "account_signin",
+    "script_recipe",
+    "heroic_install_game",
+    "lutris_install_game",
     "noop",
 )
 
@@ -71,6 +74,12 @@ RECIPE_FIELDS = {
     "version",
     "requires_reboot",
     "download_size_gb",
+    "tier",
+    "allow_network",
+    "sandbox_verified",
+    "sandbox_backend",
+    "script_sha256",
+    "script_summary",
 }
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,64}$")
@@ -200,6 +209,12 @@ class CapabilityRecipe:
     version: int = 1
     requires_reboot: bool = False
     download_size_gb: float = 0.0
+    tier: str = "A"
+    allow_network: bool = False
+    sandbox_verified: bool = False
+    sandbox_backend: str = ""
+    script_sha256: str = ""
+    script_summary: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -225,6 +240,12 @@ class CapabilityRecipe:
             version=int(data.get("version") or 1),
             requires_reboot=bool(data.get("requires_reboot", False)),
             download_size_gb=float(data.get("download_size_gb") or 0.0),
+            tier=str(data.get("tier") or "A"),
+            allow_network=bool(data.get("allow_network", False)),
+            sandbox_verified=bool(data.get("sandbox_verified", False)),
+            sandbox_backend=str(data.get("sandbox_backend") or ""),
+            script_sha256=str(data.get("script_sha256") or ""),
+            script_summary=str(data.get("script_summary") or ""),
         )
 
 
@@ -259,8 +280,19 @@ def validate_goal_recipe(body: Any) -> tuple[bool, str]:
     if pkg is not None:
         if not isinstance(pkg, str) or not _PKG_RE.match(pkg):
             return False, "invalid package name in params"
-    # Disallow shell metacharacters in string params except URIs
+    # Disallow shell metacharacters in string params except URIs (and Tier B scripts which use check_script_safety)
+    is_script = body["action"] == "script_recipe"
+    if is_script:
+        if not isinstance(params.get("script"), str) or not params["script"].strip():
+            return False, "script_recipe requires non-empty string params.script"
+        lang = str(params.get("language") or "bash").lower()
+        if lang not in ("bash", "sh", "python", "python3"):
+            return False, f"unsupported script language: {lang!r}"
+        if risk != "confirm":
+            return False, "script_recipe must have risk_level='confirm'"
     for k, v in params.items():
+        if is_script and k in ("script", "summary", "language"):
+            continue
         if isinstance(v, str) and k not in ("uri", "url", "title", "message", "launch_options"):
             if any(ch in v for ch in (";", "|", "&", "`", "$(", "\n")):
                 return False, f"disallowed character in param '{k}'"

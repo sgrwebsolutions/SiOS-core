@@ -173,7 +173,26 @@ def pick_model_for_hardware(
     eff_tier = (tier or (profile.tier if profile else "standard")).lower()
     eff_ram = ram_gb if ram_gb is not None else 8.0
 
-    # Map SiOS hardware tiers to pinned Qwen2.5 GGUF models
+    # Use Model Scout hardware-fit ranking when no explicit legacy tier override was passed
+    if tier is None and ram_gb is None and manifest is None:
+        try:
+            from sios.brain.catalog import load_fallback_catalog
+            from sios.brain.fit import rank_candidates_for_hardware
+            from sios.brain.manager import load_brain_state
+
+            state = load_brain_state()
+            pinned = state.get("pinned_model")
+            if pinned and pinned in specs:
+                return specs[pinned]
+            ranked = rank_candidates_for_hardware(load_fallback_catalog(), detect_hardware())
+            if ranked:
+                best_id = ranked[0][0].id
+                if best_id in specs:
+                    return specs[best_id]
+        except Exception:
+            pass
+
+    # Fallback mapping for explicit tier/ram overrides and legacy manifests
     if eff_tier in {"nano", "tiny"} or eff_ram < 4.0:
         key = "qwen2.5:0.5b"
     elif eff_tier in {"lite", "small"} or eff_ram < 8.0:
