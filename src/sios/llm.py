@@ -461,6 +461,7 @@ class OllamaLLM:
         self.last_stats: dict[str, Any] = {}
         self.last_budget: dict[str, Any] = {}
         self.last_placement: dict[str, Any] = {}
+        self.model_pinned = False
 
     on_token: Any = None  # optional callback(str) for streamed replies
 
@@ -486,9 +487,19 @@ class OllamaLLM:
                 tier = (load_config().get("adaptive") or {}).get("tier")
             except Exception:
                 tier = None
+            installed = ollama_models(self.base) or [self.model]
             placement = choose(
-                reading, budget, [self.model], preferred=self.model, tier=tier, accel=detect_accelerators()
+                reading, budget, installed, preferred=self.model, tier=tier, accel=detect_accelerators()
             )
+            # Live placement may pick a smaller installed model when RAM is short,
+            # or a bigger one in turbo on a strong, idle machine. An explicit model choice is kept.
+            if (
+                placement.model
+                and placement.model != self.model
+                and not os.environ.get("SIOS_LLM_MODEL")
+                and not getattr(self, "model_pinned", False)
+            ):
+                self.model = placement.model
             if not self.num_ctx_fixed:
                 options["num_ctx"] = placement.num_ctx
             options["num_thread"] = placement.num_thread
@@ -629,7 +640,9 @@ def select_backend(force: str | None = None) -> LLMBackend:
         picked = choose_ollama_model(installed, adaptive.get("local_model_size"), model or None)
         if not picked:
             return None
-        return OllamaLLM(picked, base=ollama_base)
+        backend = OllamaLLM(picked, base=ollama_base)
+        backend.model_pinned = bool(model)
+        return backend
 
     if choice in {"openai", "remote"}:
         url = base_url or "https://api.openai.com/v1"

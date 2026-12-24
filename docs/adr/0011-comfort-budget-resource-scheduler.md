@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (docs only; planned for the next milestone)
+Accepted and implemented (milestone 4, no-lag mode). See [docs/NO_LAG.md](../NO_LAG.md).
 
 ## Context
 
@@ -37,3 +37,15 @@ loop (sandbox, measure, apply or reject, rollback).
 - Strong PCs get more capability without configuration.
 - Scheduler settings become tunable parameters judged by measured
   responsiveness.
+
+## Implementation (milestone 4)
+
+- `src/sios/comfort/`: sensors, budget (quiet / balanced / turbo), placement,
+  enforcement (cgroups v2 or systemd scope when available, else nice/ionice and
+  Ollama thread limits), background defer/pause queue, tool picking, smoothness.
+- `sios comfort [quiet|balanced|turbo]`, chat tool `comfort_status`.
+- `sios bench --smoothness` measures first token, tokens/s and user lag.
+- Streaming chat replies.
+- Measured on the development box with qwen2.5:3b under background load: chat
+  answer 345 s -> 9.9 s while the user types, user-lag median 16.9 ms -> 7.8 ms.
+
