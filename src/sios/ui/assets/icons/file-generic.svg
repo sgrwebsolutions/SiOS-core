@@ -12,6 +12,6 @@
   </defs>
   <path d="M17 10 H39 L49 20 V51 C49 53.5 47 55 44.5 55 H19.5 C17 55 15 53.5 15 51 V14 C15 11.8 15.8 10 17 10 Z" fill="url(#gSoft)" stroke="url(#g)" stroke-width="2.6" stroke-linejoin="round"/>
   <path d="M39 10 V20 H49" fill="none" stroke="url(#g)" stroke-width="2.6" stroke-linejoin="round"/>
-  <line x1="23" y1="32" x2="41" y2="32" stroke="url(#g)" stroke-width="2.8" stroke-linecap="round"/>
-  <line x1="23" y1="40" x2="36" y2="40" stroke="url(#g)" stroke-width="2.8" stroke-linecap="round"/>
+  <rect x="22" y="30" width="20" height="3" rx="1.5" fill="url(#g)"/>
+  <rect x="22" y="38" width="14" height="3" rx="1.5" fill="url(#g)"/>
 </svg>

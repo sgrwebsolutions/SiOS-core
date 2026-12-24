@@ -125,3 +125,9 @@
 - Unattended self-modification of the recovery core
 - Automatic contribute-back
 - Silent disk writes
+
+## Stage 5 — Breath evolved UI, Offline Voice & "Need a hand?" Helper — **DONE**
+- Breath evolved fullscreen Wayland shell (`labwc` + GTK4 + Cairo) with wide pebble light form, custom SVG folder/file icons, Manual Mode, and comfort-budget motion scaling (ADR 0016).
+- Offline TTS (Supertonic 3 M5 @ 0.95 / 2×F3+1×F5 @ 0.88 + pinned manifest; clean-licensed Piper fallback bundled in ISO) and push-to-talk offline STT (ADR 0017).
+- Local "Need a hand?" struggle helper with anti-annoyance suppression, back-off, intent/plan confirmation, and undo-backed execution (ADR 0018).
+- Rebuilt hybrid UEFI/BIOS live ISO (< 1 GB) verified booting directly into Breath evolved in QEMU UEFI.

@@ -26,7 +26,7 @@ class HelperUIState(str, Enum):
 
 
 class ComfortMotion(str, Enum):
-    FULL = "full"        # 30 fps smooth animations
+    FULL = "full"        # 15 fps smooth breathing
     REDUCED = "reduced"  # 10 fps gentle updates
     MINIMAL = "minimal"  # Static redraw on state change (0% idle CPU)
 
@@ -101,7 +101,7 @@ def motion_for_comfort(comfort_mode: str = "balanced", ram_gb: float = 8.0) -> C
 
 def fps_for_motion(motion: ComfortMotion) -> int:
     if motion == ComfortMotion.FULL:
-        return 30
+        return 15
     if motion == ComfortMotion.REDUCED:
         return 10
     return 0

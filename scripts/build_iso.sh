@@ -5,7 +5,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${SIOS_ISO_OUT_DIR:-/workspace/sios-iso}"
-ISO_NAME="${SIOS_ISO_NAME:-sios-0.1.0-amd64.iso}"
+ISO_NAME="${SIOS_ISO_NAME:-sios-0.2.0-stage5-amd64.iso}"
 ISO_PATH="$OUT_DIR/$ISO_NAME"
 WORK_DIR="${SIOS_ISO_WORK_DIR:-/tmp/sios-iso-work}"
 ROOTFS="$WORK_DIR/rootfs"
@@ -65,7 +65,8 @@ mount -t sysfs sys "$ROOTFS/sys"
 chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   python3 python3-minimal curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps
+apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   python3 python3-minimal curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps \
+  labwc gir1.2-gtk-4.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot alsa-utils libdrm2
 
 # Ensure btrfs is in initramfs for booting installed Btrfs @ subvolume
 grep -qxF btrfs /etc/initramfs-tools/modules || echo btrfs >> /etc/initramfs-tools/modules
@@ -104,7 +105,7 @@ ln -sf "vmlinuz-$KVER" "$ROOTFS/boot/vmlinuz"
 ln -sf "initrd.img-$KVER" "$ROOTFS/boot/initrd.img"
 
 echo "==> [3/6] Installing SiOS package and Ollama CPU/Vulkan runtime..."
-mkdir -p "$ROOTFS/opt/sios" "$ROOTFS/usr/local/bin" "$ROOTFS/usr/local/lib/ollama" "$ROOTFS/var/lib/ollama/models"
+mkdir -p "$ROOTFS/opt/sios" "$ROOTFS/opt/sios/voice/piper" "$ROOTFS/usr/local/bin" "$ROOTFS/usr/local/lib/ollama" "$ROOTFS/var/lib/ollama/models"
 cp -a "$REPO_ROOT/src" "$REPO_ROOT/pyproject.toml" "$ROOTFS/opt/sios/"
 find "$ROOTFS/opt/sios" -name "__pycache__" -type d -exec rm -rf {} +
 
@@ -114,6 +115,25 @@ export PYTHONPATH="/opt/sios/src${PYTHONPATH:+:$PYTHONPATH}"
 exec python3 -m sios "$@"
 EOF
 chmod +x "$ROOTFS/usr/local/bin/sios"
+cp -a "$REPO_ROOT/scripts/sios-session" "$ROOTFS/usr/local/bin/sios-session"
+chmod +x "$ROOTFS/usr/local/bin/sios-session"
+
+# Bundle clean-licensed Piper fallback voices (CC0 + Public Domain) for instant offline voice on first boot
+PIPER_SRC="${SIOS_PIPER_SRC:-/workspace/sios-voice/models/piper}"
+for vf in en_US-joe-medium.onnx en_US-joe-medium.onnx.json en_US-kristin-medium.onnx en_US-kristin-medium.onnx.json; do
+  if [ -f "$PIPER_SRC/$vf" ]; then
+    cp -a "$PIPER_SRC/$vf" "$ROOTFS/opt/sios/voice/piper/$vf"
+  fi
+done
+
+# Auto-start Breath evolved graphical session on tty1 (with automatic fallback to TTY sios chat)
+cat > "$ROOTFS/root/.bash_profile" <<'EOF'
+if [ "$(tty 2>/dev/null || true)" = "/dev/tty1" ] && [ -z "${SIOS_NO_UI:-}" ]; then
+  exec /usr/local/bin/sios-session
+fi
+EOF
+# Create standard user folders for Manual Mode
+mkdir -p "$ROOTFS/root/Documents" "$ROOTFS/root/Pictures" "$ROOTFS/root/Music" "$ROOTFS/root/Downloads" "$ROOTFS/root/Videos" "$ROOTFS/root/Games"
 
 # Copy Ollama binary + CPU/Vulkan libraries (skip 2.5 GB CUDA dirs!)
 cp -a /usr/local/bin/ollama "$ROOTFS/usr/local/bin/ollama"
