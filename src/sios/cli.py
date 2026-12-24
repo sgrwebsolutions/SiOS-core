@@ -50,6 +50,36 @@ def cmd_hardware(args: argparse.Namespace) -> int:
 
 
 def cmd_first_boot(args: argparse.Namespace) -> int:
+    if getattr(args, "scan_only", False):
+        from sios.first_boot import run_hardware_scan
+
+        scan = run_hardware_scan()
+        if getattr(args, "json", False):
+            _print(json.dumps(scan.to_dict(), indent=2))
+        else:
+            for beat in scan.friendly_beats:
+                _print(f"  · {beat}")
+            _print(scan.friendly_summary)
+            _print(scan.driver_summary)
+        return 0
+
+    if getattr(args, "wizard", False) or getattr(args, "defaults", False):
+        from sios.first_boot import run_first_boot_cli
+
+        answers = None
+        if getattr(args, "answers_json", None):
+            answers = json.loads(args.answers_json)
+        receipt = Path(args.receipt) if getattr(args, "receipt", None) else None
+        res = run_first_boot_cli(
+            defaults=getattr(args, "defaults", False),
+            answers=answers,
+            receipt_path=receipt,
+            output_fn=(lambda _s: None) if getattr(args, "json", False) else _print,
+        )
+        if getattr(args, "json", False):
+            _print(json.dumps(res, indent=2))
+        return 0
+
     cfg = run_first_boot(force=args.force)
     _print("SiOS is ready on this machine.")
     _print(f"Profile: {cfg['adaptive'].get('tier')}")
@@ -930,10 +960,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_hw.add_argument("--json", action="store_true")
     p_hw.set_defaults(func=cmd_hardware)
 
-    p_fb = sub.add_parser("first-boot", help="Analyze hardware and write the adaptive config")
+    p_fb = sub.add_parser("first-boot", help="Analyze hardware and run first-boot onboarding")
     p_fb.add_argument("--force", action="store_true")
     p_fb.add_argument("--fetch-model", action="store_true", help="Also download the best pinned AI model if online")
     p_fb.add_argument("--offline", action="store_true")
+    p_fb.add_argument("--wizard", action="store_true", help="Run interactive first-boot onboarding (language, voice, mode, Ants, optional import)")
+    p_fb.add_argument("--defaults", action="store_true", help="Complete first-boot onboarding non-interactively with safe defaults")
+    p_fb.add_argument("--scan-only", action="store_true", help="Run the friendly hardware scan only")
+    p_fb.add_argument("--answers-json", help="JSON object of onboarding answers (language, voice, mode, ants, import)")
+    p_fb.add_argument("--receipt", help="Path to install-receipt.json (default: /etc/sios/install-receipt.json)")
+    p_fb.add_argument("--json", action="store_true", help="Print machine-readable JSON output")
     p_fb.set_defaults(func=cmd_first_boot)
 
     p_chat = sub.add_parser("chat", help="Talk to SiOS")
@@ -1118,6 +1154,13 @@ def build_parser() -> argparse.ArgumentParser:
             "goal-game-plan",
             "goal-game-working",
             "goal-game-ready",
+            "first-boot-scan",
+            "first-boot-language",
+            "first-boot-voice",
+            "first-boot-mode",
+            "first-boot-ants",
+            "first-boot-import",
+            "first-boot-ready",
         ],
     )
     p_ui.add_argument("--state-file", help="Path to a text file watched for live screen switches")

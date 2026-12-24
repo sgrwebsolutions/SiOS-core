@@ -305,6 +305,7 @@ def launch_breath_ui(
             stack.add_named(self._build_working_screen(), "working")
             stack.add_named(self._build_ready_screen(), "ready")
             stack.add_named(self._build_manual_screen(), "manual")
+            stack.add_named(self._build_first_boot_screen(), "first_boot")
 
             # Floating non-modal "Need a hand?" container at bottom center
             self.helper_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -548,6 +549,119 @@ def launch_breath_ui(
 
             box.append(row)
             return box
+
+        def _build_first_boot_screen(self) -> Gtk.Widget:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+            box.set_valign(Gtk.Align.CENTER)
+            box.set_halign(Gtk.Align.CENTER)
+            box.set_margin_start(48)
+            box.set_margin_end(48)
+
+            box.append(self._make_lightform_area("first_boot", 580, 420, state_override="working"))
+
+            title = Gtk.Label(label="Getting to know your PC…")
+            title.add_css_class("sios-ready-title")
+            title.set_wrap(True)
+            title.set_justify(Gtk.Justification.CENTER)
+            self.fb_title_lbl = title
+            box.append(title)
+
+            sub = Gtk.Label(label="")
+            sub.add_css_class("sios-status-pill")
+            sub.set_wrap(True)
+            sub.set_max_width_chars(68)
+            sub.set_justify(Gtk.Justification.CENTER)
+            self.fb_sub_lbl = sub
+            box.append(sub)
+
+            btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+            btn_row.set_halign(Gtk.Align.CENTER)
+            self.fb_btn_row = btn_row
+            box.append(btn_row)
+            return box
+
+        def _render_first_boot(self) -> None:
+            flow = ctrl.first_boot_flow
+            if flow is None or not hasattr(self, "fb_btn_row"):
+                return
+            from sios.first_boot import ANTS_HONEST_SUMMARY, FirstBootStep, SUPPORTED_LANGUAGES, VOICE_OPTIONS
+
+            while True:
+                child = self.fb_btn_row.get_first_child()
+                if child is None:
+                    break
+                self.fb_btn_row.remove(child)
+
+            def _add_btn(label: str, cb: Any, primary: bool = False) -> None:
+                b = Gtk.Button(label=label)
+                b.add_css_class("sios-btn-primary" if primary else "sios-btn-secondary")
+                b.connect("clicked", lambda _w: cb())
+                self.fb_btn_row.append(b)
+
+            step = flow.step
+            if step == FirstBootStep.SCAN:
+                self.fb_title_lbl.set_label(flow.current_beat)
+                summary = flow.scan.friendly_summary if flow.scan else "Checking CPU, memory, graphics, sound, and mic…"
+                self.fb_sub_lbl.set_label(summary)
+                self.fb_sub_lbl.set_visible(True)
+                def _continue_scan() -> None:
+                    flow.finish_scan()
+                    self._sync_ui()
+                _add_btn("Continue", _continue_scan, primary=True)
+            elif step == FirstBootStep.LANGUAGE:
+                self.fb_title_lbl.set_label("Which language do you prefer?")
+                self.fb_sub_lbl.set_label("Used for chat and local voice recognition. You can change it anytime.")
+                self.fb_sub_lbl.set_visible(True)
+                for code, name in SUPPORTED_LANGUAGES:
+                    _add_btn(name, lambda c=code: (flow.choose_language(c), self._sync_ui()), primary=(code == "en"))
+            elif step == FirstBootStep.VOICE:
+                self.fb_title_lbl.set_label("Pick a voice for SiOS")
+                self.fb_sub_lbl.set_label("100% offline on your PC. Male voice 2 or Female voice 3, or keep it quiet.")
+                self.fb_sub_lbl.set_visible(True)
+                for opt in VOICE_OPTIONS:
+                    vid = opt["id"]
+                    _add_btn(opt["label"], lambda v=vid: (flow.choose_voice(v), self._sync_ui()), primary=(vid == "male"))
+            elif step == FirstBootStep.MODE:
+                self.fb_title_lbl.set_label("How should SiOS improve itself?")
+                self.fb_sub_lbl.set_label("Local mode improves only when needed or asked. Connected mode can also pull vetted updates from GitHub.")
+                self.fb_sub_lbl.set_visible(True)
+                _add_btn("Local mode (recommended)", lambda: (flow.choose_mode("local"), self._sync_ui()), primary=True)
+                _add_btn("Connected mode", lambda: (flow.choose_mode("connected"), self._sync_ui()), primary=False)
+            elif step == FirstBootStep.ANTS:
+                self.fb_title_lbl.set_label("Join the optional Ants network?")
+                self.fb_sub_lbl.set_label(ANTS_HONEST_SUMMARY)
+                self.fb_sub_lbl.set_visible(True)
+                _add_btn("Keep off (default)", lambda: self._fb_after_ants(False), primary=True)
+                _add_btn("Join Ants", lambda: self._fb_after_ants(True), primary=False)
+            elif step == FirstBootStep.IMPORT:
+                self.fb_title_lbl.set_label(flow.import_offer.question or "Bring over files from your old OS?")
+                self.fb_sub_lbl.set_label("Copy only — your old OS and files are never modified. Offered once; always optional.")
+                self.fb_sub_lbl.set_visible(True)
+                _add_btn("Yes, bring my files", lambda: self._fb_finish("yes"), primary=True)
+                _add_btn("Not now", lambda: self._fb_finish("not_now"), primary=False)
+                _add_btn("Never", lambda: self._fb_finish("never"), primary=False)
+            else:
+                self._fb_finish()
+
+        def _fb_after_ants(self, opt_in: bool) -> None:
+            flow = ctrl.first_boot_flow
+            if flow is None:
+                return
+            from sios.first_boot import FirstBootStep
+            nxt = flow.choose_ants(opt_in)
+            if nxt == FirstBootStep.READY:
+                self._fb_finish()
+            else:
+                self._sync_ui()
+
+        def _fb_finish(self, import_choice: str | None = None) -> None:
+            flow = ctrl.first_boot_flow
+            if flow is not None:
+                if import_choice is not None:
+                    flow.choose_import(import_choice)
+                flow.apply()
+            ctrl.finish_first_boot()
+            self._sync_ui()
 
         def _build_manual_screen(self) -> Gtk.Widget:
             root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -1294,6 +1408,7 @@ def launch_breath_ui(
                 self.ready_secondary_btn.set_label(ctrl.ready_secondary_label)
             self._render_helper_overlay()
             self._render_goal_overlay()
+            self._render_first_boot()
             for da in self.draw_areas.values():
                 da.queue_draw()
 
@@ -1369,6 +1484,33 @@ def launch_breath_ui(
                 ctrl.dismiss_helper()
                 ctrl.clear_goal_overlays()
                 ctrl.finish_ready("Everything is ready. You wanna play now?", "Play now", "Later")
+            elif token.startswith("first-boot-"):
+                from sios.first_boot import FirstBootFlow, FirstBootStep
+
+                ctrl.dismiss_helper()
+                ctrl.clear_goal_overlays()
+                flow = FirstBootFlow(old_os_label="Windows")
+                flow.perform_scan(run_autopilot=False)
+                if token == "first-boot-scan":
+                    flow.step = FirstBootStep.SCAN
+                    ctrl.start_first_boot(flow)
+                elif token == "first-boot-language":
+                    flow.step = FirstBootStep.LANGUAGE
+                    ctrl.start_first_boot(flow)
+                elif token == "first-boot-voice":
+                    flow.step = FirstBootStep.VOICE
+                    ctrl.start_first_boot(flow)
+                elif token == "first-boot-mode":
+                    flow.step = FirstBootStep.MODE
+                    ctrl.start_first_boot(flow)
+                elif token == "first-boot-ants":
+                    flow.step = FirstBootStep.ANTS
+                    ctrl.start_first_boot(flow)
+                elif token == "first-boot-import":
+                    flow.step = FirstBootStep.IMPORT
+                    ctrl.start_first_boot(flow)
+                else:
+                    ctrl.finish_first_boot()
             self._sync_ui()
             try:
                 Path("/tmp/sios-ui-screen-done").write_text(token + "\n", encoding="utf-8")
