@@ -22,4 +22,4 @@ sios = "sios.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sios = ["py.typed"]
+sios = ["py.typed", "models_manifest.json"]
