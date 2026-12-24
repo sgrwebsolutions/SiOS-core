@@ -1,0 +1,202 @@
+{
+  "generated_at": "2026-12-24T22:39:01",
+  "box_hw": {
+    "cpu_cores": 8,
+    "ram_mb": 16002,
+    "gpus": 0
+  },
+  "models": {
+    "qwen2.5:0.5b": {
+      "model_id": "qwen2.5:0.5b",
+      "quality_score": 80.67,
+      "intent_score": 33.33,
+      "tool_json_score": 100.0,
+      "recipe_score": 40.0,
+      "multilingual_score": 100.0,
+      "user_tasks_score": 100.0,
+      "tokens_per_sec": 94.56,
+      "ttft_ms": 88.8,
+      "peak_ram_mb": 1290,
+      "within_comfort_budget": true,
+      "passed": true,
+      "tasks_run": 23,
+      "private_tasks_run": 2,
+      "notes": [],
+      "tuning_goals_score": 100.0,
+      "tuning_goals_run": 12,
+      "median_latency_ms": 7.9,
+      "llm_median_latency_ms": 305.1,
+      "observed_ram_mb": 413,
+      "model_family": "qwen"
+    },
+    "llama3.2:1b": {
+      "model_id": "llama3.2:1b",
+      "quality_score": 72.33,
+      "intent_score": 66.67,
+      "tool_json_score": 0.0,
+      "recipe_score": 40.0,
+      "multilingual_score": 100.0,
+      "user_tasks_score": 100.0,
+      "tokens_per_sec": 44.21,
+      "ttft_ms": 81.5,
+      "peak_ram_mb": 1792,
+      "within_comfort_budget": true,
+      "passed": true,
+      "tasks_run": 23,
+      "private_tasks_run": 2,
+      "notes": [],
+      "tuning_goals_score": 100.0,
+      "tuning_goals_run": 12,
+      "median_latency_ms": 4.9,
+      "llm_median_latency_ms": 947.2,
+      "observed_ram_mb": 1183,
+      "model_family": "llama"
+    },
+    "qwen2.5:1.5b": {
+      "model_id": "qwen2.5:1.5b",
+      "quality_score": 100.0,
+      "intent_score": 100.0,
+      "tool_json_score": 100.0,
+      "recipe_score": 100.0,
+      "multilingual_score": 100.0,
+      "user_tasks_score": 100.0,
+      "tokens_per_sec": 36.35,
+      "ttft_ms": 144.0,
+      "peak_ram_mb": 2150,
+      "within_comfort_budget": true,
+      "passed": true,
+      "tasks_run": 23,
+      "private_tasks_run": 2,
+      "notes": [],
+      "tuning_goals_score": 100.0,
+      "tuning_goals_run": 12,
+      "median_latency_ms": 1.5,
+      "llm_median_latency_ms": 840.4,
+      "observed_ram_mb": 1326,
+      "model_family": "qwen"
+    },
+    "qwen2.5:3b": {
+      "model_id": "qwen2.5:3b",
+      "quality_score": 100.0,
+      "intent_score": 100.0,
+      "tool_json_score": 100.0,
+      "recipe_score": 100.0,
+      "multilingual_score": 100.0,
+      "user_tasks_score": 100.0,
+      "tokens_per_sec": 18.96,
+      "ttft_ms": 270.4,
+      "peak_ram_mb": 3359,
+      "within_comfort_budget": true,
+      "passed": true,
+      "tasks_run": 23,
+      "private_tasks_run": 2,
+      "notes": [],
+      "tuning_goals_score": 100.0,
+      "tuning_goals_run": 12,
+      "median_latency_ms": 2.0,
+      "llm_median_latency_ms": 1104.3,
+      "observed_ram_mb": 2343,
+      "model_family": "qwen"
+    }
+  },
+  "decisions": {
+    "0.5b_to_3b": {
+      "should_switch": true,
+      "needs_confirmation": true,
+      "reason": "Candidate beats current brain by +19.3 pts within comfort budget.",
+      "summary": "New brain ready: qwen2.5:3b scored 100/100 (+19.3 pts, 19 tok/s) — switch now, later, or never auto?",
+      "choices": [
+        "switch_now",
+        "later",
+        "never_auto"
+      ],
+      "candidate_id": "qwen2.5:3b"
+    },
+    "3b_to_0.5b": {
+      "should_switch": false,
+      "needs_confirmation": false,
+      "reason": "Improvement -19.3 pts is below required margin +5.0 pts (candidate 80.7 vs current 100.0).",
+      "summary": "Keeping current brain (qwen2.5:0.5b did not beat it by 5+ pts).",
+      "choices": [
+        "switch_now",
+        "later",
+        "never_auto"
+      ],
+      "candidate_id": "qwen2.5:0.5b"
+    },
+    "3b_to_llama1b": {
+      "should_switch": false,
+      "needs_confirmation": false,
+      "reason": "Improvement -27.7 pts is below required margin +5.0 pts (candidate 72.3 vs current 100.0).",
+      "summary": "Keeping current brain (llama3.2:1b did not beat it by 5+ pts).",
+      "choices": [
+        "switch_now",
+        "later",
+        "never_auto"
+      ],
+      "candidate_id": "llama3.2:1b"
+    }
+  },
+  "transfer": {
+    "qwen0.5b_to_qwen3b_ok": true,
+    "qwen3b_reindex": {
+      "status": "completed",
+      "embedding_model": "embed:qwen2.5:3b",
+      "previous_embedding_model": "",
+      "entries_indexed": 9,
+      "old_index_preserved": false
+    },
+    "qwen3b_recipes": [
+      "learned_qr_reader"
+    ],
+    "qwen3b_search_top": {
+      "kind": "fact",
+      "text": "User is a systems engineer working on distributed tools",
+      "score": 0.7932
+    },
+    "qwen3b_real_recall_reply": "Your name is Alex and you are a systems engineer working on distributed tools.",
+    "qwen3b_to_llama1b_ok": true,
+    "llama1b_reindex": {
+      "status": "completed",
+      "embedding_model": "embed:llama3.2:1b",
+      "previous_embedding_model": "embed:qwen2.5:3b",
+      "entries_indexed": 9,
+      "old_index_preserved": false
+    },
+    "llama1b_search_top": {
+      "kind": "fact",
+      "text": "User is a systems engineer working on distributed tools",
+      "score": 0.8077
+    },
+    "llama1b_real_recall_reply": "Your name is Alex, and you are a systems engineer working on distributed tools."
+  },
+  "watchdog": {
+    "status": "auto_rolled_back",
+    "reason": "auto_watchdog: 3 post-switch failures observed (>= 3)",
+    "failures_observed": 3,
+    "rolled_back": true,
+    "rollback": {
+      "status": "rolled_back",
+      "reason": "auto_watchdog: 3 post-switch failures observed (>= 3)",
+      "previous_model": "llama3.2:1b",
+      "active_model": "qwen2.5:3b",
+      "message": "Rolled back to your previous brain (qwen2.5:3b). All your memory and recipes are intact."
+    }
+  },
+  "pinning": {
+    "pin": {
+      "status": "pinned",
+      "pinned_model": "qwen2.5:3b",
+      "message": "Brain pinned to qwen2.5:3b."
+    },
+    "blocked": {
+      "status": "blocked_pinned",
+      "message": "Brain is pinned to qwen2.5:3b. Unpin or pass force=True."
+    },
+    "unpin": {
+      "status": "unpinned",
+      "previous_pin": "qwen2.5:3b",
+      "message": "Brain unpinned; model scout can suggest upgrades again."
+    }
+  }
+}
