@@ -1,13 +1,14 @@
-"""Screen-aware 'Need a hand?' observer and intent inferrer (ADR 0026).
+"""Screen-aware 'Need a hand?' observer and intent inferrer (ADR 0026 + ADR 0037).
 
 Reads the focused window title, app_id, and AT-SPI accessibility labels under
 labwc/Wayland (wlr-foreign-toplevel via lswt/wlrctl) with an X11 fallback.
+Optional OCR fallback is strictly opt-in (off by default) and runs in-memory only.
 
 Strict privacy guarantees:
 - 100% local, strictly in-memory rolling window (default: max 20 items, 120 s).
 - Never persisted to disk, never sent to Ants or any network endpoint.
-- Password/sensitive titles & AT-SPI password roles are scrubbed immediately.
-- Instant off switch (enabled=False) and full suppression during games/calls/fullscreen.
+- Password/sensitive titles, AT-SPI password roles, and OCR lines are scrubbed immediately.
+- Instant off switch (enabled=False) and full suppression during games/calls/fullscreen/typing/DND.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ class FocusedWindow:
     title: str
     app_id: str = ""
     a11y_labels: list[str] = field(default_factory=list)
-    backend: str = "none"  # wlr-foreign-toplevel | x11 | at-spi | mock | none
+    backend: str = "none"  # wlr-foreign-toplevel | x11 | at-spi | ocr-opt-in | mock | none
     timestamp: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,7 +44,7 @@ class FocusedWindow:
 
 @dataclass
 class ScreenOffer:
-    pill_text: str  # Always "Need a hand?"
+    pill_text: str  # Always "Need a hand?" for ScreenOffer backward compat
     intent_phrase: str
     confirm_question: str  # "<intent_phrase>, is this what you wanted to do?"
     goal_prompt: str
@@ -77,7 +78,6 @@ def read_focused_window_wayland() -> FocusedWindow | None:
     """Read focused toplevel under labwc/Wayland using wlr-foreign-toplevel tools (lswt/wlrctl)."""
     if not os.environ.get("WAYLAND_DISPLAY"):
         return None
-    # Try lswt (prints focused toplevels via wlr-foreign-toplevel-management)
     rc, out = _run_quick(["lswt", "-c", "a,t,s"])
     if rc == 0 and out:
         for line in out.splitlines():
@@ -88,7 +88,6 @@ def read_focused_window_wayland() -> FocusedWindow | None:
                     title=_scrub_text(parts[1]),
                     backend="wlr-foreign-toplevel",
                 )
-    # Try wlrctl toplevel list
     rc2, out2 = _run_quick(["wlrctl", "toplevel", "list", "state:focused"])
     if rc2 == 0 and out2:
         first = out2.splitlines()[0]
@@ -167,6 +166,40 @@ def read_atspi_labels(max_labels: int = 15) -> list[str]:
     return labels
 
 
+def read_ocr_labels(
+    *,
+    enabled: bool = False,
+    image_bytes: bytes | None = None,
+    max_labels: int = 10,
+) -> list[str]:
+    """Opt-in, strictly in-memory OCR fallback (off by default, never writes to disk)."""
+    if not enabled or not image_bytes:
+        return []
+    if not shutil.which("tesseract"):
+        return []
+    try:
+        proc = subprocess.run(
+            ["tesseract", "stdin", "stdout", "--psm", "6"],
+            input=image_bytes,
+            capture_output=True,
+            timeout=3.0,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return []
+        text = proc.stdout.decode("utf-8", errors="ignore")
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    labels: list[str] = []
+    for raw in text.splitlines():
+        cleaned = _scrub_text(raw)
+        if cleaned and cleaned != "[redacted]" and cleaned not in labels:
+            labels.append(cleaned)
+            if len(labels) >= max_labels:
+                break
+    return labels
+
+
 class ScreenObserver:
     """Privacy-first local screen observer with an in-memory rolling window and off switch."""
 
@@ -174,11 +207,13 @@ class ScreenObserver:
         self,
         *,
         enabled: bool = True,
+        ocr_fallback_enabled: bool = False,
         max_items: int = 20,
         max_age_s: float = 120.0,
         provider: Callable[[], FocusedWindow | None] | None = None,
     ) -> None:
         self.enabled = enabled
+        self.ocr_fallback_enabled = ocr_fallback_enabled
         self.max_items = max_items
         self.max_age_s = max_age_s
         self._provider = provider
@@ -205,7 +240,6 @@ class ScreenObserver:
         win = self._provider() if self._provider else (read_focused_window_wayland() or read_focused_window_x11())
         if win is None:
             return None
-        # Scrub any sensitive content before placing in rolling window
         scrubbed = FocusedWindow(
             title=_scrub_text(win.title),
             app_id=_scrub_text(win.app_id),
@@ -249,110 +283,146 @@ def infer_screen_assistance(
     if window.title == "[redacted]":
         return None
 
-    blob = " ".join([window.app_id, window.title, *window.a11y_labels]).lower()
+    blob = f"{window.app_id} {window.title} {' '.join(window.a11y_labels)}".lower()
 
-    # 1. Windows .exe / .msi / Wine error dialog
-    m_exe = re.search(r"([\w.-]+\.(?:exe|msi))", blob, re.I)
-    if ("wine" in blob or m_exe) and any(k in blob for k in ("error", "missing", "dll", "failed", "cannot", "crash")):
-        app_name = m_exe.group(1) if m_exe else "this Windows app"
-        intent = f"Run {app_name} properly on SiOS"
+    # 1. Wine / Windows executable error dialog
+    if ("wine" in blob or ".exe" in blob or ".msi" in blob) and any(
+        k in blob for k in ("error", "failed", "missing dll", "cannot", "unable", "crash")
+    ):
+        m = re.search(r"([\w.-]+\.(?:exe|msi))", f"{window.title} {' '.join(window.a11y_labels)}", re.I)
+        target = m.group(1) if m else "this Windows app"
+        phrase = f"Open {target} cleanly in an isolated SiOS compatibility prefix"
         return ScreenOffer(
             pill_text="Need a hand?",
-            intent_phrase=intent,
-            confirm_question=f"{intent}, is this what you wanted to do?",
-            goal_prompt=f"open {app_name}",
+            intent_phrase=phrase,
+            confirm_question=f"{phrase}, is this what you wanted to do?",
+            goal_prompt=f"open {target}",
             plan_steps=[
-                f"Check if {app_name} has a native Linux version first",
-                f"Set up a clean isolated Wine prefix and detect missing runtime DLLs for {app_name}",
-                f"Launch {app_name} with full undo support",
+                f"Inspect {target} and detect any missing Windows runtime/DLLs",
+                "Create a clean per-app compatibility prefix (no Wine config needed)",
+                f"Launch {target} with one-click undo",
             ],
             source_app_id=window.app_id,
         )
 
-    # 2. Sound / Audio struggle
-    if any(k in blob for k in ("pavucontrol", "sound settings", "audio settings", "volume control")) and any(
-        k in blob for k in ("muted", "no output", "dummy output", "failed", "hdmi", "no sound")
+    # 2. Sound settings with Dummy Output / Muted
+    if any(k in blob for k in ("sound", "audio", "pavucontrol", "volume")) and any(
+        k in blob for k in ("dummy output", "muted", "no output", "not working")
     ):
-        intent = "Fix your sound output"
+        phrase = "Fix your audio output and unmute sound"
         return ScreenOffer(
             pill_text="Need a hand?",
-            intent_phrase=intent,
-            confirm_question=f"{intent}, is this what you wanted to do?",
+            intent_phrase=phrase,
+            confirm_question=f"{phrase}, is this what you wanted to do?",
             goal_prompt="fix my sound",
             plan_steps=[
-                "Check audio firmware and PipeWire/PulseAudio service",
-                "Select the right output device and unmute at comfortable volume",
-                "Verify audio playback works",
+                "Inspect active audio sinks and unmute default output",
+                "Switch away from Dummy Output if a real device is available",
+                "Verify sound playback with undo saved",
             ],
             source_app_id=window.app_id,
         )
 
-    # 3. Printer setup / printing error
-    if any(k in blob for k in ("printer", "cups", "print settings")) and any(
-        k in blob for k in ("no printer", "not found", "driver", "failed", "stopped", "offline")
+    # 3. Display scaling / resolution settings
+    if any(k in blob for k in ("display", "monitor", "screen", "resolution", "scale", "hidpi")) and any(
+        k in blob for k in ("scale", "100%", "125%", "150%", "resolution", "too small", "zoom")
     ):
-        intent = "Set up your printer"
+        phrase = "Adjust display scaling so text and apps are easier to read"
         return ScreenOffer(
             pill_text="Need a hand?",
-            intent_phrase=intent,
-            confirm_question=f"{intent}, is this what you wanted to do?",
-            goal_prompt="fix my printer",
+            intent_phrase=phrase,
+            confirm_question=f"{phrase}, is this what you wanted to do?",
+            goal_prompt="change display scale to 125%",
             plan_steps=[
-                "Install driverless IPP Everywhere + Foomatic printer support",
-                "Start the CUPS printing service and discover local/network printers",
+                "Detect current display scale",
+                "Apply comfortable HiDPI scaling (e.g. 125%)",
+                "Keep one-click undo if you prefer the previous size",
             ],
             source_app_id=window.app_id,
         )
 
-    # 4. File manager / archive error on .dmg, .AppImage, .apk, .deb, .rpm
-    m_pkg = re.search(r"([\w.-]+\.(?:dmg|appimage|apk|deb|rpm|jar|flatpakref))", blob, re.I)
-    if m_pkg and any(k in blob for k in ("cannot open", "error", "unknown", "no application", "permission denied", "fuse")):
-        fname = m_pkg.group(1)
-        intent = f"Open {fname}"
-        return ScreenOffer(
-            pill_text="Need a hand?",
-            intent_phrase=intent,
-            confirm_question=f"{intent}, is this what you wanted to do?",
-            goal_prompt=f"open {fname}",
-            plan_steps=[
-                f"Inspect {fname} and choose the safest Linux-native or compatibility handler",
-                f"Run or install {fname} automatically with journal undo",
-            ],
-            source_app_id=window.app_id,
-        )
-
-    # 5. Terminal command failure
-    if any(k in window.app_id.lower() for k in ("foot", "alacritty", "terminal", "xterm", "kitty", "wezterm")) and any(
-        k in blob for k in ("command not found", "permission denied", "no such file", "unable to locate package")
+    # 4. Bluetooth headphones / pairing struggle
+    if "bluetooth" in blob and any(
+        k in blob for k in ("headphone", "earbud", "airpod", "pair", "failed", "not connected", "connecting")
     ):
-        intent = "Fix that failed command or install the missing tool"
+        phrase = "Turn on Bluetooth and connect your headphones"
         return ScreenOffer(
             pill_text="Need a hand?",
-            intent_phrase=intent,
-            confirm_question=f"{intent}, is this what you wanted to do?",
-            goal_prompt="fix failed terminal command",
+            intent_phrase=phrase,
+            confirm_question=f"{phrase}, is this what you wanted to do?",
+            goal_prompt="connect bluetooth headphones",
             plan_steps=[
-                "Identify the missing package or permission issue",
-                "Install the required tool cleanly under the undo journal",
+                "Power on Bluetooth adapter",
+                "Scan and pair/connect your headphones",
+                "Route audio output to the headphones with undo saved",
             ],
             source_app_id=window.app_id,
         )
 
-    # 6. Repeated wandering across settings windows in rolling history
+    # 5. Default browser settings
+    if any(k in blob for k in ("default app", "default browser", "web browser", "preferred applications")):
+        phrase = "Change your default web browser"
+        return ScreenOffer(
+            pill_text="Need a hand?",
+            intent_phrase=phrase,
+            confirm_question=f"{phrase}, is this what you wanted to do?",
+            goal_prompt="change default browser",
+            plan_steps=[
+                "Check installed web browsers",
+                "Set your chosen browser as the system default",
+                "Save an undo entry so you can switch back anytime",
+            ],
+            source_app_id=window.app_id,
+        )
+
+    # 6. File manager empty search / looking for downloaded file
+    if any(k in blob for k in ("downloads", "files", "file manager")) and any(
+        k in blob for k in ("no files found", "no results", "0 items", "search")
+    ):
+        phrase = "Find your recently downloaded file"
+        return ScreenOffer(
+            pill_text="Need a hand?",
+            intent_phrase=phrase,
+            confirm_question=f"{phrase}, is this what you wanted to do?",
+            goal_prompt="find my downloaded file",
+            plan_steps=[
+                "Search Downloads and user folders for recent files",
+                "Show the matching file and offer to open it directly",
+            ],
+            source_app_id=window.app_id,
+        )
+
+    # 7. Network / Wi-Fi error
+    if any(k in blob for k in ("wi-fi", "wifi", "network", "nm-connection")) and any(
+        k in blob for k in ("disconnected", "failed", "no internet", "cannot connect")
+    ):
+        phrase = "Reconnect your Wi-Fi and check internet access"
+        return ScreenOffer(
+            pill_text="Need a hand?",
+            intent_phrase=phrase,
+            confirm_question=f"{phrase}, is this what you wanted to do?",
+            goal_prompt="fix my wifi connection",
+            plan_steps=[
+                "Enable Wi-Fi radio and check available networks",
+                "Reconnect to your saved network with undo logged",
+            ],
+            source_app_id=window.app_id,
+        )
+
+    # 8. Repeated settings wandering across distinct settings windows in rolling history
     if history and len(history) >= 4:
-        settings_titles = {
-            h.title for h in history if any(k in (h.app_id + " " + h.title).lower() for k in ("settings", "control", "config", "driver"))
-        }
-        if len(settings_titles) >= 3:
-            intent = "Find the right setting or install a missing driver"
+        settings_wins = [w for w in history if "settings" in w.title.lower() or "control" in w.app_id.lower()]
+        distinct_titles = {w.title.lower() for w in settings_wins}
+        if len(distinct_titles) >= 3:
+            phrase = "Find and change the system setting you're looking for"
             return ScreenOffer(
                 pill_text="Need a hand?",
-                intent_phrase=intent,
-                confirm_question=f"{intent}, is this what you wanted to do?",
-                goal_prompt="scan hardware drivers and settings",
+                intent_phrase=phrase,
+                confirm_question=f"{phrase}, is this what you wanted to do?",
+                goal_prompt="help me change a system setting",
                 plan_steps=[
-                    "Scan for missing hardware drivers or misconfigured audio/network/printer settings",
-                    "Offer a one-click reversible fix",
+                    "Tell me the setting in plain words",
+                    "Apply it safely with one-click undo",
                 ],
                 source_app_id=window.app_id,
             )
