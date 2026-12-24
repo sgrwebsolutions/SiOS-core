@@ -337,3 +337,172 @@ def run_prechecks(
         if bl.status != "block":
             items.append(check_ntfs_state(ntfs_partition))
     return PrecheckReport(items=items)
+
+def parse_dumpe2fs_block_size(output: str) -> dict[str, int | None]:
+    """Parse block size, block count, and free blocks from 'dumpe2fs -h'."""
+    info: dict[str, int | None] = {
+        "block_size": None,
+        "block_count": None,
+        "free_blocks": None,
+    }
+    m_bs = re.search(r"Block size:\s*(\d+)", output, re.I)
+    if m_bs:
+        info["block_size"] = int(m_bs.group(1))
+    m_bc = re.search(r"Block count:\s*(\d+)", output, re.I)
+    if m_bc:
+        info["block_count"] = int(m_bc.group(1))
+    m_fb = re.search(r"Free blocks:\s*(\d+)", output, re.I)
+    if m_fb:
+        info["free_blocks"] = int(m_fb.group(1))
+    return info
+
+
+def parse_resize2fs_min_blocks(output: str) -> int | None:
+    """Parse minimum filesystem size in blocks from 'resize2fs -P'."""
+    m = re.search(r"Estimated minimum size of the filesystem:\s*(\d+)", output, re.I)
+    return int(m.group(1)) if m else None
+
+
+def check_ext4_state(
+    partition_path: str,
+    *,
+    dumpe2fs_output: str | None = None,
+    resize2fs_output: str | None = None,
+) -> CheckItem:
+    """Inspect an ext4 partition safely (read-only) for health and minimum shrink size."""
+    if dumpe2fs_output is None:
+        rc_d, out_d, err_d = _run(["dumpe2fs", "-h", partition_path], timeout=20)
+        if rc_d != 0:
+            return CheckItem(
+                name="ext4_state",
+                status="block",
+                message=f"Could not inspect ext4 partition {partition_path}: {(err_d or out_d).strip()[:200]}",
+                fix="Run a filesystem check (fsck) from your current Linux system before installing alongside.",
+            )
+        dumpe2fs_output = out_d
+
+    meta = parse_dumpe2fs_block_size(dumpe2fs_output)
+    bs = meta["block_size"] or 4096
+    bc = meta["block_count"]
+    fb = meta["free_blocks"]
+
+    dirty = bool(re.search(r"Filesystem state:\s*.*(error|not clean)", dumpe2fs_output, re.I))
+    if dirty:
+        return CheckItem(
+            name="ext4_state",
+            status="block",
+            message=f"Linux ext4 partition {partition_path} is marked dirty or has errors. Refusing to resize.",
+            fix="Boot your current Linux OS and let it finish fsck cleanly, then restart from the SiOS USB.",
+            details=meta,
+        )
+
+    if resize2fs_output is None:
+        rc_r, out_r, err_r = _run(["resize2fs", "-P", partition_path], timeout=30)
+        resize2fs_output = (out_r + "\n" + err_r) if rc_r == 0 else ""
+
+    min_blocks = parse_resize2fs_min_blocks(resize2fs_output)
+    safety_bytes = 64 * 1024 * 1024
+    min_bytes: int | None = None
+    if min_blocks is not None:
+        min_bytes = min_blocks * bs + safety_bytes
+    elif bc is not None and fb is not None:
+        min_bytes = max(0, (bc - fb) * bs) + safety_bytes
+
+    vol_bytes = (bc * bs) if bc is not None else None
+    details: dict[str, Any] = {
+        "block_size": bs,
+        "volume_bytes": vol_bytes,
+        "min_bytes": min_bytes,
+        "dirty": False,
+    }
+    return CheckItem(
+        name="ext4_state",
+        status="ok",
+        message=f"Linux ext4 partition {partition_path} is clean and safe to resize.",
+        details=details,
+    )
+
+
+def parse_os_prober(output: str) -> list[dict[str, str]]:
+    """Parse standard os-prober lines ('/dev/sda1:Windows 11:Windows:efi')."""
+    entries: list[dict[str, str]] = []
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line or ":" not in line:
+            continue
+        parts = line.split(":")
+        if len(parts) < 4:
+            continue
+        dev, long_name, short_name, loader = parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip().lower()
+        kind = "windows" if "windows" in (long_name + short_name).lower() else "linux"
+        entries.append({
+            "device": dev,
+            "name": long_name or short_name or "Your old OS",
+            "short_name": short_name,
+            "kind": kind,
+            "loader": loader,
+        })
+    return entries
+
+
+def detect_old_os_boot(
+    esp_mount: Path | None = None,
+    *,
+    os_prober_output: str | None = None,
+    partitions: list[Any] | None = None,
+) -> dict[str, Any]:
+    """Detect the existing OS for the 'Your old OS' GRUB entry (ESP + os-prober + ext4 fallback)."""
+    if esp_mount is not None and esp_mount.is_dir():
+        efi_found = detect_esp_bootloaders(esp_mount)
+        if efi_found:
+            first = efi_found[0]
+            return {
+                "name": first["name"],
+                "kind": first["kind"],
+                "efi_path": first["efi_path"],
+                "source": "esp",
+            }
+
+    if os_prober_output is None:
+        rc, out, _ = _run(["os-prober"], timeout=20)
+        os_prober_output = out if rc == 0 else ""
+    probed = parse_os_prober(os_prober_output)
+    if probed:
+        first = probed[0]
+        return {
+            "name": first["name"],
+            "kind": first["kind"],
+            "device": first["device"],
+            "loader": first["loader"],
+            "efi_path": "/EFI/Microsoft/Boot/bootmgfw.efi" if first["kind"] == "windows" else None,
+            "source": "os-prober",
+        }
+
+    if partitions:
+        for p in partitions:
+            fs = (getattr(p, "fstype", None) or "").lower()
+            if fs == "ntfs":
+                return {
+                    "name": getattr(p, "label", None) or "Windows",
+                    "kind": "windows",
+                    "device": getattr(p, "device", ""),
+                    "efi_path": "/EFI/Microsoft/Boot/bootmgfw.efi",
+                    "source": "partition",
+                }
+        for p in partitions:
+            fs = (getattr(p, "fstype", None) or "").lower()
+            if fs in {"ext4", "ext3", "xfs", "btrfs"}:
+                return {
+                    "name": getattr(p, "label", None) or "Linux",
+                    "kind": "linux",
+                    "device": getattr(p, "device", ""),
+                    "efi_path": None,
+                    "source": "partition",
+                }
+
+    return {
+        "name": "Your old OS",
+        "kind": "unknown",
+        "efi_path": "/EFI/Microsoft/Boot/bootmgfw.efi",
+        "source": "default",
+    }
