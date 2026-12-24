@@ -808,6 +808,63 @@ def launch_breath_ui(
             except Exception:
                 pass
 
+            # Self-Improvement Loop controls (Pause/Resume, Ask first, Journal, Undo last)
+            try:
+                from sios.self_improve.apply import rollback_last_improvement
+                from sios.self_improve.journal import (
+                    format_improvement_journal,
+                    load_improve_settings,
+                    update_improve_settings,
+                )
+
+                si_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                si_cfg = load_improve_settings()
+                si_pause_btn = Gtk.Button(label="Improve: Paused" if si_cfg.paused else "Improve: On")
+                si_pause_btn.add_css_class("sios-pill-btn")
+
+                def _toggle_si_pause(_b: Gtk.Button) -> None:
+                    cur = load_improve_settings()
+                    nxt = update_improve_settings(paused=not cur.paused)
+                    si_pause_btn.set_label("Improve: Paused" if nxt.paused else "Improve: On")
+
+                si_pause_btn.connect("clicked", _toggle_si_pause)
+                si_row.append(si_pause_btn)
+
+                si_ask_btn = Gtk.Button(label="Ask first: On" if si_cfg.approval_required else "Ask first: Off")
+                si_ask_btn.add_css_class("sios-pill-btn")
+
+                def _toggle_si_ask(_b: Gtk.Button) -> None:
+                    cur = load_improve_settings()
+                    nxt = update_improve_settings(approval_required=not cur.approval_required)
+                    si_ask_btn.set_label("Ask first: On" if nxt.approval_required else "Ask first: Off")
+
+                si_ask_btn.connect("clicked", _toggle_si_ask)
+                si_row.append(si_ask_btn)
+
+                si_log_btn = Gtk.Button(label="What SiOS improved")
+                si_log_btn.add_css_class("sios-pill-btn")
+
+                def _show_si_journal(_b: Gtk.Button) -> None:
+                    ctrl.reply_text = format_improvement_journal(limit=10)
+                    self._sync_ui()
+
+                si_log_btn.connect("clicked", _show_si_journal)
+                si_row.append(si_log_btn)
+
+                si_undo_btn = Gtk.Button(label="Undo last")
+                si_undo_btn.add_css_class("sios-pill-btn")
+
+                def _undo_si_last(_b: Gtk.Button) -> None:
+                    _ok, msg = rollback_last_improvement()
+                    ctrl.reply_text = msg
+                    self._sync_ui()
+
+                si_undo_btn.connect("clicked", _undo_si_last)
+                si_row.append(si_undo_btn)
+                card.append(si_row)
+            except Exception:
+                pass
+
             return card
 
         def _toggle_settings(self) -> None:

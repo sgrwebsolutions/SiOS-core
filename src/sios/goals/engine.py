@@ -324,6 +324,12 @@ class GoalEngine:
                         steps_executed=executed,
                         journal_ids=journal_ids,
                     )
+                    try:
+                        from sios.self_improve.observe import record_signal
+
+                        record_signal("user_cancel", f"goal.{plan.intent.goal_id}", ok=False)
+                    except Exception:
+                        pass
                 return GoalExecutionResult(
                     ok=False,
                     goal_id=intent.goal_id,
@@ -434,6 +440,12 @@ class GoalEngine:
                     steps_executed=executed,
                     journal_ids=journal_ids,
                 )
+                try:
+                    from sios.self_improve.observe import record_signal
+
+                    record_signal("goal_failure", f"goal.{plan.intent.goal_id}", ok=False, error_code=str(msg)[:120])
+                except Exception:
+                    pass
                 return GoalExecutionResult(
                     ok=False,
                     goal_id=intent.goal_id,

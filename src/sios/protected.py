@@ -11,6 +11,10 @@ SYSTEM_PROTECTED_PREFIXES = (
     "/boot",
     "/efi",
     "/etc/fstab",
+    "/etc/default/grub",
+    "/etc/grub.d",
+    "/etc/initramfs-tools",
+    "/etc/systemd/system",
     "/etc/passwd",
     "/etc/shadow",
     "/etc/group",
@@ -25,7 +29,8 @@ SYSTEM_PROTECTED_PREFIXES = (
     "/dev",
 )
 
-# Relative to the project root. Improvement patches may not touch these.
+# Relative to the project root. Improvement patches may not touch these
+# (recovery core, chat path, voice path, UI shell, and the improvement loop itself).
 CORE_RELATIVE_PREFIXES = (
     "src/sios/core/",
     "src/sios/protected.py",
@@ -34,6 +39,10 @@ CORE_RELATIVE_PREFIXES = (
     "src/sios/__main__.py",
     "src/sios/agent.py",
     "src/sios/improve.py",
+    "src/sios/self_improve/",
+    "src/sios/voice/",
+    "src/sios/ui/",
+    "src/sios/install/",
 )
 
 # Improvement is allowed only under these prefixes (relative to project root).

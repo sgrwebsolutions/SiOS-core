@@ -178,6 +178,12 @@ def _apply_undo(undo: dict[str, Any]) -> str:
 
 def undo_last() -> str:
     """Undo the most recent action that can be undone."""
+    try:
+        from sios.self_improve.observe import record_signal
+
+        record_signal("user_undo", "journal.undo_last", ok=True)
+    except Exception:
+        pass
     entries = read_entries()
     skipped: list[str] = []
     for index in range(len(entries) - 1, -1, -1):

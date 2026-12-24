@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -912,6 +913,49 @@ class RealGoalSystem:
             "mic_muted": "MUTED" in out.upper(),
         }
 
+    def _verify_audio_signal(self, path: Path) -> tuple[bool, float, float]:
+        """Verify non-silent audio frames (rms_amplitude, duration_s) via sox stats or WAV PCM."""
+        if shutil.which("sox"):
+            rc_st, out_st = self._run(["sox", str(path), "-n", "stats"], timeout=15.0)
+            if rc_st == 0:
+                rms = 0.0
+                dur = 0.0
+                for line in out_st.splitlines():
+                    low = line.lower()
+                    if "rms" in low and "amplitude" in low:
+                        parts = line.split()
+                        try:
+                            rms = float(parts[-1])
+                        except (ValueError, IndexError):
+                            pass
+                    elif low.startswith("length s"):
+                        parts = line.split()
+                        try:
+                            dur = float(parts[-1])
+                        except (ValueError, IndexError):
+                            pass
+                if rms > 0.005 and dur > 0.05:
+                    return True, round(rms, 4), round(dur, 3)
+        # Fallback pure-Python WAV PCM verification
+        try:
+            import math as _math
+            import struct as _struct
+            import wave as _wave
+
+            with _wave.open(str(path), "rb") as wf:
+                nframes = wf.getnframes()
+                rate = wf.getframerate() or 1
+                width = wf.getsampwidth()
+                raw = wf.readframes(min(nframes, rate * 2))
+            dur = nframes / float(rate)
+            if width == 2 and len(raw) >= 2:
+                samples = _struct.unpack(f"<{len(raw) // 2}h", raw)
+                rms = _math.sqrt(sum(s * s for s in samples) / max(1, len(samples))) / 32768.0
+                return (rms > 0.005 and dur > 0.05), round(rms, 4), round(dur, 3)
+        except Exception:
+            pass
+        return False, 0.0, 0.0
+
     def _play_local_audio(self, target: str) -> tuple[bool, str, dict[str, Any] | None]:
         path = Path(target).expanduser()
         if not path.is_file():
@@ -920,21 +964,44 @@ class RealGoalSystem:
             os.environ.get("SIOS_HEADLESS") == "1"
             or (not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"))
         )
+        sig_ok, rms_amp, dur_s = self._verify_audio_signal(path)
         # Prefer paplay if PulseAudio sink is active (works with module-null-sink in headless!)
         if shutil.which("paplay"):
             rc_s, out_s = self._run(["pactl", "list", "short", "sinks"], timeout=5.0)
             if rc_s == 0 and out_s.strip():
+                t0 = time.monotonic()
                 rc, out = self._run(["paplay", str(path)], timeout=30.0)
+                elapsed = round(time.monotonic() - t0, 3)
                 if rc == 0:
-                    self._log_exec({"action": "play_local_audio", "player": "paplay", "target": str(path), "ok": True, "sink": out_s.splitlines()[0]})
-                    return True, f"Played {path.name} via PulseAudio (paplay).", None
+                    verified = bool(sig_ok and elapsed >= min(0.15, dur_s * 0.5))
+                    self._log_exec({
+                        "action": "play_local_audio",
+                        "player": "paplay",
+                        "target": str(path),
+                        "ok": True,
+                        "sink": out_s.splitlines()[0],
+                        "audio_verified": verified,
+                        "rms_amplitude": rms_amp,
+                        "duration_s": dur_s,
+                        "playback_elapsed_s": elapsed,
+                    })
+                    return True, f"Played {path.name} via PulseAudio (paplay, verified={verified}, rms={rms_amp}).", None
         # Try mpv (pulse or null sink when headless)
         if shutil.which("mpv"):
             ao = "null" if headless else "auto"
             rc, out = self._run(["mpv", "--no-video", f"--ao={ao}", "--really-quiet", str(path)], timeout=30.0)
             if rc == 0:
-                self._log_exec({"action": "play_local_audio", "player": "mpv", "ao": ao, "target": str(path), "ok": True})
-                return True, f"Played {path.name} via mpv (ao={ao}).", None
+                self._log_exec({
+                    "action": "play_local_audio",
+                    "player": "mpv",
+                    "ao": ao,
+                    "target": str(path),
+                    "ok": True,
+                    "audio_verified": sig_ok,
+                    "rms_amplitude": rms_amp,
+                    "duration_s": dur_s,
+                })
+                return True, f"Played {path.name} via mpv (ao={ao}, verified={sig_ok}).", None
         # Try sox / play
         if shutil.which("sox"):
             if headless:
@@ -942,8 +1009,17 @@ class RealGoalSystem:
             else:
                 rc, out = self._run(["play", "-q", str(path)], timeout=30.0)
             if rc == 0:
-                self._log_exec({"action": "play_local_audio", "player": "sox", "target": str(path), "ok": True, "stats": out[:400]})
-                return True, f"Played {path.name} via sox.", None
+                self._log_exec({
+                    "action": "play_local_audio",
+                    "player": "sox",
+                    "target": str(path),
+                    "ok": True,
+                    "audio_verified": sig_ok,
+                    "rms_amplitude": rms_amp,
+                    "duration_s": dur_s,
+                    "stats": out[:400],
+                })
+                return True, f"Played {path.name} via sox (verified={sig_ok}, rms={rms_amp}).", None
         # Try aplay
         if shutil.which("aplay") and not headless:
             rc, out = self._run(["aplay", "-q", str(path)], timeout=30.0)

@@ -97,6 +97,40 @@ class Agent:
             return self._handle(user_text)
 
     def _handle(self, user_text: str) -> AgentTurn:
+        # Self-improvement journal & rollback intents (EN / FR / RU) work with any model.
+        from sios.self_improve.journal import (
+            format_improvement_journal,
+            parse_improve_intent,
+            update_improve_settings,
+        )
+        from sios.self_improve.apply import rollback_last_improvement
+
+        imp_intent = parse_improve_intent(user_text or "")
+        if imp_intent is not None:
+            action, lang = imp_intent
+            self.history.append({"role": "user", "content": user_text})
+            if action == "show_journal":
+                reply = format_improvement_journal(limit=10, lang=lang)
+            elif action == "undo_last":
+                _ok, reply = rollback_last_improvement(lang=lang)
+            elif action == "pause":
+                update_improve_settings(paused=True)
+                reply = (
+                    "Améliorations automatiques mises en pause." if lang == "fr"
+                    else ("Самоулучшения приостановлены." if lang == "ru"
+                          else "Self-improvements paused. Say 'resume improvements' anytime.")
+                )
+            else:
+                update_improve_settings(paused=False)
+                reply = (
+                    "Améliorations automatiques reprises." if lang == "fr"
+                    else ("Самоулучшения возобновлены." if lang == "ru"
+                          else "Self-improvements resumed.")
+                )
+            self.history.append({"role": "assistant", "content": reply})
+            self._log(user_text, reply, [f"self_improve:{action}"])
+            return AgentTurn(user_text, reply, [reply], getattr(self.backend, "name", "unknown"), [f"self_improve:{action}"])
+
         # "Undo" must always work, whatever model is behind the chat.
         if UNDO_PHRASES.match(user_text or ""):
             from sios.journal import undo_last

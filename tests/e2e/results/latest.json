@@ -1,16 +1,18 @@
 {
-  "timestamp_utc": "2026-12-24T14:57:19.276827+00:00",
+  "timestamp_utc": "2026-12-24T17:27:19.405970+00:00",
   "environment": "Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)",
-  "passed_count": 5,
-  "total_count": 5,
-  "total_duration_s": 40.73,
+  "passed_count": 6,
+  "total_count": 6,
+  "total_duration_s": 42.02,
   "scenarios": [
     {
       "id": "scenario_a_local_audio",
+      "audio_verified": true,
+      "rms_amplitude": 0.3453,
       "title": "Play local audio file from minimal system (install audio stack + player + verify playback)",
       "passed": true,
-      "duration_s": 14.02,
-      "goal_id": "goal-4746afde",
+      "duration_s": 13.18,
+      "goal_id": "goal-2ff052d5",
       "pre_state": {
         "has_sox": false,
         "audio_service_running": false
@@ -26,7 +28,11 @@
           "player": "paplay",
           "target": "/tmp/e2e_song.wav",
           "ok": true,
-          "sink": "0\tauto_null\tmodule-null-sink.c\ts16le 2ch 44100Hz\tIDLE"
+          "sink": "0\tauto_null\tmodule-null-sink.c\ts16le 2ch 44100Hz\tIDLE",
+          "audio_verified": true,
+          "rms_amplitude": 0.3453,
+          "duration_s": 0.5,
+          "playback_elapsed_s": 1.966
         }
       },
       "steps_completed": [
@@ -43,8 +49,8 @@
       "id": "scenario_b_browser_url",
       "title": "Play song URL needing browser (ask preference -> install firefox-esr -> open headless)",
       "passed": true,
-      "duration_s": 6.37,
-      "goal_id": "goal-c7314471",
+      "duration_s": 6.16,
+      "goal_id": "goal-f9d3bf69",
       "pre_state": {
         "browser": null
       },
@@ -71,8 +77,8 @@
       "id": "scenario_c_steam_on_demand",
       "title": "Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer)",
       "passed": true,
-      "duration_s": 18.06,
-      "goal_id": "goal-a8dcd23a",
+      "duration_s": 20.34,
+      "goal_id": "goal-4085f02f",
       "pre_state": {
         "i386": false,
         "steam_installer": false
@@ -97,8 +103,8 @@
       "id": "scenario_d_composer_unseen_task",
       "title": "Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution)",
       "passed": true,
-      "duration_s": 0.1,
-      "goal_id": "goal-b37ecff3",
+      "duration_s": 0.09,
+      "goal_id": "goal-cc474afd",
       "safety_safe": true,
       "sandbox_backend": "restricted_tempdir",
       "sandbox_ok": true,
@@ -115,12 +121,25 @@
       "id": "scenario_e_whole_goal_undo",
       "title": "Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip)",
       "passed": true,
-      "duration_s": 2.18,
+      "duration_s": 2.14,
       "zip_removed": true,
-      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-b37ecff3'.",
+      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-cc474afd'.",
       "firefox_before_undo": true,
       "firefox_after_undo": false,
-      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-c7314471'."
+      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-f9d3bf69'."
+    },
+    {
+      "id": "scenario_f_self_improvement_loop",
+      "title": "Real self-improvement loop (observe -> propose -> bwrap sandbox -> 3 trials -> apply -> rollback)",
+      "passed": true,
+      "duration_s": 0.11,
+      "redacted_ok": true,
+      "status": "applied",
+      "sandbox_backend": "restricted_tempdir",
+      "file_created": true,
+      "journal_ok": true,
+      "rolled_back_clean": true,
+      "summary": "status=applied, backend=restricted_tempdir, rollback=True"
     }
   ]
 }
