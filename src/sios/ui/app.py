@@ -300,7 +300,8 @@ def launch_breath_ui(
     voice_cfg = load_voice_settings()
     helper_cfg = load_helper_settings()
     detector = StruggleDetector(settings=helper_cfg)
-    help_flow = HelpFlowSession(detector, lang=str(cfg.get("language", "en") or "en"))
+    from sios.config import load_config as _load_sios_cfg
+    help_flow = HelpFlowSession(detector, lang=str(_load_sios_cfg().get("language", "en") or "en"))
     recorder = PushToTalkRecorder(preferred_mic=voice_cfg.preferred_mic, store_audio_opt_in=voice_cfg.store_audio_opt_in)
     active_synth = VoiceSynthesizer(voice_cfg, comfort_mode=comfort_mode)
     state_watch_path = Path(state_file) if state_file else (
@@ -1867,6 +1868,10 @@ def launch_breath_ui(
 
         def _apply_demo_screen(self, name: str) -> None:
             token = name.strip().lower()
+            if self.quick_settings_box is not None and token != "manual-quicksettings":
+                self.quick_settings_box.set_visible(False)
+            if self.notifications_box is not None and token != "manual-notifications":
+                self.notifications_box.set_visible(False)
             if token == "home":
                 ctrl.dismiss_helper()
                 ctrl.go_home()
@@ -1904,27 +1909,23 @@ def launch_breath_ui(
                 ctrl.enter_manual()
                 self._show_manual_windows()
             elif token == "helper-plan":
+                from sios.helper import HelperOffer
                 ctrl.enter_manual()
                 self._populate_manual_folders()
-                dec = detector.observe(
-                    StruggleEvent("app_launch_failed", "/home/sios/Downloads/PhotoshopSetup.exe", "exit 127", 127)
-                )
-                if dec.offer:
-                    help_flow.start_offer(dec.offer)
-                    help_flow.accept_offer()
-                    ctrl.show_helper_offer(dec.offer)
-                    ctrl.accept_helper_pill()
+                offer = HelperOffer("demo-plan", "app_launch_failed", "app_launch_failed:photoshopsetup.exe", "/home/sios/Downloads/PhotoshopSetup.exe", "app_launch_failed", "exit 127")
+                help_flow.start_offer(offer)
+                help_flow.accept_offer()
+                ctrl.show_helper_offer(offer)
+                ctrl.accept_helper_pill()
             elif token == "helper-alternatives":
+                from sios.helper import HelperOffer
                 ctrl.enter_manual()
                 self._populate_manual_folders()
-                dec = detector.observe(
-                    StruggleEvent("help_query_in_search", "how do i change display scaling", "100% too small")
-                )
-                if dec.offer:
-                    help_flow.start_offer(dec.offer)
-                    help_flow.reject_guess()
-                    ctrl.show_helper_offer(dec.offer)
-                    ctrl.helper_state = HelperUIState.ALTERNATIVES
+                offer = HelperOffer("demo-alt", "help_query_in_search", "help_query_in_search:display_scale", "how do i change display scaling", "help_query_in_search", "100% too small")
+                help_flow.start_offer(offer)
+                help_flow.reject_guess()
+                ctrl.show_helper_offer(offer)
+                ctrl.helper_state = HelperUIState.ALTERNATIVES
             elif token == "goal-music-question":
                 from sios.goals.engine import GoalEngine
                 from sios.goals.system import SimulatedGoalSystem, make_profile
