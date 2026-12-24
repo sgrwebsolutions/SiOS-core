@@ -53,6 +53,11 @@ def cmd_first_boot(args: argparse.Namespace) -> int:
     cfg = run_first_boot(force=args.force)
     _print("SiOS is ready on this machine.")
     _print(f"Profile: {cfg['adaptive'].get('tier')}")
+    if getattr(args, "fetch_model", False):
+        from sios.models import fetch_first_boot_model
+
+        res = fetch_first_boot_model(offline=getattr(args, "offline", False))
+        _print(f"Model: {res.message}")
     _print("You can talk to me with: sios chat")
     return 0
 
@@ -289,19 +294,66 @@ def cmd_log(args: argparse.Namespace) -> int:
 
 
 def cmd_installer(args: argparse.Namespace) -> int:
-    if not args.choice:
-        _print(QUESTION)
-        _print("  1. Install SiOS alongside your current OS")
-        _print("  2. Replace everything with SiOS only")
-        _print("Re-run with --choice dual-boot or --choice replace.")
-        return 0
-    choice = CHOICE_DUAL if args.choice in {"dual-boot", "alongside", "1"} else None
-    if args.choice in {"replace", "2"}:
-        choice = CHOICE_REPLACE
-    if choice is None:
-        _print("Choice must be dual-boot or replace.")
+    from pathlib import Path
+    from sios.install.executor import execute_install
+    from sios.install.planner import DEFAULT_MIN_OLD_OS_FREE_BYTES, DEFAULT_MIN_SIOS_BYTES, GIB
+    from sios.install.ui import build_installer_screen, format_screen, run_text_installer
+
+    choice_raw = args.choice
+    confirm_replace = bool(getattr(args, "confirm_replace", False))
+    if not choice_raw:
+        if getattr(args, "interactive", False):
+            mode, confirmed = run_text_installer()
+            if not mode:
+                return 1
+            choice_raw = mode
+            confirm_replace = confirm_replace or confirmed
+        else:
+            screen = build_installer_screen()
+            if getattr(args, "json", False):
+                _print(json.dumps(screen.to_dict(), indent=2))
+            else:
+                _print(format_screen(screen))
+                _print("\nRe-run with --choice alongside|replace (or --interactive).")
+            return 0
+
+    mode = "alongside" if choice_raw in {"dual-boot", "alongside", "1"} else None
+    if choice_raw in {"replace", "2"}:
+        mode = "replace"
+    if mode is None:
+        _print("Choice must be alongside (dual-boot) or replace.")
         return 2
-    plan = build_plan(choice, dry_run=not args.real)
+
+    target_disk = getattr(args, "target_disk", None)
+    if target_disk:
+        min_sios = int(args.min_sios_gb * GIB) if getattr(args, "min_sios_gb", None) else DEFAULT_MIN_SIOS_BYTES
+        min_old = int(args.min_old_free_gb * GIB) if getattr(args, "min_old_free_gb", None) is not None else DEFAULT_MIN_OLD_OS_FREE_BYTES
+        req_bytes = int(args.size_gb * GIB) if getattr(args, "size_gb", None) else None
+        rootfs = Path(args.rootfs) if getattr(args, "rootfs", None) else None
+        res = execute_install(
+            mode=mode,
+            target_disk=target_disk,
+            rootfs_source=rootfs,
+            real=bool(args.real),
+            understand=bool(args.understand),
+            confirm_replace=confirm_replace,
+            confirm_bitlocker_key=bool(getattr(args, "confirm_bitlocker_key", False)),
+            requested_sios_bytes=req_bytes,
+            min_sios_bytes=min_sios,
+            min_old_os_free_bytes=min_old,
+            extra_cmdline=getattr(args, "extra_cmdline", "quiet") or "quiet",
+        )
+        if getattr(args, "json", False):
+            _print(json.dumps(res.to_dict(), indent=2))
+        else:
+            _print(res.message)
+            for step in res.steps_completed:
+                _print(f"  - {step}")
+        return 0 if res.ok else 1
+
+    # Legacy lsblk dry-run planner when no --target-disk is passed
+    legacy_choice = CHOICE_DUAL if mode == "alongside" else CHOICE_REPLACE
+    plan = build_plan(legacy_choice, dry_run=not args.real)
     _print(execute_plan(plan, real=args.real, understand=args.understand))
     return 0
 
@@ -353,7 +405,21 @@ def cmd_history(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_model(_: argparse.Namespace) -> int:
+def cmd_model(args: argparse.Namespace) -> int:
+    if getattr(args, "action", None) == "fetch":
+        from sios.models import fetch_first_boot_model
+
+        res = fetch_first_boot_model(
+            dry_run=bool(getattr(args, "dry_run", False)),
+            offline=bool(getattr(args, "offline", False)),
+            tier=getattr(args, "tier", None),
+        )
+        if getattr(args, "json", False):
+            _print(json.dumps(res.to_dict(), indent=2))
+        else:
+            _print(res.message)
+        return 0 if res.status != "error" else 1
+
     from sios.llm import describe_backend, ollama_models, select_backend
 
     run_first_boot()
@@ -363,6 +429,35 @@ def cmd_model(_: argparse.Namespace) -> int:
     _print(f"Hardware profile: {(cfg.get('adaptive') or {}).get('tier', 'unknown')}")
     _print(f"SiOS would chat with: {describe_backend(select_backend())}")
     return 0
+
+
+def cmd_snapshot(args: argparse.Namespace) -> int:
+    from pathlib import Path
+    from sios.install.snapshots import create_snapshot, list_snapshots, rollback_snapshot
+
+    top = Path(args.top)
+    if args.action == "list":
+        snaps = list_snapshots(top)
+        if args.json:
+            _print(json.dumps([s.to_dict() for s in snaps], indent=2))
+        elif not snaps:
+            _print("No snapshots found.")
+        else:
+            for s in snaps:
+                _print(f"{s.name}  ({s.label})  {s.reason}")
+        return 0
+    if args.action == "create":
+        snap = create_snapshot(top, args.label or "manual", reason=args.reason or "")
+        _print(json.dumps(snap.to_dict(), indent=2) if args.json else f"Created snapshot: {snap.name}")
+        return 0
+    if args.action == "rollback":
+        if not args.name:
+            _print("Specify --name <snapshot_name> to roll back.")
+            return 2
+        res = rollback_snapshot(top, args.name)
+        _print(json.dumps(res, indent=2) if args.json else f"Rolled back to {res['rolled_back_to']} (previous saved as {res['previous_saved_as']}).")
+        return 0
+    return 2
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
@@ -452,6 +547,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_fb = sub.add_parser("first-boot", help="Analyze hardware and write the adaptive config")
     p_fb.add_argument("--force", action="store_true")
+    p_fb.add_argument("--fetch-model", action="store_true", help="Also download the best pinned AI model if online")
+    p_fb.add_argument("--offline", action="store_true")
     p_fb.set_defaults(func=cmd_first_boot)
 
     p_chat = sub.add_parser("chat", help="Talk to SiOS")
@@ -493,9 +590,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_log.add_argument("--limit", type=int, default=20)
     p_log.set_defaults(func=cmd_log)
 
-    p_ins = sub.add_parser("installer", help="Plan a dual-boot or replace install (dry-run by default)")
-    p_ins.add_argument("--choice", help="dual-boot or replace")
-    p_ins.add_argument("--real", action="store_true", help="Request real mode (still refuses disk writes)")
+    p_ins = sub.add_parser("installer", aliases=["install"], help="Install SiOS alongside or replace (dry-run by default)")
+    p_ins.add_argument("--choice", help="alongside (dual-boot) or replace")
+    p_ins.add_argument("--interactive", action="store_true", help="Ask the one install question interactively")
+    p_ins.add_argument("--target-disk", help="Target block device (e.g. /dev/sda or /dev/loop0)")
+    p_ins.add_argument("--rootfs", help="Path to SiOS rootfs directory or filesystem.squashfs")
+    p_ins.add_argument("--size-gb", type=float, help="Optional SiOS partition size in GiB (slider)")
+    p_ins.add_argument("--min-sios-gb", type=float, help="Minimum SiOS size in GiB (default 40)")
+    p_ins.add_argument("--min-old-free-gb", type=float, help="Minimum free space kept for old OS in GiB (default 10)")
+    p_ins.add_argument("--extra-cmdline", default="quiet", help="Extra kernel cmdline parameters")
+    p_ins.add_argument("--confirm-replace", action="store_true", help="Confirm erasing disk in replace mode")
+    p_ins.add_argument("--confirm-bitlocker-key", action="store_true", help="Confirm you have your BitLocker recovery key")
+    p_ins.add_argument("--real", action="store_true", help="Actually partition and install")
+    p_ins.add_argument("--json", action="store_true")
     p_ins.add_argument(
         "--i-understand-this-will-modify-disks",
         dest="understand",
@@ -522,8 +629,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_hist.add_argument("--limit", type=int, default=20)
     p_hist.set_defaults(func=cmd_history)
 
-    p_model = sub.add_parser("model", help="Show which language model SiOS picked for this machine")
+    p_model = sub.add_parser("model", help="Show or fetch the language model SiOS picked for this machine")
+    p_model.add_argument("action", nargs="?", choices=["status", "fetch"])
+    p_model.add_argument("--dry-run", action="store_true")
+    p_model.add_argument("--offline", action="store_true")
+    p_model.add_argument("--tier", help="Override hardware tier (nano, lite, standard, performance)")
+    p_model.add_argument("--json", action="store_true")
     p_model.set_defaults(func=cmd_model)
+
+    p_snap = sub.add_parser("snapshot", help="Manage Btrfs system snapshots (@, @snapshots)")
+    p_snap.add_argument("action", choices=["list", "create", "rollback"])
+    p_snap.add_argument("--top", default="/.snapshots_top", help="Mountpoint of Btrfs top-level (subvolid=5)")
+    p_snap.add_argument("--label", default="manual")
+    p_snap.add_argument("--reason", default="")
+    p_snap.add_argument("--name", help="Snapshot name for rollback")
+    p_snap.add_argument("--json", action="store_true")
+    p_snap.set_defaults(func=cmd_snapshot)
 
     p_bench = sub.add_parser("bench", help="Run the scoreboard of everyday tasks and print a score")
     p_bench.add_argument("--mock", action="store_true", help="Use the no-model planner (default)")

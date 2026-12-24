@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# Build the SiOS Debian 13 hybrid live/install ISO (BIOS + UEFI + Secure Boot, < 2 GB).
+# Includes SiOS, Ollama CPU/Vulkan runtime, and pre-imported qwen2.5:0.5b offline fallback model.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT_DIR="${SIOS_ISO_OUT_DIR:-/workspace/sios-iso}"
+ISO_NAME="${SIOS_ISO_NAME:-sios-0.1.0-amd64.iso}"
+ISO_PATH="$OUT_DIR/$ISO_NAME"
+WORK_DIR="${SIOS_ISO_WORK_DIR:-/tmp/sios-iso-work}"
+ROOTFS="$WORK_DIR/rootfs"
+ISO_DIR="$WORK_DIR/iso"
+MODEL_GGUF="${SIOS_TINY_MODEL:-/workspace/sios-models/qwen2.5-0.5b-instruct-q4_k_m.gguf}"
+MODEL_SHA256="74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+MAX_ISO_BYTES=$((2 * 1024 * 1024 * 1024))
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "Run as root (sudo $0)" >&2
+  exit 1
+fi
+
+if [ ! -f "$MODEL_GGUF" ]; then
+  echo "Tiny offline fallback model missing: $MODEL_GGUF" >&2
+  exit 1
+fi
+
+echo "==> Verifying tiny fallback model SHA-256..."
+ACTUAL_SHA="$(sha256sum "$MODEL_GGUF" | awk '{print $1}')"
+if [ "$ACTUAL_SHA" != "$MODEL_SHA256" ]; then
+  echo "SHA-256 mismatch for $MODEL_GGUF: expected $MODEL_SHA256, got $ACTUAL_SHA" >&2
+  exit 1
+fi
+
+cleanup_mounts() {
+  for m in "$ROOTFS/dev/pts" "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/run"; do
+    mountpoint -q "$m" 2>/dev/null && umount -lf "$m" || true
+  done
+}
+trap cleanup_mounts EXIT
+
+mkdir -p "$OUT_DIR"
+rm -rf "$WORK_DIR"
+mkdir -p "$ROOTFS" "$ISO_DIR/live" "$ISO_DIR/boot/grub" "$ISO_DIR/EFI/BOOT" "$ISO_DIR/EFI/debian"
+
+echo "==> [1/6] Bootstrapping minimal Debian 13 (trixie) rootfs..."
+debootstrap --variant=minbase --arch=amd64 trixie "$ROOTFS" http://deb.debian.org/debian
+
+echo "==> [2/6] Configuring system and installing kernel, live-boot, and installer tools..."
+cat > "$ROOTFS/etc/apt/sources.list" <<'EOF'
+deb http://deb.debian.org/debian trixie main contrib non-free-firmware
+deb http://deb.debian.org/debian-security trixie-security main contrib non-free-firmware
+EOF
+
+echo "sios" > "$ROOTFS/etc/hostname"
+cat > "$ROOTFS/etc/hosts" <<'EOF'
+127.0.0.1 localhost
+127.0.1.1 sios
+EOF
+
+mount --bind /dev "$ROOTFS/dev"
+mount --bind /dev/pts "$ROOTFS/dev/pts"
+mount -t proc proc "$ROOTFS/proc"
+mount -t sysfs sys "$ROOTFS/sys"
+
+chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   python3 python3-minimal curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps
+
+# Ensure btrfs is in initramfs for booting installed Btrfs @ subvolume
+grep -qxF btrfs /etc/initramfs-tools/modules || echo btrfs >> /etc/initramfs-tools/modules
+update-initramfs -u -k all
+
+# Create sios user with passwordless sudo
+useradd -m -s /bin/bash -G sudo sios || true
+echo "sios:sios" | chpasswd
+echo "root:sios" | chpasswd
+echo "sios ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/sios
+chmod 440 /etc/sudoers.d/sios
+
+# Autologin on tty1 and serial ttyS0 for seamless live boot & testing
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
+EOF
+
+mkdir -p /etc/systemd/system/serial-getty@ttyS0.service.d
+cat > /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --keep-baud 115200,57600,38400,9600 %I vt220
+EOF
+
+# Strip apt caches and docs to keep ISO well under 2 GB
+apt-get clean
+rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /tmp/*
+CHROOT_EOF
+
+# Ensure /boot/vmlinuz and /boot/initrd.img symlinks exist
+KVER="$(basename "$(ls "$ROOTFS"/boot/vmlinuz-* | sort -V | tail -n1)" | sed 's/^vmlinuz-//')"
+ln -sf "vmlinuz-$KVER" "$ROOTFS/boot/vmlinuz"
+ln -sf "initrd.img-$KVER" "$ROOTFS/boot/initrd.img"
+
+echo "==> [3/6] Installing SiOS package and Ollama CPU/Vulkan runtime..."
+mkdir -p "$ROOTFS/opt/sios" "$ROOTFS/usr/local/bin" "$ROOTFS/usr/local/lib/ollama" "$ROOTFS/var/lib/ollama/models"
+cp -a "$REPO_ROOT/src" "$REPO_ROOT/pyproject.toml" "$ROOTFS/opt/sios/"
+find "$ROOTFS/opt/sios" -name "__pycache__" -type d -exec rm -rf {} +
+
+cat > "$ROOTFS/usr/local/bin/sios" <<'EOF'
+#!/usr/bin/env bash
+export PYTHONPATH="/opt/sios/src${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m sios "$@"
+EOF
+chmod +x "$ROOTFS/usr/local/bin/sios"
+
+# Copy Ollama binary + CPU/Vulkan libraries (skip 2.5 GB CUDA dirs!)
+cp -a /usr/local/bin/ollama "$ROOTFS/usr/local/bin/ollama"
+for item in /usr/local/lib/ollama/*; do
+  base="$(basename "$item")"
+  case "$base" in
+    cuda_*) continue ;;
+    *) cp -a "$item" "$ROOTFS/usr/local/lib/ollama/" ;;
+  esac
+done
+
+# Pre-import qwen2.5:0.5b into the rootfs Ollama store using host ollama (only 1 copy stored!)
+echo "==> [4/6] Pre-importing tiny offline fallback model (qwen2.5:0.5b)..."
+TMP_OLLAMA_PORT=11499
+OLLAMA_HOST="127.0.0.1:$TMP_OLLAMA_PORT" OLLAMA_MODELS="$ROOTFS/var/lib/ollama/models" /usr/local/bin/ollama serve >/tmp/sios-iso-ollama.log 2>&1 &
+OLLAMA_PID=$!
+sleep 2
+cat > "$WORK_DIR/Modelfile.0.5b" <<EOF
+FROM $MODEL_GGUF
+SYSTEM """You are SiOS, a calm, simple assistant that runs the computer for the user."""
+PARAMETER stop "<|im_start|>"
+PARAMETER stop "<|im_end|>"
+PARAMETER temperature 0.2
+EOF
+OLLAMA_HOST="127.0.0.1:$TMP_OLLAMA_PORT" /usr/local/bin/ollama create qwen2.5:0.5b -f "$WORK_DIR/Modelfile.0.5b"
+kill "$OLLAMA_PID" 2>/dev/null || true
+wait "$OLLAMA_PID" 2>/dev/null || true
+
+# Systemd service for Ollama in SiOS
+cat > "$ROOTFS/etc/systemd/system/ollama.service" <<'EOF'
+[Unit]
+Description=Ollama Local AI Service (SiOS)
+After=local-fs.target
+
+[Service]
+Type=simple
+Environment="HOME=/var/lib/ollama"
+Environment="OLLAMA_HOST=127.0.0.1:11434"
+Environment="OLLAMA_MODELS=/var/lib/ollama/models"
+ExecStart=/usr/local/bin/ollama serve
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+ln -sf /etc/systemd/system/ollama.service "$ROOTFS/etc/systemd/system/multi-user.target.wants/ollama.service"
+
+# Also set OLLAMA_MODELS globally in /etc/environment
+echo "OLLAMA_MODELS=/var/lib/ollama/models" >> "$ROOTFS/etc/environment"
+echo "OLLAMA_HOST=127.0.0.1:11434" >> "$ROOTFS/etc/environment"
+
+# Create SiOS live welcome banner
+cat > "$ROOTFS/etc/motd" <<'EOF'
+
+  Welcome to SiOS — talk to your computer.
+  - Talk to SiOS:      sios chat
+  - Install to disk:   sios install --interactive
+  - Fetch full model:  sios model fetch
+
+EOF
+
+cleanup_mounts
+
+echo "==> [5/6] Building SquashFS image (zstd)..."
+cp "$ROOTFS/boot/vmlinuz-$KVER" "$ISO_DIR/live/vmlinuz"
+cp "$ROOTFS/boot/initrd.img-$KVER" "$ISO_DIR/live/initrd.img"
+mksquashfs "$ROOTFS" "$ISO_DIR/live/filesystem.squashfs"   -comp zstd -Xcompression-level 12 -b 1M -no-recovery -noappend
+
+echo "==> [6/6] Building hybrid BIOS + UEFI + Secure Boot ISO..."
+cat > "$ISO_DIR/boot/grub/grub.cfg" <<'EOF'
+set timeout=3
+set default=0
+serial --unit=0 --speed=115200
+terminal_input console serial
+terminal_output console serial
+
+menuentry "SiOS Live & Installer" {
+  linux /live/vmlinuz boot=live quiet console=tty0 console=ttyS0,115200n8
+  initrd /live/initrd.img
+}
+
+menuentry "SiOS Live (Safe Graphics)" {
+  linux /live/vmlinuz boot=live nomodeset console=tty0 console=ttyS0,115200n8
+  initrd /live/initrd.img
+}
+EOF
+
+# Stub grub.cfg for Debian signed gcdx64.efi.signed (looks in /EFI/debian/grub.cfg)
+cat > "$ISO_DIR/EFI/debian/grub.cfg" <<'EOF'
+insmod iso9660
+insmod search_label
+search --no-floppy --label --set=root SIOS_LIVE
+set prefix=($root)/boot/grub
+configfile /boot/grub/grub.cfg
+EOF
+
+# UEFI Secure Boot files on ISO root + inside efi.img (FAT image for El Torito)
+cp /usr/lib/shim/shimx64.efi.signed "$ISO_DIR/EFI/BOOT/BOOTX64.EFI"
+cp /usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed "$ISO_DIR/EFI/BOOT/grubx64.efi"
+cp /usr/lib/shim/mmx64.efi.signed "$ISO_DIR/EFI/BOOT/mmx64.efi"
+
+EFI_IMG="$ISO_DIR/boot/grub/efi.img"
+dd if=/dev/zero of="$EFI_IMG" bs=1M count=12 status=none
+mkfs.vfat -F 16 -n SIOS_EFI "$EFI_IMG" >/dev/null
+mmd -i "$EFI_IMG" ::/EFI ::/EFI/BOOT ::/EFI/debian
+mcopy -i "$EFI_IMG" "$ISO_DIR/EFI/BOOT/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$EFI_IMG" "$ISO_DIR/EFI/BOOT/grubx64.efi" ::/EFI/BOOT/grubx64.efi
+mcopy -i "$EFI_IMG" "$ISO_DIR/EFI/BOOT/mmx64.efi" ::/EFI/BOOT/mmx64.efi
+mcopy -i "$EFI_IMG" "$ISO_DIR/EFI/debian/grub.cfg" ::/EFI/debian/grub.cfg
+
+# BIOS El Torito + isohybrid boot image (i386-pc) + modules
+# Note: -O i386-pc-eltorito already includes cdboot.img; do NOT prepend cdboot.img again.
+cp -a /usr/lib/grub/i386-pc "$ISO_DIR/boot/grub/i386-pc"
+cat > "$WORK_DIR/bios-early.cfg" <<'EOF'
+search --no-floppy --label --set=root SIOS_LIVE
+set prefix=($root)/boot/grub
+configfile /boot/grub/grub.cfg
+EOF
+grub-mkimage \
+  -O i386-pc-eltorito \
+  -c "$WORK_DIR/bios-early.cfg" \
+  -p /boot/grub \
+  -o "$ISO_DIR/boot/grub/bios.img" \
+  biosdisk iso9660 part_gpt part_msdos normal search search_label linux configfile echo serial terminal ls minicmd
+
+xorriso -as mkisofs   -iso-level 3   -full-iso9660-filenames   -volid "SIOS_LIVE"   -output "$ISO_PATH"   -eltorito-boot boot/grub/bios.img     -no-emul-boot -boot-load-size 4 -boot-info-table     --grub2-boot-info     --grub2-mbr /usr/lib/grub/i386-pc/boot_hybrid.img   -eltorito-alt-boot     -e boot/grub/efi.img     -no-emul-boot     -isohybrid-gpt-basdat   "$ISO_DIR"
+
+ISO_BYTES="$(stat -c%s "$ISO_PATH")"
+sha256sum "$ISO_PATH" > "$ISO_PATH.sha256"
+echo "==> Built ISO: $ISO_PATH ($ISO_BYTES bytes / $((ISO_BYTES / 1024 / 1024)) MiB)"
+if [ "$ISO_BYTES" -ge "$MAX_ISO_BYTES" ]; then
+  echo "ERROR: ISO exceeds 2 GB GitHub release asset limit!" >&2
+  exit 1
+fi
+echo "==> ISO size check PASSED (< 2 GB)."

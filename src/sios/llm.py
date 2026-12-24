@@ -647,11 +647,15 @@ def select_backend(force: str | None = None) -> LLMBackend:
     ollama_base = base_url.removesuffix("/v1") if base_url and choice == "ollama" else OLLAMA_BASE
 
     def ollama_backend(require_enabled: bool) -> LLMBackend | None:
-        if require_enabled and not adaptive.get("enable_local_llm", True):
-            return None
         installed = ollama_models(ollama_base)
         if installed is None:
             return None
+        if require_enabled and not adaptive.get("enable_local_llm", True):
+            # Allow tiny offline fallback models (e.g. 0.5b) even on nano hardware
+            tiny = [m for m in installed if "0.5b" in m.lower() or "tiny" in m.lower()]
+            if not tiny:
+                return None
+            installed = tiny
         picked = choose_ollama_model(installed, adaptive.get("local_model_size"), model or None)
         if not picked:
             return None
