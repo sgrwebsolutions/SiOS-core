@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
-from typing import Sequence
+from typing import Any, Sequence
 
 from sios import __version__
 from sios.agent import build_agent
@@ -56,6 +57,110 @@ def cmd_first_boot(args: argparse.Namespace) -> int:
     return 0
 
 
+def _background_gate(name: str) -> bool:
+    """Background work waits for a comfortable moment. False = deferred."""
+    try:
+        from sios.comfort import enforce, jobs
+
+        if not enforce.enabled():
+            return True
+        ok, waited, reason = jobs.wait_until_comfortable(max_wait=float(os.environ.get("SIOS_BG_MAX_WAIT", "120")))
+        if not ok:
+            jobs.defer(name, [], reason)
+            _print(f"SiOS: I'll run {name} later, when the computer is comfortable ({reason}).")
+            return False
+        if waited > 1:
+            _print(f"SiOS: Waited {waited:.0f}s for a comfortable moment.")
+    except Exception:
+        pass
+    return True
+
+
+def _renice_background() -> None:
+    try:
+        from sios.comfort import enforce
+
+        if enforce.enabled():
+            enforce.place_background(os.getpid())
+    except Exception:
+        pass
+
+
+class _Streamer:
+    """Prints reply tokens as they arrive, so the chat feels fast."""
+
+    def __init__(self) -> None:
+        self.shown = False
+        self.buf = ""
+
+    def __call__(self, piece: str) -> None:
+        import sys
+
+        if not self.shown:
+            sys.stdout.write("SiOS: ")
+            self.shown = True
+        self.buf += piece
+        sys.stdout.write(piece)
+        sys.stdout.flush()
+
+    def finish(self, reply: str) -> None:
+        import sys
+
+        if self.shown and self.buf.strip() == reply.strip():
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+        elif self.shown:
+            # The final reply differs from what was streamed (e.g. a tool summary).
+            sys.stdout.write("\n" + f"SiOS: {reply}\n")
+            sys.stdout.flush()
+        else:
+            _print(f"SiOS: {reply}")
+        self.shown = False
+        self.buf = ""
+
+
+def _attach_stream(agent: Any) -> _Streamer | None:
+    import sys
+
+    if os.environ.get("SIOS_STREAM", "on") == "off" or not sys.stdout.isatty():
+        return None
+    if not hasattr(agent.backend, "on_token"):
+        return None
+    streamer = _Streamer()
+    agent.backend.on_token = streamer
+    return streamer
+
+
+def cmd_comfort(args: argparse.Namespace) -> int:
+    from sios.comfort import MODES
+    from sios.comfort.budget import compute, describe, get_mode, set_mode as set_comfort
+    from sios.comfort.sensors import sample
+
+    value = (args.value or "").strip().lower()
+    if value:
+        if value not in MODES:
+            _print("Choose quiet, balanced or turbo.")
+            return 1
+        set_comfort(value)
+        _print(f"No-lag mode set to {value}.")
+    reading = sample()
+    budget = compute(reading, get_mode())
+    if args.json:
+        import json
+
+        from sios.comfort import enforce
+        from sios.comfort.placement import choose, detect_accelerators
+        from sios.llm import ollama_models
+
+        installed = ollama_models() or []
+        placement = choose(reading, budget, installed, accel=detect_accelerators())
+        _print(json.dumps({"budget": budget.to_dict(), "placement": placement.to_dict(),
+                           "enforcement": enforce.method(), "summary": describe(budget)}, indent=2))
+        return 0
+    _print("SiOS: " + describe(budget))
+    return 0
+
+
 def cmd_chat(args: argparse.Namespace) -> int:
     run_first_boot()
     agent = build_agent(mock=args.mock, auto_confirm=args.yes)
@@ -64,11 +169,15 @@ def cmd_chat(args: argparse.Namespace) -> int:
     chat_backend = describe_backend(agent.backend)
     if args.voice:
         _print("Voice is planned. Using chat for now.")
+    streamer = _attach_stream(agent)
     messages = list(args.once or [])
     if messages:
         for message in messages:
             turn = agent.handle(message)
-            _print(f"SiOS: {turn.reply}")
+            if streamer:
+                streamer.finish(turn.reply)
+            else:
+                _print(f"SiOS: {turn.reply}")
         return 0
     _print("SiOS is ready. Type a message, or 'quit' to leave. Say 'undo' to undo the last change.")
     if args.verbose:
@@ -90,7 +199,10 @@ def cmd_chat(args: argparse.Namespace) -> int:
             _print(f"SiOS: {format_recent()}")
             continue
         turn = agent.handle(user)
-        _print(f"SiOS: {turn.reply}")
+        if streamer:
+            streamer.finish(turn.reply)
+        else:
+            _print(f"SiOS: {turn.reply}")
         if args.verbose and turn.tools_used:
             _print(f"(tools: {', '.join(turn.tools_used)})")
     return 0
@@ -131,6 +243,9 @@ def cmd_update(_: argparse.Namespace) -> int:
 
 
 def cmd_improve(args: argparse.Namespace) -> int:
+    if not getattr(args, "now", False) and not _background_gate("the self-improvement check"):
+        return 0
+    _renice_background()
     result = run_improvement_cycle(demo=True)
     _print(result.summary())
     return 0 if result.accepted or args.allow_reject else 1
@@ -252,6 +367,10 @@ def cmd_bench(args: argparse.Namespace) -> int:
         _print(f"Added {len(added)} failed task(s) as bench cases." if added else "No failed tasks found.")
         return 0
     backend = "mock" if args.mock else (args.backend or "mock")
+    if getattr(args, "background", False):
+        if not _background_gate("the scoreboard"):
+            return 0
+        _renice_background()
     report = run_bench(backend, only=args.only.split(",") if args.only else None)
     save_report(report)
     if args.json:
@@ -340,6 +459,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_imp = sub.add_parser("improve", help="Run one safe self-improvement cycle")
     p_imp.add_argument("--allow-reject", action="store_true")
+    p_imp.add_argument("--now", action="store_true", help="Run now, without waiting for a comfortable moment")
     p_imp.set_defaults(func=cmd_improve)
 
     p_rb = sub.add_parser("rollback", help="Restore the last snapshot")
@@ -394,6 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--expect-tool", help="With --add: comma-separated tools that should be used")
     p_bench.add_argument("--expect-reply", help="With --add: text the reply should contain (| for alternatives)")
     p_bench.add_argument("--add-failed", action="store_true", help="Add failed tasks from history as bench cases")
+    p_bench.add_argument("--background", action="store_true", help="Run as background work: wait for a comfortable moment and keep low priority")
     p_bench.set_defaults(func=cmd_bench)
 
     add_hive_parser(sub)
@@ -406,6 +527,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_recipes = sub.add_parser("recipes", help="Show saved open-anything recipes")
     p_recipes.set_defaults(func=cmd_recipes)
+
+    p_comfort = sub.add_parser("comfort", help="No-lag mode: show how much the AI uses, or set quiet/balanced/turbo")
+    p_comfort.add_argument("value", nargs="?", help="quiet, balanced or turbo")
+    p_comfort.add_argument("--json", action="store_true", help="Show the detailed measurements")
+    p_comfort.set_defaults(func=cmd_comfort)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -439,7 +440,55 @@ class OllamaLLM:
         self.base = base.rstrip("/")
         self.timeout = timeout
         self.num_ctx = num_ctx
+        self.num_ctx_fixed = "SIOS_NUM_CTX" in os.environ
+        if self.num_ctx_fixed:
+            try:
+                self.num_ctx = int(os.environ["SIOS_NUM_CTX"])
+            except ValueError:
+                pass
         self.last_stats: dict[str, Any] = {}
+        self.last_budget: dict[str, Any] = {}
+        self.last_placement: dict[str, Any] = {}
+
+    on_token: Any = None  # optional callback(str) for streamed replies
+
+    def _plan(self) -> tuple[dict[str, Any], str]:
+        """Comfort-budget options for this call: threads, context, GPU layers, mmap, keep_alive."""
+        options: dict[str, Any] = {"temperature": 0.1, "num_ctx": self.num_ctx}
+        keep_alive = "30m"
+        try:
+            from sios.comfort import enforce
+
+            if not enforce.enabled():
+                return options, keep_alive
+            from sios.comfort.budget import compute, get_mode
+            from sios.comfort.placement import choose, detect_accelerators
+            from sios.comfort.sensors import sample
+
+            reading = sample()
+            budget = compute(reading, get_mode())
+            tier = None
+            try:
+                from sios.config import load_config
+
+                tier = (load_config().get("adaptive") or {}).get("tier")
+            except Exception:
+                tier = None
+            placement = choose(
+                reading, budget, [self.model], preferred=self.model, tier=tier, accel=detect_accelerators()
+            )
+            if not self.num_ctx_fixed:
+                options["num_ctx"] = placement.num_ctx
+            options["num_thread"] = placement.num_thread
+            options["num_gpu"] = placement.num_gpu
+            options["use_mmap"] = placement.use_mmap
+            keep_alive = placement.keep_alive
+            self.last_budget = budget.to_dict()
+            self.last_placement = placement.to_dict()
+            enforce.tune_ollama(budget, self.base)
+        except Exception:
+            pass
+        return options, keep_alive
 
     def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
         system = AGENT_SYSTEM_PROMPT
@@ -447,14 +496,24 @@ class OllamaLLM:
         if extra:
             system += "\nWhat you know about the user:\n" + "\n".join(m.get("content", "") for m in extra)
         convo = [m for m in messages if m.get("role") != "memory"]
+        try:
+            from sios.comfort.toolpick import pick
+
+            tools = pick(convo, tools)
+        except Exception:
+            pass
+        options, keep_alive = self._plan()
+        stream = self.on_token is not None and os.environ.get("SIOS_STREAM", "on") != "off"
         body = {
             "model": self.model,
             "messages": _native_messages(convo, system),
             "tools": _tools_payload(tools),
-            "stream": False,
-            "keep_alive": "30m",
-            "options": {"temperature": 0.1, "num_ctx": self.num_ctx},
+            "stream": stream,
+            "keep_alive": keep_alive,
+            "options": options,
         }
+        started = time.monotonic()
+        first_token_s: float | None = None
         req = urllib.request.Request(
             self.base + "/api/chat",
             data=json.dumps(body).encode("utf-8"),
@@ -463,7 +522,34 @@ class OllamaLLM:
         )
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
+                if stream:
+                    raw: dict[str, Any] = {"message": {"content": "", "tool_calls": []}}
+                    parts: list[str] = []
+                    shown = False
+                    for line in resp:
+                        if not line.strip():
+                            continue
+                        chunk = json.loads(line.decode("utf-8"))
+                        msg = chunk.get("message") or {}
+                        piece = msg.get("content") or ""
+                        if piece:
+                            if first_token_s is None:
+                                first_token_s = time.monotonic() - started
+                            parts.append(piece)
+                            # Stream only plain replies; hide tool-call JSON from the user.
+                            joined = "".join(parts).lstrip()
+                            if not joined.startswith("{") and "<tool_call>" not in joined:
+                                self.on_token(piece)
+                                shown = True
+                        if msg.get("tool_calls"):
+                            raw["message"]["tool_calls"].extend(msg["tool_calls"])
+                        if chunk.get("done"):
+                            raw.update({k: v for k, v in chunk.items() if k != "message"})
+                    raw["message"]["content"] = "".join(parts)
+                    raw["_shown"] = shown
+                else:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                    first_token_s = time.monotonic() - started
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
             # Friendly fallback: the rule-based planner keeps the chat working.
             fallback = MockLLM().complete(convo, tools)
@@ -471,8 +557,13 @@ class OllamaLLM:
             return fallback
         self.last_stats = {
             k: raw.get(k)
-            for k in ("total_duration", "load_duration", "prompt_eval_count", "eval_count", "eval_duration")
+            for k in ("total_duration", "load_duration", "prompt_eval_count", "prompt_eval_duration",
+                      "eval_count", "eval_duration")
         }
+        self.last_stats["first_token_s"] = first_token_s
+        self.last_stats["wall_s"] = time.monotonic() - started
+        self.last_stats["tools_sent"] = len(tools)
+        self.last_stats["streamed"] = bool(stream and raw.get("_shown"))
         message = raw.get("message") or {}
         calls: list[ToolCall] = []
         for c in message.get("tool_calls") or []:
