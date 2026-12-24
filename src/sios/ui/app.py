@@ -13,13 +13,22 @@ from pathlib import Path
 from typing import Any
 
 from sios.helper import (
+    HelpFlowSession,
+    HelpFlowState,
     StruggleDetector,
     StruggleEvent,
+    SuppressionContext,
     execute_plan,
+    helper_copy,
     load_helper_settings,
     save_helper_settings,
 )
-from sios.ui.icons import FILE_ICONS, FOLDER_ICONS, file_icon_path, folder_icon_path
+from sios.ui.icons import FILE_ICONS, FOLDER_ICONS, file_icon_path, folder_icon_path, system_icon_path
+from sios.ui.manual import (
+    ManualShellState,
+    SUPPORTED_DISPLAY_SCALES,
+    SUPPORTED_KEYBOARD_LAYOUTS,
+)
 from sios.ui.glasswidget import GlassFormView, resolve_renderer
 from sios.ui.state import (
     ComfortMotion,
@@ -28,6 +37,7 @@ from sios.ui.state import (
     UIScreen,
     fps_for_motion,
     motion_for_comfort,
+    transition_duration_ms,
 )
 from sios.voice import (
     VoiceSettings,
@@ -206,6 +216,48 @@ button.sios-pill-btn-accent {
   font-size: 15px;
   color: #36394a;
 }
+
+.sios-manual-topbar {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1.5px solid rgba(255, 255, 255, 0.94);
+  border-radius: 28px;
+  box-shadow: 0 10px 28px rgba(84, 92, 130, 0.10);
+  padding: 6px 14px;
+}
+
+.sios-manual-search {
+  background: rgba(255, 255, 255, 0.84);
+  border: 1.2px solid rgba(196, 202, 232, 0.72);
+  border-radius: 22px;
+  padding: 4px 14px;
+  min-width: 240px;
+  font-size: 14px;
+  color: #2b2d38;
+}
+
+.sios-quick-drawer {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1.5px solid rgba(255, 255, 255, 0.98);
+  border-radius: 26px;
+  box-shadow: 0 18px 42px rgba(84, 92, 130, 0.18);
+  padding: 18px 22px;
+  min-width: 340px;
+}
+
+.sios-badge-hint {
+  font-size: 11px;
+  color: #6b7290;
+}
+
+button.sios-nav-active {
+  background: linear-gradient(95deg, rgba(238, 146, 120, 0.30) 0%, rgba(140, 150, 236, 0.30) 100%);
+  border: 1.2px solid rgba(160, 168, 224, 0.85);
+  border-radius: 22px;
+  color: #2b2d38;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 16px;
+}
 """
 
 
@@ -248,6 +300,7 @@ def launch_breath_ui(
     voice_cfg = load_voice_settings()
     helper_cfg = load_helper_settings()
     detector = StruggleDetector(settings=helper_cfg)
+    help_flow = HelpFlowSession(detector, lang=str(cfg.get("language", "en") or "en"))
     recorder = PushToTalkRecorder(preferred_mic=voice_cfg.preferred_mic, store_audio_opt_in=voice_cfg.store_audio_opt_in)
     active_synth = VoiceSynthesizer(voice_cfg, comfort_mode=comfort_mode)
     state_watch_path = Path(state_file) if state_file else (
@@ -273,6 +326,12 @@ def launch_breath_ui(
             self.ready_primary_btn: Gtk.Button | None = None
             self.ready_secondary_btn: Gtk.Button | None = None
             self.settings_box: Gtk.Box | None = None
+            self.quick_settings_box: Gtk.Box | None = None
+            self.notifications_box: Gtk.Box | None = None
+            self.manual_search_entry: Gtk.Entry | None = None
+            self.manual_shell = ManualShellState(
+                on_struggle_signal=self._on_manual_struggle_signal,
+            )
             self._last_state_token = ""
 
         def do_activate(self) -> None:
@@ -297,7 +356,7 @@ def launch_breath_ui(
 
             stack = Gtk.Stack()
             stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-            stack.set_transition_duration(180 if ctrl.motion != ComfortMotion.MINIMAL else 0)
+            stack.set_transition_duration(transition_duration_ms(ctrl.motion))
             overlay.set_child(stack)
             self.stack = stack
 
@@ -331,6 +390,29 @@ def launch_breath_ui(
             self.settings_box.set_margin_bottom(78)
             self.settings_box.set_visible(False)
             overlay.add_overlay(self.settings_box)
+
+            # Floating Quick Settings frosted glass drawer
+            self.quick_settings_box = self._build_quick_settings_drawer()
+            self.quick_settings_box.set_halign(Gtk.Align.END)
+            self.quick_settings_box.set_valign(Gtk.Align.START)
+            self.quick_settings_box.set_margin_end(28)
+            self.quick_settings_box.set_margin_top(92)
+            self.quick_settings_box.set_visible(False)
+            overlay.add_overlay(self.quick_settings_box)
+
+            # Floating Notifications frosted glass drawer
+            self.notifications_box = self._build_notifications_drawer()
+            self.notifications_box.set_halign(Gtk.Align.END)
+            self.notifications_box.set_valign(Gtk.Align.START)
+            self.notifications_box.set_margin_end(28)
+            self.notifications_box.set_margin_top(92)
+            self.notifications_box.set_visible(False)
+            overlay.add_overlay(self.notifications_box)
+
+            # Keyboard shortcuts for fast Manual <-> Chat & Window Switching
+            key_ctrl = Gtk.EventControllerKey()
+            key_ctrl.connect("key-pressed", self._on_key_pressed)
+            win.add_controller(key_ctrl)
 
             # Apply initial demo screen if requested, or auto-resume a post-reboot goal
             if demo_screen:
@@ -663,26 +745,92 @@ def launch_breath_ui(
             ctrl.finish_first_boot()
             self._sync_ui()
 
+        def _on_manual_struggle_signal(self, kind: str, target: str, detail: str) -> None:
+            ctx = SuppressionContext(
+                game_running=ctrl.helper_game_running,
+                call_active=ctrl.helper_call_active,
+                dnd_enabled=self.manual_shell.notifications.dnd_enabled,
+            )
+            dec = detector.observe(StruggleEvent(kind, target, detail), context=ctx)
+            if dec.should_offer and dec.offer:
+                GLib.idle_add(self._show_helper_offer, dec.offer)
+
+        def _on_key_pressed(self, _ctrl: Any, keyval: int, _keycode: int, state: Any) -> bool:
+            if keyval == Gdk.KEY_Escape:
+                if self.quick_settings_box and self.quick_settings_box.get_visible():
+                    self.quick_settings_box.set_visible(False)
+                    return True
+                if self.notifications_box and self.notifications_box.get_visible():
+                    self.notifications_box.set_visible(False)
+                    return True
+                if self.settings_box and self.settings_box.get_visible():
+                    self.settings_box.set_visible(False)
+                    return True
+            ctrl_mask = bool(state & Gdk.ModifierType.CONTROL_MASK)
+            alt_mask = bool(state & Gdk.ModifierType.ALT_MASK)
+            shift_mask = bool(state & Gdk.ModifierType.SHIFT_MASK)
+            if ctrl_mask and keyval == Gdk.KEY_space and ctrl.screen == UIScreen.MANUAL:
+                if self.manual_search_entry is not None:
+                    self.manual_search_entry.grab_focus()
+                    return True
+            if alt_mask and keyval == Gdk.KEY_Tab and ctrl.screen == UIScreen.MANUAL:
+                self._show_manual_windows()
+                return True
+            if ctrl_mask and shift_mask and keyval in (Gdk.KEY_H, Gdk.KEY_h):
+                if ctrl.screen == UIScreen.MANUAL:
+                    self._go_home()
+                else:
+                    self._open_manual()
+                return True
+            return False
+
         def _build_manual_screen(self) -> Gtk.Widget:
-            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
 
-            # Top bar with mini pebble in top-right corner (click to return to SiOS bar)
-            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-            top.set_margin_top(18)
-            top.set_margin_start(28)
-            top.set_margin_end(28)
+            # Breath evolved floating glass top bar + mini iridescent glass form to return to chat
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            top.set_margin_top(14)
+            top.set_margin_start(24)
+            top.set_margin_end(24)
 
-            term_btn = Gtk.Button(label="Terminal")
-            term_btn.add_css_class("sios-subtle-pill")
-            term_btn.set_valign(Gtk.Align.CENTER)
-            term_btn.connect("clicked", lambda _b: self._launch_terminal())
-            top.append(term_btn)
+            bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            bar.add_css_class("sios-manual-topbar")
+            bar.set_valign(Gtk.Align.CENTER)
+
+            for lbl, cb in (
+                ("Files", lambda _b: self._populate_manual_folders()),
+                ("Apps", lambda _b: self._show_manual_apps()),
+                ("Windows", lambda _b: self._show_manual_windows()),
+                ("Terminal", lambda _b: self._launch_terminal()),
+            ):
+                b = Gtk.Button(label=lbl)
+                b.add_css_class("sios-subtle-pill")
+                b.connect("clicked", cb)
+                bar.append(b)
+
+            search_entry = Gtk.Entry()
+            search_entry.set_placeholder_text("Search apps, files, settings...")
+            search_entry.add_css_class("sios-manual-search")
+            search_entry.connect("activate", self._on_manual_search)
+            self.manual_search_entry = search_entry
+            bar.append(search_entry)
+
+            qs_btn = Gtk.Button(label="Quick Settings")
+            qs_btn.add_css_class("sios-subtle-pill")
+            qs_btn.connect("clicked", lambda _b: self._toggle_quick_settings())
+            bar.append(qs_btn)
+
+            notif_btn = Gtk.Button(label="Notifications")
+            notif_btn.add_css_class("sios-subtle-pill")
+            notif_btn.connect("clicked", lambda _b: self._toggle_notifications())
+            bar.append(notif_btn)
 
             cfg_btn = Gtk.Button(label="Settings")
             cfg_btn.add_css_class("sios-subtle-pill")
-            cfg_btn.set_valign(Gtk.Align.CENTER)
             cfg_btn.connect("clicked", lambda _b: self._toggle_settings())
-            top.append(cfg_btn)
+            bar.append(cfg_btn)
+
+            top.append(bar)
 
             spacer = Gtk.Box()
             spacer.set_hexpand(True)
@@ -690,8 +838,8 @@ def launch_breath_ui(
 
             mini_btn = Gtk.Button()
             mini_btn.set_has_frame(False)
-            mini_btn.set_tooltip_text("Return to SiOS")
-            mini_btn.set_child(self._make_lightform_area("mini", 170, 130, state_override="mini"))
+            mini_btn.set_tooltip_text("Return to SiOS Chat")
+            mini_btn.set_child(self._make_lightform_area("mini", 136, 96, state_override="mini"))
             mini_btn.connect("clicked", lambda _b: self._go_home())
             top.append(mini_btn)
 
@@ -701,11 +849,260 @@ def launch_breath_ui(
             body.set_vexpand(True)
             body.set_valign(Gtk.Align.CENTER)
             body.set_halign(Gtk.Align.CENTER)
+            body.set_margin_bottom(28)
             self.manual_body = body
             self._populate_manual_folders()
             root.append(body)
 
             return root
+
+        def _toggle_quick_settings(self) -> None:
+            if self.notifications_box:
+                self.notifications_box.set_visible(False)
+            if self.quick_settings_box is not None:
+                vis = not self.quick_settings_box.get_visible()
+                if vis:
+                    self._rebuild_quick_settings_drawer()
+                self.quick_settings_box.set_visible(vis)
+
+        def _toggle_notifications(self) -> None:
+            if self.quick_settings_box:
+                self.quick_settings_box.set_visible(False)
+            if self.notifications_box is not None:
+                vis = not self.notifications_box.get_visible()
+                if vis:
+                    self._rebuild_notifications_drawer()
+                self.notifications_box.set_visible(vis)
+
+        def _build_quick_settings_drawer(self) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            box.add_css_class("sios-quick-drawer")
+            self.quick_settings_box = box
+            self._rebuild_quick_settings_drawer()
+            return box
+
+        def _rebuild_quick_settings_drawer(self) -> None:
+            if self.quick_settings_box is None:
+                return
+            self._clear_box(self.quick_settings_box)
+            qs = self.manual_shell.quick_settings
+            st = qs.state
+
+            hdr = Gtk.Label(label="Quick Settings")
+            hdr.add_css_class("sios-helper-title")
+            hdr.set_halign(Gtk.Align.START)
+            self.quick_settings_box.append(hdr)
+
+            toggles = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            wifi_b = Gtk.Button(label=f"Wi-Fi: {'On' if st.wifi_enabled else 'Off'}")
+            wifi_b.add_css_class("sios-pill-btn")
+            wifi_b.connect("clicked", lambda _b: (qs.set_wifi(not st.wifi_enabled), self._rebuild_quick_settings_drawer()))
+            toggles.append(wifi_b)
+
+            bt_b = Gtk.Button(label=f"Bluetooth: {'On' if st.bluetooth_enabled else 'Off'}")
+            bt_b.add_css_class("sios-pill-btn")
+            bt_b.connect("clicked", lambda _b: (qs.set_bluetooth(not st.bluetooth_enabled), self._rebuild_quick_settings_drawer()))
+            toggles.append(bt_b)
+            self.quick_settings_box.append(toggles)
+
+            sound_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            sound_row.append(Gtk.Label(label=f"Sound: {'Muted' if st.muted else f'{st.volume_pct}%'}"))
+            for lbl, delta in (("-", -10), ("+", 10)):
+                b = Gtk.Button(label=lbl)
+                b.add_css_class("sios-pill-btn")
+                b.connect("clicked", lambda _b, d=delta: (qs.set_volume(st.volume_pct + d, muted=False), self._rebuild_quick_settings_drawer()))
+                sound_row.append(b)
+            mute_b = Gtk.Button(label="Unmute" if st.muted else "Mute")
+            mute_b.add_css_class("sios-pill-btn")
+            mute_b.connect("clicked", lambda _b: (qs.set_volume(st.volume_pct, muted=not st.muted), self._rebuild_quick_settings_drawer()))
+            sound_row.append(mute_b)
+            self.quick_settings_box.append(sound_row)
+
+            bright_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            bright_row.append(Gtk.Label(label=f"Brightness: {st.brightness_pct}%"))
+            for lbl, delta in (("-", -10), ("+", 10)):
+                b = Gtk.Button(label=lbl)
+                b.add_css_class("sios-pill-btn")
+                b.connect("clicked", lambda _b, d=delta: (qs.set_brightness(st.brightness_pct + d), self._rebuild_quick_settings_drawer()))
+                bright_row.append(b)
+            self.quick_settings_box.append(bright_row)
+
+            scale_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            scale_row.append(Gtk.Label(label="Scale:"))
+            for sc in SUPPORTED_DISPLAY_SCALES:
+                b = Gtk.Button(label=f"{int(round(sc * 100))}%")
+                b.add_css_class("sios-nav-active" if abs(st.display_scale - sc) < 0.01 else "sios-pill-btn")
+                b.connect("clicked", lambda _b, val=sc: (qs.set_display_scale(val), self._rebuild_quick_settings_drawer()))
+                scale_row.append(b)
+            self.quick_settings_box.append(scale_row)
+
+            kbd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            kbd_row.append(Gtk.Label(label="Keyboard:"))
+            for lay in SUPPORTED_KEYBOARD_LAYOUTS:
+                b = Gtk.Button(label=lay.upper())
+                b.add_css_class("sios-nav-active" if st.keyboard_layout == lay else "sios-pill-btn")
+                b.connect("clicked", lambda _b, code=lay: (qs.set_keyboard_layout(code), self._rebuild_quick_settings_drawer()))
+                kbd_row.append(b)
+            self.quick_settings_box.append(kbd_row)
+
+        def _build_notifications_drawer(self) -> Gtk.Box:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            box.add_css_class("sios-quick-drawer")
+            self.notifications_box = box
+            self._rebuild_notifications_drawer()
+            return box
+
+        def _rebuild_notifications_drawer(self) -> None:
+            if self.notifications_box is None:
+                return
+            self._clear_box(self.notifications_box)
+            nc = self.manual_shell.notifications
+
+            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            lbl = Gtk.Label(label="Notifications")
+            lbl.add_css_class("sios-helper-title")
+            top.append(lbl)
+            dnd_b = Gtk.Button(label=f"DND: {'On' if nc.dnd_enabled else 'Off'}")
+            dnd_b.add_css_class("sios-pill-btn")
+            dnd_b.connect("clicked", lambda _b: (setattr(nc, "dnd_enabled", not nc.dnd_enabled), self._rebuild_notifications_drawer()))
+            top.append(dnd_b)
+            clr_b = Gtk.Button(label="Clear")
+            clr_b.add_css_class("sios-pill-btn")
+            clr_b.connect("clicked", lambda _b: (nc.clear_all(), self._rebuild_notifications_drawer()))
+            top.append(clr_b)
+            self.notifications_box.append(top)
+
+            items = nc.list_items()[:6]
+            if not items:
+                empty = Gtk.Label(label="All quiet — no notifications.")
+                empty.add_css_class("sios-badge-hint")
+                self.notifications_box.append(empty)
+            else:
+                for it in items:
+                    row = Gtk.Label(label=f"{it.title}: {it.body}")
+                    row.set_halign(Gtk.Align.START)
+                    row.set_wrap(True)
+                    self.notifications_box.append(row)
+
+        def _show_manual_apps(self, category: str = "All") -> None:
+            if self.manual_body is None:
+                return
+            self.manual_shell.active_view = "apps"
+            self._clear_box(self.manual_body)
+
+            cats = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            cats.set_halign(Gtk.Align.CENTER)
+            for cat in ("All", "System", "Internet", "Media", "Games", "Tools"):
+                b = Gtk.Button(label=cat)
+                b.add_css_class("sios-nav-active" if cat == category else "sios-subtle-pill")
+                b.connect("clicked", lambda _b, c=cat: self._show_manual_apps(c))
+                cats.append(b)
+            self.manual_body.append(cats)
+
+            grid = Gtk.Grid()
+            grid.set_row_spacing(18)
+            grid.set_column_spacing(18)
+            grid.set_halign(Gtk.Align.CENTER)
+            apps = self.manual_shell.apps.search("", category=category)[:9]
+            for idx, app_entry in enumerate(apps):
+                btn = Gtk.Button()
+                btn.add_css_class("sios-tile")
+                inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                inner.set_halign(Gtk.Align.CENTER)
+                inner.set_valign(Gtk.Align.CENTER)
+                inner.append(self._make_svg_picture(system_icon_path(app_entry.icon_key), 42))
+                lbl = Gtk.Label(label=app_entry.name[:18])
+                lbl.add_css_class("sios-tile-label")
+                inner.append(lbl)
+                cat_lbl = Gtk.Label(label=app_entry.category)
+                cat_lbl.add_css_class("sios-badge-hint")
+                inner.append(cat_lbl)
+                btn.set_child(inner)
+                btn.connect("clicked", lambda _b, e=app_entry: self._launch_manual_app(e))
+                grid.attach(btn, idx % 3, idx // 3, 1, 1)
+            self.manual_body.append(grid)
+
+        def _launch_manual_app(self, app_entry: Any) -> None:
+            cmd = app_entry.exec_cmd
+            if cmd == "internal:files":
+                self._populate_manual_folders()
+            elif cmd == "internal:terminal":
+                self._launch_terminal()
+            elif cmd == "internal:settings":
+                self._toggle_settings()
+            elif cmd == "internal:home":
+                self._go_home()
+            else:
+                try:
+                    subprocess.Popen(cmd.split(), start_new_session=True)
+                    self.manual_shell.windows.register_internal(f"app:{app_entry.app_id}", app_entry.name, app_entry.app_id, focused=True)
+                except OSError as exc:
+                    self._on_manual_struggle_signal("app_launch_failed", app_entry.name, str(exc))
+
+        def _show_manual_windows(self) -> None:
+            if self.manual_body is None:
+                return
+            self.manual_shell.active_view = "windows"
+            self._clear_box(self.manual_body)
+            title = Gtk.Label(label="Open Windows")
+            title.add_css_class("sios-ready-title")
+            self.manual_body.append(title)
+
+            wins = self.manual_shell.windows.list_windows()
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+            row.set_halign(Gtk.Align.CENTER)
+            for w in wins[:6]:
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                card.add_css_class("sios-quick-drawer")
+                card.append(self._make_svg_picture(system_icon_path("windows"), 36))
+                lbl = Gtk.Label(label=w.title[:28])
+                lbl.add_css_class("sios-tile-label")
+                card.append(lbl)
+                btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                fb = Gtk.Button(label="Switch")
+                fb.add_css_class("sios-pill-btn-accent")
+                fb.connect("clicked", lambda _b, wid=w.window_id: self.manual_shell.windows.focus_window(wid))
+                btns.append(fb)
+                cb = Gtk.Button(label="Close")
+                cb.add_css_class("sios-pill-btn")
+                cb.connect("clicked", lambda _b, wid=w.window_id: (self.manual_shell.windows.close_window(wid), self._show_manual_windows()))
+                btns.append(cb)
+                card.append(btns)
+                row.append(card)
+            self.manual_body.append(row)
+
+        def _on_manual_search(self, entry: Gtk.Entry) -> None:
+            query = entry.get_text().strip()
+            if not query or self.manual_body is None:
+                self._populate_manual_folders()
+                return
+            res = self.manual_shell.search(query)
+            self._clear_box(self.manual_body)
+            hdr = Gtk.Label(label=f"Search: {query} ({res.total} found)")
+            hdr.add_css_class("sios-ready-title")
+            self.manual_body.append(hdr)
+            if res.total == 0:
+                empty = Gtk.Label(label="No matching apps, files, or settings found.")
+                empty.add_css_class("sios-reply-box")
+                self.manual_body.append(empty)
+                return
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            for a in res.apps[:4]:
+                b = Gtk.Button(label=f"App: {a.name}")
+                b.add_css_class("sios-subtle-pill")
+                b.connect("clicked", lambda _b, e=a: self._launch_manual_app(e))
+                box.append(b)
+            for f in res.files[:4]:
+                b = Gtk.Button(label=f"File: {f.name} ({f.size_label})")
+                b.add_css_class("sios-subtle-pill")
+                b.connect("clicked", lambda _b, p=f.path: self._open_file_in_manual(p))
+                box.append(b)
+            for s in res.settings[:4]:
+                b = Gtk.Button(label=f"Setting: {s}")
+                b.add_css_class("sios-subtle-pill")
+                b.connect("clicked", lambda _b: self._toggle_quick_settings())
+                box.append(b)
+            self.manual_body.append(box)
 
         def _clear_box(self, box: Gtk.Box) -> None:
             child = box.get_first_child()
@@ -1293,6 +1690,7 @@ def launch_breath_ui(
             return False
 
         def _show_helper_offer(self, offer: Any) -> bool:
+            help_flow.start_offer(offer)
             ctrl.show_helper_offer(offer)
             self._render_helper_overlay()
             return False
@@ -1305,34 +1703,42 @@ def launch_breath_ui(
                 self.helper_box.set_visible(False)
                 return
 
+            copy = helper_copy(help_flow.lang)
             self.helper_box.set_visible(True)
             if ctrl.helper_state == HelperUIState.PILL:
                 pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
                 pill.add_css_class("sios-helper-pill")
-                lbl = Gtk.Label(label=ctrl.helper_offer.pill_text)
+                lbl = Gtk.Label(label=copy["offer"])
                 lbl.add_css_class("sios-helper-title")
                 pill.append(lbl)
 
-                yes_b = Gtk.Button(label="Yes")
-                yes_b.add_css_class("sios-pill-btn")
+                yes_b = Gtk.Button(label=copy["yes_btn"])
+                yes_b.add_css_class("sios-pill-btn-accent")
                 yes_b.connect("clicked", lambda _b: self._on_helper_yes())
                 pill.append(yes_b)
 
-                no_b = Gtk.Button(label="No thanks")
+                no_b = Gtk.Button(label=copy["no_btn"])
                 no_b.add_css_class("sios-pill-btn")
                 no_b.connect("clicked", lambda _b: self._on_helper_no(mute_task=False))
                 pill.append(no_b)
                 self.helper_box.append(pill)
-            elif ctrl.helper_state == HelperUIState.PLAN and ctrl.helper_plan is not None:
+            elif ctrl.helper_state == HelperUIState.PLAN:
                 card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
                 card.add_css_class("sios-helper-card")
-                q = Gtk.Label(label=ctrl.helper_plan.intent_question)
+                guess = help_flow.primary_guess
+                q_text = (
+                    copy["confirm"].format(intent=guess.intent_phrase)
+                    if guess is not None
+                    else (ctrl.helper_plan.intent_question if ctrl.helper_plan else copy["offer"])
+                )
+                q = Gtk.Label(label=q_text)
                 q.add_css_class("sios-helper-title")
                 q.set_halign(Gtk.Align.START)
                 q.set_wrap(True)
                 card.append(q)
 
-                for i, step in enumerate(ctrl.helper_plan.steps, 1):
+                steps = guess.steps if guess is not None else (ctrl.helper_plan.steps if ctrl.helper_plan else [])
+                for i, step in enumerate(steps, 1):
                     sl = Gtk.Label(label=f"{i}. {step}")
                     sl.set_halign(Gtk.Align.START)
                     sl.set_wrap(True)
@@ -1340,55 +1746,102 @@ def launch_breath_ui(
 
                 btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
                 btns.set_halign(Gtk.Align.END)
-                do_b = Gtk.Button(label="Yes, do it")
+                do_b = Gtk.Button(label=copy["confirm_yes"])
                 do_b.add_css_class("sios-pill-btn-accent")
                 do_b.connect("clicked", lambda _b: self._on_helper_execute())
                 btns.append(do_b)
+
+                not_quite_b = Gtk.Button(label=copy["confirm_no"])
+                not_quite_b.add_css_class("sios-pill-btn")
+                not_quite_b.connect("clicked", lambda _b: self._on_helper_not_quite())
+                btns.append(not_quite_b)
 
                 mute_b = Gtk.Button(label="Don't ask for this")
                 mute_b.add_css_class("sios-pill-btn")
                 mute_b.connect("clicked", lambda _b: self._on_helper_no(mute_task=True))
                 btns.append(mute_b)
-
-                cancel_b = Gtk.Button(label="Cancel")
-                cancel_b.add_css_class("sios-pill-btn")
-                cancel_b.connect("clicked", lambda _b: self._on_helper_no(mute_task=False))
-                btns.append(cancel_b)
                 card.append(btns)
+                self.helper_box.append(card)
+            elif ctrl.helper_state == HelperUIState.ALTERNATIVES:
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+                card.add_css_class("sios-helper-card")
+                hdr = Gtk.Label(label=copy["alternatives"])
+                hdr.add_css_class("sios-helper-title")
+                hdr.set_halign(Gtk.Align.START)
+                hdr.set_wrap(True)
+                card.append(hdr)
+
+                for idx, alt in enumerate(help_flow.alternatives[:2]):
+                    ab = Gtk.Button(label=f"{idx + 1}. {alt.intent_phrase}")
+                    ab.add_css_class("sios-subtle-pill")
+                    ab.connect("clicked", lambda _b, i=idx: self._on_helper_choose_alt(i))
+                    card.append(ab)
+
+                say_entry = Gtk.Entry()
+                say_entry.set_placeholder_text(copy["say_placeholder"])
+                say_entry.add_css_class("sios-manual-search")
+                say_entry.connect("activate", self._on_helper_custom_text)
+                card.append(say_entry)
                 self.helper_box.append(card)
 
         def _on_helper_yes(self) -> None:
             if ctrl.helper_offer:
-                detector.record_yes(ctrl.helper_offer)
+                help_flow.accept_offer()
                 ctrl.accept_helper_pill()
                 self._render_helper_overlay()
 
+        def _on_helper_not_quite(self) -> None:
+            help_flow.reject_guess()
+            ctrl.helper_state = HelperUIState.ALTERNATIVES
+            self._render_helper_overlay()
+
+        def _on_helper_choose_alt(self, idx: int) -> None:
+            help_flow.choose_alternative(idx)
+            self._on_helper_execute()
+
+        def _on_helper_custom_text(self, entry: Gtk.Entry) -> None:
+            txt = entry.get_text().strip()
+            if txt:
+                help_flow.set_custom_goal(txt)
+                self._on_helper_execute()
+
         def _on_helper_no(self, *, mute_task: bool = False) -> None:
             if ctrl.helper_offer:
-                detector.record_no_thanks(ctrl.helper_offer, mute_task=mute_task)
+                help_flow.decline_offer(mute_task=mute_task)
                 if mute_task:
                     save_helper_settings(detector.settings)
             ctrl.dismiss_helper()
             self._render_helper_overlay()
 
         def _on_helper_execute(self) -> None:
-            plan = ctrl.helper_plan
+            guess = help_flow.selected_guess or help_flow.primary_guess
             ctrl.dismiss_helper()
             self._render_helper_overlay()
-            if plan is None:
+            if guess is None:
                 return
-            ctrl.start_working(f"Fixing {Path(plan.target).name}...", progress=0.4)
+            ctrl.start_working(f"{guess.intent_phrase}...", progress=0.35)
             self._sync_ui()
 
             def _run() -> None:
-                res = execute_plan(plan)
+                def _prog(frac: float, label: str) -> None:
+                    GLib.idle_add(self._update_goal_progress, frac, label)
+
+                turn = help_flow.execute_selected(
+                    quick_settings=self.manual_shell.quick_settings,
+                    file_browser=self.manual_shell.files,
+                    progress_cb=_prog,
+                )
+                summary = turn.result.summary if turn.result else turn.prompt
+                self.manual_shell.notifications.push("SiOS Helper", summary)
+
                 def _after() -> bool:
                     ctrl.go_home()
                     if self.reply_lbl is not None:
-                        self.reply_lbl.set_label(res.summary)
+                        self.reply_lbl.set_label(summary)
                         self.reply_lbl.set_visible(True)
                     self._sync_ui()
                     return False
+
                 GLib.idle_add(_after)
 
             threading.Thread(target=_run, daemon=True).start()
@@ -1435,6 +1888,21 @@ def launch_breath_ui(
                 )
                 if dec.offer:
                     ctrl.show_helper_offer(dec.offer)
+            elif token == "manual-apps":
+                ctrl.dismiss_helper()
+                ctrl.enter_manual()
+                self._show_manual_apps()
+            elif token == "manual-quicksettings":
+                ctrl.dismiss_helper()
+                ctrl.enter_manual()
+                self._populate_manual_folders()
+                if self.quick_settings_box is not None:
+                    self._rebuild_quick_settings_drawer()
+                    self.quick_settings_box.set_visible(True)
+            elif token == "manual-windows":
+                ctrl.dismiss_helper()
+                ctrl.enter_manual()
+                self._show_manual_windows()
             elif token == "helper-plan":
                 ctrl.enter_manual()
                 self._populate_manual_folders()
@@ -1442,8 +1910,21 @@ def launch_breath_ui(
                     StruggleEvent("app_launch_failed", "/home/sios/Downloads/PhotoshopSetup.exe", "exit 127", 127)
                 )
                 if dec.offer:
+                    help_flow.start_offer(dec.offer)
+                    help_flow.accept_offer()
                     ctrl.show_helper_offer(dec.offer)
                     ctrl.accept_helper_pill()
+            elif token == "helper-alternatives":
+                ctrl.enter_manual()
+                self._populate_manual_folders()
+                dec = detector.observe(
+                    StruggleEvent("help_query_in_search", "how do i change display scaling", "100% too small")
+                )
+                if dec.offer:
+                    help_flow.start_offer(dec.offer)
+                    help_flow.reject_guess()
+                    ctrl.show_helper_offer(dec.offer)
+                    ctrl.helper_state = HelperUIState.ALTERNATIVES
             elif token == "goal-music-question":
                 from sios.goals.engine import GoalEngine
                 from sios.goals.system import SimulatedGoalSystem, make_profile

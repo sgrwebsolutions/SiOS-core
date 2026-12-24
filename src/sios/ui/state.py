@@ -23,6 +23,7 @@ class HelperUIState(str, Enum):
     HIDDEN = "hidden"
     PILL = "pill"
     PLAN = "plan"
+    ALTERNATIVES = "alternatives"
     RUNNING = "running"
 
 
@@ -108,6 +109,14 @@ def fps_for_motion(motion: ComfortMotion) -> int:
     return 0
 
 
+def transition_duration_ms(motion: ComfortMotion) -> int:
+    if motion == ComfortMotion.FULL:
+        return 220
+    if motion == ComfortMotion.REDUCED:
+        return 100
+    return 0
+
+
 MANUAL_TRIGGERS = (
     "i wanna use the pc manually",
     "use the pc manually",
@@ -115,6 +124,18 @@ MANUAL_TRIGGERS = (
     "open desktop",
     "show files",
     "my files",
+    "mode manuel",
+    "utiliser le pc manuellement",
+    "ручной режим",
+    "использовать пк вручную",
+)
+
+CHAT_RETURN_TRIGGERS = (
+    "back to chat",
+    "return to sios",
+    "chat mode",
+    "retour au chat",
+    "вернуться в чат",
 )
 
 
