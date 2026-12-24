@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "created_at": "2026-12-24T20:10:00Z",
+  "methodology": "Written independently BEFORE inspecting src/sios/goals/capabilities.py, intents, or tests/bench/unseen* to prevent overfitting.",
+  "policy": {
+    "tuning_split": "May be inspected for general failure taxonomy and root-cause fixes (never per-goal hardcoding).",
+    "sealed_split": "NEVER tuned on. Evaluated exactly once at the end for final unbiased reporting."
+  },
+  "counts": {
+    "total": 120,
+    "tuning": 84,
+    "sealed": 36,
+    "sealed_ratio": 0.3
+  },
+  "sha256": {
+    "tests/bench/heldout_tuning.json": "5fd38894849a77001a85e94b233208b0118e8028573c8d3e4dcee0b911397752",
+    "tests/bench/heldout_sealed.json": "fe291d329e28994cf2388c71ab5d93f8d7870a517fb8223279132352dd71745a"
+  }
+}
