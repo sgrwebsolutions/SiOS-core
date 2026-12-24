@@ -31,9 +31,9 @@ GENESIS_ENTRY_LIMIT = 100
 MAX_APPLIED_HONEY_PER_CELL = 20
 
 RANKS: list[tuple[int, str]] = [
-    (150, "queen's guard"),
-    (60, "scout"),
-    (20, "guard"),
+    (150, "guardian"),
+    (60, "soldier"),
+    (20, "scout"),
     (0, "worker"),
 ]
 
@@ -209,13 +209,13 @@ def my_impact(log: HiveLog) -> dict[str, Any]:
 
 
 def format_impact(info: dict[str, Any]) -> str:
-    badge = " | Genesis Bee" if info.get("genesis") else ""
+    badge = " | Genesis Ant" if info.get("genesis") else ""
     lines = [
-        f"Your Hive impact (level: {info.get('level', 'off')}):",
+        f"Your Ants impact (level: {info.get('level', 'off')}):",
         f"  Rank:   {info.get('rank', 'worker')} ({info.get('honey', 0)} honey points, non-transferable{badge})",
         f"  Shared: {info.get('shared_total', 0)} improvement(s)/recipe(s) ({info.get('shared_sealed', 0)} sealed)",
-        f"  Checked: {info.get('verifications_total', 0)} verification(s) ({info.get('verifications_correct', 0)} agreed with the Hive)",
-        f"  Other bees helped by your work: {info.get('bees_helped', 0)}",
-        f"  Times the Hive helped this computer: {info.get('hive_helped_me', 0)}",
+        f"  Checked: {info.get('verifications_total', 0)} verification(s) ({info.get('verifications_correct', 0)} agreed with the colony)",
+        f"  Other ants helped by your work: {info.get('bees_helped', 0)}",
+        f"  Times the Ants network helped this computer: {info.get('hive_helped_me', 0)}",
     ]
     return "\n".join(lines)

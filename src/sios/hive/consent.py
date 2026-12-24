@@ -41,15 +41,15 @@ class ConsentScreen:
 def build_screen() -> ConsentScreen:
     return ConsentScreen(
         version=settings.CONSENT_VERSION,
-        title="Join the Hive? 🐝",
+        title="Join the Ants? 🐜",
         body=(
-            "Every SiOS learns from the others, like bees building one honeycomb.\n"
+            "Every SiOS learns from the others, like ants building one colony.\n"
             "Only tested fixes are shared, never your files, chats or anything personal.\n"
             "Every fix is checked by many computers before anyone uses it, which we call proof of verification."
         ),
-        footer="You can change this anytime (sios hive level full | receive | off).",
+        footer="You can change this anytime (sios ants level full | receive | off).",
         choices=[
-            ConsentChoice("1", "full", "🐝 Full bee", "Receive tested fixes, check others' fixes, and share yours."),
+            ConsentChoice("1", "full", "🐜 Full ant", "Receive tested fixes, check others' fixes, and share yours."),
             ConsentChoice("2", "receive", "🍯 Just receive", "Get tested fixes only; share and publish nothing."),
             ConsentChoice("3", "off", "🔒 Off", "Stay completely private and offline."),
             ConsentChoice("4", "later", "   Decide later", "Keep it off for now; ask once more in a week, then never again."),
@@ -79,7 +79,7 @@ def example_packet() -> dict[str, Any]:
 def format_example_packet(packet: dict[str, Any] | None = None) -> str:
     p = packet or example_packet()
     lines = [
-        "Example of what a Full bee shares (never your files, chats, name or IP):",
+        "Example of what a Full ant shares (never your files, chats, name or IP):",
         f"  Type:           {p['type']} ({p['body'].get('kind', '')})",
         f"  Hardware class: {p['tier']} (coarse bucket only: weak / mid / strong)",
         f"  Date:           {p['time']} (day only, no exact clock time)",
@@ -108,6 +108,7 @@ def apply_choice(choice: str, *, now: datetime | None = None) -> tuple[bool, str
         "1": "full",
         "full": "full",
         "full bee": "full",
+        "full ant": "full",
         "2": "receive",
         "receive": "receive",
         "just receive": "receive",
@@ -119,7 +120,7 @@ def apply_choice(choice: str, *, now: datetime | None = None) -> tuple[bool, str
     }
     action = mapping.get(key)
     if action is None:
-        return False, "Please pick 1 (Full bee), 2 (Just receive), 3 (Off), 4 (Decide later), or s (See what's shared)."
+        return False, "Please pick 1 (Full ant), 2 (Just receive), 3 (Off), 4 (Decide later), or s (See what's shared)."
     if action == "later":
         return True, settings.record_decide_later(now=now)
     return settings.set_level(action, confirm=True, now=now)
