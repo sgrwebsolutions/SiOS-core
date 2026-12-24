@@ -147,7 +147,7 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
     )
     game_cue = bool(
         re.search(
-            r"\b(game|steam|proton|jouer\s+à|поиграть\s+в|играть\s+в)\b",
+            r"\b(game|steam|gog|epic|heroic|lutris|battle\.net|proton|jouer\s+à|поиграть\s+в|играть\s+в)\b",
             lower,
         )
     )
@@ -170,14 +170,23 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             flags=re.I,
         ).strip()
 
-        is_game = game_cue or (not music_cue and looks_like_known_game(target))
+        explicit_store = ""
+        m_store = re.search(r"\s+(?:on|via|from|sur|через|в)\s+(steam|gog|epic(?:\s+games)?|heroic|lutris|battle\.net)\b", target, re.I)
+        if m_store:
+            st_raw = m_store.group(1).lower()
+            explicit_store = "epic" if "epic" in st_raw else ("lutris" if ("lutris" in st_raw or "battle" in st_raw) else ("gog" if "gog" in st_raw else ("steam" if "steam" in st_raw else "")))
+            target = target[:m_store.start()].strip()
+        is_game = game_cue or bool(explicit_store) or (not music_cue and looks_like_known_game(target))
         if is_game:
+            params_game = {"game_query": target}
+            if explicit_store:
+                params_game["preferred_store"] = explicit_store
             return GoalIntent(
                 goal_id="play_game",
                 raw_text=raw,
                 target=target,
                 language=lang,
-                params={"game_query": target},
+                params=params_game,
                 end_state=f"{target} is installed and ready to run",
                 required_capabilities=[
                     "disk_space",

@@ -31,7 +31,7 @@ from sios.hive import TIERS
 from sios.hive.signing import Signer, verify_signature
 
 FORMAT_VERSION = 1
-PACKET_TYPES = ("improvement", "verification", "bulletin", "delete", "recipe", "applied")
+PACKET_TYPES = ("improvement", "verification", "bulletin", "delete", "recipe", "applied", "model_fit", "goal_recipe")
 IMPROVEMENT_KINDS = ("skill", "prompt", "recipe", "lab")
 MAX_PACKET_BYTES = 256 * 1024
 MAX_FILES = 10

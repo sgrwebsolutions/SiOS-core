@@ -485,6 +485,36 @@ class SimulatedGoalSystem:
             undo = {"type": "goal_step", "sim": True, "op": "apt_remove", "packages": added} if added else None
             return True, "Installed and enabled GameMode (simulated).", undo
 
+        if action in ("heroic_install_game", "lutris_install_game"):
+            appid = str(params.get("appid") or params.get("slug") or "")
+            name = str(params.get("name", appid))
+            store = str(params.get("store") or ("lutris" if action == "lutris_install_game" else "heroic"))
+            launch_options = str(params.get("launch_options", "gamemoderun %command%"))
+            was_present = appid in st.installed_games
+            st.installed_games[appid] = {"name": name, "store": store, "launch_options": launch_options}
+            self.save()
+            undo = None if was_present else {"type": "goal_step", "sim": True, "op": "uninstall_game", "appid": appid}
+            return True, f"Installed {name} via {store.title()} (simulated).", undo
+
+        if action == "script_recipe":
+            from sios.goals.sandbox import check_script_safety, run_script_in_sandbox
+
+            script = str(params.get("script") or "")
+            lang = str(params.get("language") or "bash")
+            allow_net = bool(params.get("allow_network", False))
+            safety = check_script_safety(script, lang, allow_network=allow_net)
+            if safety.blocked and not params.get("danger_confirmed"):
+                return False, "Blocked by static safety checker.", None
+            res = run_script_in_sandbox(script, lang, allow_network=allow_net)
+            if not res.ok:
+                return False, f"Script failed ({res.sandbox_backend}): {res.stderr or res.stdout}", None
+            cap = str(params.get("satisfies") or "")
+            if cap and cap not in st.custom_capabilities:
+                st.custom_capabilities.append(cap)
+                self.save()
+            undo = {"type": "goal_step", "sim": True, "op": "remove_custom_capability", "capability": cap} if cap else None
+            return True, f"Ran sandbox-verified script recipe ({res.sandbox_backend}).", undo
+
         if action == "steam_install_game":
             appid = str(params.get("appid", ""))
             name = str(params.get("name", appid))

@@ -22,3 +22,5 @@
 - [0018 — "Need a hand?" Local Struggle Helper](0018-need-a-hand-helper.md)
 - [0019 — Liquid-glass form renderer (GPU shader + pre-rendered fallback)](0019-liquid-glass-form-renderer.md)
 - [0020 — General Goal Engine (Recursive Capability Resolution)](0020-goal-engine.md)
+- [0021 — Model Scout & Evolving Local Brain](0021-model-scout.md)
+- [0022 — Self-Written Recipes, Static Safety Checker & OS Sandbox](0022-self-written-recipes-sandbox.md)

@@ -1,4 +1,8 @@
-"""Game resolution, store plugin interface, ProtonDB lookup, and hardware fit."""
+"""Game resolution, store plugins (Steam, GOG/Heroic, Epic/Heroic, Lutris), ProtonDB lookup, and hardware fit.
+
+Note: No game store (Steam, Heroic, Lutris) is pre-installed in SiOS.
+Each store is installed on demand by the Goal Engine only when the user asks for a game on that store.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +11,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from sios.hardware import HardwareProfile
@@ -26,17 +30,38 @@ class GameInfo:
     min_vram_gb: int = 4
     rec_vram_gb: int = 8
     min_cores: int = 4
-    source: str = "offline_catalog"  # "steam_api" | "offline_catalog"
+    source: str = "offline_catalog"  # "steam_api" | "lutris_api" | "offline_catalog"
+    linux_supported: bool = True
+    anti_cheat_note: str = ""
+    cloud_alternatives: list[str] = field(default_factory=list)
 
     def install_uri(self) -> str:
         if self.store == "steam":
             return f"steam://install/{self.appid}"
+        if self.store in {"gog", "epic"}:
+            return f"heroic://install/{self.store}/{self.appid}"
+        if self.store == "lutris":
+            return f"lutris://install/{self.appid}"
         return f"{self.store}://install/{self.appid}"
 
     def launch_uri(self) -> str:
         if self.store == "steam":
             return f"steam://rungameid/{self.appid}"
+        if self.store in {"gog", "epic"}:
+            return f"heroic://launch/{self.store}/{self.appid}"
+        if self.store == "lutris":
+            return f"lutris:rungame/{self.appid}"
         return f"{self.store}://launch/{self.appid}"
+
+    def cli_install_cmd(self) -> list[str]:
+        """Optional bundled CLI command (legendary/gogdl inside Heroic, or lutris CLI)."""
+        if self.store == "epic":
+            return ["flatpak", "run", "--command=legendary", "com.heroicgameslauncher.hgl", "install", self.appid]
+        if self.store == "gog":
+            return ["flatpak", "run", "--command=gogdl", "com.heroicgameslauncher.hgl", "download", self.appid]
+        if self.store == "lutris":
+            return ["lutris", f"lutris://install/{self.appid}"]
+        return ["steam", self.install_uri()]
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -81,6 +106,73 @@ OFFLINE_STEAM_CATALOG: dict[str, GameInfo] = {
     "lethal company": GameInfo("Lethal Company", "steam", "1966720", False, "platinum", 2.0, 4, 8, 1, 2, 2),
 }
 
+OFFLINE_GOG_CATALOG: dict[str, GameInfo] = {
+    "cyberpunk 2077": GameInfo("Cyberpunk 2077", "gog", "1423049311", False, "gold", 70.0, 12, 16, 6, 8, 4),
+    "the witcher 3": GameInfo("The Witcher 3: Wild Hunt", "gog", "1207664643", False, "platinum", 50.0, 8, 16, 2, 6, 4),
+    "baldur's gate 3": GameInfo("Baldur's Gate 3", "gog", "1456460669", False, "gold", 150.0, 8, 16, 4, 8, 4),
+    "control": GameInfo("Control Ultimate Edition", "gog", "1639923500", False, "gold", 42.0, 8, 16, 4, 6, 4),
+    "disco elysium": GameInfo("Disco Elysium - The Final Cut", "gog", "1771589310", False, "platinum", 20.0, 4, 8, 1, 2, 2),
+    "heroes of might and magic 3": GameInfo("Heroes of Might and Magic 3: Complete", "gog", "1207658787", False, "platinum", 1.5, 2, 4, 0, 1, 1),
+}
+
+OFFLINE_EPIC_CATALOG: dict[str, GameInfo] = {
+    "fortnite": GameInfo(
+        "Fortnite",
+        "epic",
+        "Fortnite",
+        False,
+        "borked",
+        60.0,
+        8,
+        16,
+        2,
+        4,
+        4,
+        linux_supported=False,
+        anti_cheat_note=(
+            "Fortnite is not supported natively on Linux because Epic Games blocks Linux/Proton "
+            "in Easy Anti-Cheat / BattlEye."
+        ),
+        cloud_alternatives=[
+            "Play Fortnite in your browser via NVIDIA GeForce NOW (https://play.geforcenow.com)",
+            "Play Fortnite via Xbox Cloud Gaming in your browser (https://www.xbox.com/play)",
+        ],
+    ),
+    "rocket league": GameInfo("Rocket League", "epic", "Sugar", False, "platinum", 25.0, 4, 8, 2, 4, 2),
+    "alan wake 2": GameInfo("Alan Wake 2", "epic", "dc9d2e595d0e4650b35d659f90d41059", False, "gold", 90.0, 16, 16, 6, 8, 6),
+    "control": GameInfo("Control", "epic", "Calluna", False, "gold", 42.0, 8, 16, 4, 6, 4),
+    "fall guys": GameInfo("Fall Guys", "epic", "0a2d9f6403244d12969e11da6713137b", False, "gold", 8.0, 8, 8, 2, 4, 4),
+}
+
+OFFLINE_LUTRIS_CATALOG: dict[str, GameInfo] = {
+    "diablo iv": GameInfo("Diablo IV", "lutris", "diablo-iv", False, "gold", 90.0, 8, 16, 4, 8, 4),
+    "diablo 4": GameInfo("Diablo IV", "lutris", "diablo-iv", False, "gold", 90.0, 8, 16, 4, 8, 4),
+    "world of warcraft": GameInfo("World of Warcraft", "lutris", "world-of-warcraft", False, "platinum", 120.0, 8, 16, 3, 8, 4),
+    "wow": GameInfo("World of Warcraft", "lutris", "world-of-warcraft", False, "platinum", 120.0, 8, 16, 3, 8, 4),
+    "overwatch 2": GameInfo("Overwatch 2", "lutris", "overwatch-2", False, "gold", 50.0, 6, 8, 2, 4, 4),
+    "assassin's creed mirage": GameInfo("Assassin's Creed Mirage", "lutris", "assassins-creed-mirage", False, "gold", 40.0, 8, 16, 4, 8, 4),
+    "battle.net": GameInfo("Battle.net", "lutris", "battlenet", False, "platinum", 2.0, 4, 8, 1, 2, 2),
+    "league of legends": GameInfo(
+        "League of Legends",
+        "lutris",
+        "league-of-legends",
+        False,
+        "borked",
+        25.0,
+        4,
+        8,
+        1,
+        2,
+        2,
+        linux_supported=False,
+        anti_cheat_note="League of Legends requires Riot Vanguard kernel anti-cheat, which does not run on Linux.",
+        cloud_alternatives=[
+            "Play Dota 2 natively on Linux via Steam",
+            "Use Windows dual-boot if you specifically need Vanguard games",
+        ],
+    ),
+}
+
 GAME_ALIASES: dict[str, str] = {
     "cyberpunk": "cyberpunk 2077",
     "киберпанк": "cyberpunk 2077",
@@ -97,15 +189,46 @@ GAME_ALIASES: dict[str, str] = {
     "dota": "dota 2",
     "дота": "dota 2",
     "civ 6": "civilization vi",
+    "фортнайт": "fortnite",
+    "диабло": "diablo iv",
+    "диабло 4": "diablo iv",
+    "diablo": "diablo iv",
+    "homm3": "heroes of might and magic 3",
+    "lol": "league of legends",
 }
 
 
+def _lookup_in_catalog(query: str, catalog: dict[str, GameInfo]) -> GameInfo | None:
+    q = query.strip().lower()
+    if q in GAME_ALIASES:
+        q = GAME_ALIASES[q]
+    if q in catalog:
+        return catalog[q]
+    for key, info in catalog.items():
+        if len(q) >= 4 and (q in key or key in q):
+            return info
+    candidates = list(catalog.keys()) + [k for k, v in GAME_ALIASES.items() if v in catalog]
+    matches = difflib.get_close_matches(q, candidates, n=1, cutoff=0.68)
+    if matches:
+        key = GAME_ALIASES.get(matches[0], matches[0])
+        return catalog.get(key)
+    return None
+
+
 class GameStorePlugin:
-    """Clean plugin interface for game stores (Steam now; GOG, Epic/Heroic, Lutris later)."""
+    """Clean plugin interface for game stores (Steam, GOG/Heroic, Epic/Heroic, Lutris)."""
 
     store_id: str = "base"
     display_name: str = "Base Store"
     implemented: bool = False
+
+    def _http_json(self, url: str, timeout: float = 3.5) -> dict[str, Any] | None:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "SiOS-GoalEngine/0.7"})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8", errors="replace"))
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+            return None
 
     def resolve(self, query: str, *, online: bool = False) -> GameInfo | None:
         return None
@@ -116,29 +239,8 @@ class SteamStorePlugin(GameStorePlugin):
     display_name = "Steam"
     implemented = True
 
-    def _http_json(self, url: str, timeout: float = 3.5) -> dict[str, Any] | None:
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "SiOS-GoalEngine/0.6"})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return json.loads(resp.read().decode("utf-8", errors="replace"))
-        except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
-            return None
-
     def _lookup_offline(self, query: str) -> GameInfo | None:
-        q = query.strip().lower()
-        if q in GAME_ALIASES:
-            q = GAME_ALIASES[q]
-        if q in OFFLINE_STEAM_CATALOG:
-            return OFFLINE_STEAM_CATALOG[q]
-        for key, info in OFFLINE_STEAM_CATALOG.items():
-            if q in key or key in q:
-                return info
-        candidates = list(OFFLINE_STEAM_CATALOG.keys()) + list(GAME_ALIASES.keys())
-        matches = difflib.get_close_matches(q, candidates, n=1, cutoff=0.65)
-        if matches:
-            key = GAME_ALIASES.get(matches[0], matches[0])
-            return OFFLINE_STEAM_CATALOG[key]
-        return None
+        return _lookup_in_catalog(query, OFFLINE_STEAM_CATALOG)
 
     def _fetch_protondb_tier(self, appid: str) -> str | None:
         data = self._http_json(f"https://www.protondb.com/api/v1/reports/summaries/{appid}.json")
@@ -194,19 +296,49 @@ class SteamStorePlugin(GameStorePlugin):
 class GogStorePlugin(GameStorePlugin):
     store_id = "gog"
     display_name = "GOG (via Heroic)"
-    implemented = False
+    implemented = True
+
+    def resolve(self, query: str, *, online: bool = False) -> GameInfo | None:
+        return _lookup_in_catalog(query, OFFLINE_GOG_CATALOG)
 
 
 class EpicStorePlugin(GameStorePlugin):
     store_id = "epic"
     display_name = "Epic Games (via Heroic)"
-    implemented = False
+    implemented = True
+
+    def resolve(self, query: str, *, online: bool = False) -> GameInfo | None:
+        return _lookup_in_catalog(query, OFFLINE_EPIC_CATALOG)
 
 
 class LutrisStorePlugin(GameStorePlugin):
     store_id = "lutris"
     display_name = "Lutris"
-    implemented = False
+    implemented = True
+
+    def resolve(self, query: str, *, online: bool = False) -> GameInfo | None:
+        offline = _lookup_in_catalog(query, OFFLINE_LUTRIS_CATALOG)
+        if not online:
+            return offline
+        encoded = urllib.parse.quote(query.strip())
+        data = self._http_json(f"https://lutris.net/api/games?search={encoded}")
+        results = (data or {}).get("results") or []
+        if not results:
+            return offline
+        top = results[0]
+        slug = str(top.get("slug") or "")
+        name = str(top.get("name") or query)
+        if not slug:
+            return offline
+        return GameInfo(
+            name=name,
+            store="lutris",
+            appid=slug,
+            native_linux=False,
+            protondb_tier="gold",
+            disk_gb=offline.disk_gb if offline else 40.0,
+            source="lutris_api",
+        )
 
 
 STORE_PLUGINS: list[GameStorePlugin] = [
@@ -216,8 +348,36 @@ STORE_PLUGINS: list[GameStorePlugin] = [
     LutrisStorePlugin(),
 ]
 
+_PLUGINS_BY_ID: dict[str, GameStorePlugin] = {p.store_id: p for p in STORE_PLUGINS}
 
-def resolve_game(query: str, *, online: bool = False) -> GameInfo | None:
+
+def find_matching_games(query: str, *, online: bool = False) -> list[GameInfo]:
+    """Return all store matches for a game query across implemented store plugins."""
+    found: list[GameInfo] = []
+    for plugin in STORE_PLUGINS:
+        if plugin.implemented:
+            info = plugin.resolve(query, online=online)
+            if info is not None:
+                found.append(info)
+    return found
+
+
+def resolve_game(
+    query: str,
+    *,
+    preferred_store: str | None = None,
+    online: bool = False,
+) -> GameInfo | None:
+    if preferred_store:
+        pref = preferred_store.strip().lower()
+        for key in ("steam", "gog", "epic", "lutris"):
+            if key in pref:
+                plugin = _PLUGINS_BY_ID.get(key)
+                if plugin and plugin.implemented:
+                    found = plugin.resolve(query, online=online)
+                    if found is not None:
+                        return found
+                break
     for plugin in STORE_PLUGINS:
         if plugin.implemented:
             found = plugin.resolve(query, online=online)
@@ -230,11 +390,17 @@ def looks_like_known_game(query: str) -> bool:
     q = query.strip().lower()
     if not q:
         return False
-    if q in GAME_ALIASES or q in OFFLINE_STEAM_CATALOG:
+    all_keys = (
+        set(OFFLINE_STEAM_CATALOG)
+        | set(OFFLINE_GOG_CATALOG)
+        | set(OFFLINE_EPIC_CATALOG)
+        | set(OFFLINE_LUTRIS_CATALOG)
+    )
+    if q in GAME_ALIASES or q in all_keys:
         return True
-    if any(q in k or k in q for k in OFFLINE_STEAM_CATALOG if len(q) >= 4):
+    if any(q in k or k in q for k in all_keys if len(q) >= 4):
         return True
-    candidates = list(OFFLINE_STEAM_CATALOG.keys()) + list(GAME_ALIASES.keys())
+    candidates = list(all_keys) + list(GAME_ALIASES.keys())
     return bool(difflib.get_close_matches(q, candidates, n=1, cutoff=0.72))
 
 

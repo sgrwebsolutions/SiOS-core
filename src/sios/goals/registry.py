@@ -5,7 +5,7 @@ from __future__ import annotations
 import urllib.parse
 from typing import Any
 
-from sios.goals.games import GameInfo, assess_hardware_fit, resolve_game
+from sios.goals.games import GameInfo, assess_hardware_fit, find_matching_games, resolve_game
 from sios.goals.preferences import get_preference
 from sios.goals.schema import (
     CapabilityRecipe,
@@ -165,6 +165,25 @@ BUILTIN_RECIPES: dict[str, CapabilityRecipe] = {
             params={"packages": ["steam-installer"]},
             requires=["apt_multiarch_i386", "apt_nonfree"],
             download_size_gb=0.4,
+        ),
+        CapabilityRecipe(
+            id="game.install-heroic",
+            capability="game_store",
+            title="Install Heroic Games Launcher (for GOG & Epic)",
+            working_text="Installing Heroic Games Launcher…",
+            action="flatpak_install",
+            params={"app": "com.heroicgameslauncher.hgl"},
+            download_size_gb=0.35,
+        ),
+        CapabilityRecipe(
+            id="game.install-lutris",
+            capability="game_store",
+            title="Install Lutris (for Battle.net, EA, Ubisoft & more)",
+            working_text="Installing Lutris…",
+            action="apt_install",
+            params={"packages": ["lutris"]},
+            requires=["apt_multiarch_i386"],
+            download_size_gb=0.25,
         ),
         CapabilityRecipe(
             id="game.enable-proton",
@@ -444,7 +463,12 @@ def probe_and_select(
 
     # ---- Gaming autopilot capabilities ----
     if capability == "disk_space":
-        game = _ensure_game_context(intent, system, ctx)
+        game = _ensure_game_context(intent, system, ctx, answers)
+        if game is not None and not game.linux_supported:
+            alt_str = " Alternatives: " + "; ".join(game.cloud_alternatives) if game.cloud_alternatives else ""
+            blocker = f"{game.anti_cheat_note}{alt_str}"
+            ctx.setdefault("alternatives", []).extend(game.cloud_alternatives)
+            return ProbeResult("disk_space", False, blocker, blocker=blocker), None, [], None
         need_gb = game.disk_gb if game else 20.0
         free_gb = system.free_disk_gb()
         if free_gb < need_gb:
@@ -489,6 +513,34 @@ def probe_and_select(
         return ProbeResult("gpu_driver", True, "No dedicated GPU (software/low-spec fallback)"), None, [], None
 
     if capability == "game_store":
+        game = _ensure_game_context(intent, system, ctx, answers)
+        amb = ctx.get("ambiguous_stores")
+        if amb:
+            opts = [f"{g.store.upper()} (via Heroic)" if g.store in ("gog", "epic") else g.store.title() for g in amb]
+            q = PreferenceQuestion(
+                key="game_store",
+                question=f"Which store do you own {amb[0].name} on?",
+                options=opts,
+                default=opts[0],
+                reason="SiOS installs that store on demand only when needed.",
+            )
+            return ProbeResult("game_store", False, "Choose game store"), None, [], q
+        if game is not None and not game.linux_supported:
+            alt_str = " Alternatives: " + "; ".join(game.cloud_alternatives) if game.cloud_alternatives else ""
+            blocker = f"{game.anti_cheat_note}{alt_str}"
+            ctx.setdefault("alternatives", []).extend(game.cloud_alternatives)
+            return ProbeResult("game_store", False, blocker, blocker=blocker), None, [], None
+        store = game.store if game else "steam"
+        if store in ("gog", "epic"):
+            if system.has_package("com.heroicgameslauncher.hgl"):
+                return ProbeResult("game_store", True, "Heroic Games Launcher installed"), None, [], None
+            rec = all_recipes()["game.install-heroic"]
+            return ProbeResult("game_store", False, "Heroic Games Launcher not installed"), _step_from_recipe(rec), list(rec.requires), None
+        if store == "lutris":
+            if system.has_package("lutris"):
+                return ProbeResult("game_store", True, "Lutris installed"), None, [], None
+            rec = all_recipes()["game.install-lutris"]
+            return ProbeResult("game_store", False, "Lutris not installed"), _step_from_recipe(rec), list(rec.requires), None
         st = system.steam_status()
         if st["installed"]:
             return ProbeResult("game_store", True, "Steam installed"), None, [], None
@@ -496,7 +548,9 @@ def probe_and_select(
         return ProbeResult("game_store", False, "Steam not installed"), _step_from_recipe(rec), list(rec.requires), None
 
     if capability == "proton_runtime":
-        game = _ensure_game_context(intent, system, ctx)
+        game = _ensure_game_context(intent, system, ctx, answers)
+        if game and game.store in ("gog", "epic", "lutris"):
+            return ProbeResult("proton_runtime", True, f"{game.store.title()} manages its own Wine/Proton runner"), None, [], None
         if game and game.native_linux:
             return ProbeResult("proton_runtime", True, f"{game.name} runs natively on Linux"), None, [], None
         st = system.steam_status()
@@ -520,9 +574,14 @@ def probe_and_select(
         return ProbeResult("gamemode", False, "GameMode recommended"), _step_from_recipe(rec), [], None
 
     if capability == "game_installed":
-        game = _ensure_game_context(intent, system, ctx)
+        game = _ensure_game_context(intent, system, ctx, answers)
         if game is None:
-            blocker = f"I could not find '{intent.target}' on Steam (and no other store matched)."
+            blocker = f"I could not find '{intent.target}' on Steam, GOG, Epic, or Lutris."
+            return ProbeResult("game_installed", False, blocker, blocker=blocker), None, [], None
+        if not game.linux_supported:
+            alt_str = " Alternatives: " + "; ".join(game.cloud_alternatives) if game.cloud_alternatives else ""
+            blocker = f"{game.anti_cheat_note}{alt_str}"
+            ctx.setdefault("alternatives", []).extend(game.cloud_alternatives)
             return ProbeResult("game_installed", False, blocker, blocker=blocker), None, [], None
         fit = ctx.get("hardware_fit")
         launch_opts = fit.launch_options if fit else "gamemoderun %command%"
@@ -531,6 +590,32 @@ def probe_and_select(
         st = system.steam_status()
         if game.appid in st["installed_games"]:
             return ProbeResult("game_installed", True, f"{game.name} is installed"), None, [], None
+        if game.store in ("gog", "epic"):
+            step = PlanStep(
+                id=f"game.install-{game.store}-{game.appid}",
+                capability="game_installed",
+                recipe_id=f"game.install-{game.store}-title",
+                title=f"Install {game.name} via Heroic ({game.install_uri()})",
+                working_text=f"Setting up {game.name} via Heroic…",
+                action="heroic_install_game",
+                params={"appid": game.appid, "store": game.store, "name": game.name, "uri": game.install_uri(), "launch_options": launch_opts},
+                undoable=True,
+                download_size_gb=game.disk_gb,
+            )
+            return ProbeResult("game_installed", False, f"{game.name} needs install"), step, ["game_store", "account_signed_in"], None
+        if game.store == "lutris":
+            step = PlanStep(
+                id=f"game.install-lutris-{game.appid}",
+                capability="game_installed",
+                recipe_id="game.install-lutris-title",
+                title=f"Install {game.name} via Lutris ({game.install_uri()})",
+                working_text=f"Setting up {game.name} via Lutris…",
+                action="lutris_install_game",
+                params={"appid": game.appid, "slug": game.appid, "name": game.name, "uri": game.install_uri(), "launch_options": launch_opts},
+                undoable=True,
+                download_size_gb=game.disk_gb,
+            )
+            return ProbeResult("game_installed", False, f"{game.name} needs install"), step, ["game_store"], None
         step = PlanStep(
             id=f"game.install-{game.appid}",
             capability="game_installed",
@@ -633,12 +718,20 @@ def probe_and_select(
 
     # ---- Account sign-in handoff (Steam / Spotify — never stores passwords) ----
     if capability == "account_signed_in":
-        account = "steam" if intent.goal_id == "play_game" else (
-            "spotify" if "spotify" in str(ctx.get("music_service") or "").lower() else ""
-        )
+        game = ctx.get("game")
+        if intent.goal_id == "play_game":
+            store = game.store if game else "steam"
+            account = f"heroic_{store}" if store in ("gog", "epic") else ("steam" if store == "steam" else "")
+        else:
+            account = "spotify" if "spotify" in str(ctx.get("music_service") or "").lower() else ""
         if not account or system.is_account_signed_in(account):
             return ProbeResult("account_signed_in", True, f"{account or 'Account'} signed in"), None, [], None
-        uri = "steam://open/main" if account == "steam" else "https://accounts.spotify.com/"
+        uri = {
+            "steam": "steam://open/main",
+            "heroic_gog": "heroic://login/gog",
+            "heroic_epic": "heroic://login/epic",
+            "spotify": "https://accounts.spotify.com/",
+        }.get(account, "steam://open/main")
         step = PlanStep(
             id=f"account.signin-{account}",
             capability="account_signed_in",
@@ -698,13 +791,30 @@ def _step_from_recipe(
     )
 
 
-def _ensure_game_context(intent: GoalIntent, system: Any, ctx: dict[str, Any]) -> GameInfo | None:
+def _ensure_game_context(
+    intent: GoalIntent,
+    system: Any,
+    ctx: dict[str, Any],
+    answers: dict[str, str] | None = None,
+) -> GameInfo | None:
     if "game_resolved" in ctx:
         return ctx.get("game")
-    ctx["game_resolved"] = True
     query = str(intent.params.get("game_query") or intent.target)
     online = system.is_online()
-    game = resolve_game(query, online=online)
+    preferred = str(intent.params.get("preferred_store") or (answers or {}).get("game_store") or "").strip()
+    if preferred:
+        game = resolve_game(query, preferred_store=preferred, online=online)
+    else:
+        matches = find_matching_games(query, online=online)
+        steam_match = next((g for g in matches if g.store == "steam"), None)
+        if steam_match is not None:
+            game = steam_match
+        elif len(matches) > 1:
+            ctx["ambiguous_stores"] = matches
+            return None
+        else:
+            game = matches[0] if matches else None
+    ctx["game_resolved"] = True
     ctx["game"] = game
     if not online:
         ctx.setdefault("warnings", []).append("Offline mode: using cached game catalog (skipped live Steam/ProtonDB lookup).")

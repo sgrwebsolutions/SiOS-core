@@ -662,6 +662,78 @@ def cmd_helper(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def cmd_brain(args: argparse.Namespace) -> int:
+    from sios.brain.manager import (
+        brain_status,
+        pin_model,
+        rollback_model,
+        scout_models,
+        switch_model,
+        tryout_candidate,
+        unpin_model,
+    )
+
+    action = args.action or "status"
+    if action == "status":
+        out = brain_status()
+    elif action == "scout":
+        out = scout_models(scheduled=bool(getattr(args, "scheduled", False)))
+    elif action == "tryout":
+        if not args.model_id:
+            print("Usage: sios brain tryout <model_id>")
+            return 2
+        out = tryout_candidate(args.model_id, share_to_ants=bool(getattr(args, "share_ants", False)))
+    elif action == "switch":
+        if not args.model_id:
+            print("Usage: sios brain switch <model_id>")
+            return 2
+        out = switch_model(args.model_id, force=bool(getattr(args, "force", False)))
+    elif action == "rollback":
+        out = rollback_model()
+    elif action == "pin":
+        out = pin_model(args.model_id or None)
+    elif action == "unpin":
+        out = unpin_model()
+    else:
+        print(f"Unknown brain action: {action}")
+        return 2
+
+    if getattr(args, "json", False):
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+
+    if action == "status":
+        print(f"Active brain: {out['active_model']} ({out['hardware_class']} / {out['hardware_bucket']})")
+        if out.get("pinned_model"):
+            print(f"Pinned:       {out['pinned_model']}")
+        if out.get("previous_model"):
+            print(f"Rollback:     {out['previous_model']} (keep {out['retention_days']}d)")
+        print(f"Fallback:     {out['fallback_model']}")
+        print(f"Auto-switch:  {out['auto_switch_policy']}")
+        if out.get("pending_offer"):
+            print(f"Offer:        {out['pending_offer'].get('summary')}")
+    elif action == "scout":
+        print(f"Brain scout ({out['status']}, network={out['network_used']}, peers={out['peer_scores_used']}):")
+        for item in (out.get("ranked") or [])[:6]:
+            c = item["candidate"]
+            f = item["fit"]
+            print(f"  - {c['id']}  [{c['quant']}, {c['license']}]  fit={f['fit_score']}  ({f['gpu_offload']}, ~{f['estimated_tps']} tok/s)")
+        for note in out.get("notes") or []:
+            print(f"  note: {note}")
+    elif action == "tryout":
+        if out.get("status") != "ok":
+            print(out.get("message", str(out)))
+            return 1
+        m = out["metrics"]
+        d = out["decision"]
+        print(f"Tryout {m['model_id']}: quality={m['quality_score']}/100, {m['tokens_per_sec']} tok/s, TTFT={m['ttft_ms']}ms, RAM~{m['peak_ram_mb']}MB")
+        print(f"Decision: {d['summary']}")
+    else:
+        print(out.get("message", json.dumps(out)))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sios",
@@ -766,6 +838,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_model.add_argument("--tier", help="Override hardware tier (nano, lite, standard, performance)")
     p_model.add_argument("--json", action="store_true")
     p_model.set_defaults(func=cmd_model)
+
+    p_brain = sub.add_parser("brain", help="Model Scout: inspect, scout, tryout, switch, rollback, or pin the local AI brain")
+    p_brain.add_argument("action", nargs="?", choices=["status", "scout", "tryout", "switch", "rollback", "pin", "unpin"], default="status")
+    p_brain.add_argument("model_id", nargs="?", default="")
+    p_brain.add_argument("--force", action="store_true")
+    p_brain.add_argument("--scheduled", action="store_true")
+    p_brain.add_argument("--share-ants", action="store_true")
+    p_brain.add_argument("--json", action="store_true")
+    p_brain.set_defaults(func=cmd_brain)
 
     p_snap = sub.add_parser("snapshot", help="Manage Btrfs system snapshots (@, @snapshots)")
     p_snap.add_argument("action", choices=["list", "create", "rollback"])

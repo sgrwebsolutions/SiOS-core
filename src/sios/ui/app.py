@@ -738,6 +738,42 @@ def launch_breath_ui(
                 card.append(prow)
             card.append(row2)
 
+            # Local AI Brain (Model Scout: active model, pin toggle, rollback)
+            try:
+                from sios.brain.manager import brain_status, pin_model, rollback_model, unpin_model
+
+                bst = brain_status()
+                brow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                blbl = Gtk.Label(label=f"Brain: {bst['active_model']}")
+                brow.append(blbl)
+                pin_btn = Gtk.Button(label="Unpin" if bst.get("pinned_model") else "Pin")
+                pin_btn.add_css_class("sios-pill-btn")
+
+                def _toggle_pin(_b: Gtk.Button) -> None:
+                    cur = brain_status()
+                    if cur.get("pinned_model"):
+                        unpin_model()
+                        pin_btn.set_label("Pin")
+                    else:
+                        pin_model(cur["active_model"])
+                        pin_btn.set_label("Unpin")
+
+                pin_btn.connect("clicked", _toggle_pin)
+                brow.append(pin_btn)
+                if bst.get("previous_model"):
+                    rb_btn = Gtk.Button(label="Rollback brain")
+                    rb_btn.add_css_class("sios-pill-btn")
+
+                    def _do_rb(_b: Gtk.Button) -> None:
+                        res = rollback_model()
+                        blbl.set_label(f"Brain: {res.get('active_model', bst['active_model'])}")
+
+                    rb_btn.connect("clicked", _do_rb)
+                    brow.append(rb_btn)
+                card.append(brow)
+            except Exception:
+                pass
+
             return card
 
         def _toggle_settings(self) -> None:

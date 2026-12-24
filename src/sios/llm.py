@@ -268,6 +268,13 @@ class MockLLM:
             m = re.search(r"(?:in|from|of|inside)\s+(?:the\s+)?(?:folder\s+)?([~./][\w./~-]+)", text)
             return m.group(1) if m else default
 
+        if re.search(r"\b(go back to the old brain|old brain|rollback brain|revert brain|previous brain)\b", lower):
+            return call("brain_control", action="rollback")
+
+        if re.search(r"\b(brain status|which brain|what model|scout models|check for new models)\b", lower):
+            act = "scout" if ("scout" in lower or "new model" in lower) else "status"
+            return call("brain_control", action=act)
+
         if re.search(r"\b(remember|note that)\b", lower) and not lower.startswith("do you remember"):
             fact = re.sub(r"^.*?\b(remember( that)?|note that)\b[:,]?\s*", "", text, flags=re.I).strip()
             return call("remember", fact=fact)

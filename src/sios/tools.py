@@ -366,6 +366,41 @@ def tool_comfort(args: dict[str, Any]) -> str:
     return describe(compute(sample(), get_mode()))
 
 
+
+def tool_brain_control(args: dict[str, Any]) -> str:
+    """Inspect, scout, pin, switch, or roll back the SiOS local AI brain (ADR 0021)."""
+    from sios.brain.manager import (
+        brain_status,
+        pin_model,
+        rollback_model,
+        scout_models,
+        switch_model,
+        unpin_model,
+    )
+
+    act = str(args.get("action") or "status").strip().lower()
+    model_id = str(args.get("model_id") or "").strip()
+    if act == "rollback":
+        res = rollback_model()
+        return res.get("message", str(res))
+    if act == "scout":
+        res = scout_models()
+        top = res["ranked"][0]["candidate"]["name"] if res.get("ranked") else "none"
+        return f"Scouted {len(res.get('ranked') or [])} fitting model(s) (top: {top}, network={res.get('network_used')})."
+    if act == "pin":
+        res = pin_model(model_id or None)
+        return res.get("message", str(res))
+    if act == "unpin":
+        res = unpin_model()
+        return res.get("message", str(res))
+    if act == "switch" and model_id:
+        res = switch_model(model_id)
+        return res.get("message", str(res))
+    st = brain_status()
+    pin = f", pinned={st['pinned_model']}" if st.get("pinned_model") else ""
+    prev = f", rollback={st['previous_model']}" if st.get("previous_model") else ""
+    return f"Active brain: {st['active_model']} ({st['hardware_class']} / {st['hardware_bucket']}{pin}{prev})."
+
 TOOLS: dict[str, ToolSpec] = {
     spec.name: spec
     for spec in [
@@ -397,6 +432,8 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("undo", "Undo the last change SiOS made, or roll back an entire goal by id or name.", "safe", tk.tool_undo,
                  _S("Undo.", goal="optional goal id or target name to roll back completely")),
         ToolSpec("recent_changes", "List recent changes SiOS made.", "safe", tk.tool_recent_changes),
+        ToolSpec("brain_control", "Inspect, scout, pin, or roll back the local AI brain.", "safe", tool_brain_control,
+                 _S("Brain control.", action="status | scout | rollback | pin | unpin | switch", model_id="optional model id")),
         ToolSpec("run_command", "Run a shell command.", "confirm", tool_run_command,
                  _S("Command.", command="!shell command")),
         ToolSpec("browse", "Fetch a web page title and short summary.", "safe", tool_browse,

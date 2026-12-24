@@ -360,6 +360,12 @@ BUILTIN_CASES: list[BenchCase] = [
               expect_tools=["run_goal"], reply_contains=["camera", "mic", "mom"]),
     BenchCase("goal_open_web", "Watch YouTube", None, _goal_web_fixture,
               expect_tools=["run_goal"], reply_contains=["youtube"]),
+    BenchCase("brain_status", "What is my brain status?", None, _home_fixture,
+              expect_tools=["brain_control"], reply_contains=["active brain"]),
+    BenchCase("brain_rollback", "Go back to the old brain", None, _home_fixture,
+              expect_tools=["brain_control"], reply_contains=["rolled back", "already on"]),
+    BenchCase("goal_fortnite_anticheat", "I wanna play Fortnite", None, _goal_game_fixture,
+              expect_tools=["run_goal"], reply_contains=["anti-cheat", "geforce now"]),
 ]
 
 
