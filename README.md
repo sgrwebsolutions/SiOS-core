@@ -63,6 +63,17 @@ Every task runs in a throwaway sandbox (fake home folder, simulated
 software installs) and is checked automatically. A self-improvement is only
 kept if the scoreboard does not go down.
 
+`sios bench` also reports the 66-goal unseen stress test (ADR 0034). For an
+honest generalisation check there is a frozen held-out benchmark of 120
+independent goals, 84 for tuning and 36 sealed (ADR 0035):
+
+```bash
+PYTHONPATH=src python3 -m sios bench --heldout --split tuning --llm sim
+PYTHONPATH=src python3 -m sios bench --heldout --split tuning --llm real --model qwen2.5:3b
+```
+
+The sealed split is meant to be run once for a final report, never tuned on.
+
 Turn a real request into a new scoreboard task:
 
 ```bash

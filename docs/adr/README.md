@@ -36,3 +36,4 @@
 | [0032](0032-expanded-goal-capabilities-and-e2e.md) | Expanded Goal Engine capabilities (.docx, video->mp4, .7z/.rar, PDF, impossible-goal alternatives) & 12-scenario clean-chroot E2E |
 | [0033](0033-first-boot-experience-and-vm-proof.md) | Complete first-boot experience (NTFS/ext4 smart shrink, glass-form hardware scan, onboarding) & QEMU UEFI Secure Boot VM proof |
 | [0034](0034-unseen-goal-stress-test-and-generic-capability-graph.md) | Unseen-goal stress test (66 goals EN/FR/RU), generic composable tool capability graph, pre-parse safety gate & Tier B sandbox repair |
+| [0035](0035-held-out-goal-benchmark.md) | Held-out goal benchmark: 120 independent goals (84 tuning + 36 sealed), frozen by SHA-256, sim & real-LLM results |
