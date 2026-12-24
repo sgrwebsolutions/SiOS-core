@@ -58,21 +58,32 @@
 - `sios comfort`; 146 tests
 - See [docs/NO_LAG.md](docs/NO_LAG.md) and [ADR 0011](docs/adr/0011-comfort-budget-resource-scheduler.md)
 
-## Next milestone: Hive v1, built into the OS
+## Done (milestone 5: Ants — Hive v1 built into the OS)
 
-Real network transport (git/HTTPS mirrors, later peer-to-peer), with:
+- User-facing rename from "Hive" to **Ants** (ant colony optimization analogy: pheromone trails = recipes reinforced by independent verification; `sios ants`, with `sios hive` alias; internal `src/sios/hive/` rename deferred to avoid breakage)
+- Three participation levels: `full` (receive, verify, share), `receive` (pull sealed fixes only; share/publish nothing), `off` (default; fully private and offline), with v0 migration and one-command / one-sentence chat switching
+- First-boot consent screen (structured for CLI now and GUI later): equal-weight choices, nothing preselected, real scrubbed example packet on demand, GDPR consent record (timestamp, version, hash), "decide later" asks at most once after 7 days
+- "What I shared" privacy screen (`sios ants shared [--raw]`) and independent self-check (`sios ants audit`), plus `sios ants delete`
+- Impact & non-transferable **honey points** (no token, no wallet), ranks (`worker -> scout -> soldier -> guardian`), permanent **Genesis Ant** badge, anonymous `applied` acknowledgements for Full ants
+- Reputation + honey weighted quorum per hardware tier (one malicious verifier can no longer veto an honest >= 2:1 weighted majority; re-verification/appeals), cheap self-benchmark tier proof, strengthened injection scan, comfort-budget gating
+- Real pull-only transport: git mirrors, HTTP(S) mirrors, minimal stdlib reference relay (`POST /submit`), multi-mirror split-view and truncation detection
+- Mixed-level multi-mirror swarm simulation (`sios ants simulate`); 156 tests
+- See [docs/ANTS.md](docs/ANTS.md) and [ADR 0014](docs/adr/0014-ants-v1-integrated.md)
 
-- a clear explanation screen that says what the Hive is and what it shares;
-- one obvious off switch;
-- a "what I shared" privacy screen that users can check themselves.
+## Next milestone: Bootable USB installer
 
-Also: compare signed log heads across mirrors, stronger Sybil resistance, and sharing opener recipes. Hive verification runs as background work inside the comfort budget.
+- Debian live-build (or similar) ISO
+- USB writer instructions for Windows, macOS, and Linux
+- Real partitioning behind explicit real-mode flags
+- Boot menu with only `SiOS` and `Your old OS`
 
 ## After that, in order
 
-1. **Bootable USB installer.** ISO, USB writer instructions, real partitioning behind explicit flags, boot menu with only `SiOS` and `Your old OS`.
-2. **Voice and the hidden desktop.** Voice in and out on machines that can afford it; a hidden desktop for apps that need windows.
-
+1. **Voice and the hidden desktop.** Voice in and out on machines that can afford it; a hidden desktop for apps that need windows.
+2. **Ants scaling & discovery (v2 → v3):**
+   - **v1 (now):** seed list of free mirrors (GitHub/GitLab/Codeberg) as meeting points; anyone can add a mirror.
+   - **v2:** direct P2P via libp2p (Kademlia DHT for discovery, NAT hole punching, volunteer relay ants that opt in because they accept connections, mDNS LAN discovery); small table-of-contents index held by everyone, recipe bodies fetched on demand by content hash, multi-signed checkpoints so new nodes start from the latest state.
+   - **v3:** sharded storage (~20 random peers per item), light ants keep almost nothing, opt-in archive ants keep everything. (Rough size estimate: ~5 KB per recipe; 1M recipes ≈ 5 GB network-wide; a typical user holds a few MB.)
 
 ## Later milestone ideas
 

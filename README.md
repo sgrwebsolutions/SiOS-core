@@ -103,20 +103,34 @@ way by itself: a Linux app, a Linux alternative, or Windows compatibility
 PYTHONPATH=src python3 -m sios open Downloads/setup.exe --explain
 ```
 
-## The Hive (optional)
+## Ants — collective learning network (optional)
 
-The Hive lets SiOS computers share small, tested improvements with each
-other. It is off by default and never shares your files or chats.
+Ants lets SiOS computers learn from each other like an ant colony (tested
+recipes and fixes reinforce each other through proof of verification). It is
+**off by default**, never shares your files or chats, and lets you audit
+everything your computer ever published.
 
 ```bash
-PYTHONPATH=src python3 -m sios hive status
-PYTHONPATH=src python3 -m sios hive join --yes   # opt in (connected mode)
-PYTHONPATH=src python3 -m sios hive preview     # see exactly what would be shared
-PYTHONPATH=src python3 -m sios hive leave       # opt out
-./scripts/hive_sim.sh                           # local swarm simulation
+PYTHONPATH=src python3 -m sios ants intro                  # explanation & consent screen
+PYTHONPATH=src python3 -m sios ants level full|receive|off # switch level in one command
+PYTHONPATH=src python3 -m sios ants shared                 # "What I shared" privacy screen
+PYTHONPATH=src python3 -m sios ants audit                  # independent privacy self-check
+PYTHONPATH=src python3 -m sios ants impact                 # honey points, rank, Genesis Ant
+PYTHONPATH=src python3 -m sios ants simulate               # multi-mirror swarm simulation
 ```
 
-See [docs/HIVE.md](docs/HIVE.md).
+See [docs/ANTS.md](docs/ANTS.md). (`sios hive ...` remains an alias.)
+
+## No-lag mode
+
+SiOS keeps part of your machine free so the AI never causes glitches:
+
+```bash
+PYTHONPATH=src python3 -m sios comfort                     # plain-words status
+PYTHONPATH=src python3 -m sios comfort quiet|balanced|turbo
+```
+
+See [docs/NO_LAG.md](docs/NO_LAG.md).
 
 ## Useful commands
 
@@ -139,7 +153,8 @@ See [docs/HIVE.md](docs/HIVE.md).
 | `sios installer --choice dual-boot` | Print an install plan; change no disks |
 | `sios demo` | Run the end-to-end demo |
 | `sios open <file-or-app>` | Open a file, run a program, or get an app |
-| `sios hive ...` | The Hive: opt-in sharing of tested improvements |
+| `sios comfort [quiet|balanced|turbo]` | No-lag mode: comfort budget status and setting |
+| `sios ants ...` | Ants network: opt-in sharing & verification of improvements (`sios hive` alias) |
 
 ## Language models
 
@@ -171,6 +186,7 @@ improvement target.
 - [docs/MODELS.md](docs/MODELS.md) — local models and offline import
 - [docs/INSTALLER.md](docs/INSTALLER.md) — USB installer concept and ISO path
 - [docs/OPEN_ANYTHING.md](docs/OPEN_ANYTHING.md) — open anything
-- [docs/HIVE.md](docs/HIVE.md) — the Hive: sharing tested improvements safely
+- [docs/NO_LAG.md](docs/NO_LAG.md) — no-lag comfort-budget resource scheduler
+- [docs/ANTS.md](docs/ANTS.md) — Ants: collective learning with proof of verification
 - [docs/adr/](docs/adr/) — decisions
 - [ROADMAP.md](ROADMAP.md) — what comes next
