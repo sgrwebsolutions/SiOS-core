@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Crash-safe SiOS graphical session launcher (labwc + Breath evolved UI, fallback to TTY chat).
+set -euo pipefail
+export PYTHONPATH="/opt/sios/src${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m sios ui --session

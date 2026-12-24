@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff9b82"/>
+      <stop offset="52%" stop-color="#e49ec6"/>
+      <stop offset="100%" stop-color="#8ea8f8"/>
+    </linearGradient>
+    <linearGradient id="gSoft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff9b82" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#8ea8f8" stop-opacity="0.26"/>
+    </linearGradient>
+  </defs>
+  <path d="M10 20 C10 15.5 13.5 12 18 12 L27 12 C29.2 12 31 13.3 32 15 L33.5 17.5 L48 17.5 C51.5 17.5 54 20.2 54 23.8 L54 46 C54 50 50.8 53 46.8 53 L17.2 53 C13.2 53 10 50 10 46 Z" fill="url(#gSoft)" stroke="url(#g)" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M20 35 C20 29.5 24 27 28 27 H36 C40 27 44 29.5 44 35 L45.5 42 C46 44.5 43.8 46.5 41.5 45.5 L37.5 43 H26.5 L22.5 45.5 C20.2 46.5 18 44.5 18.5 42 Z" fill="url(#g)" opacity="0.9"/>
+  <line x1="24" y1="35" x2="29" y2="35" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+  <line x1="26.5" y1="32.5" x2="26.5" y2="37.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="37.5" cy="33.5" r="1.5" fill="#ffffff"/>
+  <circle cx="40.5" cy="36.5" r="1.5" fill="#ffffff"/>
+</svg>
