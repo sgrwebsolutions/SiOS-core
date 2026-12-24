@@ -558,6 +558,42 @@ def cmd_recipes(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_drivers(args: argparse.Namespace) -> int:
+    from sios.hw_autopilot import build_driver_plan, collect_live_snapshot, detect_driver_gaps
+
+    snap = collect_live_snapshot()
+    findings = detect_driver_gaps(snap)
+    if args.action == "scan":
+        if args.json:
+            _print(json.dumps([f.to_dict() for f in findings], indent=2))
+        elif not findings:
+            _print("All detected hardware drivers and firmware look good.")
+        else:
+            for f in findings:
+                _print(f"[{f.category}] {f.device} -> {', '.join(f.recommended_packages)} ({f.reason})")
+        return 0
+    plan = build_driver_plan(findings, snap)
+    if args.action == "plan":
+        if args.json:
+            _print(json.dumps(plan.to_dict(), indent=2))
+        else:
+            if plan.blockers:
+                for b in plan.blockers:
+                    _print(f"BLOCKED: {b}")
+            for s in plan.steps:
+                _print(f"- {s.title}")
+            if not plan.steps and not plan.blockers:
+                _print("Nothing to install; hardware is ready.")
+        return 0
+    from sios.goals.engine import GoalEngine
+    from sios.goals.system import get_goal_system
+
+    eng = GoalEngine(system=get_goal_system())
+    res = eng.execute(plan, confirm=lambda _m: bool(args.yes))
+    _print(res.summary)
+    return 0 if res.ok else 1
+
+
 def cmd_demo(_: argparse.Namespace) -> int:
     return run_demo()
 
@@ -905,6 +941,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_open.add_argument("--manual", action="store_true", help="Bypass native-equivalent redirect and show manual override hints")
     p_open.add_argument("--install-xdg", action="store_true", help="Install XDG .desktop and mimeapps.list double-click associations")
     p_open.set_defaults(func=cmd_open)
+
+    p_drv = sub.add_parser("drivers", help="Hardware autopilot: scan, plan, or apply missing drivers & firmware")
+    p_drv.add_argument("action", choices=["scan", "plan", "apply"], nargs="?", default="scan")
+    p_drv.add_argument("--json", action="store_true")
+    p_drv.add_argument("--yes", action="store_true")
+    p_drv.set_defaults(func=cmd_drivers)
 
     p_recipes = sub.add_parser("recipes", help="Show saved open-anything recipes")
     p_recipes.set_defaults(func=cmd_recipes)
