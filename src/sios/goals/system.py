@@ -652,6 +652,21 @@ class SimulatedGoalSystem:
         if action in ("hardware_advisory", "noop"):
             return True, str(params.get("message") or "Checked."), None
 
+        if action in ("open_docx", "open_pdf"):
+            st.launched.append({"action": action, "file": str(params.get("file") or "")})
+            self.save()
+            return True, f"Opened {params.get('file', 'document')} (simulated).", None
+
+        if action == "convert_video":
+            st.launched.append({"action": action, "source": str(params.get("source") or ""), "output": str(params.get("output") or "")})
+            self.save()
+            return True, f"Converted {params.get('source', 'video')} to {params.get('output', 'output.mp4')} (simulated).", None
+
+        if action == "unpack_archive":
+            st.launched.append({"action": action, "archive": str(params.get("archive") or ""), "output_dir": str(params.get("output_dir") or "")})
+            self.save()
+            return True, f"Unpacked {params.get('archive', 'archive')} (simulated).", None
+
         return False, f"Unknown goal action: {action}", None
 
 
