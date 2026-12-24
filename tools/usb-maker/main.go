@@ -1,0 +1,183 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func main() {
+	listFlag := flag.Bool("list", false, "List detected removable USB drives and exit")
+	jsonFlag := flag.Bool("json", false, "JSON output for --list")
+	writeFlag := flag.Bool("write", false, "Write SiOS ISO to a USB drive in CLI mode")
+	writeHelper := flag.Bool("write-helper", false, "Internal elevated write helper")
+	deviceFlag := flag.String("device", "", "Target removable USB device path (e.g. /dev/sdb, /dev/rdisk2, PhysicalDrive1)")
+	isoFlag := flag.String("iso", "", "Local path to SiOS .iso file")
+	urlFlag := flag.String("url", "", "Direct URL to SiOS .iso file")
+	repoFlag := flag.String("repo", DefaultGitHubRepo, "GitHub owner/repo for Releases")
+	tokenFlag := flag.String("token", os.Getenv("GITHUB_TOKEN"), "Optional GitHub token (for private repo)")
+	shaFlag := flag.String("sha256", "", "Expected SHA-256 hex digest of ISO")
+	yesFlag := flag.Bool("yes", false, "Skip interactive confirmation prompt in CLI mode")
+	allowLoopFlag := flag.Bool("allow-loop", false, "Linux testing only: allow writing to /dev/loop* devices")
+	noOpenFlag := flag.Bool("no-browser", false, "Do not auto-open browser in web UI mode")
+	flag.Parse()
+
+	if *listFlag {
+		drives, err := ListUSBDrives()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error listing USB drives: %v\n", err)
+			os.Exit(1)
+		}
+		if *jsonFlag {
+			_ = json.NewEncoder(os.Stdout).Encode(drives)
+			return
+		}
+		if len(drives) == 0 {
+			fmt.Println("No removable USB drives detected.")
+			return
+		}
+		for _, d := range drives {
+			fmt.Printf("%s  %s  (%s)\n", d.Path, d.Model, d.SizeHuman)
+		}
+		return
+	}
+
+	if *writeHelper {
+		if err := runWriteHelper(*isoFlag, *deviceFlag, *shaFlag, *allowLoopFlag); err != nil {
+			fmt.Fprintf(os.Stderr, "Write helper failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	if *writeFlag {
+		if err := runCLIWrite(*deviceFlag, *isoFlag, *urlFlag, *repoFlag, *tokenFlag, *shaFlag, *yesFlag, *allowLoopFlag); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// Default: friendly local web UI
+	if err := runWebUI(*repoFlag, *isoFlag, *noOpenFlag); err != nil {
+		fmt.Fprintf(os.Stderr, "Error starting UI: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func runWriteHelper(isoPath, devicePath, expectedSHA string, allowLoop bool) error {
+	drives, err := ListUSBDrives()
+	if err != nil && !allowLoop {
+		return err
+	}
+	if err := ValidateTargetDrive(devicePath, drives, allowLoop); err != nil {
+		return err
+	}
+	if err := PrepareDeviceBeforeWrite(devicePath); err != nil {
+		return err
+	}
+	var lastPct int = -1
+	readBackSHA, err := RawWriteAndVerify(isoPath, devicePath, expectedSHA, WriteCallbacks{
+		OnWriteProgress: func(done, total int64) {
+			pct := int(float64(done) / float64(total) * 100)
+			if pct >= lastPct+10 || done == total {
+				fmt.Printf("  Writing: %d%% (%s / %s)\n", pct, formatBytes(uint64(done)), formatBytes(uint64(total)))
+				lastPct = pct
+			}
+		},
+		OnVerifyProgress: func(done, total int64) {
+			if done == total {
+				fmt.Printf("  Read-back verify: 100%% (%s)\n", formatBytes(uint64(total)))
+			}
+		},
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("  Verified read-back SHA-256: %s\n", readBackSHA)
+	return nil
+}
+
+func runCLIWrite(device, isoPath, urlStr, repo, token, expectedSHA string, yes, allowLoop bool) error {
+	drives, err := ListUSBDrives()
+	if err != nil && !allowLoop {
+		return err
+	}
+	if err := ValidateTargetDrive(device, drives, allowLoop); err != nil {
+		return err
+	}
+
+	expectedSHA = strings.ToLower(strings.TrimSpace(expectedSHA))
+	if isoPath == "" {
+		cacheDir := filepath.Join(os.TempDir(), "sios-usb-maker")
+		if urlStr != "" {
+			isoPath = filepath.Join(cacheDir, "sios.iso")
+			fmt.Printf("Downloading %s...\n", urlStr)
+			gotSHA, err := DownloadFile(urlStr, token, isoPath, nil)
+			if err != nil {
+				return err
+			}
+			if expectedSHA != "" && !strings.EqualFold(gotSHA, expectedSHA) {
+				return fmt.Errorf("SHA-256 mismatch: expected %s, got %s", expectedSHA, gotSHA)
+			}
+			expectedSHA = gotSHA
+		} else {
+			fmt.Printf("Checking latest GitHub release on %s...\n", repo)
+			rel, err := FetchLatestRelease(repo, token)
+			if err != nil {
+				return err
+			}
+			if rel.SHA256URL != "" && expectedSHA == "" {
+				if sha, serr := FetchSHA256FromURL(rel.SHA256URL, token); serr == nil {
+					expectedSHA = sha
+				}
+			}
+			isoPath = filepath.Join(cacheDir, rel.ISOName)
+			fmt.Printf("Downloading %s (%s)...\n", rel.ISOName, formatBytes(uint64(rel.ISOSize)))
+			gotSHA, err := DownloadFile(rel.ISOURL, token, isoPath, nil)
+			if err != nil {
+				return err
+			}
+			if expectedSHA != "" && !strings.EqualFold(gotSHA, expectedSHA) {
+				return fmt.Errorf("SHA-256 mismatch: expected %s, got %s", expectedSHA, gotSHA)
+			}
+			expectedSHA = gotSHA
+		}
+	} else {
+		if expectedSHA == "" {
+			if raw, err := os.ReadFile(isoPath + ".sha256"); err == nil {
+				if parsed, perr := parseSHA256Text(string(raw)); perr == nil {
+					expectedSHA = parsed
+				}
+			}
+		}
+		fmt.Printf("Verifying local ISO %s...\n", isoPath)
+		gotSHA, _, err := ComputeFileSHA256(isoPath, nil)
+		if err != nil {
+			return err
+		}
+		if expectedSHA != "" && !strings.EqualFold(gotSHA, expectedSHA) {
+			return fmt.Errorf("local ISO SHA-256 mismatch: expected %s, got %s", expectedSHA, gotSHA)
+		}
+		expectedSHA = gotSHA
+	}
+
+	if !yes {
+		fmt.Printf("About to ERASE %s and write %s (SHA-256 %s). Type YES to continue: ", device, isoPath, expectedSHA[:12])
+		var ans string
+		_, _ = fmt.Scanln(&ans)
+		if ans != "YES" {
+			return fmt.Errorf("cancelled by user")
+		}
+	}
+
+	fmt.Printf("Writing to %s and verifying read-back...\n", device)
+	if err := RunElevatedWriteHelper(isoPath, device, expectedSHA, allowLoop); err != nil {
+		return err
+	}
+	fmt.Println("Done! Plug it into any PC and restart.")
+	return nil
+}
