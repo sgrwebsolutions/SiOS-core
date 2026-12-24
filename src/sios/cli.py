@@ -1232,3 +1232,54 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.set_defaults(func=cmd_ui)
 
     p_goal = sub.add_parser("goal", help="Resolve and run any goal (play music, play a game, fix sound, print, video call)")
+    p_goal.add_argument("sentence", nargs="+", help="What you want to do, in plain words")
+    p_goal.add_argument("--profile", help="Simulation hardware profile (nvidia_gamer, no_browser_muted, low_disk, offline, ...)")
+    p_goal.add_argument("--answer", action="append", help="Preference answer as key=value (e.g. browser=Firefox)")
+    p_goal.add_argument("--yes", action="store_true", help="Confirm risky steps (e.g. NVIDIA driver)")
+    p_goal.add_argument("--plan-only", action="store_true", help="Only show the resolved plan")
+    p_goal.add_argument("--dry-run", action="store_true", help="Simulate step execution without mutating state")
+    p_goal.add_argument("--real", action="store_true", help="Use real system probes instead of simulation")
+    p_goal.add_argument("--json", action="store_true")
+    p_goal.set_defaults(func=cmd_goal)
+
+    p_voice = sub.add_parser("voice", help="Configure or test offline SiOS voice (TTS/STT)")
+    p_voice.add_argument("action", nargs="?", choices=["status", "devices", "privacy", "set", "speak", "transcribe"], default="status")
+    p_voice.add_argument("--gender", choices=["male", "female"])
+    p_voice.add_argument("--speed", type=float)
+    p_voice.add_argument("--on", action="store_true")
+    p_voice.add_argument("--off", action="store_true")
+    p_voice.add_argument("--engine", choices=["auto", "supertonic", "piper", "off"])
+    p_voice.add_argument("--stt-engine", choices=["auto", "faster-whisper", "whisper-cpp", "vosk", "off"])
+    p_voice.add_argument("--stt-language", choices=["auto", "en", "fr", "ru"])
+    p_voice.add_argument("--wake-on", action="store_true")
+    p_voice.add_argument("--wake-off", action="store_true")
+    p_voice.add_argument("--out", help="Output WAV path for speak")
+    p_voice.add_argument("--wav", help="Input WAV path for transcribe")
+    p_voice.add_argument("--json", action="store_true")
+    p_voice.add_argument("text", nargs="*")
+    p_voice.set_defaults(func=cmd_voice)
+
+    p_helper = sub.add_parser("helper", help="Control the local 'Need a hand?' helper")
+    p_helper.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    p_helper.add_argument("--json", action="store_true")
+    p_helper.set_defaults(func=cmd_helper)
+
+    p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
+    p_demo.set_defaults(func=cmd_demo)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ensure_home()
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    if not getattr(args, "command", None):
+        # Default: start chat in the simplest way.
+        chat_args = argparse.Namespace(mock=False, yes=False, once=None, voice=False)
+        return cmd_chat(chat_args)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
