@@ -498,11 +498,11 @@ def diagnose_hardware(snapshot: DeepHardwareSnapshot) -> HardwareDiagnosis:
             desc_low = d.description.lower()
             if any(k in desc_low for k in ("virtio", "qxl", "bochs", "vmware", "virtualbox", "cirrus", "stdvga")):
                 vendor = "vm"
-            elif "nvidia" in desc_low or d.vendor_id == "10de":
+            elif d.vendor_id == "10de" or "nvidia" in desc_low:
                 vendor = "nvidia"
-            elif "amd" in desc_low or "ati" in desc_low or d.vendor_id == "1002":
+            elif d.vendor_id == "1002" or bool(re.search(r"\b(?:amd|ati|radeon)\b", desc_low)):
                 vendor = "amd"
-            elif "intel" in desc_low or d.vendor_id == "8086":
+            elif d.vendor_id == "8086" or "intel" in desc_low:
                 vendor = "intel"
             else:
                 vendor = "unknown"

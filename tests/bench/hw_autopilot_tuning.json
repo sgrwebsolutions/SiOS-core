@@ -1,0 +1,78 @@
+{
+  "name": "hw_autopilot_tuning",
+  "note": "Tuning-only benchmark for Hardware Autopilot EN/FR/RU Goal Engine routing. Never alters frozen heldout_sealed.json.",
+  "cases": [
+    {
+      "id": "hw_sound_en",
+      "lang": "en",
+      "prompt": "fix my sound",
+      "expect_goal_id": "fix_sound"
+    },
+    {
+      "id": "hw_sound_fr",
+      "lang": "fr",
+      "prompt": "répare le son",
+      "expect_goal_id": "fix_sound"
+    },
+    {
+      "id": "hw_sound_ru",
+      "lang": "ru",
+      "prompt": "почини звук",
+      "expect_goal_id": "fix_sound"
+    },
+    {
+      "id": "hw_wifi_en",
+      "lang": "en",
+      "prompt": "my wifi doesn't work",
+      "expect_goal_id": "fix_wifi"
+    },
+    {
+      "id": "hw_wifi_fr",
+      "lang": "fr",
+      "prompt": "mon wifi ne marche pas",
+      "expect_goal_id": "fix_wifi"
+    },
+    {
+      "id": "hw_wifi_ru",
+      "lang": "ru",
+      "prompt": "не работает вайфай",
+      "expect_goal_id": "fix_wifi"
+    },
+    {
+      "id": "hw_gpu_en",
+      "lang": "en",
+      "prompt": "make games run on my GPU",
+      "expect_goal_id": "fix_gpu"
+    },
+    {
+      "id": "hw_gpu_fr",
+      "lang": "fr",
+      "prompt": "active ma carte graphique pour les jeux",
+      "expect_goal_id": "fix_gpu"
+    },
+    {
+      "id": "hw_gpu_ru",
+      "lang": "ru",
+      "prompt": "настрой видеокарту для игр",
+      "expect_goal_id": "fix_gpu"
+    },
+    {
+      "id": "hw_bt_en",
+      "lang": "en",
+      "prompt": "fix my bluetooth",
+      "expect_goal_id": "fix_hardware"
+    },
+    {
+      "id": "hw_bt_fr",
+      "lang": "fr",
+      "prompt": "répare mon bluetooth",
+      "expect_goal_id": "fix_hardware"
+    },
+    {
+      "id": "hw_bt_ru",
+      "lang": "ru",
+      "prompt": "почини блютуз",
+      "expect_goal_id": "fix_hardware"
+    }
+  ]
+}
