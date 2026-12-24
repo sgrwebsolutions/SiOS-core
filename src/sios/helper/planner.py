@@ -1,13 +1,15 @@
-"""Intent inference, plan steps, and undo-backed execution for 'Need a hand?'."""
+"""Intent inference, LLM/Goal-Engine guessing, plan steps, and undo-backed execution."""
 
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from sios import journal
-from sios.helper.detector import HelperOffer, append_helper_log
+from sios.helper.detector import HelperOffer, StruggleEvent, append_helper_log
 
 
 @dataclass
@@ -15,10 +17,24 @@ class HelperPlan:
     offer_id: str
     intent_question: str
     steps: list[str]
-    action_kind: str  # "open_anything" | "fix_command" | "guide_settings" | "diagnose"
+    action_kind: str  # "open_anything" | "fix_command" | "guide_settings" | "diagnose" | "quick_setting" | "find_file" | "goal_engine"
     target: str
     undoable: bool = True
     metadata: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class IntentGuess:
+    intent_phrase: str
+    goal_prompt: str
+    action_kind: str  # "quick_setting" | "open_anything" | "find_file" | "goal_engine" | "fix_command"
+    target: str
+    steps: list[str] = field(default_factory=list)
+    confidence: float = 0.85
+    params: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -38,7 +54,7 @@ class HelperExecutionResult:
 
 
 def infer_plan(offer: HelperOffer) -> HelperPlan:
-    """Turn a local struggle offer into a calm, explicit intent question + plan."""
+    """Turn a local struggle offer into a calm, explicit intent question + plan (backward-compatible)."""
     target_name = Path(offer.target).name if offer.target else "that"
     lower = offer.target.lower()
 
@@ -131,6 +147,267 @@ def infer_plan(offer: HelperOffer) -> HelperPlan:
         undoable=True,
         metadata={"detail": offer.detail},
     )
+
+
+def _try_llm_intent_guess(
+    blob: str,
+    llm_client: Any | None = None,
+) -> IntentGuess | None:
+    """Ask the local LLM for a structured intent guess when explicitly enabled."""
+    if llm_client is None:
+        return None
+    prompt = (
+        "You are SiOS local helper. From this local context, guess the user's single most likely goal.\n"
+        f"Context: {blob[:500]}\n"
+        'Reply ONLY with JSON: {"intent_phrase": "...", "goal_prompt": "...", "action_kind": "goal_engine"}'
+    )
+    try:
+        raw = llm_client.generate(prompt) if hasattr(llm_client, "generate") else str(llm_client(prompt))
+        m = re.search(r"\{.*?\}", raw, re.S)
+        if not m:
+            return None
+        data = json.loads(m.group(0))
+        phrase = str(data.get("intent_phrase", "")).strip()
+        gp = str(data.get("goal_prompt", "")).strip()
+        if phrase and gp:
+            return IntentGuess(
+                intent_phrase=phrase,
+                goal_prompt=gp,
+                action_kind=str(data.get("action_kind") or "goal_engine"),
+                target=gp,
+                steps=[f"Run SiOS Goal Engine for: {gp}", "Record undo entry in journal"],
+                confidence=0.78,
+            )
+    except Exception:
+        return None
+    return None
+
+
+def guess_intent(
+    offer: HelperOffer,
+    *,
+    screen_context: Any | None = None,
+    recent_events: list[StruggleEvent] | None = None,
+    use_llm: bool = False,
+    llm_client: Any | None = None,
+    lang: str = "en",
+) -> tuple[IntentGuess, list[IntentGuess]]:
+    """Guess the user's primary intent plus 2 ranked alternatives from local signals + screen context."""
+    screen_bits = ""
+    if screen_context is not None:
+        screen_bits = f"{getattr(screen_context, 'title', '')} {getattr(screen_context, 'app_id', '')} {' '.join(getattr(screen_context, 'a11y_labels', []) or [])}"
+    hist_bits = " ".join(f"{e.kind} {e.target} {e.detail}" for e in (recent_events or [])[-6:])
+    blob = f"{offer.event_kind} {offer.target} {offer.detail} {screen_bits} {hist_bits}".lower()
+
+    candidates: list[IntentGuess] = []
+
+    # 1. Display scaling
+    if any(k in blob for k in ("display", "scale", "scaling", "dpi", "hidpi", "resolution", "too small", "zoom", "écran", "масштаб")):
+        scale_match = re.search(r"(125|150|175|200)\s*%", blob)
+        scale_val = float(scale_match.group(1)) / 100.0 if scale_match else 1.25
+        pct = int(round(scale_val * 100))
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Change display scaling to {pct}%",
+                goal_prompt=f"change display scale to {pct}%",
+                action_kind="quick_setting",
+                target="display_scale",
+                steps=[
+                    f"Set display scaling to {pct}%",
+                    "Keep one-click undo if you prefer the previous size",
+                ],
+                confidence=0.95,
+                params={"setting": "display_scale", "value": scale_val},
+            )
+        )
+
+    # 2. Windows .exe / .msi or app launch failure
+    exe_m = re.search(r"([\w./-]+\.(?:exe|msi|appimage|dmg|apk|jar))", f"{offer.target} {offer.detail} {screen_bits}", re.I)
+    if exe_m or offer.event_kind == "app_launch_failed":
+        raw_target = exe_m.group(1) if exe_m else offer.target
+        fname = Path(raw_target).name or "this app"
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Open {fname} automatically",
+                goal_prompt=f"open {raw_target}",
+                action_kind="open_anything",
+                target=raw_target,
+                steps=[
+                    f"Prepare an isolated compatibility environment for {fname}",
+                    f"Launch {fname} cleanly without manual Wine setup",
+                    "Save an undo entry in the journal",
+                ],
+                confidence=0.96,
+                params={"path": raw_target},
+            )
+        )
+
+    # 3. Bluetooth headphones / audio device
+    if any(k in blob for k in ("bluetooth", "headphone", "earbud", "airpod", "sony wh", "casque", "наушники")):
+        dev_name = "Bluetooth Headphones"
+        m_dev = re.search(r"(airpods|sony[\w\s-]*|bose[\w\s-]*|jbl[\w\s-]*|headphones?)", blob, re.I)
+        if m_dev:
+            dev_name = m_dev.group(1).strip().title()
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Connect your {dev_name} via Bluetooth",
+                goal_prompt=f"connect bluetooth {dev_name}",
+                action_kind="quick_setting",
+                target="bluetooth",
+                steps=[
+                    "Turn on Bluetooth",
+                    f"Pair and connect {dev_name}",
+                    "Switch audio output with one-click undo",
+                ],
+                confidence=0.94,
+                params={"setting": "bluetooth", "enabled": True, "device": dev_name},
+            )
+        )
+
+    # 4. Change default browser
+    if any(k in blob for k in ("default browser", "web browser", "navigateur", "браузер", "firefox", "chrome", "chromium", "brave")):
+        browser = "firefox-esr"
+        for b in ("firefox", "chromium", "chrome", "brave"):
+            if b in blob:
+                browser = "firefox-esr" if b == "firefox" else b
+                break
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Set {browser} as your default browser",
+                goal_prompt=f"set default browser to {browser}",
+                action_kind="quick_setting",
+                target="default_browser",
+                steps=[
+                    f"Configure {browser} as the default web browser",
+                    "Save an undo entry so you can switch back anytime",
+                ],
+                confidence=0.93,
+                params={"setting": "default_browser", "value": browser},
+            )
+        )
+
+    # 5. Find a downloaded file
+    if (
+        offer.event_kind == "failed_search"
+        or any(k in blob for k in ("download", "can't find", "where is", "invoice", "receipt", "téléchargement", "загрузки", "найти файл"))
+    ):
+        query = offer.target.strip()
+        # Strip leading help words for cleaner filename search
+        clean_q = re.sub(r"^(where is|can't find|find|my downloaded|downloaded|file)\s+", "", query, flags=re.I).strip() or query
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Find your downloaded file '{clean_q}'",
+                goal_prompt=f"find downloaded file {clean_q}",
+                action_kind="find_file",
+                target=clean_q,
+                steps=[
+                    f"Search Downloads and user folders for '{clean_q}'",
+                    "Reveal the matching file and offer to open it",
+                ],
+                confidence=0.92,
+                params={"query": clean_q},
+            )
+        )
+
+    # 6. Sound / audio troubleshooting
+    if any(k in blob for k in ("sound", "audio", "volume", "muted", "dummy output", "son", "звук")):
+        candidates.append(
+            IntentGuess(
+                intent_phrase="Fix your sound and unmute audio",
+                goal_prompt="fix my sound",
+                action_kind="quick_setting",
+                target="volume",
+                steps=[
+                    "Unmute audio output and set a comfortable volume",
+                    "Verify sound output with one-click undo",
+                ],
+                confidence=0.90,
+                params={"setting": "volume", "pct": 70, "muted": False},
+            )
+        )
+
+    # 7. Keyboard layout
+    if any(k in blob for k in ("keyboard", "azerty", "qwerty", "layout", "clavier", "клавиатура")):
+        layout = "fr" if "azerty" in blob or "french" in blob else ("ru" if "russian" in blob or "рус" in blob else "us")
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Switch keyboard layout to {layout.upper()}",
+                goal_prompt=f"switch keyboard layout to {layout}",
+                action_kind="quick_setting",
+                target="keyboard_layout",
+                steps=[
+                    f"Switch active keyboard layout to {layout.upper()}",
+                    "Keep one-click undo in journal",
+                ],
+                confidence=0.89,
+                params={"setting": "keyboard_layout", "value": layout},
+            )
+        )
+
+    # 8. Wi-Fi / network
+    if any(k in blob for k in ("wifi", "wi-fi", "internet", "network", "réseau", "вайфай")):
+        candidates.append(
+            IntentGuess(
+                intent_phrase="Turn on Wi-Fi and reconnect to your network",
+                goal_prompt="turn on wifi",
+                action_kind="quick_setting",
+                target="wifi",
+                steps=[
+                    "Enable Wi-Fi radio",
+                    "Reconnect to your saved network with undo logged",
+                ],
+                confidence=0.88,
+                params={"setting": "wifi", "enabled": True},
+            )
+        )
+
+    # Optional local LLM refinement if enabled and no high-confidence match
+    if use_llm and (not candidates or candidates[0].confidence < 0.9):
+        llm_guess = _try_llm_intent_guess(blob, llm_client=llm_client)
+        if llm_guess is not None:
+            candidates.insert(0, llm_guess)
+
+    # Always ensure we have a primary + 2 distinct helpful alternatives
+    fallback_pool = [
+        IntentGuess(
+            intent_phrase="Open Quick Settings to adjust display, Wi-Fi, sound, or Bluetooth",
+            goal_prompt="open quick settings",
+            action_kind="quick_setting",
+            target="display_scale",
+            steps=["Open Quick Settings panel", "Apply your chosen setting with undo"],
+            confidence=0.55,
+            params={"setting": "display_scale", "value": 1.25},
+        ),
+        IntentGuess(
+            intent_phrase="Search your Downloads and Documents for a file",
+            goal_prompt="search my files",
+            action_kind="find_file",
+            target=offer.target or "",
+            steps=["Search user folders for matching files", "Open the one you want"],
+            confidence=0.50,
+            params={"query": offer.target or ""},
+        ),
+        IntentGuess(
+            intent_phrase="Let SiOS Goal Engine handle this task in chat",
+            goal_prompt=offer.target or "help me with this task",
+            action_kind="goal_engine",
+            target=offer.target or "help",
+            steps=["Plan the steps via SiOS Goal Engine", "Execute safely with full undo"],
+            confidence=0.45,
+        ),
+    ]
+
+    seen_phrases = {c.intent_phrase for c in candidates}
+    for fb in fallback_pool:
+        if len(candidates) >= 3:
+            break
+        if fb.intent_phrase not in seen_phrases:
+            candidates.append(fb)
+            seen_phrases.add(fb.intent_phrase)
+
+    primary = candidates[0]
+    alternatives = candidates[1:3]
+    return primary, alternatives
 
 
 def execute_plan(
