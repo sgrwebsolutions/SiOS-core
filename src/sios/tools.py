@@ -423,10 +423,25 @@ def tool_brain_control(args: dict[str, Any]) -> str:
     if act == "rollback":
         res = rollback_model()
         return res.get("message", str(res))
-    if act == "scout":
+    if act in ("scout", "upgrade"):
+        st = brain_status()
+        if act == "upgrade" and st.get("pinned_model"):
+            return f"Brain is pinned to {st['pinned_model']}. Unpin it first if you want to upgrade."
         res = scout_models()
-        top = res["ranked"][0]["candidate"]["name"] if res.get("ranked") else "none"
-        return f"Scouted {len(res.get('ranked') or [])} fitting model(s) (top: {top}, network={res.get('network_used')})."
+        ranked = res.get("ranked") or []
+        if not ranked:
+            return f"No fitting upgrade candidates found for {st['hardware_class']} ({st['hardware_bucket']}). Active brain remains {st['active_model']}."
+        top_cand = ranked[0]["candidate"]
+        top_fit = ranked[0]["fit"]
+        if act == "upgrade":
+            if top_cand["id"] == st["active_model"]:
+                return f"Already using the best fitting model for this PC: {st['active_model']} ({top_fit['reason']})."
+            return (
+                f"Best upgrade candidate for this PC ({st['hardware_class']}): {top_cand['name']} "
+                f"({top_fit['reason']}, mode={res.get('mode')}, network={res.get('network_used')}). "
+                f"Run 'sios brain tryout {top_cand['id']}' to test it before switching."
+            )
+        return f"Scouted {len(ranked)} fitting model(s) (top: {top_cand['name']}, network={res.get('network_used')})."
     if act == "pin":
         res = pin_model(model_id or None)
         return res.get("message", str(res))
