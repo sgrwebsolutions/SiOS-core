@@ -406,6 +406,11 @@ def cmd_history(args: argparse.Namespace) -> int:
 
 
 def cmd_model(args: argparse.Namespace) -> int:
+    if getattr(args, "action", None) == "fetch-voice":
+        from sios.models import fetch_voice_model
+        res = fetch_voice_model("supertonic-3", dry_run=bool(getattr(args, "dry_run", False)), online_check=(lambda: False) if getattr(args, "offline", False) else None)
+        print(json.dumps(res.to_dict(), indent=2) if getattr(args, "json", False) else res.message)
+        return 0 if res.status in ("fetched", "already_installed", "dry_run", "offline_fallback") else 1
     if getattr(args, "action", None) == "fetch":
         from sios.models import fetch_first_boot_model
 
@@ -533,6 +538,97 @@ def cmd_demo(_: argparse.Namespace) -> int:
     return run_demo()
 
 
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    if getattr(args, "session", False):
+        from sios.ui.session import run_live_session
+        return run_live_session()
+    from sios.ui.app import launch_breath_ui
+    return launch_breath_ui(
+        demo_screen=getattr(args, "demo_screen", None),
+        fullscreen=not getattr(args, "windowed", False),
+        state_file=getattr(args, "state_file", None),
+        comfort_mode=getattr(args, "comfort", "balanced"),
+    )
+
+
+def cmd_voice(args: argparse.Namespace) -> int:
+    from sios.voice import (
+        VoiceSettings,
+        VoiceSynthesizer,
+        load_voice_settings,
+        save_voice_settings,
+        transcribe_wav,
+    )
+
+    action = getattr(args, "action", None) or "status"
+    cfg = load_voice_settings()
+
+    if action == "status":
+        synth = VoiceSynthesizer(cfg)
+        info = {
+            "settings": cfg.to_dict(),
+            "chosen_tts_engine": synth.chosen_engine(),
+            "preset": cfg.preset().label,
+        }
+        if getattr(args, "json", False):
+            print(json.dumps(info, indent=2))
+        else:
+            print(f"Voice: {'on' if cfg.enabled else 'off'} | {cfg.gender} ({cfg.preset().label}) | engine={synth.chosen_engine()} | speed={cfg.speed}x")
+        return 0
+
+    if action == "set":
+        if args.gender:
+            cfg.gender = args.gender
+        if args.speed is not None:
+            cfg.speed = args.speed
+        if args.on:
+            cfg.enabled = True
+        if args.off:
+            cfg.enabled = False
+        if args.engine:
+            cfg.engine = args.engine
+        saved = save_voice_settings(cfg)
+        print(json.dumps(saved.to_dict(), indent=2) if getattr(args, "json", False) else f"Saved voice settings: {saved.gender}, enabled={saved.enabled}, speed={saved.speed}x")
+        return 0
+
+    if action == "speak":
+        text = " ".join(args.text or []).strip() or "Hey. What do you want to do today?"
+        synth = VoiceSynthesizer(cfg)
+        if args.out:
+            res = synth.synthesize_to_wav(text, args.out)
+        else:
+            res = synth.speak(text, blocking=True)
+        print(json.dumps(res.to_dict(), indent=2) if getattr(args, "json", False) else f"{res.engine}: {res.output_path} ({res.latency_s}s)")
+        return 0 if res.ok else 1
+
+    if action == "transcribe":
+        res = transcribe_wav(args.wav, settings=cfg)
+        print(json.dumps(res.to_dict(), indent=2) if getattr(args, "json", False) else res.text)
+        return 0 if res.ok else 1
+
+    return 0
+
+
+def cmd_helper(args: argparse.Namespace) -> int:
+    from sios.helper import load_helper_settings, save_helper_settings
+
+    cfg = load_helper_settings()
+    action = getattr(args, "action", None) or "status"
+    if action == "on":
+        cfg.enabled = True
+        save_helper_settings(cfg)
+    elif action == "off":
+        cfg.enabled = False
+        save_helper_settings(cfg)
+    if getattr(args, "json", False):
+        print(json.dumps(cfg.to_dict(), indent=2))
+    else:
+        print(f"Need a hand? helper: {'on' if cfg.enabled else 'off'} (muted tasks: {len(cfg.muted_tasks)})")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sios",
@@ -630,7 +726,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hist.set_defaults(func=cmd_history)
 
     p_model = sub.add_parser("model", help="Show or fetch the language model SiOS picked for this machine")
-    p_model.add_argument("action", nargs="?", choices=["status", "fetch"])
+    p_model.add_argument("action", nargs="?", choices=["status", "fetch", "fetch-voice"])
     p_model.add_argument("--dry-run", action="store_true")
     p_model.add_argument("--offline", action="store_true")
     p_model.add_argument("--tier", help="Override hardware tier (nano, lite, standard, performance)")
@@ -676,6 +772,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_comfort.add_argument("value", nargs="?", help="quiet, balanced or turbo")
     p_comfort.add_argument("--json", action="store_true", help="Show the detailed measurements")
     p_comfort.set_defaults(func=cmd_comfort)
+
+
+    p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")
+    p_ui.add_argument("--session", action="store_true", help="Run with crash-safe supervisor + TTY chat fallback")
+    p_ui.add_argument("--windowed", action="store_true", help="Run in a window instead of fullscreen")
+    p_ui.add_argument("--demo-screen", choices=["home", "working", "ready", "manual", "helper", "helper-plan"])
+    p_ui.add_argument("--state-file", help="Path to a text file watched for live screen switches")
+    p_ui.add_argument("--comfort", choices=["quiet", "balanced", "turbo"], default="balanced")
+    p_ui.set_defaults(func=cmd_ui)
+
+    p_voice = sub.add_parser("voice", help="Configure or test offline SiOS voice (TTS/STT)")
+    p_voice.add_argument("action", nargs="?", choices=["status", "set", "speak", "transcribe"], default="status")
+    p_voice.add_argument("--gender", choices=["male", "female"])
+    p_voice.add_argument("--speed", type=float)
+    p_voice.add_argument("--on", action="store_true")
+    p_voice.add_argument("--off", action="store_true")
+    p_voice.add_argument("--engine", choices=["auto", "supertonic", "piper", "off"])
+    p_voice.add_argument("--out", help="Output WAV path for speak")
+    p_voice.add_argument("--wav", help="Input WAV path for transcribe")
+    p_voice.add_argument("--json", action="store_true")
+    p_voice.add_argument("text", nargs="*")
+    p_voice.set_defaults(func=cmd_voice)
+
+    p_helper = sub.add_parser("helper", help="Control the local 'Need a hand?' helper")
+    p_helper.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
+    p_helper.add_argument("--json", action="store_true")
+    p_helper.set_defaults(func=cmd_helper)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)
