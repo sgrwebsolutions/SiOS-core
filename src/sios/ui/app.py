@@ -20,7 +20,7 @@ from sios.helper import (
     save_helper_settings,
 )
 from sios.ui.icons import FILE_ICONS, FOLDER_ICONS, file_icon_path, folder_icon_path
-from sios.ui.lightform import draw_lightform
+from sios.ui.glasswidget import GlassFormView, resolve_renderer
 from sios.ui.state import (
     ComfortMotion,
     HelperUIState,
@@ -91,20 +91,23 @@ entry.sios-entry {
 }
 
 button.sios-btn-primary {
-  background: linear-gradient(95deg, #e9755a 0%, #c874a8 52%, #6379ee 100%);
-  color: #ffffff;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0.30) 48%, rgba(255, 255, 255, 0.46) 100%),
+              linear-gradient(95deg, rgba(238, 146, 120, 0.78) 0%, rgba(214, 150, 196, 0.72) 52%, rgba(140, 150, 236, 0.78) 100%);
+  color: #3a3546;
   font-size: 19px;
-  font-weight: 700;
+  font-weight: 600;
   border-radius: 32px;
-  border: 1.5px solid rgba(255, 255, 255, 0.65);
-  box-shadow: 0 12px 26px rgba(108, 120, 224, 0.28);
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow: inset 0 2px 3px rgba(255, 255, 255, 0.85), inset 0 -3px 8px rgba(120, 110, 170, 0.16),
+              0 12px 26px rgba(150, 130, 190, 0.22), 0 2px 5px rgba(120, 110, 170, 0.10);
   padding: 13px 44px;
   min-width: 195px;
-  text-shadow: 0 1px 2px rgba(30, 32, 56, 0.28);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 button.sios-btn-primary:hover {
-  background: linear-gradient(95deg, #e26a4e 0%, #be699d 52%, #576ee8 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.40) 48%, rgba(255, 255, 255, 0.56) 100%),
+              linear-gradient(95deg, rgba(238, 146, 120, 0.84) 0%, rgba(214, 150, 196, 0.78) 52%, rgba(140, 150, 236, 0.84) 100%);
 }
 
 button.sios-btn-secondary {
@@ -253,7 +256,8 @@ def launch_breath_ui(
             self.phase = 0.0
             self.win: Gtk.ApplicationWindow | None = None
             self.stack: Gtk.Stack | None = None
-            self.draw_areas: dict[str, Gtk.DrawingArea] = {}
+            self.draw_areas: dict[str, Any] = {}
+            self.glass_renderer = resolve_renderer()
             self.clock_lbl: Gtk.Label | None = None
             self.entry: Gtk.Entry | None = None
             self.reply_lbl: Gtk.Label | None = None
@@ -336,22 +340,28 @@ def launch_breath_ui(
             except OSError:
                 pass
 
-        def _make_lightform_area(self, key: str, w: int, h: int, state_override: str | None = None) -> Gtk.DrawingArea:
-            da = Gtk.DrawingArea()
-            da.set_content_width(w)
-            da.set_content_height(h)
-            da.set_halign(Gtk.Align.CENTER)
-            da.set_valign(Gtk.Align.CENTER)
+        def _make_lightform_area(self, key: str, w: int, h: int, state_override: str | None = None) -> Gtk.Widget:
+            form = {"working": "working", "ready": "ready"}.get(key, "home")
 
-            def _draw(_area: Gtk.DrawingArea, cr: Any, width: int, height: int) -> None:
+            def _state() -> tuple[str, float]:
                 st = state_override or (
                     "listening" if ctrl.screen == UIScreen.LISTENING else ctrl.screen.value
                 )
-                draw_lightform(cr, float(width), float(height), state=st, phase=self.phase, progress=ctrl.progress)
+                if st == "mini":
+                    st = "home"
+                return st, ctrl.progress
 
-            da.set_draw_func(_draw)
-            self.draw_areas[key] = da
-            return da
+            view = GlassFormView(
+                Gtk,
+                form=form,
+                width=w,
+                height=h,
+                renderer=self.glass_renderer,
+                animated=ctrl.motion != ComfortMotion.MINIMAL,
+                state_getter=_state,
+            )
+            self.draw_areas[key] = view
+            return view.widget
 
         def _make_svg_picture(self, path: Path, size: int = 62) -> Gtk.Image:
             try:
@@ -378,7 +388,7 @@ def launch_breath_ui(
             # Interactive pebble (click to toggle push-to-talk)
             pebble_btn = Gtk.Button()
             pebble_btn.set_has_frame(False)
-            pebble_btn.set_child(self._make_lightform_area("home", 420, 260))
+            pebble_btn.set_child(self._make_lightform_area("home", 740, 620))
             pebble_btn.connect("clicked", lambda _b: self._toggle_voice_input())
             center.append(pebble_btn)
 
@@ -437,7 +447,7 @@ def launch_breath_ui(
             box.set_valign(Gtk.Align.CENTER)
             box.set_halign(Gtk.Align.CENTER)
 
-            box.append(self._make_lightform_area("working", 560, 290, state_override="working"))
+            box.append(self._make_lightform_area("working", 760, 640, state_override="working"))
 
             lbl = Gtk.Label(label="Setting up Cyberpunk 2077...")
             lbl.add_css_class("sios-status-pill")
@@ -456,7 +466,7 @@ def launch_breath_ui(
             box.set_valign(Gtk.Align.CENTER)
             box.set_halign(Gtk.Align.CENTER)
 
-            box.append(self._make_lightform_area("ready", 480, 270, state_override="ready"))
+            box.append(self._make_lightform_area("ready", 740, 590, state_override="ready"))
 
             title = Gtk.Label(label=ctrl.ready_title)
             title.add_css_class("sios-ready-title")
@@ -496,6 +506,7 @@ def launch_breath_ui(
 
             cfg_btn = Gtk.Button(label="Settings")
             cfg_btn.add_css_class("sios-subtle-pill")
+            cfg_btn.set_valign(Gtk.Align.CENTER)
             cfg_btn.connect("clicked", lambda _b: self._toggle_settings())
             top.append(cfg_btn)
 
@@ -506,7 +517,7 @@ def launch_breath_ui(
             mini_btn = Gtk.Button()
             mini_btn.set_has_frame(False)
             mini_btn.set_tooltip_text("Return to SiOS")
-            mini_btn.set_child(self._make_lightform_area("mini", 112, 72, state_override="mini"))
+            mini_btn.set_child(self._make_lightform_area("mini", 170, 130, state_override="mini"))
             mini_btn.connect("clicked", lambda _b: self._go_home())
             top.append(mini_btn)
 
