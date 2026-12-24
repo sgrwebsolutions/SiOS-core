@@ -46,32 +46,33 @@
 - `sios open`, `sios recipes`, chat tool `open_anything`; 6 scoreboard tasks; 121 tests
 - See [docs/OPEN_ANYTHING.md](docs/OPEN_ANYTHING.md) and [ADR 0013](docs/adr/0013-open-anything.md)
 
-## Next milestone: no-lag comfort budget and resource scheduler (core principle)
+## Done (milestone 4: no-lag mode, comfort-budget resource scheduler)
 
-**Core principle:** the system must never lag because of the AI, on any PC.
+- Comfort budget from live sensors: CPU load, RAM/swap, PSI, disk IO, temperature, battery/AC, keyboard/mouse idle time
+- Reserved headroom for the user; scaled down while typing, hot, on battery or under pressure; quiet / balanced / turbo
+- Enforcement: Ollama threads, context, keep-alive, unload when memory is tight; nice/ionice; cgroups v2 or systemd scope when available, graceful fallback
+- Background jobs (self-improvement, Hive verification, background scoreboard) wait for a comfortable moment, pause while the user is active, and never delay the chat reply
+- Placement per hardware: model, context, threads, GPU layers, SSD memory-mapping; one background job on weak machines, parallel on strong ones
+- Smoothness on the scoreboard: `sios bench --smoothness` (first token, tokens/s, user-lag probe), stress comparison `scripts/comfort_stress.py`
+- Streaming chat replies; only relevant tools sent to the model (prompt reading 7.7 s -> 2.5 s)
+- `sios comfort`; 146 tests
+- See [docs/NO_LAG.md](docs/NO_LAG.md) and [ADR 0011](docs/adr/0011-comfort-budget-resource-scheduler.md)
 
-- The local AI uses every resource available: CPU, GPU or integrated GPU,
-  NPU, and the SSD (memory-mapped or streamed weights) when RAM is short.
-- A resource scheduler applies a **comfort budget**: it always reserves
-  headroom for the user, drops AI work to low priority while the user is
-  active, and is thermal- and battery-aware.
-- On strong hardware it scales up automatically: bigger models,
-  parallelism, speculative decoding.
-- The scoreboard also measures speed and responsiveness (time to first
-  reply, task time, slowdown while the user is active), so SiOS can tune
-  these settings per machine through the safe improvement loop.
+## Next milestone: Hive v1, built into the OS
 
-See [ADR 0011](docs/adr/0011-comfort-budget-resource-scheduler.md).
+Real network transport (git/HTTPS mirrors, later peer-to-peer), with:
+
+- a clear explanation screen that says what the Hive is and what it shares;
+- one obvious off switch;
+- a "what I shared" privacy screen that users can check themselves.
+
+Also: compare signed log heads across mirrors, stronger Sybil resistance, and sharing opener recipes. Hive verification runs as background work inside the comfort budget.
 
 ## After that, in order
 
-1. **Hive v1, built into the OS.** Real network transport (git/HTTPS mirrors, later peer-to-peer), with:
-   - a clear explanation screen that says what the Hive is and what it shares;
-   - one obvious off switch;
-   - a "what I shared" privacy screen that users can check themselves.
-   Also: compare signed log heads across mirrors, stronger Sybil resistance, and sharing opener recipes.
-2. **Bootable USB installer.** ISO, USB writer instructions, real partitioning behind explicit flags, boot menu with only `SiOS` and `Your old OS`.
-3. **Voice and the hidden desktop.** Voice in and out on machines that can afford it; a hidden desktop for apps that need windows.
+1. **Bootable USB installer.** ISO, USB writer instructions, real partitioning behind explicit flags, boot menu with only `SiOS` and `Your old OS`.
+2. **Voice and the hidden desktop.** Voice in and out on machines that can afford it; a hidden desktop for apps that need windows.
+
 
 ## Later milestone ideas
 
@@ -80,9 +81,6 @@ See [ADR 0011](docs/adr/0011-comfort-budget-resource-scheduler.md).
   SiOS propose skill changes from failed scoreboard tasks
 - Widen the improvement allowlist to prompts and tool descriptions
   (skills), which are cheap and safe to evolve
-- Streaming replies so the chat feels instant on CPU
-- Smaller tool catalog per request (pick relevant tools) to cut prompt
-  time on weak PCs
 - Conversational first boot: "I checked this computer. Ready."
 - Friendlier confirmations (yes/no in chat, remembered choices)
 - Persist chat sessions across restarts

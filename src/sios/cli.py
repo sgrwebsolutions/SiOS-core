@@ -153,7 +153,12 @@ def cmd_comfort(args: argparse.Namespace) -> int:
         from sios.llm import ollama_models
 
         installed = ollama_models() or []
-        placement = choose(reading, budget, installed, accel=detect_accelerators())
+        from sios.llm import MODEL_PREFERENCES
+
+        size = (load_config().get("adaptive") or {}).get("local_model_size")
+        preferred = next((m for m in MODEL_PREFERENCES.get(size or "small", []) if m in installed), None)
+        tier = (load_config().get("adaptive") or {}).get("tier")
+        placement = choose(reading, budget, installed, preferred=preferred, tier=tier, accel=detect_accelerators())
         _print(json.dumps({"budget": budget.to_dict(), "placement": placement.to_dict(),
                            "enforcement": enforce.method(), "summary": describe(budget)}, indent=2))
         return 0
