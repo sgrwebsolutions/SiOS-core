@@ -1,8 +1,8 @@
-"""Voice settings and chosen SiOS voice presets (Stage 5)."""
+"""Voice settings and chosen SiOS voice presets (Stage 5 + Real Voice Input)."""
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from sios.config import load_config, update_config
@@ -66,7 +66,9 @@ PRESETS: dict[str, VoicePreset] = {
     "female": FEMALE_PRESET,
 }
 
-SUPPORTED_LANGUAGES = ("en",)  # Structured for "fr", "ru" in future stages.
+SUPPORTED_LANGUAGES = ("en", "fr", "ru", "auto")
+STT_LANGUAGES = ("auto", "en", "fr", "ru")
+STT_ENGINES = ("auto", "faster-whisper", "whisper-cpp", "vosk", "off")
 
 
 @dataclass
@@ -75,26 +77,42 @@ class VoiceSettings:
     gender: str = "male"  # "male" | "female"
     speed: float = 1.0  # User multiplier (0.6..1.5) applied on top of preset speed
     engine: str = "auto"  # "auto" | "supertonic" | "piper" | "off"
-    language: str = "en"
-    stt_engine: str = "auto"  # "auto" | "faster-whisper" | "vosk" | "off"
+    language: str = "en"  # TTS language ("en" default; "fr"/"ru"/"auto" supported)
+    stt_language: str = "auto"  # STT language: "auto" (EN/FR/RU auto-detect) | "en" | "fr" | "ru"
+    stt_engine: str = "auto"  # "auto" | "faster-whisper" | "whisper-cpp" | "vosk" | "off"
     push_to_talk_key: str = "Space"
-    wake_word_enabled: bool = False  # Optional, off by default
+    wake_word_enabled: bool = False  # Strictly opt-in, off by default
+    wake_word_phrase: str = "hey sios"
+    preferred_mic: str = ""  # Empty = auto-pick default non-monitor mic
+    store_audio_opt_in: bool = False  # Privacy default: audio never persisted to disk
+    barge_in_enabled: bool = True  # User speech or PTT interrupts TTS playback
+    suppress_in_games_calls: bool = True  # Suppress wake word / ambient listening during games & calls
+    voice_confirm_risky: bool = True  # Ask spoken confirmation before risky actions
 
     def normalized(self) -> "VoiceSettings":
         gender = self.gender if self.gender in PRESETS else "male"
         engine = self.engine if self.engine in ("auto", "supertonic", "piper", "off") else "auto"
-        stt_engine = self.stt_engine if self.stt_engine in ("auto", "faster-whisper", "vosk", "off") else "auto"
+        stt_engine = self.stt_engine if self.stt_engine in STT_ENGINES else "auto"
         lang = self.language if self.language in SUPPORTED_LANGUAGES else "en"
+        stt_lang = self.stt_language if self.stt_language in STT_LANGUAGES else "auto"
         speed = max(0.6, min(1.5, float(self.speed)))
+        phrase = (self.wake_word_phrase or "hey sios").strip().lower() or "hey sios"
         return VoiceSettings(
             enabled=bool(self.enabled),
             gender=gender,
             speed=round(speed, 2),
             engine=engine,
             language=lang,
+            stt_language=stt_lang,
             stt_engine=stt_engine,
             push_to_talk_key=str(self.push_to_talk_key or "Space"),
             wake_word_enabled=bool(self.wake_word_enabled),
+            wake_word_phrase=phrase,
+            preferred_mic=str(self.preferred_mic or "").strip(),
+            store_audio_opt_in=bool(self.store_audio_opt_in),
+            barge_in_enabled=bool(self.barge_in_enabled),
+            suppress_in_games_calls=bool(self.suppress_in_games_calls),
+            voice_confirm_risky=bool(self.voice_confirm_risky),
         )
 
     def preset(self) -> VoicePreset:

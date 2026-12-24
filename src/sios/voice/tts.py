@@ -8,11 +8,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 from sios.paths import sios_home
 from sios.voice.config import PIPER_CLEAN_VOICES, VoicePreset, VoiceSettings, load_voice_settings
@@ -402,8 +403,59 @@ with wave.open(cfg['out'], 'wb') as wf:
     )
 
 
-def play_wav(path: Path, *, blocking: bool = False) -> bool:
-    """Play a WAV file via PipeWire/PulseAudio/ALSA if an audio device exists."""
+class AudioPlaybackHandle:
+    """Controllable TTS playback handle supporting immediate barge-in interruption."""
+
+    def __init__(self, proc: subprocess.Popen[bytes] | None = None, on_stop: Callable[[], None] | None = None) -> None:
+        self._proc = proc
+        self._on_stop = on_stop
+        self._stopped = False
+        self._lock = threading.Lock()
+
+    @property
+    def is_playing(self) -> bool:
+        with self._lock:
+            if self._stopped:
+                return False
+            if self._proc is None:
+                return False
+            return self._proc.poll() is None
+
+    def stop(self) -> bool:
+        """Immediately interrupt playback (barge-in). Returns True if active playback was stopped."""
+        with self._lock:
+            was_playing = (not self._stopped) and (self._proc is not None and self._proc.poll() is None)
+            self._stopped = True
+            proc = self._proc
+            self._proc = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if self._on_stop is not None:
+            try:
+                self._on_stop()
+            except Exception:
+                pass
+        return was_playing
+
+    def wait(self, timeout: float | None = None) -> int | None:
+        proc = self._proc
+        if proc is None:
+            return 0
+        try:
+            return proc.wait(timeout=timeout)
+        except Exception:
+            return None
+
+
+def play_wav_handle(path: Path, *, blocking: bool = False) -> AudioPlaybackHandle | None:
+    """Play a WAV file via PipeWire/PulseAudio/ALSA and return a barge-in handle."""
     for cmd in (
         ["pw-play", str(path)],
         ["paplay", str(path)],
@@ -411,18 +463,23 @@ def play_wav(path: Path, *, blocking: bool = False) -> bool:
     ):
         if shutil.which(cmd[0]):
             try:
+                proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                handle = AudioPlaybackHandle(proc)
                 if blocking:
-                    res = subprocess.run(cmd, capture_output=True, timeout=60)
-                    return res.returncode == 0
-                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                return True
+                    handle.wait(timeout=60)
+                return handle
             except Exception:
                 continue
-    return False
+    return None
+
+
+def play_wav(path: Path, *, blocking: bool = False) -> bool:
+    """Play a WAV file via PipeWire/PulseAudio/ALSA if an audio device exists."""
+    return play_wav_handle(path, blocking=blocking) is not None
 
 
 class VoiceSynthesizer:
-    """High-level SiOS TTS facade with comfort-budget & fallback selection."""
+    """High-level SiOS TTS facade with comfort-budget, fallback selection, and barge-in."""
 
     def __init__(
         self,
@@ -440,6 +497,35 @@ class VoiceSynthesizer:
                 ram_gb = 8.0
         self.ram_gb = ram_gb
         self.comfort_mode = comfort_mode
+        self._playback_lock = threading.Lock()
+        self._active_handle: AudioPlaybackHandle | None = None
+        self._barge_in_count: int = 0
+
+    @property
+    def is_speaking(self) -> bool:
+        with self._playback_lock:
+            return self._active_handle is not None and self._active_handle.is_playing
+
+    @property
+    def barge_in_count(self) -> int:
+        return self._barge_in_count
+
+    def attach_playback(self, handle: AudioPlaybackHandle) -> None:
+        """Attach an external/mock playback handle (used by live playback & tests)."""
+        with self._playback_lock:
+            if self._active_handle is not None and self._active_handle.is_playing:
+                self._active_handle.stop()
+            self._active_handle = handle
+
+    def stop_speaking(self) -> bool:
+        """Interrupt active TTS playback immediately (barge-in)."""
+        with self._playback_lock:
+            handle = self._active_handle
+            self._active_handle = None
+        if handle is not None and handle.stop():
+            self._barge_in_count += 1
+            return True
+        return False
 
     def chosen_engine(self) -> str:
         return select_tts_engine(
@@ -480,7 +566,6 @@ class VoiceSynthesizer:
                         python_bin=py_bin,
                     )
                 except Exception as exc:
-                    # Graceful fallback to Piper if Supertonic fails
                     piper_model = find_piper_model_path(preset.piper_voice)
                     if piper_model:
                         res = _synthesize_piper(
@@ -517,8 +602,13 @@ class VoiceSynthesizer:
         )
 
     def speak(self, text: str, *, blocking: bool = False) -> TTSResult:
+        self.stop_speaking()
         tmp = Path(tempfile.gettempdir()) / f"sios-tts-{os.getpid()}.wav"
         res = self.synthesize_to_wav(text, tmp)
         if res.ok:
-            play_wav(tmp, blocking=blocking)
+            handle = play_wav_handle(tmp, blocking=False)
+            if handle is not None:
+                self.attach_playback(handle)
+                if blocking:
+                    handle.wait(timeout=60)
         return res

@@ -679,11 +679,15 @@ def cmd_ui(args: argparse.Namespace) -> int:
 
 
 def cmd_voice(args: argparse.Namespace) -> int:
+    from sios.hardware import detect_hardware
     from sios.voice import (
-        VoiceSettings,
+        VoicePrivacyAudit,
         VoiceSynthesizer,
+        list_input_devices,
         load_voice_settings,
+        pick_best_input_device,
         save_voice_settings,
+        select_stt_plan,
         transcribe_wav,
     )
 
@@ -692,15 +696,59 @@ def cmd_voice(args: argparse.Namespace) -> int:
 
     if action == "status":
         synth = VoiceSynthesizer(cfg)
+        hw = detect_hardware()
+        stt_plan = select_stt_plan(cfg, hw=hw)
+        mic = pick_best_input_device(cfg.preferred_mic)
+        privacy = VoicePrivacyAudit(
+            in_memory_only=not cfg.store_audio_opt_in,
+            store_audio_opt_in=cfg.store_audio_opt_in,
+            wake_word_enabled=cfg.wake_word_enabled,
+        )
         info = {
             "settings": cfg.to_dict(),
             "chosen_tts_engine": synth.chosen_engine(),
+            "stt_plan": stt_plan.to_dict(),
+            "microphone": mic.to_dict(),
+            "privacy": privacy.to_dict(),
             "preset": cfg.preset().label,
         }
         if getattr(args, "json", False):
             print(json.dumps(info, indent=2))
         else:
-            print(f"Voice: {'on' if cfg.enabled else 'off'} | {cfg.gender} ({cfg.preset().label}) | engine={synth.chosen_engine()} | speed={cfg.speed}x")
+            mic_str = mic.device.name if mic.device else "none (text fallback)"
+            print(
+                f"Voice: {'on' if cfg.enabled else 'off'} | TTS={synth.chosen_engine()} ({cfg.gender}) | "
+                f"STT={stt_plan.engine}:{stt_plan.model} ({stt_plan.device}) | "
+                f"wake={'on' if cfg.wake_word_enabled else 'off'} | mic={mic_str}"
+            )
+        return 0
+
+    if action == "devices":
+        devs = list_input_devices()
+        mic = pick_best_input_device(cfg.preferred_mic, devices=devs)
+        info = {"devices": [d.to_dict() for d in devs], "selected": mic.to_dict()}
+        if getattr(args, "json", False):
+            print(json.dumps(info, indent=2))
+        else:
+            print(mic.reason)
+            for d in devs:
+                tag = " [default]" if d.is_default else ""
+                mon = " (monitor)" if d.is_monitor else ""
+                print(f"  - {d.backend}: {d.name}{tag}{mon}")
+        return 0
+
+    if action == "privacy":
+        privacy = VoicePrivacyAudit(
+            in_memory_only=not cfg.store_audio_opt_in,
+            store_audio_opt_in=cfg.store_audio_opt_in,
+            wake_word_enabled=cfg.wake_word_enabled,
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(privacy.to_dict(), indent=2))
+        else:
+            print(privacy.to_dict()["summary"])
+            print(f"Wake word: {'opt-in ON (local only)' if cfg.wake_word_enabled else 'OFF (default)'}")
+            print(f"Audio storage: {'opt-in ON' if cfg.store_audio_opt_in else 'OFF (in-memory only)'}")
         return 0
 
     if action == "set":
@@ -714,8 +762,20 @@ def cmd_voice(args: argparse.Namespace) -> int:
             cfg.enabled = False
         if args.engine:
             cfg.engine = args.engine
+        if getattr(args, "stt_engine", None):
+            cfg.stt_engine = args.stt_engine
+        if getattr(args, "stt_language", None):
+            cfg.stt_language = args.stt_language
+        if getattr(args, "wake_on", False):
+            cfg.wake_word_enabled = True
+        if getattr(args, "wake_off", False):
+            cfg.wake_word_enabled = False
         saved = save_voice_settings(cfg)
-        print(json.dumps(saved.to_dict(), indent=2) if getattr(args, "json", False) else f"Saved voice settings: {saved.gender}, enabled={saved.enabled}, speed={saved.speed}x")
+        print(
+            json.dumps(saved.to_dict(), indent=2)
+            if getattr(args, "json", False)
+            else f"Saved voice settings: {saved.gender}, enabled={saved.enabled}, stt={saved.stt_engine} ({saved.stt_language}), wake={saved.wake_word_enabled}"
+        )
         return 0
 
     if action == "speak":
@@ -730,7 +790,7 @@ def cmd_voice(args: argparse.Namespace) -> int:
 
     if action == "transcribe":
         res = transcribe_wav(args.wav, settings=cfg)
-        print(json.dumps(res.to_dict(), indent=2) if getattr(args, "json", False) else res.text)
+        print(json.dumps(res.to_dict(), indent=2) if getattr(args, "json", False) else f"[{res.language}] {res.text}")
         return 0 if res.ok else 1
 
     return 0
@@ -1076,12 +1136,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_goal.set_defaults(func=cmd_goal)
 
     p_voice = sub.add_parser("voice", help="Configure or test offline SiOS voice (TTS/STT)")
-    p_voice.add_argument("action", nargs="?", choices=["status", "set", "speak", "transcribe"], default="status")
+    p_voice.add_argument("action", nargs="?", choices=["status", "devices", "privacy", "set", "speak", "transcribe"], default="status")
     p_voice.add_argument("--gender", choices=["male", "female"])
     p_voice.add_argument("--speed", type=float)
     p_voice.add_argument("--on", action="store_true")
     p_voice.add_argument("--off", action="store_true")
     p_voice.add_argument("--engine", choices=["auto", "supertonic", "piper", "off"])
+    p_voice.add_argument("--stt-engine", choices=["auto", "faster-whisper", "whisper-cpp", "vosk", "off"])
+    p_voice.add_argument("--stt-language", choices=["auto", "en", "fr", "ru"])
+    p_voice.add_argument("--wake-on", action="store_true")
+    p_voice.add_argument("--wake-off", action="store_true")
     p_voice.add_argument("--out", help="Output WAV path for speak")
     p_voice.add_argument("--wav", help="Input WAV path for transcribe")
     p_voice.add_argument("--json", action="store_true")

@@ -347,6 +347,102 @@ def scenario_f_self_improvement_loop() -> dict[str, Any]:
     }
 
 
+
+def scenario_g_voice_input_pipeline() -> dict[str, Any]:
+    """Scenario G: Real local voice input pipeline (no-mic fallback, VAD/barge-in, wake EN/FR/RU, suppression, privacy)."""
+    t0 = time.monotonic()
+    from sios.helper.detector import SuppressionContext
+    from sios.voice.capture import pick_best_input_device
+    from sios.voice.config import VoiceSettings
+    from sios.voice.pipeline import VoicePipeline
+    from sios.voice.stt import STTResult
+    from sios.voice.tts import AudioPlaybackHandle
+
+    # 1. No-mic graceful text fallback in clean headless Debian chroot
+    mic_st = pick_best_input_device(devices=[])
+    fallback_ok = (not mic_st.available) and mic_st.fallback == "text"
+
+    # Build a synthetic 16 kHz mono S16_LE PCM utterance (0.45s 440 Hz tone + 0.8s silence)
+    rate = 16000
+    tone_samples = [int(14000 * math.sin(2.0 * math.pi * 440.0 * i / rate)) for i in range(int(0.45 * rate))]
+    silence_samples = [0] * int(0.85 * rate)
+    pcm = struct.pack(f"<{len(tone_samples) + len(silence_samples)}h", *(tone_samples + silence_samples))
+
+    # 2. Wake-word EN/FR/RU -> Goal Engine play_music + barge-in + voice reply
+    spoken_replies: list[str] = []
+    cases = [
+        ("en", "Hey SiOS, play this song"),
+        ("fr", "Salut SiOS, joue de la musique"),
+        ("ru", "Привет СиОС, включи музыку"),
+    ]
+    lang_results = []
+    barge_in_ok = False
+    for lang, phrase in cases:
+        cfg = VoiceSettings(enabled=True, wake_word_enabled=True, barge_in_enabled=True)
+        pipe = VoicePipeline(
+            cfg,
+            stt_fn=lambda _b, t=phrase, l=lang: STTResult(True, "mock-local", "small", t, l, 0.01),
+            speak_fn=lambda s: (spoken_replies.append(s) or True),
+            list_devices_fn=lambda: [],
+        )
+        if lang == "en":
+            # Attach a live subprocess handle to prove real barge-in termination
+            proc = subprocess.Popen(["sleep", "10"])
+            pipe.synthesizer.attach_playback(AudioPlaybackHandle(proc))
+            res = pipe.process_pcm_stream(pcm, mode="wake")
+            barge_in_ok = res.barge_in_triggered and (not pipe.synthesizer.is_speaking)
+        else:
+            res = pipe.process_pcm_stream(pcm, mode="wake")
+        lang_results.append((lang, res.ok, res.wake_triggered, res.goal_id, res.privacy.get("verified_clean")))
+        pipe.close()
+
+    # 3. Game/call suppression
+    pipe_sup = VoicePipeline(
+        VoiceSettings(enabled=True, wake_word_enabled=True, suppress_in_games_calls=True),
+        stt_fn=lambda _b: STTResult(True, "mock-local", "small", "Hey SiOS, play this song", "en", 0.01),
+        speak_fn=lambda _s: True,
+        list_devices_fn=lambda: [],
+    )
+    sup_res = pipe_sup.process_pcm_stream(pcm, mode="wake", suppression=SuppressionContext(game_running=True))
+    suppressed_ok = sup_res.mode == "suppressed" and "game_running" in sup_res.suppressed_reason
+
+    # 4. Risky action confirmation fail-closed on "no", allowed on "yes"
+    cancel_res = pipe_sup.route_text(
+        "play this song",
+        language="en",
+        force_risky_confirm="modify system audio",
+        confirm_listen_fn=lambda: "no cancel",
+        speak_reply=True,
+    )
+    confirm_res = pipe_sup.route_text(
+        "play this song",
+        language="en",
+        force_risky_confirm="modify system audio",
+        confirm_listen_fn=lambda: "yes go ahead",
+        speak_reply=True,
+    )
+    confirm_ok = (cancel_res.route == "cancelled") and (confirm_res.route == "goal")
+    pipe_sup.close()
+
+    all_langs_ok = all(ok and wake and gid == "play_music" and clean for (_l, ok, wake, gid, clean) in lang_results)
+    passed = fallback_ok and barge_in_ok and all_langs_ok and suppressed_ok and confirm_ok
+    return {
+        "id": "scenario_g_voice_input_pipeline",
+        "title": "Scenario G: Local voice input pipeline (EN/FR/RU, wake, barge-in, suppression, privacy)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "fallback_ok": fallback_ok,
+        "barge_in_ok": barge_in_ok,
+        "all_langs_ok": all_langs_ok,
+        "suppressed_ok": suppressed_ok,
+        "confirm_ok": confirm_ok,
+        "summary": (
+            f"fallback={fallback_ok}, barge_in={barge_in_ok}, "
+            f"en/fr/ru={all_langs_ok}, suppressed={suppressed_ok}, confirm={confirm_ok}"
+        ),
+    }
+
+
 def write_markdown(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# SiOS Stage 7 — Real End-to-End Proof Results",
@@ -412,6 +508,11 @@ def main() -> int:
     res_f = scenario_f_self_improvement_loop()
     scenarios.append(res_f)
     print(f"[E2E] Scenario F: {'PASS' if res_f['passed'] else 'FAIL'} ({res_f['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario G: local voice input pipeline...", flush=True)
+    res_g = scenario_g_voice_input_pipeline()
+    scenarios.append(res_g)
+    print(f"[E2E] Scenario G: {'PASS' if res_g['passed'] else 'FAIL'} ({res_g['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
