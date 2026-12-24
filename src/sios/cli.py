@@ -262,6 +262,43 @@ def cmd_update(_: argparse.Namespace) -> int:
 
 
 def cmd_improve(args: argparse.Namespace) -> int:
+    from sios.self_improve.apply import rollback_last_improvement
+    from sios.self_improve.journal import (
+        format_improvement_journal,
+        load_improve_settings,
+        update_improve_settings,
+    )
+    from sios.self_improve.loop import SelfImprovementLoop
+
+    if getattr(args, "journal", False):
+        _print(format_improvement_journal(limit=15))
+        return 0
+    if getattr(args, "undo", False):
+        ok, msg = rollback_last_improvement()
+        _print(msg)
+        return 0 if ok else 1
+    if getattr(args, "pause", False):
+        update_improve_settings(paused=True)
+        _print("Self-improvement paused.")
+        return 0
+    if getattr(args, "resume", False):
+        update_improve_settings(paused=False)
+        _print("Self-improvement resumed.")
+        return 0
+    if getattr(args, "ask_first", None) in {"on", "off"}:
+        val = args.ask_first == "on"
+        update_improve_settings(approval_required=val)
+        _print(f"Approval required before self-improvement: {'on' if val else 'off'}.")
+        return 0
+    if getattr(args, "status", False):
+        s = load_improve_settings()
+        _print(json.dumps(s.to_dict(), indent=2))
+        return 0
+    if getattr(args, "loop", False):
+        res = SelfImprovementLoop().run_once(force=bool(getattr(args, "now", False)))
+        _print(f"[{res.status}] {res.title or 'self-improve'}: {res.reason}")
+        return 0 if res.status in {"applied", "pending_approval", "no_candidates", "deferred"} or args.allow_reject else 1
+
     if not getattr(args, "now", False) and not _background_gate("the self-improvement check"):
         return 0
     _renice_background()
@@ -866,6 +903,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp = sub.add_parser("improve", help="Run one safe self-improvement cycle")
     p_imp.add_argument("--allow-reject", action="store_true")
     p_imp.add_argument("--now", action="store_true", help="Run now, without waiting for a comfortable moment")
+    p_imp.add_argument("--loop", action="store_true", help="Run the real observe->propose->sandbox->measure->apply loop")
+    p_imp.add_argument("--journal", action="store_true", help="Show human-readable self-improvement journal")
+    p_imp.add_argument("--undo", action="store_true", help="Undo the last applied self-improvement")
+    p_imp.add_argument("--pause", action="store_true", help="Pause automatic self-improvements")
+    p_imp.add_argument("--resume", action="store_true", help="Resume automatic self-improvements")
+    p_imp.add_argument("--ask-first", choices=["on", "off"], default=None, help="Require user approval before applying")
+    p_imp.add_argument("--status", action="store_true", help="Show self-improvement settings")
     p_imp.set_defaults(func=cmd_improve)
 
     p_rb = sub.add_parser("rollback", help="Restore the last snapshot")

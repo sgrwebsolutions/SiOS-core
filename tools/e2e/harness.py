@@ -84,9 +84,13 @@ def scenario_a_local_audio(sys_real: RealGoalSystem) -> dict[str, Any]:
     post_audio = sys_real.audio_status()
     post_has_player = bool(sys_real.has_any_package(["sox", "paplay", "mpv"]))
 
-    passed = bool(res.ok and played_events and post_audio["service_running"] and post_has_player)
+    audio_verified = bool(played_events and played_events[-1].get("audio_verified"))
+    rms_amp = float(played_events[-1].get("rms_amplitude", 0.0)) if played_events else 0.0
+    passed = bool(res.ok and played_events and audio_verified and rms_amp > 0.01 and post_audio["service_running"] and post_has_player)
     return {
         "id": "scenario_a_local_audio",
+        "audio_verified": audio_verified,
+        "rms_amplitude": rms_amp,
         "title": "Play local audio file from minimal system (install audio stack + player + verify playback)",
         "passed": passed,
         "duration_s": round(time.monotonic() - t0, 2),
@@ -283,6 +287,66 @@ def scenario_e_whole_goal_undo(
     }
 
 
+def scenario_f_self_improvement_loop() -> dict[str, Any]:
+    """Prove the real self-improvement loop inside the clean Debian 13 chroot:
+    observe failures -> propose Tier B sandboxed fix -> bwrap sandbox test ->
+    repeated-trial measurement -> atomic apply + watchdog -> journal -> rollback.
+    """
+    t0 = time.monotonic()
+    from sios.self_improve.apply import rollback_last_improvement
+    from sios.self_improve.journal import format_improvement_journal
+    from sios.self_improve.loop import SelfImprovementLoop
+    from sios.self_improve.observe import TelemetryStore
+
+    store = TelemetryStore()
+    store.clear()
+    fix_script = "import json\nprint(json.dumps({'fixed': True, 'items': 3}))\n"
+    for i in range(3):
+        store.record(
+            "goal_failure",
+            "e2e.archive_tool",
+            ok=False,
+            error_code=f"archive step failed for /home/alice/secret_{i}.zip",
+            meta={"suggested_script": fix_script, "interpreter": "python3"},
+        )
+
+    # Verify telemetry redacted /home/alice
+    raw_tel = store.path.read_text(encoding="utf-8")
+    redacted_ok = ("/home/alice" not in raw_tel) and ("/home/[USER]" in raw_tel)
+
+    loop = SelfImprovementLoop(telemetry=store, trials=3)
+    res = loop.run_once(force=True)
+    applied_ok = res.status == "applied"
+    sandbox_backend = res.isolation.backend if res.isolation else ""
+
+    # Confirm learned recipe file exists
+    learned_file = sios_home() / "recipes" / "learned" / "e2e_archive_tool.json"
+    file_created = learned_file.is_file()
+
+    # Verify human-readable journal
+    journal_text = format_improvement_journal(limit=5, lang="en")
+    journal_ok = ("e2e.archive_tool" in journal_text) and ("Applied" in journal_text)
+
+    # Verify one-command rollback removes the newly created learned recipe
+    rb_ok, rb_msg = rollback_last_improvement(lang="en")
+    rolled_back_clean = rb_ok and (not learned_file.exists())
+
+    passed = bool(redacted_ok and applied_ok and file_created and journal_ok and rolled_back_clean)
+    return {
+        "id": "scenario_f_self_improvement_loop",
+        "title": "Real self-improvement loop (observe -> propose -> bwrap sandbox -> 3 trials -> apply -> rollback)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "redacted_ok": redacted_ok,
+        "status": res.status,
+        "sandbox_backend": sandbox_backend,
+        "file_created": file_created,
+        "journal_ok": journal_ok,
+        "rolled_back_clean": rolled_back_clean,
+        "summary": f"status={res.status}, backend={sandbox_backend}, rollback={rolled_back_clean}",
+    }
+
+
 def write_markdown(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# SiOS Stage 7 — Real End-to-End Proof Results",
@@ -343,6 +407,11 @@ def main() -> int:
     res_e = scenario_e_whole_goal_undo(sys_real, res_b["goal_id"], res_d["goal_id"])
     scenarios.append(res_e)
     print(f"[E2E] Scenario E: {'PASS' if res_e['passed'] else 'FAIL'} ({res_e['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario F: real self-improvement loop...", flush=True)
+    res_f = scenario_f_self_improvement_loop()
+    scenarios.append(res_f)
+    print(f"[E2E] Scenario F: {'PASS' if res_f['passed'] else 'FAIL'} ({res_f['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
