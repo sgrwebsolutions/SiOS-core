@@ -14,10 +14,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from sios.hive import node, settings
-from sios.hive.log import HiveLog
-from sios.hive.packet import check_signature, make_packet, packet_id
-from sios.hive.scrub import injection_findings, privacy_findings, scrub_value
+from sios.ants import node, settings
+from sios.ants.log import HiveLog
+from sios.ants.packet import check_signature, make_packet, packet_id
+from sios.ants.scrub import injection_findings, privacy_findings, scrub_value
 
 ALLOWED_FIT_KEYS = {
     "model_id",

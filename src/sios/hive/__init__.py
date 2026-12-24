@@ -1,10 +1,47 @@
-"""The Hive: opt-in sharing of tested improvements between SiOS installs ("bees").
+"""Backwards-compatibility alias package for sios.ants (legacy name: Hive)."""
 
-Every module here is local-first and pull-only. Nothing in the Hive listens
-for inbound connections, and nothing received is ever executed before it has
-been signature-checked, scope-checked, scanned and re-tested in a sandbox
-against the local scoreboard. See docs/HIVE.md.
-"""
+from __future__ import annotations
 
-TIERS = ("weak", "mid", "strong")
-TIER_FOR_PROFILE = {"nano": "weak", "lite": "weak", "standard": "mid", "performance": "strong"}
+from sios.ants import (
+    TIERS,
+    TIER_FOR_PROFILE,
+    bulletin,
+    cli,
+    consent,
+    impact,
+    log,
+    node,
+    packet,
+    privacy,
+    quorum,
+    relay,
+    scrub,
+    settings,
+    signing,
+    simulate,
+    tierproof,
+    transport,
+    verifier,
+)
+
+__all__ = [
+    "TIERS",
+    "TIER_FOR_PROFILE",
+    "bulletin",
+    "cli",
+    "consent",
+    "impact",
+    "log",
+    "node",
+    "packet",
+    "privacy",
+    "quorum",
+    "relay",
+    "scrub",
+    "settings",
+    "signing",
+    "simulate",
+    "tierproof",
+    "transport",
+    "verifier",
+]

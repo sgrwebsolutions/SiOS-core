@@ -39,10 +39,10 @@ from sios.goals.schema import (
 )
 from sios.goals.system import SimulatedGoalSystem
 from sios.hardware import HardwareProfile, detect_hardware
-from sios.hive import node, settings as hive_settings
-from sios.hive.log import HiveLog
-from sios.hive.packet import check_signature, make_packet, packet_id
-from sios.hive.scrub import injection_findings, privacy_findings, scrub_value
+from sios.ants import node, settings as hive_settings
+from sios.ants.log import HiveLog
+from sios.ants.packet import check_signature, make_packet, packet_id
+from sios.ants.scrub import injection_findings, privacy_findings, scrub_value
 from sios.paths import ensure_home, sios_home
 
 

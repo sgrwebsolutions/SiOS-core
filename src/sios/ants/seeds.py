@@ -26,9 +26,9 @@ from typing import Any
 
 from sios.ants.dht import PeerInfo
 from sios.ants.schema import is_valid_hex, is_valid_ip, is_valid_port
-from sios.hive import settings
-from sios.hive.packet import canonical
-from sios.hive.signing import Signer, verify_signature
+from sios.ants import settings
+from sios.ants.packet import canonical
+from sios.ants.signing import Signer, verify_signature
 
 DEFAULT_ANTS_PORT = 47770
 DEFAULT_MCAST_GROUP = "239.255.77.77"

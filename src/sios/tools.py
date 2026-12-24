@@ -337,7 +337,7 @@ OPEN_CONFIRM = None
 
 
 def tool_hive(args: dict[str, Any]) -> str:
-    from sios.hive import impact, node, privacy, settings
+    from sios.ants import impact, node, privacy, settings
 
     action = str(args.get("action") or "status").strip().lower()
     level = str(args.get("level") or "").strip().lower()

@@ -19,9 +19,9 @@ import re
 import time
 from typing import Any
 
-from sios.hive.packet import MAX_PACKET_BYTES, canonical, check_signature as check_packet_signature
-from sios.hive.scrub import injection_findings, privacy_findings
-from sios.hive.signing import Signer, verify_signature
+from sios.ants.packet import MAX_PACKET_BYTES, canonical, check_signature as check_packet_signature
+from sios.ants.scrub import injection_findings, privacy_findings
+from sios.ants.signing import Signer, verify_signature
 
 WIRE_VERSION = 2
 MAX_UDP_FRAME_BYTES = 60_000

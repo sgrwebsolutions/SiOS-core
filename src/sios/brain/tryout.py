@@ -24,7 +24,7 @@ from sios.brain.catalog import ModelCandidate
 from sios.brain.fit import HardwareFitEstimate, estimate_hardware_fit
 from sios.goals.schema import COMPOSER_ALLOWED_ACTIONS, validate_goal_recipe
 from sios.hardware import HardwareProfile, detect_hardware
-from sios.hive.scrub import scrub_text
+from sios.ants.scrub import scrub_text
 from sios.memory import read_history
 
 

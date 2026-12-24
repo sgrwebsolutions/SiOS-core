@@ -209,7 +209,7 @@ def verify_fallback_catalog(path: Path | None = None) -> tuple[bool, str]:
     pub = raw.get("public_key")
     alg = raw.get("alg")
     if sig and pub and alg == "ed25519":
-        from sios.hive.signing import HAVE_ED25519, verify_signature
+        from sios.ants.signing import HAVE_ED25519, verify_signature
 
         if HAVE_ED25519 and not verify_signature(str(pub), payload, str(sig), "ed25519"):
             return False, "Fallback catalog Ed25519 signature invalid"
