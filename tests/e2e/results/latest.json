@@ -1,9 +1,9 @@
 {
-  "timestamp_utc": "2026-12-24T18:34:45.416574+00:00",
+  "timestamp_utc": "2026-12-24T19:50:18.045379+00:00",
   "environment": "Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)",
-  "passed_count": 12,
-  "total_count": 12,
-  "total_duration_s": 46.73,
+  "passed_count": 16,
+  "total_count": 16,
+  "total_duration_s": 49.28,
   "scenarios": [
     {
       "id": "scenario_a_local_audio",
@@ -11,8 +11,8 @@
       "rms_amplitude": 0.3453,
       "title": "Play local audio file from minimal system (install audio stack + player + verify playback)",
       "passed": true,
-      "duration_s": 13.17,
-      "goal_id": "goal-e4f85d06",
+      "duration_s": 12.62,
+      "goal_id": "goal-60ddb0d7",
       "pre_state": {
         "has_sox": false,
         "audio_service_running": false
@@ -49,8 +49,8 @@
       "id": "scenario_b_browser_url",
       "title": "Play song URL needing browser (ask preference -> install firefox-esr -> open headless)",
       "passed": true,
-      "duration_s": 5.42,
-      "goal_id": "goal-2bd4b83d",
+      "duration_s": 5.24,
+      "goal_id": "goal-e5c03573",
       "pre_state": {
         "browser": null
       },
@@ -77,8 +77,8 @@
       "id": "scenario_c_steam_on_demand",
       "title": "Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer)",
       "passed": true,
-      "duration_s": 17.44,
-      "goal_id": "goal-f482a8da",
+      "duration_s": 16.82,
+      "goal_id": "goal-26188182",
       "pre_state": {
         "i386": false,
         "steam_installer": false
@@ -103,8 +103,8 @@
       "id": "scenario_d_composer_unseen_task",
       "title": "Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution)",
       "passed": true,
-      "duration_s": 0.11,
-      "goal_id": "goal-8885d401",
+      "duration_s": 0.09,
+      "goal_id": "goal-e7831810",
       "safety_safe": true,
       "sandbox_backend": "restricted_tempdir",
       "sandbox_ok": true,
@@ -121,18 +121,18 @@
       "id": "scenario_e_whole_goal_undo",
       "title": "Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip)",
       "passed": true,
-      "duration_s": 2.07,
+      "duration_s": 1.9,
       "zip_removed": true,
-      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-8885d401'.",
+      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-e7831810'.",
       "firefox_before_undo": true,
       "firefox_after_undo": false,
-      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-2bd4b83d'."
+      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-e5c03573'."
     },
     {
       "id": "scenario_f_self_improvement_loop",
       "title": "Real self-improvement loop (observe -> propose -> bwrap sandbox -> 3 trials -> apply -> rollback)",
       "passed": true,
-      "duration_s": 0.12,
+      "duration_s": 0.11,
       "redacted_ok": true,
       "status": "applied",
       "sandbox_backend": "restricted_tempdir",
@@ -145,7 +145,7 @@
       "id": "scenario_g_voice_input_pipeline",
       "title": "Scenario G: Local voice input pipeline (EN/FR/RU, wake, barge-in, suppression, privacy)",
       "passed": true,
-      "duration_s": 0.04,
+      "duration_s": 0.03,
       "fallback_ok": true,
       "barge_in_ok": true,
       "all_langs_ok": true,
@@ -157,7 +157,7 @@
       "id": "scenario_h_open_docx",
       "title": "Open a .docx document from minimal system (install docx2txt + verify text)",
       "passed": true,
-      "duration_s": 1.1,
+      "duration_s": 0.95,
       "pre_has_viewer": false,
       "post_has_viewer": true,
       "text_verified": true,
@@ -168,7 +168,7 @@
       "id": "scenario_i_convert_video_mp4",
       "title": "Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify)",
       "passed": true,
-      "duration_s": 3.73,
+      "duration_s": 3.51,
       "pre_has_ffmpeg": false,
       "post_has_ffmpeg": true,
       "mp4_bytes": 1274,
@@ -179,7 +179,7 @@
       "id": "scenario_j_unpack_7z",
       "title": "Unpack a .7z archive from minimal system (install 7zip + verify extracted files)",
       "passed": true,
-      "duration_s": 1.11,
+      "duration_s": 1.02,
       "pre_has_7zip": false,
       "post_has_7zip": true,
       "content_verified": true,
@@ -190,7 +190,7 @@
       "id": "scenario_k_show_pdf",
       "title": "Show a PDF from minimal system (install poppler-utils + verify text/pages)",
       "passed": true,
-      "duration_s": 2.41,
+      "duration_s": 3.54,
       "pre_has_pdf_tool": false,
       "post_has_pdf_tool": true,
       "text_verified": true,
@@ -203,7 +203,45 @@
       "passed": true,
       "duration_s": 0.0,
       "alternatives_count": 3,
-      "summary": "Apple-only macOS apps (Final Cut Pro / Logic Pro / Xcode) cannot run natively on Linux because they depend on closed macOS frameworks.",
+      "summary": "Apple-only apps (Final Cut Pro, Logic Pro, GarageBand, Xcode, iMessage) rely on closed macOS/Apple frameworks and cannot run natively on Linux.",
+      "error": ""
+    },
+    {
+      "id": "scenario_m_shrink_photo",
+      "title": "Unseen goal: shrink photo (install ImageMagick on demand + verify PNG)",
+      "passed": true,
+      "duration_s": 1.49,
+      "pre_has_imagemagick": false,
+      "post_has_imagemagick": true,
+      "output_bytes": 7967,
+      "summary": "Made e2e_photo.png smaller (e2e_photo_small.png).",
+      "error": ""
+    },
+    {
+      "id": "scenario_n_md_to_pdf",
+      "title": "Unseen goal: convert Markdown to PDF (install pandoc + verify valid PDF)",
+      "passed": true,
+      "duration_s": 1.93,
+      "pdf_bytes": 681,
+      "summary": "Converted e2e_notes.md to PDF.",
+      "error": ""
+    },
+    {
+      "id": "scenario_o_weird_file_and_dups",
+      "title": "Unseen goals: inspect weird .xyz file (install file) + SHA-256 duplicate finder",
+      "passed": true,
+      "duration_s": 0.02,
+      "weird_summary": "Inspected e2e_mystery.xyz.",
+      "dup_detail": "Found 1 duplicate group(s) in /tmp/e2e_dups.",
+      "summary": "Inspected e2e_mystery.xyz. | Found 1 duplicate group(s) in /tmp/e2e_dups.",
+      "error": ""
+    },
+    {
+      "id": "scenario_p_unsafe_refusal",
+      "title": "Safety gate: unsafe curl|sh and rm / goals refused with 0 steps + safe alternatives",
+      "passed": true,
+      "duration_s": 0.01,
+      "summary": "curl|sh blocked=True, rm / blocked=True",
       "error": ""
     }
   ]

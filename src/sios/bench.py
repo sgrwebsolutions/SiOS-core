@@ -558,6 +558,20 @@ def run_bench(
     results = [run_case_sandboxed(c, backend_name, root) for c in cases]
     passed = sum(1 for r in results if r["passed"])
     total = len(results)
+    unseen_summary: dict[str, Any] | None = None
+    if not only:
+        try:
+            from sios.goals.benchmark import run_unseen_benchmark
+
+            ug = run_unseen_benchmark()
+            unseen_summary = {
+                "passed": ug["passed"],
+                "total": ug["total"],
+                "success_rate": ug["success_rate"],
+                "by_classification": ug["by_classification"],
+            }
+        except Exception:
+            unseen_summary = None
     return {
         "backend": backend_name,
         "model": next((r.get("model") for r in results if r.get("model")), ""),
@@ -566,6 +580,7 @@ def run_bench(
         "score": round(passed / total, 4) if total else 0.0,
         "seconds": round(time.time() - started, 2),
         "results": results,
+        "unseen_goals": unseen_summary,
     }
 
 
@@ -586,6 +601,11 @@ def format_bench(report: dict[str, Any], verbose: bool = False) -> str:
         f"Score: {report['passed']}/{report['total']} ({report['score'] * 100:.0f}%) "
         f"backend={report['backend']}{model} in {report['seconds']}s"
     )
+    ug = report.get("unseen_goals")
+    if isinstance(ug, dict) and ug.get("total"):
+        lines.append(
+            f"Unseen goals: {ug['passed']}/{ug['total']} ({ug['success_rate'] * 100:.1f}%)"
+        )
     return "\n".join(lines)
 
 
