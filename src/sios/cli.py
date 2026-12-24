@@ -503,7 +503,16 @@ def cmd_bench(args: argparse.Namespace) -> int:
 
 
 def cmd_open(args: argparse.Namespace) -> int:
-    from sios.opener.resolve import open_anything
+    if getattr(args, "install_xdg", False):
+        from sios.opener.xdg import install_xdg_associations
+
+        info = install_xdg_associations()
+        _print(f"Installed XDG double-click handler: {info['desktop_file']} ({info['mime_count']} MIME types)")
+        return 0
+
+    if not args.target:
+        _print("Usage: sios open <file-or-app>")
+        return 2
 
     def ask(question: str) -> bool:
         if args.yes:
@@ -515,7 +524,21 @@ def cmd_open(args: argparse.Namespace) -> int:
         except (EOFError, KeyboardInterrupt):
             return False
 
-    result = open_anything(" ".join(args.target), confirm=ask)
+    target_str = " ".join(args.target)
+    if getattr(args, "double_click", False) or getattr(args, "manual", False):
+        from sios.opener.handlers import double_click_open
+
+        res = double_click_open(target_str, confirm=ask, manual=bool(getattr(args, "manual", False)))
+        _print(res.reply)
+        if args.explain:
+            _print(f"Kind: {res.kind} | Strategy: {res.strategy}")
+            if res.manual_hint:
+                _print(res.manual_hint)
+        return 0 if res.ok else 1
+
+    from sios.opener.resolve import open_anything
+
+    result = open_anything(target_str, confirm=ask)
     _print(result.reply)
     if args.explain:
         _print("Tried: " + ", ".join(result.tried))
@@ -875,9 +898,12 @@ def build_parser() -> argparse.ArgumentParser:
     add_hive_parser(sub)
 
     p_open = sub.add_parser("open", help="Open a file, run a program, or get an app: SiOS finds the best way")
-    p_open.add_argument("target", nargs="+", help="File path, app name, or request")
+    p_open.add_argument("target", nargs="*", help="File path, app name, or request")
     p_open.add_argument("--yes", action="store_true", help="Answer yes to the one safety question for downloaded programs")
     p_open.add_argument("--explain", action="store_true", help="Show which ways were tried")
+    p_open.add_argument("--double-click", action="store_true", help="Use the Stage 7 double-click format handler")
+    p_open.add_argument("--manual", action="store_true", help="Bypass native-equivalent redirect and show manual override hints")
+    p_open.add_argument("--install-xdg", action="store_true", help="Install XDG .desktop and mimeapps.list double-click associations")
     p_open.set_defaults(func=cmd_open)
 
     p_recipes = sub.add_parser("recipes", help="Show saved open-anything recipes")
