@@ -184,6 +184,15 @@ def cmd_chat(args: argparse.Namespace) -> int:
             else:
                 _print(f"SiOS: {turn.reply}")
         return 0
+    if sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get("SIOS_NO_HIVE_PROMPT"):
+        try:
+            from sios.hive import consent, settings as hive_settings
+
+            if hive_settings.should_prompt_consent():
+                consent.run_interactive()
+                _print()
+        except Exception:
+            pass
     _print("SiOS is ready. Type a message, or 'quit' to leave. Say 'undo' to undo the last change.")
     if args.verbose:
         _print(f"(using {chat_backend})")

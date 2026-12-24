@@ -315,6 +315,26 @@ def tool_open_anything(args: dict[str, Any]) -> str:
 OPEN_CONFIRM = None
 
 
+def tool_hive(args: dict[str, Any]) -> str:
+    from sios.hive import impact, node, privacy, settings
+
+    action = str(args.get("action") or "status").strip().lower()
+    level = str(args.get("level") or "").strip().lower()
+    if level in settings.LEVELS:
+        _, msg = settings.set_level(level, confirm=True)
+        return msg
+    if action in settings.LEVELS:
+        _, msg = settings.set_level(action, confirm=True)
+        return msg
+    if action == "shared":
+        return privacy.format_shared(node.HiveLog(node.log_dir()))
+    if action == "audit":
+        return privacy.format_audit(privacy.audit(node.HiveLog(node.log_dir())))
+    if action == "impact":
+        return impact.format_impact(impact.my_impact(node.HiveLog(node.log_dir())))
+    return node.status_text()
+
+
 def tool_comfort(args: dict[str, Any]) -> str:
     from sios.comfort.budget import MODES, compute, describe, get_mode, set_mode
     from sios.comfort.sensors import sample
@@ -386,6 +406,8 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("open_anything", "Open a file, run a downloaded program, or get an app the user asks for. "
                  "SiOS finds the best way by itself: a native Linux app, a Linux alternative, or Windows compatibility (Wine).",
                  "safe", tool_open_anything, _S("What to open.", target="!file path, app name, or the user's request")),
+        ToolSpec("hive_control", "Manage the Hive: set level (full, receive, off), show what this computer shared, run privacy audit, or show impact and honey.",
+                 "safe", tool_hive, _S("Hive action.", action="status, shared, audit, impact, or a level", level="full, receive, or off")),
         ToolSpec("comfort_status", "Say how much of the computer the AI is using right now and why it holds back "
                  "(no-lag mode), or switch no-lag mode to quiet, balanced or turbo.",
                  "safe", tool_comfort, _S("No-lag mode.", mode="quiet, balanced or turbo; empty to just show the status")),

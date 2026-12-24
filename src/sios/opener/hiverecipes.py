@@ -84,10 +84,11 @@ def recipe_cells(log: HiveLog) -> dict[str, dict[str, Any]]:
         if pid in ignored or p["author"] in gone or pid in withdrawn:
             continue
         _, groups = quorum._votes(pid, p["author"], verifs.get(pid, []), rep)
-        passes, fails = groups["passes"], groups["fails"]
-        if any(fails.get(t) for t in quorum.TIERS):
+        pw, fw = groups["pass_weights"], groups["fail_weights"]
+        outcomes = {t: quorum.tier_outcome(pw[t], fw[t]) for t in quorum.TIERS}
+        if any(outcomes[t] == "fail" for t in quorum.TIERS):
             status = "rejected"
-        elif all(passes.get(t) for t in quorum.TIERS):
+        elif all(outcomes[t] == "pass" for t in quorum.TIERS):
             status = "sealed"
         else:
             status = "pending"
@@ -97,7 +98,7 @@ def recipe_cells(log: HiveLog) -> dict[str, dict[str, Any]]:
 
 def find_sealed_recipe(key: str) -> dict[str, Any] | None:
     """Look for a sealed recipe for this target only, if the Hive is on."""
-    if node.gate() is not None:
+    if node.pull_gate() is not None:
         return None
     log = node.open_log()
     ok, _ = log.verify()
