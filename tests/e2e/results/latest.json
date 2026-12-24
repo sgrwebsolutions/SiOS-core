@@ -1,9 +1,9 @@
 {
-  "timestamp_utc": "2026-12-24T17:51:03.171089+00:00",
+  "timestamp_utc": "2026-12-24T18:34:45.416574+00:00",
   "environment": "Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)",
-  "passed_count": 7,
-  "total_count": 7,
-  "total_duration_s": 38.38,
+  "passed_count": 12,
+  "total_count": 12,
+  "total_duration_s": 46.73,
   "scenarios": [
     {
       "id": "scenario_a_local_audio",
@@ -11,8 +11,8 @@
       "rms_amplitude": 0.3453,
       "title": "Play local audio file from minimal system (install audio stack + player + verify playback)",
       "passed": true,
-      "duration_s": 12.86,
-      "goal_id": "goal-deae3a77",
+      "duration_s": 13.17,
+      "goal_id": "goal-e4f85d06",
       "pre_state": {
         "has_sox": false,
         "audio_service_running": false
@@ -32,7 +32,7 @@
           "audio_verified": true,
           "rms_amplitude": 0.3453,
           "duration_s": 0.5,
-          "playback_elapsed_s": 1.967
+          "playback_elapsed_s": 1.966
         }
       },
       "steps_completed": [
@@ -49,8 +49,8 @@
       "id": "scenario_b_browser_url",
       "title": "Play song URL needing browser (ask preference -> install firefox-esr -> open headless)",
       "passed": true,
-      "duration_s": 5.36,
-      "goal_id": "goal-b8d33a72",
+      "duration_s": 5.42,
+      "goal_id": "goal-2bd4b83d",
       "pre_state": {
         "browser": null
       },
@@ -77,8 +77,8 @@
       "id": "scenario_c_steam_on_demand",
       "title": "Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer)",
       "passed": true,
-      "duration_s": 17.84,
-      "goal_id": "goal-a2d7e6ea",
+      "duration_s": 17.44,
+      "goal_id": "goal-f482a8da",
       "pre_state": {
         "i386": false,
         "steam_installer": false
@@ -103,8 +103,8 @@
       "id": "scenario_d_composer_unseen_task",
       "title": "Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution)",
       "passed": true,
-      "duration_s": 0.09,
-      "goal_id": "goal-0e9cba5e",
+      "duration_s": 0.11,
+      "goal_id": "goal-8885d401",
       "safety_safe": true,
       "sandbox_backend": "restricted_tempdir",
       "sandbox_ok": true,
@@ -121,18 +121,18 @@
       "id": "scenario_e_whole_goal_undo",
       "title": "Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip)",
       "passed": true,
-      "duration_s": 2.08,
+      "duration_s": 2.07,
       "zip_removed": true,
-      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-0e9cba5e'.",
+      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-8885d401'.",
       "firefox_before_undo": true,
       "firefox_after_undo": false,
-      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-b8d33a72'."
+      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-2bd4b83d'."
     },
     {
       "id": "scenario_f_self_improvement_loop",
       "title": "Real self-improvement loop (observe -> propose -> bwrap sandbox -> 3 trials -> apply -> rollback)",
       "passed": true,
-      "duration_s": 0.11,
+      "duration_s": 0.12,
       "redacted_ok": true,
       "status": "applied",
       "sandbox_backend": "restricted_tempdir",
@@ -145,13 +145,66 @@
       "id": "scenario_g_voice_input_pipeline",
       "title": "Scenario G: Local voice input pipeline (EN/FR/RU, wake, barge-in, suppression, privacy)",
       "passed": true,
-      "duration_s": 0.03,
+      "duration_s": 0.04,
       "fallback_ok": true,
       "barge_in_ok": true,
       "all_langs_ok": true,
       "suppressed_ok": true,
       "confirm_ok": true,
       "summary": "fallback=True, barge_in=True, en/fr/ru=True, suppressed=True, confirm=True"
+    },
+    {
+      "id": "scenario_h_open_docx",
+      "title": "Open a .docx document from minimal system (install docx2txt + verify text)",
+      "passed": true,
+      "duration_s": 1.1,
+      "pre_has_viewer": false,
+      "post_has_viewer": true,
+      "text_verified": true,
+      "summary": "Opened e2e_report.docx.",
+      "error": ""
+    },
+    {
+      "id": "scenario_i_convert_video_mp4",
+      "title": "Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify)",
+      "passed": true,
+      "duration_s": 3.73,
+      "pre_has_ffmpeg": false,
+      "post_has_ffmpeg": true,
+      "mp4_bytes": 1274,
+      "summary": "Converted e2e_clip.y4m to e2e_clip.mp4.",
+      "error": ""
+    },
+    {
+      "id": "scenario_j_unpack_7z",
+      "title": "Unpack a .7z archive from minimal system (install 7zip + verify extracted files)",
+      "passed": true,
+      "duration_s": 1.11,
+      "pre_has_7zip": false,
+      "post_has_7zip": true,
+      "content_verified": true,
+      "summary": "Unpacked e2e_bundle.7z.",
+      "error": ""
+    },
+    {
+      "id": "scenario_k_show_pdf",
+      "title": "Show a PDF from minimal system (install poppler-utils + verify text/pages)",
+      "passed": true,
+      "duration_s": 2.41,
+      "pre_has_pdf_tool": false,
+      "post_has_pdf_tool": true,
+      "text_verified": true,
+      "summary": "Opened e2e_doc.pdf.",
+      "error": ""
+    },
+    {
+      "id": "scenario_l_impossible_goal_honest_alt",
+      "title": "Deliberately impossible goal gives honest explanation + concrete Linux alternatives",
+      "passed": true,
+      "duration_s": 0.0,
+      "alternatives_count": 3,
+      "summary": "Apple-only macOS apps (Final Cut Pro / Logic Pro / Xcode) cannot run natively on Linux because they depend on closed macOS frameworks.",
+      "error": ""
     }
   ]
 }

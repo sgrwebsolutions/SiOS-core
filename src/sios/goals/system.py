@@ -1401,6 +1401,102 @@ class RealGoalSystem:
             rc, out = self._run(["lp", doc], timeout=15.0)
             return rc == 0, out.strip() or f"Sent {doc} to printer.", None
 
+        if action == "open_docx":
+            doc = Path(str(params.get("file") or ""))
+            if not doc.is_file():
+                return False, f"Document not found: {doc}", None
+            text = ""
+            if shutil.which("docx2txt"):
+                rc, out = self._run(["docx2txt", str(doc), "-"], timeout=30.0)
+                if rc != 0:
+                    return False, f"docx2txt failed: {out[-300:]}", None
+                text = out.strip()
+            elif shutil.which("pandoc"):
+                rc, out = self._run(["pandoc", "-t", "plain", str(doc)], timeout=30.0)
+                if rc != 0:
+                    return False, f"pandoc failed: {out[-300:]}", None
+                text = out.strip()
+            else:
+                return False, "No .docx viewer tool found.", None
+            self._log_exec({"action": "open_docx", "file": str(doc), "ok": True, "chars": len(text), "preview": text[:160]})
+            return True, f"Opened {doc.name} ({len(text)} chars).", None
+
+        if action == "open_pdf":
+            pdf = Path(str(params.get("file") or ""))
+            if not pdf.is_file():
+                return False, f"PDF not found: {pdf}", None
+            text = ""
+            pages = 0
+            if shutil.which("pdfinfo"):
+                rc_i, out_i = self._run(["pdfinfo", str(pdf)], timeout=20.0)
+                if rc_i == 0:
+                    for ln in out_i.splitlines():
+                        if ln.lower().startswith("pages:"):
+                            try:
+                                pages = int(ln.split(":", 1)[1].strip())
+                            except ValueError:
+                                pass
+            if shutil.which("pdftotext"):
+                rc, out = self._run(["pdftotext", str(pdf), "-"], timeout=30.0)
+                if rc != 0:
+                    return False, f"pdftotext failed: {out[-300:]}", None
+                text = out.strip()
+            else:
+                return False, "No PDF viewer tool found.", None
+            self._log_exec({"action": "open_pdf", "file": str(pdf), "ok": True, "pages": pages, "chars": len(text), "preview": text[:160]})
+            return True, f"Opened {pdf.name} ({pages or 1} page(s), {len(text)} chars).", None
+
+        if action == "convert_video":
+            src = Path(str(params.get("source") or ""))
+            dst = Path(str(params.get("output") or ""))
+            if not src.is_file():
+                return False, f"Source video not found: {src}", None
+            if not shutil.which("ffmpeg"):
+                return False, "ffmpeg is not installed.", None
+            rc, out = self._run(
+                ["ffmpeg", "-y", "-i", str(src), "-c:v", "mpeg4", "-q:v", "5", "-an", str(dst)],
+                timeout=120.0,
+            )
+            if rc != 0 or not dst.is_file() or dst.stat().st_size == 0:
+                return False, f"ffmpeg conversion failed (rc={rc}): {out[-300:]}", None
+            probe_ok = True
+            if shutil.which("ffprobe"):
+                rc_p, out_p = self._run(
+                    ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1", str(dst)],
+                    timeout=20.0,
+                )
+                probe_ok = rc_p == 0 and bool(out_p.strip())
+            if not probe_ok:
+                return False, "Converted MP4 failed ffprobe stream verification.", None
+            self._log_exec({"action": "convert_video", "source": str(src), "output": str(dst), "ok": True, "bytes": dst.stat().st_size})
+            return True, f"Converted {src.name} -> {dst.name} ({dst.stat().st_size} bytes).", {
+                "type": "goal_step",
+                "sim": False,
+                "op": "remove_files",
+                "files": [str(dst)],
+            }
+
+        if action == "unpack_archive":
+            arc = Path(str(params.get("archive") or ""))
+            out_dir = Path(str(params.get("output_dir") or (str(arc.with_suffix("")) + "_extracted")))
+            if not arc.is_file():
+                return False, f"Archive not found: {arc}", None
+            out_dir.mkdir(parents=True, exist_ok=True)
+            tool = shutil.which("7zz") or shutil.which("7z") or shutil.which("7za")
+            if not tool:
+                return False, "No 7zip extractor installed.", None
+            rc, out = self._run([tool, "x", "-y", f"-o{out_dir}", str(arc)], timeout=60.0)
+            if rc != 0:
+                return False, f"7zip extraction failed (rc={rc}): {out[-300:]}", None
+            extracted = sorted(str(p) for p in out_dir.rglob("*") if p.is_file())
+            self._log_exec({"action": "unpack_archive", "archive": str(arc), "output_dir": str(out_dir), "ok": True, "files": extracted})
+            return True, f"Unpacked {len(extracted)} file(s) from {arc.name} into {out_dir}.", {
+                "type": "goal_step",
+                "sim": False,
+                "op": "remove_files",
+                "files": extracted,
+            }
+
         if action in ("hardware_advisory", "noop"):
             return True, str(params.get("message") or "Checked."), None
 

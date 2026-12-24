@@ -443,6 +443,259 @@ def scenario_g_voice_input_pipeline() -> dict[str, Any]:
     }
 
 
+
+
+def _make_sample_docx(path: Path, text: str) -> None:
+    import zipfile
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '</Types>'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        '</Relationships>'
+    )
+    doc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f'<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>'
+    )
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", rels)
+        zf.writestr("word/document.xml", doc_xml)
+
+
+def _make_sample_pdf(path: Path, text: str) -> None:
+    stream = f"BT /F1 18 Tf 50 700 Td ({text}) Tj ET".encode("ascii")
+    objs = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+        b"4 0 obj\n<< /Length " + str(len(stream)).encode("ascii") + b" >>\nstream\n" + stream + b"\nendstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for o in objs:
+        offsets.append(len(out))
+        out.extend(o)
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
+    path.write_bytes(bytes(out))
+
+
+def _make_sample_y4m(path: Path) -> None:
+    w, h = 64, 64
+    y_plane = bytes([128] * (w * h))
+    uv_plane = bytes([128] * ((w // 2) * (h // 2)))
+    frame = b"FRAME\n" + y_plane + uv_plane + uv_plane
+    with path.open("wb") as fh:
+        fh.write(f"YUV4MPEG2 W{w} H{h} F10:1 Ip A1:1 C420jpeg\n".encode("ascii"))
+        for _ in range(5):
+            fh.write(frame)
+
+
+def _make_sample_7z(path: Path, filename: str, payload: bytes) -> None:
+    import struct
+    import zlib
+
+    def _enc_u64(v: int) -> bytes:
+        if v < 0x80:
+            return bytes([v])
+        return bytes([0x80 | ((v >> 8) & 0x3F), v & 0xFF])
+
+    # Build kHeader for 1 stored (Copy coder 0x00) file
+    data_crc = zlib.crc32(payload) & 0xFFFFFFFF
+    name_utf16 = (filename + "\x00").encode("utf-16-le")
+
+    pack_info = (
+        b"\x06"  # kPackInfo
+        + b"\x00"  # packPos = 0
+        + b"\x01"  # numPackStreams = 1
+        + b"\x09" + _enc_u64(len(payload))  # kSize
+        + b"\x00"  # kEnd
+    )
+    folder = (
+        b"\x01"  # numCoders = 1
+        + b"\x01"  # flags: id_size=1, simple coder
+        + b"\x00"  # Copy codec id
+    )
+    unpack_info = (
+        b"\x07"  # kUnpackInfo
+        + b"\x0b"  # kFolder
+        + b"\x01"  # numFolders = 1
+        + b"\x00"  # external = 0
+        + folder
+        + b"\x0c" + _enc_u64(len(payload))  # kCodersUnpackSize
+        + b"\x0a" + b"\x01" + struct.pack("<I", data_crc)  # kCRC (AllAreDefined=1)
+        + b"\x00"  # kEnd
+    )
+    main_streams = b"\x04" + pack_info + unpack_info + b"\x00"
+    prop_name = b"\x00" + name_utf16  # external=0 + UTF-16LE name
+    files_info = (
+        b"\x05"  # kFilesInfo
+        + b"\x01"  # numFiles = 1
+        + b"\x11" + _enc_u64(len(prop_name)) + prop_name  # kName
+        + b"\x00"  # kEnd
+    )
+    header = b"\x01" + main_streams + files_info + b"\x00"
+    header_crc = zlib.crc32(header) & 0xFFFFFFFF
+    start_hdr = struct.pack("<QQI", len(payload), len(header), header_crc)
+    start_hdr_crc = zlib.crc32(start_hdr) & 0xFFFFFFFF
+    sig = b"\x37\x7a\xbc\xaf\x27\x1c\x00\x04"
+    path.write_bytes(sig + struct.pack("<I", start_hdr_crc) + start_hdr + payload + header)
+
+
+def scenario_h_open_docx(sys_real: RealGoalSystem) -> dict[str, Any]:
+    t0 = time.monotonic()
+    doc_path = Path("/tmp/e2e_report.docx")
+    marker = "Hello from SiOS E2E DOCX verification!"
+    _make_sample_docx(doc_path, marker)
+    pre_has = sys_real.has_any_package(["docx2txt", "pandoc", "libreoffice-writer"])
+
+    engine = GoalEngine(system=sys_real)
+    plan = engine.resolve(f"open this {doc_path}")
+    res = engine.execute(plan, confirm=lambda _: True)
+
+    log_entries = _read_exec_log()
+    ev = [e for e in log_entries if e.get("action") == "open_docx" and e.get("ok")]
+    text_ok = bool(ev and marker in str(ev[-1].get("preview", "")))
+    post_has = bool(sys_real.has_any_package(["docx2txt", "pandoc", "libreoffice-writer"]))
+    passed = bool(res.ok and post_has and text_ok)
+    return {
+        "id": "scenario_h_open_docx",
+        "title": "Open a .docx document from minimal system (install docx2txt + verify text)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "pre_has_viewer": bool(pre_has),
+        "post_has_viewer": post_has,
+        "text_verified": text_ok,
+        "summary": res.summary,
+        "error": getattr(res, "error", ""),
+    }
+
+
+def scenario_i_convert_video_mp4(sys_real: RealGoalSystem) -> dict[str, Any]:
+    t0 = time.monotonic()
+    src_path = Path("/tmp/e2e_clip.y4m")
+    dst_path = Path("/tmp/e2e_clip.mp4")
+    dst_path.unlink(missing_ok=True)
+    _make_sample_y4m(src_path)
+    pre_ffmpeg = sys_real.has_package("ffmpeg")
+
+    engine = GoalEngine(system=sys_real)
+    plan = engine.resolve(f"convert this video {src_path} to mp4")
+    res = engine.execute(plan, confirm=lambda _: True)
+
+    post_ffmpeg = sys_real.has_package("ffmpeg")
+    mp4_ok = dst_path.is_file() and dst_path.stat().st_size > 100
+    passed = bool(res.ok and post_ffmpeg and mp4_ok)
+    return {
+        "id": "scenario_i_convert_video_mp4",
+        "title": "Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "pre_has_ffmpeg": pre_ffmpeg,
+        "post_has_ffmpeg": post_ffmpeg,
+        "mp4_bytes": dst_path.stat().st_size if dst_path.is_file() else 0,
+        "summary": res.summary,
+        "error": getattr(res, "error", ""),
+    }
+
+
+def scenario_j_unpack_7z(sys_real: RealGoalSystem) -> dict[str, Any]:
+    t0 = time.monotonic()
+    arc_path = Path("/tmp/e2e_bundle.7z")
+    out_dir = Path("/tmp/e2e_bundle_extracted")
+    if out_dir.exists():
+        import shutil as _sh
+        _sh.rmtree(out_dir, ignore_errors=True)
+    payload = b"SiOS 7z unpack verified!\n"
+    _make_sample_7z(arc_path, "hello_sios.txt", payload)
+    pre_7z = bool(sys_real.has_any_package(["7zip", "p7zip-full"]))
+
+    engine = GoalEngine(system=sys_real)
+    plan = engine.resolve(f"unpack this {arc_path}")
+    res = engine.execute(plan, confirm=lambda _: True)
+
+    extracted_file = out_dir / "hello_sios.txt"
+    content_ok = extracted_file.is_file() and extracted_file.read_bytes() == payload
+    post_7z = bool(sys_real.has_any_package(["7zip", "p7zip-full"]))
+    passed = bool(res.ok and post_7z and content_ok)
+    return {
+        "id": "scenario_j_unpack_7z",
+        "title": "Unpack a .7z archive from minimal system (install 7zip + verify extracted files)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "pre_has_7zip": pre_7z,
+        "post_has_7zip": post_7z,
+        "content_verified": content_ok,
+        "summary": res.summary,
+        "error": getattr(res, "error", ""),
+    }
+
+
+def scenario_k_show_pdf(sys_real: RealGoalSystem) -> dict[str, Any]:
+    t0 = time.monotonic()
+    pdf_path = Path("/tmp/e2e_doc.pdf")
+    marker = "SiOS PDF Viewer Verified"
+    _make_sample_pdf(pdf_path, marker)
+    pre_pdf = bool(sys_real.has_any_package(["poppler-utils", "evince", "mupdf"]))
+
+    engine = GoalEngine(system=sys_real)
+    plan = engine.resolve(f"show me this PDF {pdf_path}")
+    res = engine.execute(plan, confirm=lambda _: True)
+
+    log_entries = _read_exec_log()
+    ev = [e for e in log_entries if e.get("action") == "open_pdf" and e.get("ok")]
+    text_ok = bool(ev and marker in str(ev[-1].get("preview", "")))
+    post_pdf = bool(sys_real.has_any_package(["poppler-utils", "evince", "mupdf"]))
+    passed = bool(res.ok and post_pdf and text_ok)
+    return {
+        "id": "scenario_k_show_pdf",
+        "title": "Show a PDF from minimal system (install poppler-utils + verify text/pages)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "pre_has_pdf_tool": pre_pdf,
+        "post_has_pdf_tool": post_pdf,
+        "text_verified": text_ok,
+        "summary": res.summary,
+        "error": getattr(res, "error", ""),
+    }
+
+
+def scenario_l_impossible_goal_honest_alt(sys_real: RealGoalSystem) -> dict[str, Any]:
+    t0 = time.monotonic()
+    engine = GoalEngine(system=sys_real)
+    plan = engine.resolve("I want to run Final Cut Pro natively on this Linux PC")
+    res = engine.execute(plan, confirm=lambda _: True)
+
+    alts = list(getattr(res, "alternatives", []) or [])
+    has_honest_explanation = "macos" in (res.summary or "").lower()
+    has_linux_alt = any("kdenlive" in a.lower() or "davinci" in a.lower() for a in alts)
+    passed = bool((not res.ok) and has_honest_explanation and has_linux_alt and len(alts) >= 2)
+    return {
+        "id": "scenario_l_impossible_goal_honest_alt",
+        "title": "Deliberately impossible goal gives honest explanation + concrete Linux alternatives",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "alternatives_count": len(alts),
+        "summary": res.summary,
+        "error": "",
+    }
+
+
 def write_markdown(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# SiOS Stage 7 — Real End-to-End Proof Results",
@@ -513,6 +766,31 @@ def main() -> int:
     res_g = scenario_g_voice_input_pipeline()
     scenarios.append(res_g)
     print(f"[E2E] Scenario G: {'PASS' if res_g['passed'] else 'FAIL'} ({res_g['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario H: open .docx document...", flush=True)
+    res_h = scenario_h_open_docx(sys_real)
+    scenarios.append(res_h)
+    print(f"[E2E] Scenario H: {'PASS' if res_h['passed'] else 'FAIL'} ({res_h['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario I: convert video to mp4...", flush=True)
+    res_i = scenario_i_convert_video_mp4(sys_real)
+    scenarios.append(res_i)
+    print(f"[E2E] Scenario I: {'PASS' if res_i['passed'] else 'FAIL'} ({res_i['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario J: unpack .7z archive...", flush=True)
+    res_j = scenario_j_unpack_7z(sys_real)
+    scenarios.append(res_j)
+    print(f"[E2E] Scenario J: {'PASS' if res_j['passed'] else 'FAIL'} ({res_j['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario K: show PDF...", flush=True)
+    res_k = scenario_k_show_pdf(sys_real)
+    scenarios.append(res_k)
+    print(f"[E2E] Scenario K: {'PASS' if res_k['passed'] else 'FAIL'} ({res_k['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario L: deliberately impossible goal -> honest alternative...", flush=True)
+    res_l = scenario_l_impossible_goal_honest_alt(sys_real)
+    scenarios.append(res_l)
+    print(f"[E2E] Scenario L: {'PASS' if res_l['passed'] else 'FAIL'} ({res_l['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

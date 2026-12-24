@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import urllib.parse
 from typing import Any
 
@@ -759,6 +761,142 @@ def probe_and_select(
             undoable=False,
         )
         return ProbeResult("account_signed_in", False, f"{account.title()} sign-in needed"), step, [], None
+
+    # ---- Impossible / unsupported goal (honest alternative, never a dead end) ----
+    if capability == "impossible_check":
+        reason = str(intent.params.get("reason") or "This goal cannot be completed on this PC.")
+        alts = list(intent.params.get("alternatives") or [])
+        ctx["alternatives"] = alts
+        return ProbeResult("impossible_check", False, reason, blocker=reason), None, [], None
+
+    # ---- DOCX document viewer & opener ----
+    if capability == "docx_viewer":
+        found = system.has_any_package(["docx2txt", "pandoc", "libreoffice-writer"])
+        if found:
+            return ProbeResult("docx_viewer", True, f"Document tool '{found}' installed"), None, [], None
+        step = PlanStep(
+            id="doc.install-docx2txt",
+            capability="docx_viewer",
+            recipe_id="doc.install-docx2txt",
+            title="Install document viewer (docx2txt)",
+            working_text="Installing document support…",
+            action="apt_install",
+            params={"packages": ["docx2txt"]},
+            undoable=True,
+            download_size_gb=0.001,
+        )
+        return ProbeResult("docx_viewer", False, "No .docx viewer installed"), step, [], None
+
+    if capability == "docx_open":
+        target = str(intent.params.get("file") or intent.target)
+        step = PlanStep(
+            id="doc.open-docx",
+            capability="docx_open",
+            recipe_id="doc.open-docx",
+            title=f"Open document '{target}'",
+            working_text=f"Opening {Path(target).name}…",
+            action="open_docx",
+            params={"file": target},
+            undoable=False,
+        )
+        return ProbeResult("docx_open", False, "Ready to open document"), step, [], None
+
+    # ---- PDF viewer & opener ----
+    if capability == "pdf_viewer":
+        found = system.has_any_package(["poppler-utils", "evince", "mupdf"])
+        if found:
+            return ProbeResult("pdf_viewer", True, f"PDF tool '{found}' installed"), None, [], None
+        step = PlanStep(
+            id="pdf.install-poppler",
+            capability="pdf_viewer",
+            recipe_id="pdf.install-poppler",
+            title="Install PDF viewer tools (poppler-utils)",
+            working_text="Installing PDF support…",
+            action="apt_install",
+            params={"packages": ["poppler-utils"]},
+            undoable=True,
+            download_size_gb=0.005,
+        )
+        return ProbeResult("pdf_viewer", False, "No PDF viewer installed"), step, [], None
+
+    if capability == "pdf_open":
+        target = str(intent.params.get("file") or intent.target)
+        step = PlanStep(
+            id="pdf.open-pdf",
+            capability="pdf_open",
+            recipe_id="pdf.open-pdf",
+            title=f"Open PDF '{target}'",
+            working_text=f"Opening {Path(target).name}…",
+            action="open_pdf",
+            params={"file": target},
+            undoable=False,
+        )
+        return ProbeResult("pdf_open", False, "Ready to open PDF"), step, [], None
+
+    # ---- Video converter (ffmpeg) ----
+    if capability == "video_converter":
+        if system.has_package("ffmpeg"):
+            return ProbeResult("video_converter", True, "ffmpeg installed"), None, [], None
+        step = PlanStep(
+            id="media.install-ffmpeg",
+            capability="video_converter",
+            recipe_id="media.install-ffmpeg",
+            title="Install video converter (ffmpeg)",
+            working_text="Installing ffmpeg…",
+            action="apt_install",
+            params={"packages": ["ffmpeg"]},
+            undoable=True,
+            download_size_gb=0.05,
+        )
+        return ProbeResult("video_converter", False, "ffmpeg not installed"), step, [], None
+
+    if capability == "video_convert":
+        src = str(intent.params.get("source") or intent.target)
+        dst = str(intent.params.get("output") or str(Path(src).with_suffix(".mp4")))
+        step = PlanStep(
+            id="media.convert-video",
+            capability="video_convert",
+            recipe_id="media.convert-video",
+            title=f"Convert '{Path(src).name}' to '{Path(dst).name}'",
+            working_text=f"Converting {Path(src).name}…",
+            action="convert_video",
+            params={"source": src, "output": dst},
+            undoable=True,
+        )
+        return ProbeResult("video_convert", False, "Ready to convert video"), step, [], None
+
+    # ---- Archive extractor (7zip / rar) ----
+    if capability == "archive_extractor":
+        found = system.has_any_package(["7zip", "p7zip-full", "unrar-free"])
+        if found:
+            return ProbeResult("archive_extractor", True, f"Archive tool '{found}' installed"), None, [], None
+        step = PlanStep(
+            id="archive.install-7zip",
+            capability="archive_extractor",
+            recipe_id="archive.install-7zip",
+            title="Install archive tool (7zip)",
+            working_text="Installing 7zip…",
+            action="apt_install",
+            params={"packages": ["7zip"]},
+            undoable=True,
+            download_size_gb=0.003,
+        )
+        return ProbeResult("archive_extractor", False, "No .7z/.rar extractor installed"), step, [], None
+
+    if capability == "archive_unpack":
+        arc = str(intent.params.get("archive") or intent.target)
+        out_dir = str(intent.params.get("output_dir") or (str(Path(arc).with_suffix("")) + "_extracted"))
+        step = PlanStep(
+            id="archive.unpack",
+            capability="archive_unpack",
+            recipe_id="archive.unpack",
+            title=f"Unpack '{Path(arc).name}'",
+            working_text=f"Unpacking {Path(arc).name}…",
+            action="unpack_archive",
+            params={"archive": arc, "output_dir": out_dir},
+            undoable=True,
+        )
+        return ProbeResult("archive_unpack", False, "Ready to unpack archive"), step, [], None
 
     # ---- Open any file (reuses open-anything ladder!) ----
     if capability == "file_opener":
