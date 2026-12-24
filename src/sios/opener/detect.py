@@ -23,6 +23,8 @@ LABELS = {
     "deb": "a Debian software package",
     "rpm": "an RPM software package",
     "flatpakref": "a Flatpak app reference",
+    "android_apk": "an Android app package (.apk)",
+    "java_jar": "a Java application (.jar)",
     "linux_elf": "a Linux program",
     "shell_script": "a script",
     "pdf": "a PDF document",
@@ -42,6 +44,7 @@ EXT_KIND = {
     ".exe": "windows_exe", ".msi": "windows_msi", ".dll": "windows_dll", ".bat": "windows_exe",
     ".dmg": "macos_dmg", ".pkg": "macos_pkg", ".app": "macos_app",
     ".appimage": "appimage", ".deb": "deb", ".rpm": "rpm", ".flatpakref": "flatpakref",
+    ".apk": "android_apk", ".jar": "java_jar",
     ".sh": "shell_script", ".run": "linux_elf",
     ".pdf": "pdf",
     ".txt": "text", ".md": "text", ".log": "text", ".csv": "text", ".json": "text", ".py": "text",
@@ -57,7 +60,7 @@ EXT_KIND = {
     ".url": "web_link", ".desktop": "linux_elf",
 }
 
-EXECUTABLE_KINDS = {"windows_exe", "windows_msi", "appimage", "linux_elf", "shell_script", "deb"}
+EXECUTABLE_KINDS = {"windows_exe", "windows_msi", "appimage", "linux_elf", "shell_script", "deb", "rpm", "flatpakref", "android_apk", "java_jar"}
 
 
 @dataclass
@@ -157,6 +160,10 @@ def sniff(path: Path) -> tuple[str | None, dict[str, str]]:
     if head.startswith(b"7z\xbc\xaf\x27\x1c") or head.startswith(b"Rar!"):
         return "archive", {}
     if head.startswith(b"PK\x03\x04"):
+        if ext == ".apk":
+            return "android_apk", {}
+        if ext == ".jar":
+            return "java_jar", {}
         if ext in {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"}:
             return "office", {}
         return "archive", {}
