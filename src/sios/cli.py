@@ -642,7 +642,41 @@ def cmd_recipes(_: argparse.Namespace) -> int:
 
 
 def cmd_drivers(args: argparse.Namespace) -> int:
-    from sios.hw_autopilot import build_driver_plan, collect_live_snapshot, detect_driver_gaps
+    from sios.hw_autopilot import (
+        DriverStagingWatchdog,
+        LiveHardwareExecutor,
+        ProactiveHardwareAutopilot,
+        build_driver_plan,
+        collect_deep_snapshot,
+        collect_live_snapshot,
+        detect_driver_gaps,
+        diagnose_hardware,
+    )
+
+    if args.action == "diagnose":
+        deep = collect_deep_snapshot()
+        diag = diagnose_hardware(deep)
+        if args.json:
+            _print(json.dumps(diag.to_dict(), indent=2))
+        elif diag.healthy:
+            _print("Hardware looks healthy — no missing drivers or broken subsystems.")
+        else:
+            for iss in diag.issues:
+                _print(f"[{iss.subsystem}/{iss.risk}] {iss.device}: {iss.explain()}")
+        return 0
+    if args.action == "watchdog":
+        wd = DriverStagingWatchdog()
+        st = wd.load()
+        _print(json.dumps(st.to_dict(), indent=2) if st else "No pending staged driver changes.")
+        return 0
+    if args.action == "fix":
+        ap = ProactiveHardwareAutopilot()
+        rep = ap.run_pass(LiveHardwareExecutor(), trigger="on_demand", allow_ask_user=bool(args.yes))
+        if args.json:
+            _print(json.dumps(rep.to_dict(), indent=2))
+        else:
+            _print(f"Applied {len(rep.auto_applied)} fix(es); {len(rep.needs_approval)} awaiting approval.")
+        return 0
 
     snap = collect_live_snapshot()
     findings = detect_driver_gaps(snap)
@@ -1141,7 +1175,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_open.set_defaults(func=cmd_open)
 
     p_drv = sub.add_parser("drivers", help="Hardware autopilot: scan, plan, or apply missing drivers & firmware")
-    p_drv.add_argument("action", choices=["scan", "plan", "apply"], nargs="?", default="scan")
+    p_drv.add_argument("action", choices=["scan", "plan", "apply", "diagnose", "fix", "watchdog"], nargs="?", default="scan")
     p_drv.add_argument("--json", action="store_true")
     p_drv.add_argument("--yes", action="store_true")
     p_drv.set_defaults(func=cmd_drivers)
@@ -1198,54 +1232,3 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.set_defaults(func=cmd_ui)
 
     p_goal = sub.add_parser("goal", help="Resolve and run any goal (play music, play a game, fix sound, print, video call)")
-    p_goal.add_argument("sentence", nargs="+", help="What you want to do, in plain words")
-    p_goal.add_argument("--profile", help="Simulation hardware profile (nvidia_gamer, no_browser_muted, low_disk, offline, ...)")
-    p_goal.add_argument("--answer", action="append", help="Preference answer as key=value (e.g. browser=Firefox)")
-    p_goal.add_argument("--yes", action="store_true", help="Confirm risky steps (e.g. NVIDIA driver)")
-    p_goal.add_argument("--plan-only", action="store_true", help="Only show the resolved plan")
-    p_goal.add_argument("--dry-run", action="store_true", help="Simulate step execution without mutating state")
-    p_goal.add_argument("--real", action="store_true", help="Use real system probes instead of simulation")
-    p_goal.add_argument("--json", action="store_true")
-    p_goal.set_defaults(func=cmd_goal)
-
-    p_voice = sub.add_parser("voice", help="Configure or test offline SiOS voice (TTS/STT)")
-    p_voice.add_argument("action", nargs="?", choices=["status", "devices", "privacy", "set", "speak", "transcribe"], default="status")
-    p_voice.add_argument("--gender", choices=["male", "female"])
-    p_voice.add_argument("--speed", type=float)
-    p_voice.add_argument("--on", action="store_true")
-    p_voice.add_argument("--off", action="store_true")
-    p_voice.add_argument("--engine", choices=["auto", "supertonic", "piper", "off"])
-    p_voice.add_argument("--stt-engine", choices=["auto", "faster-whisper", "whisper-cpp", "vosk", "off"])
-    p_voice.add_argument("--stt-language", choices=["auto", "en", "fr", "ru"])
-    p_voice.add_argument("--wake-on", action="store_true")
-    p_voice.add_argument("--wake-off", action="store_true")
-    p_voice.add_argument("--out", help="Output WAV path for speak")
-    p_voice.add_argument("--wav", help="Input WAV path for transcribe")
-    p_voice.add_argument("--json", action="store_true")
-    p_voice.add_argument("text", nargs="*")
-    p_voice.set_defaults(func=cmd_voice)
-
-    p_helper = sub.add_parser("helper", help="Control the local 'Need a hand?' helper")
-    p_helper.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
-    p_helper.add_argument("--json", action="store_true")
-    p_helper.set_defaults(func=cmd_helper)
-
-    p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
-    p_demo.set_defaults(func=cmd_demo)
-
-    return parser
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    ensure_home()
-    parser = build_parser()
-    args = parser.parse_args(list(argv) if argv is not None else None)
-    if not getattr(args, "command", None):
-        # Default: start chat in the simplest way.
-        chat_args = argparse.Namespace(mock=False, yes=False, once=None, voice=False)
-        return cmd_chat(chat_args)
-    return int(args.func(args))
-
-
-if __name__ == "__main__":
-    sys.exit(main())

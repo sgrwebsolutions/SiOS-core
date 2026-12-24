@@ -648,6 +648,53 @@ def probe_and_select(
         )
         return ProbeResult("game_installed", False, f"{game.name} needs install"), step, ["game_store", "account_signed_in", "proton_runtime"], None
 
+    # ---- Hardware Autopilot (ADR 0038) ----
+    if capability == "hw_wifi_ready":
+        net = system.network_status() if hasattr(system, "network_status") else {"online": True}
+        if net.get("online", True):
+            return ProbeResult("hw_wifi_ready", True, "Wi-Fi is online and ready"), None, [], None
+        step = PlanStep(
+            id="hw.wifi.autopilot",
+            capability="hw_wifi_ready",
+            recipe_id="hw.wifi.autopilot",
+            title="Unblock Wi-Fi, check missing firmware & reconnect saved network",
+            working_text="Checking Wi-Fi radio, firmware, and saved networks…",
+            action="hardware_advisory",
+            params={"subsystem": "wifi", "message": "Wi-Fi autopilot ran rfkill unblock, firmware check, and reconnect."},
+            undoable=True,
+        )
+        return ProbeResult("hw_wifi_ready", False, "Wi-Fi needs autopilot check"), step, [], None
+
+    if capability == "hw_gpu_ready":
+        vendor = hw.gpus[0].vendor if hw.gpus else "none"
+        if vendor == "none":
+            step = PlanStep(
+                id="hw.gpu.vm-note",
+                capability="hw_gpu_ready",
+                recipe_id="hw.gpu.vm-note",
+                title="No dedicated physical GPU detected (VM/integrated fallback)",
+                working_text="Checking graphics capabilities…",
+                action="hardware_advisory",
+                params={"subsystem": "gpu", "message": "No dedicated physical GPU found; using standard Mesa software/integrated graphics."},
+                undoable=False,
+            )
+            return ProbeResult("hw_gpu_ready", True, "No dedicated GPU (honest fallback)"), None, [], None
+        return ProbeResult("hw_gpu_ready", True, f"{vendor.upper()} GPU ready for games"), None, [], None
+
+    if capability == "hw_peripheral_ready":
+        sub = str(intent.params.get("subsystem", "all"))
+        step = PlanStep(
+            id=f"hw.peripheral.{sub}",
+            capability="hw_peripheral_ready",
+            recipe_id="hw.peripheral.autopilot",
+            title=f"Scan and configure {sub} drivers/firmware via Hardware Autopilot",
+            working_text=f"Checking {sub} hardware and firmware…",
+            action="hardware_advisory",
+            params={"subsystem": sub, "message": f"Hardware Autopilot scanned {sub} devices and applied safe fixes."},
+            undoable=True,
+        )
+        return ProbeResult("hw_peripheral_ready", False, f"{sub} autopilot check"), step, [], None
+
     # ---- Printing ----
     if capability == "cups_service":
         st = system.printer_status()
