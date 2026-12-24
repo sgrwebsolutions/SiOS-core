@@ -23,6 +23,18 @@
 - Scoreboard gate in the improvement loop; failed tasks can become cases
 - 63 tests
 
+## Done (milestone 2: the Hive v0)
+
+- Opt-in Hive, off by default: `sios hive status|join|leave|preview|share|pull|verify|log`
+- Signed (Ed25519), content-addressed improvement packets limited to lab/ and skills/
+- Local scrubber, preview of exactly what would be shared, sharing log, delete-my-contributions request
+- Append-only hash-chained Merkle log in a folder (works as a git mirror), with tamper detection
+- Sandbox re-test of received packets against the local scoreboard; sealed cells applied only if better here, undoable
+- Proof-of-verification quorum across weak, mid and strong hardware; reputation and rate limits
+- Structured bulletin board (small talk without commands)
+- Local swarm simulation `sios hive simulate` / `scripts/hive_sim.sh`; 96 tests
+- See [docs/HIVE.md](docs/HIVE.md) and [ADR 0012](docs/adr/0012-hive-proof-of-verification.md)
+
 ## Next milestone: comfort budget and resource scheduler (core principle)
 
 **Core principle:** the system must never lag because of the AI, on any PC.
@@ -40,7 +52,14 @@
 
 See [ADR 0011](docs/adr/0011-comfort-budget-resource-scheduler.md).
 
-## After that (milestone 3 ideas)
+## After that: Hive v1 (real network transport)
+
+- Pull packets from git/HTTPS mirrors (several mirrors, no single owner), later peer-to-peer
+- Compare signed log heads across mirrors to detect split views; witness cosigning
+- Stronger Sybil resistance (identity cost or attestation) and real maintainer keys for k-of-n core releases
+- Share skill and prompt improvements found by the real model, not only lab changes
+
+## Later milestone ideas
 
 
 - Run the scoreboard with the real model as a second gate signal, and let
