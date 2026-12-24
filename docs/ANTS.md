@@ -147,6 +147,37 @@ listens for inbound connections.
   at any entry, or if history was shortened, SiOS **refuses to proceed** and
   reports the conflict.
 
+## Ants v2 — Real Serverless P2P & Verifiable Privacy Ledger
+
+Ants now includes a real serverless peer-to-peer layer (`src/sios/ants/`, with
+`src/sios/hive/` kept as a full compatibility alias):
+
+- **Zero-server bootstrapping (4 layers):**
+  1. **Persistent peer cache** (`peers.json`): reconnects directly to last-known
+     healthy peers without touching seeds.
+  2. **LAN UDP multicast** (`239.255.77.77:47777`): anonymous signed beacons
+     discover SiOS PCs on the same Wi-Fi/LAN with no internet or servers.
+  3. **Multi-signed community seed list**: anyone can run `sios ants seed`;
+     official seed lists require k-of-n Ed25519 signatures.
+  4. **Kademlia DHT + Peer Exchange (PEX) + NAT hole-punching**: 160-bit
+     XOR-distance routing over UDP, STUN-like observed-address reflection in
+     `PONG`, and serverless UDP hole-punch coordination (`PUNCH_REQ` /
+     `PUNCH_NOTIFY`).
+- **Verifiable Privacy Ledger ("What left my PC"):**
+  - Every outgoing UDP datagram passes through a single audited choke-point
+    enforcing the **Open Schema Allow-List** (`src/sios/ants/schema.py`),
+    local PII/injection blocking, and an append-only SHA-256 hash-chained
+    ledger (`outgoing_ledger.jsonl`) whose byte count matches actual socket
+    bytes sent (`0` unlogged bytes).
+  - Run `sios ants ledger [--raw] [--verify]`, `sios ants proof`, or ask in
+    chat: *"What did Ants send?"* / *"Prove Ants privacy"*.
+- **Incoming defense & no-lag comfort:**
+  - Per-peer reputation, token-bucket rate limiting, and auto-banning of
+    malicious peers.
+  - Incoming goal recipes are always re-verified in the local Tier A/B sandbox.
+  - Background sync pauses automatically when the PC is busy, hot, memory-tight,
+    or on a metered connection, with outgoing bandwidth capped per comfort mode.
+
 ## Scaling and discovery plan
 
 - **v1 (now):** a seed list of free mirrors (GitHub, GitLab, Codeberg) as

@@ -353,6 +353,20 @@ def tool_hive(args: dict[str, Any]) -> str:
         return privacy.format_audit(privacy.audit(node.HiveLog(node.log_dir())))
     if action == "impact":
         return impact.format_impact(impact.my_impact(node.HiveLog(node.log_dir())))
+    if action == "ledger":
+        from sios.ants.ledger import PrivacyLedger
+
+        return PrivacyLedger().format_human(limit=25)
+    if action == "proof":
+        from sios.ants.ledger import privacy_proof_report
+
+        return privacy_proof_report()
+    if action == "peers":
+        from sios.ants.seeds import PeerCache, load_configured_seeds
+
+        cached = PeerCache().load()
+        seeds = load_configured_seeds()
+        return f"Ants P2P peers: {len(cached)} cached peer(s), {len(seeds)} configured seed(s)."
     return node.status_text()
 
 

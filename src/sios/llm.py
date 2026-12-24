@@ -139,12 +139,18 @@ class MockLLM:
                 backend=self.name,
             )
 
-        if "ants" in lower or "ant " in lower or "hive" in lower or "honey" in lower:
+        if "ants" in lower or "ant " in lower or "hive" in lower or "honey" in lower or "left my pc" in lower:
+            if re.search(r"\b(what .* send|what did ants send|left my pc|ledger|outgoing)\b", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "ledger"})], backend=self.name)
+            if re.search(r"\b(proof|prove|is ants private|privacy proof)\b", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "proof"})], backend=self.name)
+            if re.search(r"\b(peers|bootstrap|seeds)\b", lower):
+                return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "peers"})], backend=self.name)
             if re.search(r"\b(off|disable|turn off|stop|leave)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "off"})], backend=self.name)
             if re.search(r"\b(receive|just receive|pull only|receive only)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "receive"})], backend=self.name)
-            if re.search(r"\b(full|full ant|full bee|join)\b", lower):
+            if re.search(r"\b(full|full ant|full bee|join|turn .* on|enable)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "full"})], backend=self.name)
             if re.search(r"\b(what .* shared|did i share|shared)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "shared"})], backend=self.name)

@@ -459,6 +459,15 @@ def status_text() -> str:
         imp = impact.my_impact(log)
         badge = " | Genesis Ant" if imp["genesis"] else ""
         lines.append(f"Rank: {imp['rank']} ({imp['honey']} honey points{badge})")
+    try:
+        from sios.ants.ledger import PrivacyLedger
+        from sios.ants.seeds import PeerCache
+
+        led = PrivacyLedger()
+        cached_n = len(PeerCache().load())
+        lines.append(f"P2P network: {cached_n} cached peer(s) | outgoing ledger: {led.entry_count()} msg(s), {led.total_bytes():,} B sent")
+    except Exception:
+        pass
     return "\n".join(lines)
 
 
