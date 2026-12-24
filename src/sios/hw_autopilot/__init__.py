@@ -1,14 +1,70 @@
-"""Hardware Autopilot for SiOS (ADR 0025): Debian driver/firmware detection & boot-safe Goal plans."""
+"""Hardware Autopilot for SiOS (ADR 0025 & ADR 0038): detection, recipes, watchdog & proactive monitor."""
 
+from sios.hw_autopilot.inventory import (
+    MODALIAS_PACKAGE_MAP,
+    AudioSink,
+    DeepHardwareSnapshot,
+    GpuDeviceStatus,
+    HardwareDiagnosis,
+    HardwareIssue,
+    PciDevice,
+    UsbDevice,
+    collect_deep_snapshot,
+    diagnose_hardware,
+    parse_audio_sinks,
+    parse_lsmod,
+    parse_lspci,
+    parse_lsusb,
+    parse_rfkill,
+)
+from sios.hw_autopilot.monitor import AutopilotPassReport, ProactiveHardwareAutopilot
 from sios.hw_autopilot.planner import BootSafetyStatus, build_driver_plan, check_boot_safety
 from sios.hw_autopilot.probe import DriverFinding, HardwareSnapshot, collect_live_snapshot, detect_driver_gaps
+from sios.hw_autopilot.recipes import (
+    HardwareExecutor,
+    LiveHardwareExecutor,
+    RecipeOutcome,
+    RecipePlan,
+    SimulatedHardwareExecutor,
+    apply_and_verify_recipe,
+    plan_issue_fix,
+    undo_recipe,
+)
+from sios.hw_autopilot.watchdog import DriverStagingWatchdog, StagedDriverState
 
 __all__ = [
+    "AudioSink",
+    "AutopilotPassReport",
     "BootSafetyStatus",
+    "DeepHardwareSnapshot",
     "DriverFinding",
+    "DriverStagingWatchdog",
+    "GpuDeviceStatus",
+    "HardwareDiagnosis",
+    "HardwareExecutor",
+    "HardwareIssue",
     "HardwareSnapshot",
+    "LiveHardwareExecutor",
+    "MODALIAS_PACKAGE_MAP",
+    "PciDevice",
+    "ProactiveHardwareAutopilot",
+    "RecipeOutcome",
+    "RecipePlan",
+    "SimulatedHardwareExecutor",
+    "StagedDriverState",
+    "UsbDevice",
+    "apply_and_verify_recipe",
     "build_driver_plan",
     "check_boot_safety",
+    "collect_deep_snapshot",
     "collect_live_snapshot",
     "detect_driver_gaps",
+    "diagnose_hardware",
+    "parse_audio_sinks",
+    "parse_lsmod",
+    "parse_lspci",
+    "parse_lsusb",
+    "parse_rfkill",
+    "plan_issue_fix",
+    "undo_recipe",
 ]
