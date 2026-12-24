@@ -32,6 +32,7 @@ ALLOWED_ACTIONS = (
     "allowlisted_cmd",
     "account_signin",
     "script_recipe",
+    "generic_tool_run",
     "heroic_install_game",
     "lutris_install_game",
     "noop",

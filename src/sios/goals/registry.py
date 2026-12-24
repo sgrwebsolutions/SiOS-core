@@ -8,6 +8,7 @@ import urllib.parse
 from typing import Any
 
 from sios.goals.games import GameInfo, assess_hardware_fit, find_matching_games, resolve_game
+from sios.goals.capabilities import probe_generic_capability
 from sios.goals.preferences import get_preference
 from sios.goals.schema import (
     CapabilityRecipe,
@@ -897,6 +898,11 @@ def probe_and_select(
             undoable=True,
         )
         return ProbeResult("archive_unpack", False, "Ready to unpack archive"), step, [], None
+
+    # ---- Generic composable tool graph, safety refusal & clarification ----
+    generic_probe = probe_generic_capability(capability, intent, system, answers, ctx)
+    if generic_probe is not None:
+        return generic_probe
 
     # ---- Open any file (reuses open-anything ladder!) ----
     if capability == "file_opener":

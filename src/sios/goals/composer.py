@@ -221,6 +221,7 @@ def compose_script_recipe(
     sandbox_backend: str | None = None,
     timeout_s: float = 15.0,
     end_state_probe: Callable[[SandboxResult], tuple[bool, str]] | None = None,
+    max_retries: int = 2,
 ) -> tuple[CapabilityRecipe | None, str, dict[str, Any]]:
     """Tier B: compose a small bash/python script recipe, safety-check it, run it in a real sandbox,
     capture its filesystem diff, verify end-state probe, and return a confirmation-gated recipe."""
@@ -234,7 +235,7 @@ def compose_script_recipe(
 
         llm_backend = select_backend()
 
-    prompt = (
+    base_prompt = (
         "Compose ONE Tier B script recipe JSON for SiOS Goal Engine.\n"
         f"Missing capability: {capability}\n"
         f"User goal: {goal_text}\n"
@@ -242,47 +243,66 @@ def compose_script_recipe(
         'allow_network (bool), params ({"language": "bash"|"python", "script": "..."}).\n'
         "Keep the script minimal, safe, idempotent, and self-contained."
     )
-    try:
-        resp = llm_backend.complete([{"role": "user", "content": prompt}], [])
-        raw_text = getattr(resp, "text", "") or ""
-    except Exception as exc:
-        return None, f"Local composer unavailable ({exc}).", {"tier": "B"}
 
-    data = _extract_json_object(raw_text)
-    if data is None:
-        return None, "Could not parse a structured script recipe from the local model.", {"tier": "B"}
+    last_err = ""
+    last_meta: dict[str, Any] = {"tier": "B", "attempts": 0}
+    data: dict[str, Any] | None = None
+    safety: SafetyReport | None = None
+    sb: SandboxResult | None = None
+    allow_net = False
+    script = ""
 
-    data.setdefault("capability", capability)
-    data["action"] = "script_recipe"
-    data["tier"] = "B"
-    data["risk_level"] = "confirm"
-    allow_net = bool(data.get("allow_network", False))
-    params = dict(data.get("params") or {})
-    script = str(params.get("script") or "")
-    language = str(params.get("language") or "bash").lower()
+    attempts = max(1, int(max_retries) + 1)
+    for attempt in range(1, attempts + 1):
+        last_meta["attempts"] = attempt
+        prompt = base_prompt
+        if last_err:
+            prompt += (
+                f"\n\nPrevious attempt #{attempt - 1} failed with: {last_err}\n"
+                "Fix the root cause and return a corrected, safe JSON recipe."
+            )
+        try:
+            resp = llm_backend.complete([{"role": "user", "content": prompt}], [])
+            raw_text = getattr(resp, "text", "") or ""
+        except Exception as exc:
+            return None, f"Local composer unavailable ({exc}).", last_meta
 
-    safety: SafetyReport = check_script_safety(script, language, allow_network=allow_net)
-    if safety.blocked and not confirm_dangerous:
-        reasons = "; ".join(f.message for f in safety.findings if f.severity == "block")
-        return (
-            None,
-            f"Script blocked by static safety checker: {reasons}",
-            {"tier": "B", "safety": safety.to_dict()},
+        cand = _extract_json_object(raw_text)
+        if cand is None:
+            last_err = "Could not parse a structured script recipe from the local model."
+            continue
+
+        cand.setdefault("capability", capability)
+        cand["action"] = "script_recipe"
+        cand["tier"] = "B"
+        cand["risk_level"] = "confirm"
+        allow_net = bool(cand.get("allow_network", False))
+        params = dict(cand.get("params") or {})
+        script = str(params.get("script") or "")
+        language = str(params.get("language") or "bash").lower()
+
+        safety = check_script_safety(script, language, allow_network=allow_net)
+        last_meta["safety"] = safety.to_dict()
+        if safety.blocked and not confirm_dangerous:
+            reasons = "; ".join(f.message for f in safety.findings if f.severity == "block")
+            # Do not retry if static safety explicitly blocked dangerous operations
+            return None, f"Script blocked by static safety checker: {reasons}", last_meta
+
+        sb = run_script_in_sandbox(
+            script,
+            language,
+            allow_network=allow_net,
+            timeout_s=timeout_s,
+            backend=sandbox_backend,
         )
+        last_meta["sandbox"] = sb.to_dict()
+        if sb.ok:
+            data = cand
+            break
+        last_err = f"Script failed in sandbox ({sb.sandbox_backend}): {sb.stderr or sb.stdout}"
 
-    sb: SandboxResult = run_script_in_sandbox(
-        script,
-        language,
-        allow_network=allow_net,
-        timeout_s=timeout_s,
-        backend=sandbox_backend,
-    )
-    if not sb.ok:
-        return (
-            None,
-            f"Script failed in sandbox ({sb.sandbox_backend}): {sb.stderr or sb.stdout}",
-            {"tier": "B", "safety": safety.to_dict(), "sandbox": sb.to_dict()},
-        )
+    if data is None or safety is None or sb is None or not sb.ok:
+        return None, last_err or "Could not compose a working script recipe.", last_meta
 
     if end_state_probe is not None:
         probe_ok, probe_msg = end_state_probe(sb)
@@ -311,7 +331,7 @@ def compose_script_recipe(
     return (
         recipe,
         f"Composed Tier B script recipe and verified in {sb.sandbox_backend} sandbox.",
-        {"tier": "B", "safety": safety.to_dict(), "sandbox": sb.to_dict()},
+        {"tier": "B", "attempts": last_meta["attempts"], "safety": safety.to_dict(), "sandbox": sb.to_dict()},
     )
 
 

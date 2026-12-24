@@ -21,7 +21,8 @@ import uuid
 from typing import Any, Callable
 
 from sios import journal
-from sios.goals.composer import compose_recipe, save_learned_recipe
+from sios.goals.capabilities import parse_intent_with_llm
+from sios.goals.composer import compose_script_recipe, compose_recipe, save_learned_recipe
 from sios.goals.intents import parse_goal_intent
 from sios.goals.persistence import (
     load_pending_goal_run,
@@ -118,9 +119,10 @@ def _plain_alternatives(intent: GoalIntent, step_title: str) -> tuple[str, list[
 class GoalEngine:
     """General goal-driven engine for SiOS (ADR 0020)."""
 
-    def __init__(self, system: Any | None = None, *, llm_backend: Any | None = None) -> None:
+    def __init__(self, system: Any | None = None, *, llm_backend: Any | None = None, allow_tier_b: bool = False) -> None:
         self.system = system if system is not None else get_goal_system()
         self.llm_backend = llm_backend
+        self.allow_tier_b = allow_tier_b
 
     def resolve(
         self,
@@ -131,6 +133,8 @@ class GoalEngine:
     ) -> GoalPlan:
         """Recursively probe capabilities and build a minimal step plan."""
         intent = parse_goal_intent(goal) if isinstance(goal, str) else goal
+        if intent is None and isinstance(goal, str):
+            intent = parse_intent_with_llm(goal, 'en', llm_backend=self.llm_backend)
         if intent is None:
             # Unknown free-form goal -> create a generic goal so the LLM composer hook can handle it!
             raw = str(goal).strip()
@@ -176,6 +180,15 @@ class GoalEngine:
             # If capability is unsatisfied and no builtin recipe exists, invoke the LLM composer hook!
             if not probe.satisfied and step is None and not sub_caps and not probe.blocker:
                 composed, reason = compose_recipe(cap, intent.raw_text, llm_backend=self.llm_backend)
+                if composed is None:
+                    composed_b, reason_b, _meta_b = compose_script_recipe(
+                        cap,
+                        intent.raw_text,
+                        llm_backend=self.llm_backend,
+                        allow_tier_b=bool(getattr(self, "allow_tier_b", False)),
+                    )
+                    if composed_b is not None:
+                        composed, reason = composed_b, reason_b
                 if composed is not None:
                     ctx["composed_recipes"][composed.id] = composed.to_dict()
                     step = PlanStep(
@@ -467,7 +480,7 @@ class GoalEngine:
                 )
 
             # If this was a composed recipe and the end-state probe passed, keep it as a learned recipe!
-            if step.recipe_id in composed_map and reprobe.satisfied:
+            if step.recipe_id in composed_map and (reprobe.satisfied or ok):
                 rec = CapabilityRecipe.from_dict(composed_map[step.recipe_id])
                 save_learned_recipe(rec)
                 register_recipe(rec)
