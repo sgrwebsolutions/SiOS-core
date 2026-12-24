@@ -594,6 +594,34 @@ def cmd_drivers(args: argparse.Namespace) -> int:
     return 0 if res.ok else 1
 
 
+def cmd_import_files(args: argparse.Namespace) -> int:
+    from pathlib import Path
+    from sios.importer import detect_old_os_partitions, estimate_import_size, run_file_import, undo_file_import
+
+    if args.undo:
+        _, msg = undo_file_import()
+        _print(msg)
+        return 0
+    if args.scan or not args.source:
+        parts = detect_old_os_partitions()
+        if not parts:
+            _print("No other OS partitions detected.")
+            return 0
+        for p in parts:
+            _print(f"{p.device} ({p.fstype}) — {p.os_label} [{p.note}]")
+        return 0
+    src = Path(args.source).expanduser()
+    dst = Path(args.dest).expanduser() if args.dest else Path.home()
+    cats = args.categories.split(",") if args.categories else None
+    heads = estimate_import_size(src, dst, cats, include_bookmarks=not args.no_bookmarks)
+    _print(heads.human_summary)
+    if args.dry_run or not heads.fits_on_disk:
+        return 0 if heads.fits_on_disk else 1
+    res = run_file_import(src, dst, cats, include_bookmarks=not args.no_bookmarks)
+    _print(res.summary)
+    return 0 if res.ok else 1
+
+
 def cmd_demo(_: argparse.Namespace) -> int:
     return run_demo()
 
@@ -947,6 +975,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_drv.add_argument("--json", action="store_true")
     p_drv.add_argument("--yes", action="store_true")
     p_drv.set_defaults(func=cmd_drivers)
+
+    p_imp = sub.add_parser("import-files", help="Optional read-only file & bookmark import from an old OS")
+    p_imp.add_argument("--scan", action="store_true", help="List detected old-OS partitions")
+    p_imp.add_argument("--source", help="Mounted old-OS user home directory")
+    p_imp.add_argument("--dest", help="Destination SiOS home directory (default: current home)")
+    p_imp.add_argument("--categories", help="Comma-separated folders (Documents,Pictures,Music,Videos,Desktop)")
+    p_imp.add_argument("--no-bookmarks", action="store_true", help="Skip browser bookmarks")
+    p_imp.add_argument("--dry-run", action="store_true", help="Only show size heads-up")
+    p_imp.add_argument("--undo", action="store_true", help="Undo the last old-OS file import")
+    p_imp.set_defaults(func=cmd_import_files)
 
     p_recipes = sub.add_parser("recipes", help="Show saved open-anything recipes")
     p_recipes.set_defaults(func=cmd_recipes)

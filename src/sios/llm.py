@@ -268,6 +268,12 @@ class MockLLM:
             m = re.search(r"(?:in|from|of|inside)\s+(?:the\s+)?(?:folder\s+)?([~./][\w./~-]+)", text)
             return m.group(1) if m else default
 
+        if re.search(r"\b(check my drivers|scan drivers|missing drivers|hardware autopilot|install drivers|fix drivers)\b", lower):
+            return call("hardware_autopilot", action="scan")
+
+        if re.search(r"\b(bring over my files|import my (?:old )?files|copy files from (?:windows|macos|old os)|old os import)\b", lower):
+            return call("old_os_import", action="offer", old_os="Windows")
+
         if re.search(r"\b(go back to the old brain|old brain|rollback brain|revert brain|previous brain)\b", lower):
             return call("brain_control", action="rollback")
 

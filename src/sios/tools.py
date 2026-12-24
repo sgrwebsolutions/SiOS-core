@@ -367,6 +367,32 @@ def tool_comfort(args: dict[str, Any]) -> str:
 
 
 
+def tool_hardware_autopilot(args: dict[str, Any]) -> str:
+    """Scan for missing/suboptimal drivers and produce a boot-safe Goal Engine plan (ADR 0025)."""
+    from sios.hw_autopilot import build_driver_plan, collect_live_snapshot, detect_driver_gaps
+
+    snap = collect_live_snapshot()
+    findings = detect_driver_gaps(snap)
+    if not findings:
+        return "Hardware autopilot scan complete: all detected drivers and firmware look good."
+    plan = build_driver_plan(findings, snap)
+    summary = "; ".join(f"{f.category}: {', '.join(f.recommended_packages)}" for f in findings)
+    return f"Hardware autopilot found {len(findings)} driver/firmware item(s) ({summary}) with {len(plan.steps)} boot-safe plan step(s)."
+
+
+def tool_old_os_import(args: dict[str, Any]) -> str:
+    """Offer or run optional read-only file import from an old OS (ADR 0027)."""
+    from sios.importer.state import get_first_boot_offer, record_offer_response
+
+    action = str(args.get("action") or "offer").lower()
+    old_os = str(args.get("old_os") or "Windows")
+    if action in ("never", "not_now", "yes"):
+        offer = record_offer_response(action, old_os)
+        return f"Old-OS file import choice saved: {offer.state}. You can still run it anytime from Settings or chat."
+    offer = get_first_boot_offer(old_os)
+    return f"{offer.question} Options: {', '.join(offer.options)}. (Read-only copy, never moves your old OS files; full undo included.)"
+
+
 def tool_brain_control(args: dict[str, Any]) -> str:
     """Inspect, scout, pin, switch, or roll back the SiOS local AI brain (ADR 0021)."""
     from sios.brain.manager import (
@@ -432,6 +458,10 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("undo", "Undo the last change SiOS made, or roll back an entire goal by id or name.", "safe", tk.tool_undo,
                  _S("Undo.", goal="optional goal id or target name to roll back completely")),
         ToolSpec("recent_changes", "List recent changes SiOS made.", "safe", tk.tool_recent_changes),
+        ToolSpec("hardware_autopilot", "Scan for missing drivers/firmware and plan boot-safe installs.", "safe", tool_hardware_autopilot,
+                 _S("Hardware autopilot.", action="scan | plan")),
+        ToolSpec("old_os_import", "Optionally copy files and browser bookmarks from an old OS (read-only, undoable).", "safe", tool_old_os_import,
+                 _S("Old OS file import.", action="offer | yes | not_now | never", old_os="optional old OS name")),
         ToolSpec("brain_control", "Inspect, scout, pin, or roll back the local AI brain.", "safe", tool_brain_control,
                  _S("Brain control.", action="status | scout | rollback | pin | unpin | switch", model_id="optional model id")),
         ToolSpec("run_command", "Run a shell command.", "confirm", tool_run_command,
