@@ -110,7 +110,7 @@ def forget_recipe(key: str) -> None:
 
 
 def hardware_class() -> str:
-    from sios.hive import TIER_FOR_PROFILE
+    from sios.ants import TIER_FOR_PROFILE
     from sios.config import load_config
 
     tier = (load_config().get("adaptive") or {}).get("tier")

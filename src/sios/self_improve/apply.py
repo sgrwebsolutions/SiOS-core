@@ -169,9 +169,9 @@ def share_improvement_via_ants(
     try:
         from sios.ants.ledger import PrivacyLedger
         from sios.ants.schema import make_wire_message, validate_wire_message
-        from sios.hive import settings as ants_settings
-        from sios.hive.packet import Signer, canonical, make_packet, packet_id
-        from sios.hive.scrub import injection_findings, privacy_findings
+        from sios.ants import settings as ants_settings
+        from sios.ants.packet import Signer, canonical, make_packet, packet_id
+        from sios.ants.scrub import injection_findings, privacy_findings
 
         if ants_settings.get_level() != "full":
             return False, "Ants level is not full"

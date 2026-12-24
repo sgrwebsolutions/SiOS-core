@@ -59,9 +59,9 @@ from sios.ants.schema import (
 )
 from sios.ants.seeds import DEFAULT_MCAST_GROUP, DEFAULT_MCAST_PORT, PeerCache, SeedPeer, resolve_dns_seeds
 from sios.ants.verify_incoming import VerificationResult, verify_incoming_packet
-from sios.hive.log import HiveLog
-from sios.hive.packet import packet_id
-from sios.hive.signing import Signer
+from sios.ants.log import HiveLog
+from sios.ants.packet import packet_id
+from sios.ants.signing import Signer
 
 
 class _UDPProtocol(asyncio.DatagramProtocol):

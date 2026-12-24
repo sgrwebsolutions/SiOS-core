@@ -31,7 +31,7 @@ from sios.modes import (
     set_mode,
     set_mother_remote,
 )
-from sios.hive.cli import add_parser as add_hive_parser
+from sios.ants.cli import add_parser as add_hive_parser
 from sios.paths import ensure_home
 
 
@@ -191,7 +191,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
         return 0
     if sys.stdin.isatty() and sys.stdout.isatty() and not os.environ.get("SIOS_NO_HIVE_PROMPT"):
         try:
-            from sios.hive import consent, settings as hive_settings
+            from sios.ants import consent, settings as hive_settings
 
             if hive_settings.should_prompt_consent():
                 consent.run_interactive()

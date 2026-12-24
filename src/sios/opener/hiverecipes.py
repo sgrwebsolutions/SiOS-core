@@ -10,10 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from sios.hive import node, quorum, settings
-from sios.hive.log import HiveLog
-from sios.hive.packet import check_signature, make_packet, packet_id
-from sios.hive.scrub import injection_findings, privacy_findings, scrub_value
+from sios.ants import node, quorum, settings
+from sios.ants.log import HiveLog
+from sios.ants.packet import check_signature, make_packet, packet_id
+from sios.ants.scrub import injection_findings, privacy_findings, scrub_value
 from sios.opener import recipes
 
 

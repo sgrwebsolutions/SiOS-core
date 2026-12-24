@@ -12,7 +12,7 @@ from typing import Callable
 
 from sios.comfort.budget import compute, get_mode
 from sios.comfort.sensors import Reading, sample
-from sios.hive import settings
+from sios.ants import settings
 
 # Default outgoing P2P bandwidth limits (bytes/sec) per comfort mode.
 BANDWIDTH_CAPS_BPS: dict[str, int] = {

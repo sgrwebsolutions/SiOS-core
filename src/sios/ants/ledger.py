@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any
 
 from sios.ants.schema import ALLOWED_OPS, describe_open_schema, is_valid_hex, validate_wire_message
-from sios.hive import settings
-from sios.hive.packet import canonical
-from sios.hive.scrub import injection_findings, privacy_findings
+from sios.ants import settings
+from sios.ants.packet import canonical
+from sios.ants.scrub import injection_findings, privacy_findings
 
 GENESIS_HASH = "0" * 64
 NOISE_CONTROL_OPS = frozenset({"NOISE_HS_1", "NOISE_HS_2", "NOISE_HS_3"})

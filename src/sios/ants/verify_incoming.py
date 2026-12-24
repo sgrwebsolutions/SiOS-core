@@ -19,9 +19,9 @@ from sios.ants.reputation import ReputationStore
 from sios.brain.ants import check_model_fit_packet
 from sios.goals.composer import import_ants_recipe
 from sios.goals.schema import validate_goal_recipe
-from sios.hive.packet import check_signature, packet_id
-from sios.hive.scrub import injection_findings, privacy_findings
-from sios.hive.verifier import static_checks
+from sios.ants.packet import check_signature, packet_id
+from sios.ants.scrub import injection_findings, privacy_findings
+from sios.ants.verifier import static_checks
 
 
 @dataclass

@@ -280,7 +280,7 @@ def propose_from_pain_points(
 
     if remote_ok and incoming_ants_packets:
         try:
-            from sios.hive import settings as ants_settings
+            from sios.ants import settings as ants_settings
 
             ants_enabled = ants_settings.get_level() in {"receive", "full"}
         except Exception:

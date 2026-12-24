@@ -22,10 +22,9 @@ optimization**):
   computer.
 
 > **Naming note:** The network was originally built as "Hive" in v0 and is
-> now called **Ants** in everything user-facing (avoiding confusion with the
-> HIVE blockchain and the Hive ransomware group). The internal Python package
-> stays `src/sios/hive/` for this milestone so nothing breaks, and `sios hive`
-> remains an alias for `sios ants`.
+> now called **Ants** everywhere — both user-facing and internally in
+> `src/sios/ants/`. Thin backwards-compatibility aliases remain at
+> `src/sios/hive/` and `sios hive` so existing scripts and imports keep working.
 
 ## Three participation levels (off by default)
 
@@ -232,3 +231,26 @@ Ants now includes a real serverless peer-to-peer layer (`src/sios/ants/`, with
 - **Right to be forgotten:** `sios ants delete` withdraws contributions for
   honest ants, but copies already downloaded by third parties cannot be
   remotely erased.
+
+
+## Ants v3 Hardening (Transport Encryption, Relays & Volunteer Seeds)
+
+- **Mandatory Noise_XX transport encryption (`src/sios/ants/crypto.py`):**
+  All unicast peer-to-peer UDP datagrams use `Noise_XX_25519_ChaChaPoly_SHA256`
+  with Ed25519 -> X25519 identity binding, 64-bit sliding-window replay
+  protection, and automatic forward-secret session rekeying. Plaintext unicast
+  downgrade attempts are rejected immediately and penalized/auto-banned.
+- **Exact encrypted Privacy Ledger (`src/sios/ants/ledger.py`):**
+  Every outgoing datagram — including Noise handshake frames and AEAD-encrypted
+  messages — logs both its validated plaintext content (for PII/schema audit)
+  AND exact encrypted wire byte length + SHA-256, proving `unlogged_bytes == 0`.
+- **Opt-in zero-knowledge circuit relays (`src/sios/ants/relay_circuit.py`):**
+  Disabled by default on user PCs. Volunteer nodes (`sios ants seed --relay`)
+  forward only opaque `ANT3` encrypted frames for peers behind strict
+  symmetric or carrier-grade NAT, with per-peer rate limits, circuit caps,
+  relay reputation, and automatic fallback when hole-punching fails.
+- **Volunteer seed & DNS TXT bootstrap (`src/sios/ants/seeds.py`):**
+  Optional DNS TXT seed records (`v=ants1;ip=...;port=...;id=...;relay=1`)
+  plus k-of-n multi-maintainer signed seed lists (`sios ants seed-sign`).
+  Both `DEFAULT_SEED_LIST` and `DEFAULT_DNS_SEEDS` stay empty until public
+  rollout. See `docs/ANTS_SEED_OPERATOR.md`.

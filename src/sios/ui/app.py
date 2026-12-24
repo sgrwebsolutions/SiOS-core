@@ -824,7 +824,7 @@ def launch_breath_ui(
             # Ants P2P network toggle (Off / Receive / Full) + 'What Ants sent' privacy ledger
             try:
                 from sios.ants.ledger import PrivacyLedger
-                from sios.hive import settings as ants_settings
+                from sios.ants import settings as ants_settings
 
                 arow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 cur_lvl = ants_settings.get_level()

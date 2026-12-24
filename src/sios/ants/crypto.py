@@ -34,7 +34,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
 from sios.ants.schema import derive_node_id
-from sios.hive.signing import Signer, verify_signature
+from sios.ants.signing import Signer, verify_signature
 
 NOISE_PROTOCOL_NAME = b"Noise_XX_25519_ChaChaPoly_SHA256"
 NOISE_PROLOGUE = b"sios-ants-v3"
