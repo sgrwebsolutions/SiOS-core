@@ -362,8 +362,12 @@ class StruggleDetector:
             boost_s = self.profile.threshold_boost_by_kind.get("idle_stuck", 0) * 20.0
             required_idle = self.settings.idle_stuck_s + boost_s
             # Only trigger idle_stuck if the user had a prior friction signal or dialog open
+            t_low = event.target.strip().lower()
             prior_friction = any(
-                e.kind in ("error_dialog", "failed_click", "failed_search", "settings_wandering", "dialog_loop", "app_launch_failed")
+                (
+                    e.kind in ("error_dialog", "app_launch_failed")
+                    or (e.kind in ("failed_click", "dialog_loop") and e.target.strip().lower() == t_low)
+                )
                 for e in self._events[:-1]
             )
             if event.idle_s >= required_idle and (prior_friction or "dialog" in event.detail.lower() or "stuck" in event.detail.lower()):

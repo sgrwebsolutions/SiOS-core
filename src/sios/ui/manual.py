@@ -33,18 +33,18 @@ SUPPORTED_KEYBOARD_LAYOUTS = ("us", "fr", "be", "ru", "de")
 
 _HELP_QUERY_RE = re.compile(
     r"^("
-    r"hows+(do|can|to)s+i|"
-    r"wheres+(is|are|did)|"
-    r"can'?ts+(find|open|connect|change)|"
-    r"whys+(is|won'?t|can'?t)|"
-    r"helps+me|"
-    r"comments+(faire|changer|ouvrir|connecter|trouver)|"
-    r"o[uù]s+(est|sont)|"
-    r"jes+n'?arrives+pas|"
-    r"какs+(сделать|изменить|открыть|подключить|найти|поменять)|"
-    r"гдеs+(найти|лежит|находится)|"
-    r"неs+могуs+(найти|открыть|подключить)"
-    r")",
+    r"how\s+(do|can|to)\s+i|"
+    r"where\s+(is|are|did)|"
+    r"can'?t\s+(find|open|connect|change)|"
+    r"why\s+(is|won'?t|can'?t)|"
+    r"help\s+me|"
+    r"comment\s+(faire|changer|ouvrir|connecter|trouver)|"
+    r"o[uù]\s+(est|sont)|"
+    r"je\s+n'?arrive\s+pas|"
+    r"как\s+(сделать|изменить|открыть|подключить|найти|поменять)|"
+    r"где\s+(найти|лежит|находится)|"
+    r"не\s+могу\s+(найти|открыть|подключить)"
+    r")\b",
     re.I,
 )
 
