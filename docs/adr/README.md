@@ -34,3 +34,4 @@
 | [0030](0030-local-voice-input.md) | Real local voice input: capture, opt-in wake word, hardware-fit EN/FR/RU STT, barge-in, and voice privacy |
 | [0031](0031-ants-v3-noise-encryption-and-relays.md) | Ants v3: Noise_XX transport encryption, zero-knowledge circuit relays, volunteer seeds/DNS TXT & internal hive->ants rename |
 | [0032](0032-expanded-goal-capabilities-and-e2e.md) | Expanded Goal Engine capabilities (.docx, video->mp4, .7z/.rar, PDF, impossible-goal alternatives) & 12-scenario clean-chroot E2E |
+| [0033](0033-first-boot-experience-and-vm-proof.md) | Complete first-boot experience (NTFS/ext4 smart shrink, glass-form hardware scan, onboarding) & QEMU UEFI Secure Boot VM proof |

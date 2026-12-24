@@ -69,3 +69,10 @@ Produces `/workspace/sios-iso/sios-0.1.0-amd64.iso` (~792 MB, well under GitHub'
 - **Apple Silicon (M-series Macs):** SiOS USB Maker runs natively on M-series Macs so you can create a USB stick for another PC, but M-series Macs cannot natively boot standard Linux x86_64 USB sticks. A VM option for M-series Macs is planned later.
 - **OS "unknown developer" warnings:** Windows SmartScreen and macOS Gatekeeper will show a first-open warning until Apple Developer / Windows Authenticode code-signing certificates are purchased for public release.
 - **Testing scope:** Linux ISO build, UEFI Secure Boot boot, Legacy BIOS boot, offline AI chat, `replace` + Btrfs rollback, safety aborts (low space, Fast Startup, BitLocker), `alongside` install with Windows file & `bootmgfw.efi` SHA-256 verification, and Linux USB Maker loop-device write + QEMU USB boot were all tested end-to-end. Windows and macOS USB Maker binaries were cross-compiled and syntax/type-checked, but not yet run on physical Windows or macOS hardware.
+
+## First-Boot Experience & VM Proof (ADR 0033)
+
+- **Smart Alongside Partitioning:** shrinks Windows **NTFS** (`ntfsresize --no-action` dry-run first) or Linux **ext4** (`e2fsck` + `resize2fs -P` safety check) in place without deleting existing partitions, and shows a plain-English dry-run plan before writing anything.
+- **Boot Menu:** minimal SiOS GRUB theme with strictly **`SiOS`** and **`Your old OS`** (or **`SiOS`** only in Replace mode), booted via signed Debian `shimx64.efi` + `grubx64.efi` for UEFI Secure Boot.
+- **First Boot:** friendly glass-form hardware scan (CPU, RAM, GPU, storage, sound, mic, network, comfort tier, AI model, STT/TTS, Hardware Autopilot) followed by Language → Voice (Male voice 2 / Female voice 3 / Text only) → Local vs Connected → Ants (honest opt-in, OFF by default) → Optional one-time old-OS file import → **"What do you want to do today?"**.
+- **VM Proof:** `python3 tests/vm/qemu_first_boot_proof.py` proves alongside (NTFS + ext4), replace, first-boot onboarding, and direct UEFI Secure Boot reboot on throwaway virtual disks (cleaned up automatically).

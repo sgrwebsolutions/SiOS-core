@@ -182,9 +182,12 @@ def probe_microphones() -> tuple[bool, list[str]]:
 
 def _friendly_tier_label(tier: str) -> str:
     return {
+        "nano": "Light PC",
+        "lite": "Everyday PC",
         "minimal": "Light PC",
         "light": "Everyday PC",
         "standard": "Fast PC",
+        "performance": "Powerhouse PC",
         "full": "Powerhouse PC",
     }.get(tier.lower(), "Your PC")
 
