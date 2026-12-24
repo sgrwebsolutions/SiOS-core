@@ -78,7 +78,7 @@ def compute(reading: Reading, mode: str = "balanced") -> Budget:
 
     if reading.user_active:
         share *= {"quiet": 0.35, "balanced": 0.5, "turbo": 0.75}[mode]
-        reasons.append("you're using the computer")
+        reasons.append("you're typing" if (reading.idle_seconds or 0) < 10 else "you're using the computer")
     # Other programs busy: keep out of their way too.
     others = reading.cpu_busy * cores
     if not reading.user_active and reading.load1 > cores * 0.8:

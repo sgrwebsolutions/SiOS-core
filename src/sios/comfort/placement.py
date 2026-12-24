@@ -138,6 +138,10 @@ def choose(
                     notes.append(f"using {cand} instead of {model} because memory is short")
                     model = cand
                     break
+            else:
+                if smaller:
+                    notes.append(f"using {smaller[0]} instead of {model}: memory is short, weights stream from the SSD")
+                    model = smaller[0]
     # Upgrade on strong, idle, comfortable machines (only to installed models).
     if (
         model in MODEL_ORDER

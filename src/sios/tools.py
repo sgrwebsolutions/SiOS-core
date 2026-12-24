@@ -315,6 +315,16 @@ def tool_open_anything(args: dict[str, Any]) -> str:
 OPEN_CONFIRM = None
 
 
+def tool_comfort(args: dict[str, Any]) -> str:
+    from sios.comfort.budget import MODES, compute, describe, get_mode, set_mode
+    from sios.comfort.sensors import sample
+
+    mode = str(args.get("mode") or "").strip().lower()
+    if mode in MODES:
+        set_mode(mode)
+    return describe(compute(sample(), get_mode()))
+
+
 TOOLS: dict[str, ToolSpec] = {
     spec.name: spec
     for spec in [
@@ -376,6 +386,9 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("open_anything", "Open a file, run a downloaded program, or get an app the user asks for. "
                  "SiOS finds the best way by itself: a native Linux app, a Linux alternative, or Windows compatibility (Wine).",
                  "safe", tool_open_anything, _S("What to open.", target="!file path, app name, or the user's request")),
+        ToolSpec("comfort_status", "Say how much of the computer the AI is using right now and why it holds back "
+                 "(no-lag mode), or switch no-lag mode to quiet, balanced or turbo.",
+                 "safe", tool_comfort, _S("No-lag mode.", mode="quiet, balanced or turbo; empty to just show the status")),
     ]
 }
 
