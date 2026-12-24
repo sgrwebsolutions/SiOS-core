@@ -87,9 +87,22 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     sds.add_argument("action", nargs="?", choices=["list", "add"], default="list")
     sds.add_argument("target", nargs="?", help="Seed host:port (for add)")
 
-    sd = hs.add_parser("seed", help="Run this machine as an opt-in community P2P seed peer")
-    sd.add_argument("--host", default="127.0.0.1")
-    sd.add_argument("--port", type=int, default=47770)
+    sd = hs.add_parser("seed", help="Run this machine as an opt-in volunteer Ants seed peer (and optional circuit relay)")
+    sd.add_argument("--host", default="127.0.0.1", help="Bind IP (use 0.0.0.0 on a public server)")
+    sd.add_argument("--port", type=int, default=47770, help="UDP port (default 47770)")
+    sd.add_argument("--relay", action="store_true", help="Also volunteer as a zero-knowledge encrypted circuit relay for symmetric-NAT peers")
+    sd.add_argument("--max-circuits", type=int, default=64, help="Maximum simultaneous relay circuits (when --relay is set)")
+    sd.add_argument("--relay-rate-bps", type=float, default=65536.0, help="Per-peer relay bandwidth cap in bytes/sec")
+    sd.add_argument("--label", default="volunteer-seed", help="Human-readable label for --print-entry")
+    sd.add_argument("--print-entry", action="store_true", help="Print this node's seed JSON entry and DNS TXT record, then exit")
+    sd.add_argument("--duration", type=float, default=0.0, help="Optional run duration in seconds (0 = until Ctrl-C)")
+
+    ss = hs.add_parser("seed-sign", help="Sign or verify a k-of-n community seed list JSON file (maintainer ceremony)")
+    ss.add_argument("file", help="Path to seed list JSON file")
+    ss.add_argument("--key", default="", help="Path to maintainer Ed25519 key JSON (default: this machine's Ants identity)")
+    ss.add_argument("--verify", action="store_true", help="Verify signatures instead of signing")
+    ss.add_argument("--trusted", action="append", default=[], help="Trusted maintainer Ed25519 hex pubkey (repeatable, for --verify)")
+    ss.add_argument("--threshold", type=int, default=1, help="Required k-of-n valid signatures (for --verify)")
 
     nt = hs.add_parser("net-test", help="Run a multi-node localhost UDP P2P proof (bootstrap, gossip, privacy ledger)")
     nt.add_argument("--nodes", type=int, default=6)
@@ -306,14 +319,51 @@ def cmd_hive(args: argparse.Namespace) -> int:
     if cmd == "seed":
         import asyncio
         from sios.ants.daemon import AntsNode
+        from sios.ants.seeds import SeedPeer, format_dns_txt_seed
+
+        signer = settings.identity()
+        if getattr(args, "print_entry", False):
+            from sios.ants.schema import derive_node_id
+
+            nid = derive_node_id(signer.public)
+            sp = SeedPeer(
+                host=args.host,
+                port=args.port,
+                label=args.label,
+                node_id=nid,
+                relay=bool(args.relay),
+            )
+            entry = {
+                "seed": sp.to_dict(),
+                "pubkey": signer.public,
+                "dns_txt": format_dns_txt_seed(sp),
+            }
+            print(json.dumps(entry, indent=2, sort_keys=True, ensure_ascii=False))
+            return 0
 
         async def _run_seed() -> None:
-            nd = AntsNode(host=args.host, port=args.port, level="full", enable_lan_multicast=True)
+            nd = AntsNode(
+                signer=signer,
+                host=args.host,
+                port=args.port,
+                level="full",
+                enable_lan_multicast=True,
+                enable_relay=bool(args.relay),
+                max_relay_circuits=int(args.max_circuits),
+                relay_rate_bytes_per_sec=float(args.relay_rate_bps),
+            )
             await nd.start()
-            print(f"SiOS Ants community seed peer running on {nd.host}:{nd.port} (node_id={nd.node_id[:16]}..., Ctrl-C to stop)")
+            role = "seed + zero-knowledge circuit relay" if args.relay else "seed peer"
+            print(
+                f"SiOS Ants volunteer {role} running on {nd.host}:{nd.port} "
+                f"(node_id={nd.node_id[:16]}..., Noise_XX=mandatory, Ctrl-C to stop)"
+            )
             try:
-                while True:
-                    await asyncio.sleep(30)
+                if args.duration and args.duration > 0:
+                    await asyncio.sleep(float(args.duration))
+                else:
+                    while True:
+                        await asyncio.sleep(30)
             except asyncio.CancelledError:
                 pass
             finally:
@@ -323,6 +373,28 @@ def cmd_hive(args: argparse.Namespace) -> int:
             asyncio.run(_run_seed())
         except KeyboardInterrupt:
             pass
+        return 0
+    if cmd == "seed-sign":
+        from pathlib import Path
+        from sios.ants.seeds import sign_seed_list, verify_seed_list
+        from sios.hive.signing import load_or_create
+
+        fp = Path(args.file)
+        if not fp.is_file():
+            print(f"Seed list file not found: {fp}")
+            return 1
+        doc = json.loads(fp.read_text(encoding="utf-8"))
+        if args.verify:
+            ok, why = verify_seed_list(doc, list(args.trusted), threshold=int(args.threshold))
+            if ok:
+                print(f"PASS: seed list verified ({len(doc.get('seeds') or [])} seeds, threshold={args.threshold}).")
+                return 0
+            print(f"FAIL: {why}")
+            return 1
+        signer = load_or_create(Path(args.key)) if args.key else settings.identity()
+        signed = sign_seed_list(doc, [signer])
+        fp.write_text(json.dumps(signed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        print(f"Signed {fp} with Ed25519 pubkey {signer.public[:16]}... (total signatures: {len(signed['signatures'])})")
         return 0
     if cmd == "net-test":
         import asyncio

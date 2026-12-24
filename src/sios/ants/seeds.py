@@ -16,7 +16,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import time
+from typing import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,14 +41,18 @@ class SeedPeer:
     port: int
     label: str = "community-seed"
     node_id: str = ""
+    relay: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "host": self.host,
             "port": self.port,
             "label": self.label,
             "node_id": self.node_id,
         }
+        if self.relay:
+            d["relay"] = True
+        return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SeedPeer":
@@ -54,6 +61,7 @@ class SeedPeer:
             port=int(data["port"]),
             label=str(data.get("label", "community-seed")),
             node_id=str(data.get("node_id", "")),
+            relay=bool(data.get("relay", False)),
         )
 
 
@@ -66,6 +74,129 @@ DEFAULT_SEED_LIST: dict[str, Any] = {
     "seeds": [],
     "signatures": [],
 }
+
+# Optional DNS-seed domains (TXT records). Empty by default until public rollout;
+# users/operators can pass domains via SIOS_ANTS_DNS_SEEDS or bootstrap(dns_seeds=...).
+DEFAULT_DNS_SEEDS: list[str] = []
+
+
+def parse_dns_txt_seed(record: str) -> SeedPeer | None:
+    """Parse an Ants DNS TXT seed record.
+
+    Format: v=ants1;ip=<ip>;port=<port>;id=<40-hex>[;relay=<0|1>][;label=<label>]
+    Returns None if malformed or invalid.
+    """
+    if not isinstance(record, str):
+        return None
+    raw = record.strip().strip('"').strip()
+    if not raw.startswith("v=ants1;"):
+        return None
+    fields: dict[str, str] = {}
+    for part in raw.split(";"):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            return None
+        k, v = part.split("=", 1)
+        fields[k.strip()] = v.strip()
+    if fields.get("v") != "ants1":
+        return None
+    ip = fields.get("ip", "")
+    port_s = fields.get("port", "")
+    nid = fields.get("id", "")
+    if not is_valid_ip(ip):
+        return None
+    try:
+        port = int(port_s)
+    except ValueError:
+        return None
+    if not is_valid_port(port):
+        return None
+    if nid and not is_valid_hex(nid, 40):
+        return None
+    relay = fields.get("relay", "0") in ("1", "true", "yes")
+    label = fields.get("label", "dns-seed")[:64]
+    return SeedPeer(host=ip, port=port, label=label, node_id=nid, relay=relay)
+
+
+def format_dns_txt_seed(seed: SeedPeer) -> str:
+    """Format a SeedPeer as a valid Ants DNS TXT record."""
+    parts = [f"v=ants1", f"ip={seed.host}", f"port={seed.port}"]
+    if seed.node_id:
+        parts.append(f"id={seed.node_id}")
+    if seed.relay:
+        parts.append("relay=1")
+    if seed.label and seed.label != "dns-seed":
+        parts.append(f"label={seed.label[:32]}")
+    return ";".join(parts)
+
+
+def _system_txt_lookup(domain: str, timeout: float = 2.0) -> list[str]:
+    """Query DNS TXT records using system dig/nslookup if available (no extra deps)."""
+    if shutil.which("dig"):
+        try:
+            cp = subprocess.run(
+                ["dig", "+short", "+time=2", "+tries=1", "TXT", domain],
+                capture_output=True,
+                text=True,
+                timeout=timeout + 1.0,
+                check=False,
+            )
+            if cp.returncode == 0:
+                return [ln.strip().strip('"') for ln in cp.stdout.splitlines() if ln.strip()]
+        except Exception:
+            return []
+    if shutil.which("nslookup"):
+        try:
+            cp = subprocess.run(
+                ["nslookup", "-type=TXT", domain],
+                capture_output=True,
+                text=True,
+                timeout=timeout + 1.0,
+                check=False,
+            )
+            if cp.returncode == 0:
+                out: list[str] = []
+                for ln in cp.stdout.splitlines():
+                    if "text =" in ln:
+                        out.append(ln.split("text =", 1)[1].strip().strip('"'))
+                return out
+        except Exception:
+            return []
+    return []
+
+
+def resolve_dns_seeds(
+    domains: list[str] | None = None,
+    *,
+    resolver: Callable[[str], list[str]] | None = None,
+    timeout: float = 2.0,
+) -> list[SeedPeer]:
+    """Resolve optional DNS TXT seed records into validated SeedPeer objects."""
+    targets: list[str] = list(domains) if domains is not None else list(DEFAULT_DNS_SEEDS)
+    env_doms = os.environ.get("SIOS_ANTS_DNS_SEEDS", "").strip()
+    if env_doms and domains is None:
+        for d in env_doms.split(","):
+            d = d.strip()
+            if d and d not in targets:
+                targets.append(d)
+    if not targets:
+        return []
+    lookup = resolver or (lambda dom: _system_txt_lookup(dom, timeout=timeout))
+    out: list[SeedPeer] = []
+    seen: set[tuple[str, int]] = set()
+    for dom in targets:
+        try:
+            records = lookup(dom) or []
+        except Exception:
+            continue
+        for rec in records:
+            sp = parse_dns_txt_seed(rec)
+            if sp is not None and (sp.host, sp.port) not in seen:
+                seen.add((sp.host, sp.port))
+                out.append(sp)
+    return out
 
 
 def sign_seed_list(seed_list: dict[str, Any], signers: list[Signer]) -> dict[str, Any]:
