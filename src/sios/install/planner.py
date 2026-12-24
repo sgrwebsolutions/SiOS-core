@@ -216,15 +216,23 @@ def build_smart_plan(
 
     shrinkable = [
         p for p in partitions
-        if (p.fstype or "").lower() == "ntfs" and p.used_bytes is not None
+        if (p.fstype or "").lower() in {"ntfs", "ext4"} and p.used_bytes is not None
     ]
     if not shrinkable:
+        has_apfs = any((p.fstype or "").lower() in {"apfs", "hfsplus"} for p in partitions)
+        if has_apfs:
+            err = (
+                "Found a macOS (APFS) partition, which SiOS does not shrink automatically. "
+                "Free at least 50 GiB in macOS Disk Utility first, or choose 'Replace everything with SiOS only'."
+            )
+        else:
+            err = "No shrinkable Windows (NTFS) or Linux (ext4) partition or free space found on target disk."
         return SmartPlan(
             mode=mode,
             target_disk=target_disk,
             disk_size_bytes=disk_size_bytes,
             ok=False,
-            error="No shrinkable Windows (NTFS) partition or free space found on target disk.",
+            error=err,
         )
 
     target_part = max(shrinkable, key=lambda p: p.free_bytes)
@@ -260,7 +268,11 @@ def build_smart_plan(
         deleted_partitions=[],
         boot_menu=["SiOS", "Your old OS"],
         steps=[
-            f"Run dry-run shrink check (ntfsresize --no-action) on {target_part.device}.",
+            (
+                f"Run dry-run shrink check (ntfsresize --no-action) on {target_part.device}."
+                if (target_part.fstype or "").lower() == "ntfs"
+                else f"Run dry-run shrink check (e2fsck + resize2fs -P) on {target_part.device}."
+            ),
             f"Shrink {target_part.device} from {target_part.size_bytes / GIB:.1f} GiB to {new_old_size / GIB:.1f} GiB (never deleting it).",
             f"Create {rec.recommended_bytes / GIB:.1f} GiB Btrfs partition for SiOS (@, @home, @snapshots).",
             f"Reuse existing EFI System Partition ({esp.device})." if esp else "Create EFI System Partition.",
@@ -268,3 +280,56 @@ def build_smart_plan(
             "Install boot menu with exactly two entries: 'SiOS' and 'Your old OS'.",
         ],
     )
+
+def format_plan_plain_words(
+    plan: SmartPlan,
+    prechecks: dict[str, Any] | None = None,
+) -> str:
+    """Render an install plan in calm, plain words a non-technical user can verify."""
+    lines: list[str] = []
+    if prechecks and prechecks.get("blocked"):
+        lines.append("SiOS paused before changing anything on your PC:")
+        for item in prechecks.get("items", []):
+            if item.get("status") == "block":
+                lines.append(f"  - {item.get('message')}")
+                if item.get("fix"):
+                    lines.append(f"    How to fix: {item.get('fix')}")
+        lines.append("Nothing on your disk was touched.")
+        return "\n".join(lines)
+
+    if not plan.ok:
+        lines.append(f"SiOS cannot proceed safely yet: {plan.error}")
+        lines.append("Nothing on your disk was touched.")
+        return "\n".join(lines)
+
+    if plan.mode == "replace":
+        lines.append("Plan: Replace everything with SiOS only")
+        lines.append(
+            f"  - Your whole drive ({plan.disk_size_bytes / GIB:.1f} GiB) will be cleared and set up for SiOS."
+        )
+        lines.append("  - Every existing file and operating system on this drive will be erased.")
+        lines.append("  - SiOS will create a clean rollback snapshot right after install.")
+        lines.append("  - When your PC starts, it will boot straight into SiOS.")
+    else:
+        lines.append("Plan: Install SiOS alongside your current OS")
+        if plan.shrink_partition and plan.new_old_size_bytes:
+            old_gib = float(plan.shrink_partition.get("size_bytes", 0)) / GIB
+            new_gib = plan.new_old_size_bytes / GIB
+            fs_label = "Windows" if (plan.shrink_partition.get("fstype") or "").lower() == "ntfs" else "your current OS"
+            lines.append(
+                f"  - Gently resize {fs_label} from {old_gib:.1f} GiB to {new_gib:.1f} GiB "
+                f"(using only empty space — none of your files will be deleted)."
+            )
+        else:
+            lines.append("  - Use the free space already on your drive (your existing partitions stay untouched).")
+        lines.append(
+            f"  - Give SiOS {plan.sios_size_bytes / GIB:.1f} GiB with automatic rollback snapshots."
+        )
+        lines.append("  - When your PC starts, you will see only two choices: 'SiOS' and 'Your old OS'.")
+
+    if plan.warnings:
+        lines.append("Heads-up:")
+        for w in plan.warnings:
+            lines.append(f"  - {w}")
+    lines.append("Dry-run only — nothing is written until you confirm.")
+    return "\n".join(lines)

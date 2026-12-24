@@ -26,11 +26,13 @@ from sios.install.checks import (
     PrecheckReport,
     check_bitlocker_header,
     check_disk_health,
+    check_ext4_state,
     check_ntfs_state,
     check_power,
     detect_esp_bootloaders,
+    detect_old_os_boot,
 )
-from sios.install.grub import generate_grub_cfg, parse_menu_entries
+from sios.install.grub import generate_grub_cfg, generate_grub_theme_txt, parse_menu_entries
 from sios.install.planner import (
     DEFAULT_MAX_SIOS_BYTES,
     DEFAULT_MIN_OLD_OS_FREE_BYTES,
@@ -241,6 +243,11 @@ def inspect_disk(disk_path: str) -> tuple[int, list[PartitionInfo], int]:
             min_b = st.details.get("min_bytes")
             if isinstance(min_b, int):
                 used_bytes = min_b
+        elif fstype == "ext4":
+            st = check_ext4_state(dev_path)
+            min_b = st.details.get("min_bytes")
+            if isinstance(min_b, int):
+                used_bytes = min_b
         partitions.append(
             PartitionInfo(
                 device=dev_path,
@@ -385,6 +392,7 @@ def execute_install(
     max_sios_bytes: int = DEFAULT_MAX_SIOS_BYTES,
     min_old_os_free_bytes: int = DEFAULT_MIN_OLD_OS_FREE_BYTES,
     extra_cmdline: str = "quiet",
+    serial_console: bool = False,
     power_supply_dir: Path | None = None,
 ) -> ExecutionResult:
     """Run full pre-checks, planning, dry-run verification, and (if real=True) installation."""
@@ -435,6 +443,8 @@ def execute_install(
                 check_items.append(bl)
             if (p.fstype or "").lower() == "ntfs" and bl.status != "block":
                 check_items.append(check_ntfs_state(p.device))
+            elif (p.fstype or "").lower() == "ext4" and bl.status != "block":
+                check_items.append(check_ext4_state(p.device))
     report = PrecheckReport(items=check_items)
 
     if report.blocked:
@@ -504,41 +514,78 @@ def execute_install(
     steps_done: list[str] = []
 
     if mode == "alongside":
-        # Step 4a: Dry-run ntfsresize FIRST before any write!
+        # Step 4a: Dry-run shrink check FIRST before any write! (NTFS or ext4)
         if plan.shrink_partition and plan.new_old_size_bytes:
-            ntfs_dev = plan.shrink_partition["device"]
-            ntfs_num = int(plan.shrink_partition["number"])
-            ntfs_start = int(plan.shrink_partition["start_bytes"])
+            shrink_dev = plan.shrink_partition["device"]
+            shrink_fs = (plan.shrink_partition.get("fstype") or "ntfs").lower()
+            shrink_num = int(plan.shrink_partition["number"])
+            shrink_start = int(plan.shrink_partition["start_bytes"])
             new_size = int(plan.new_old_size_bytes)
 
-            dry_proc = _run(["ntfsresize", "--no-action", "--size", str(new_size), ntfs_dev], timeout=120)
-            if dry_proc.returncode != 0:
+            if shrink_fs == "ntfs":
+                dry_proc = _run(["ntfsresize", "--no-action", "--size", str(new_size), shrink_dev], timeout=120)
+                if dry_proc.returncode != 0:
+                    return ExecutionResult(
+                        ok=False,
+                        dry_run=False,
+                        mode=mode,
+                        target_disk=target_disk,
+                        message=f"ntfsresize dry-run failed; aborted with zero disk changes: {(dry_proc.stderr or dry_proc.stdout).strip()}",
+                        prechecks=report.to_dict(),
+                        plan=plan.to_dict(),
+                    )
+                steps_done.append(f"ntfsresize --no-action passed on {shrink_dev}")
+                _run(["ntfsresize", "--force", "--size", str(new_size), shrink_dev], check=True, timeout=300)
+                steps_done.append(f"Shrunk NTFS filesystem on {shrink_dev} to {new_size} bytes")
+            elif shrink_fs == "ext4":
+                fsck_proc = _run(["e2fsck", "-f", "-p", shrink_dev], timeout=180)
+                if fsck_proc.returncode not in (0, 1):
+                    return ExecutionResult(
+                        ok=False,
+                        dry_run=False,
+                        mode=mode,
+                        target_disk=target_disk,
+                        message=f"e2fsck failed on {shrink_dev}; aborted with zero disk changes: {(fsck_proc.stderr or fsck_proc.stdout).strip()}",
+                        prechecks=report.to_dict(),
+                        plan=plan.to_dict(),
+                    )
+                ext4_chk = check_ext4_state(shrink_dev)
+                min_b = ext4_chk.details.get("min_bytes")
+                if isinstance(min_b, int) and new_size < min_b:
+                    return ExecutionResult(
+                        ok=False,
+                        dry_run=False,
+                        mode=mode,
+                        target_disk=target_disk,
+                        message=f"ext4 minimum safe size ({min_b}B) exceeds target ({new_size}B); aborted with zero disk changes.",
+                        prechecks=report.to_dict(),
+                        plan=plan.to_dict(),
+                    )
+                steps_done.append(f"e2fsck + resize2fs -P safety check passed on {shrink_dev}")
+                new_size_k = max(1024, new_size // 1024)
+                _run(["resize2fs", shrink_dev, f"{new_size_k}K"], check=True, timeout=300)
+                steps_done.append(f"Shrunk ext4 filesystem on {shrink_dev} to {new_size_k}K")
+            else:
                 return ExecutionResult(
                     ok=False,
                     dry_run=False,
                     mode=mode,
                     target_disk=target_disk,
-                    message=f"ntfsresize dry-run failed; aborted with zero disk changes: {(dry_proc.stderr or dry_proc.stdout).strip()}",
+                    message=f"Unsupported filesystem for live shrink: {shrink_fs}. Zero disk changes made.",
                     prechecks=report.to_dict(),
                     plan=plan.to_dict(),
                 )
-            steps_done.append(f"ntfsresize --no-action passed on {ntfs_dev}")
-
-            # Real NTFS filesystem shrink
-            _run(["ntfsresize", "--force", "--size", str(new_size), ntfs_dev], check=True, timeout=300)
-            steps_done.append(f"Shrunk NTFS filesystem on {ntfs_dev} to {new_size} bytes")
 
             # Shrink GPT partition entry in place (NEVER deleting it!)
-            # Leaves +4 MiB safety margin above NTFS filesystem size, MiB-aligned.
-            ntfs_old_size = int(plan.shrink_partition.get("size_bytes", 0))
+            old_part_size = int(plan.shrink_partition.get("size_bytes", 0))
             new_end, sios_start = _shrink_partition_in_place(
                 target_disk,
-                ntfs_num,
-                ntfs_start,
-                ntfs_old_size,
+                shrink_num,
+                shrink_start,
+                old_part_size,
                 new_size,
             )
-            steps_done.append(f"Shrunk GPT partition {ntfs_num} to end at {new_end}B (preserved partition)")
+            steps_done.append(f"Shrunk GPT partition {shrink_num} to end at {new_end}B (preserved partition)")
         else:
             # Using existing unallocated space after last partition
             last_end = max((p.start_bytes + p.size_bytes for p in partitions), default=2 * MIB)
@@ -606,15 +653,30 @@ def execute_install(
             _write_fstab(target_root, root_uuid=root_uuid, esp_uuid=esp_uuid)
             steps_done.append("Wrote /etc/fstab with Btrfs subvolumes")
 
-            old_os_efi_path = "/EFI/Microsoft/Boot/bootmgfw.efi"
+            old_os_efi_path: str | None = "/EFI/Microsoft/Boot/bootmgfw.efi"
+            old_os_linux_uuid: str | None = None
+            old_os_label = ""
+            old_os_device = plan.shrink_partition["device"] if plan.shrink_partition else ""
+            old_os_fstype = (plan.shrink_partition.get("fstype") or "") if plan.shrink_partition else ""
             if esp_dev:
                 _run(["mount", esp_dev, str(esp_mount)], check=True)
                 mounted_esp = True
                 if mode == "alongside":
-                    detected = detect_esp_bootloaders(esp_mount)
-                    if detected:
-                        old_os_efi_path = detected[0]["efi_path"]
-                        steps_done.append(f"Detected existing OS bootloader on ESP: {detected[0]['name']} ({old_os_efi_path})")
+                    old_info = detect_old_os_boot(esp_mount, partitions=partitions)
+                    old_os_label = str(old_info.get("name") or "Your old OS")
+                    if old_info.get("efi_path"):
+                        old_os_efi_path = str(old_info["efi_path"])
+                        steps_done.append(f"Detected existing OS bootloader: {old_os_label} ({old_os_efi_path})")
+                    elif old_info.get("kind") == "linux":
+                        old_os_efi_path = None
+                        linux_dev = str(old_info.get("device") or old_os_device)
+                        if linux_dev:
+                            old_os_linux_uuid = _blkid_uuid(linux_dev) or None
+                            steps_done.append(f"Detected existing Linux OS: {old_os_label} (UUID={old_os_linux_uuid})")
+
+            theme_dir = target_root / "boot" / "grub" / "themes" / "sios"
+            theme_dir.mkdir(parents=True, exist_ok=True)
+            (theme_dir / "theme.txt").write_text(generate_grub_theme_txt(), encoding="utf-8")
 
             kpath, ipath = _find_kernel_and_initrd(target_root)
             grub_cfg_text = generate_grub_cfg(
@@ -622,12 +684,32 @@ def execute_install(
                 dual_boot=(mode == "alongside"),
                 esp_uuid=esp_uuid,
                 old_os_efi_path=old_os_efi_path,
+                old_os_linux_uuid=old_os_linux_uuid,
                 kernel_path=kpath,
                 initrd_path=ipath,
                 extra_cmdline=extra_cmdline,
+                theme_path="/@/boot/grub/themes/sios/theme.txt" if not serial_console else None,
+                serial_console=serial_console,
             )
             (target_root / "boot" / "grub" / "grub.cfg").write_text(grub_cfg_text, encoding="utf-8")
             menu_entries = parse_menu_entries(grub_cfg_text)
+
+            # Write install receipt so First Boot knows install mode & old OS label
+            receipt_dir = target_root / "etc" / "sios"
+            receipt_dir.mkdir(parents=True, exist_ok=True)
+            receipt = {
+                "mode": mode,
+                "target_disk": target_disk,
+                "root_uuid": root_uuid,
+                "esp_uuid": esp_uuid,
+                "old_os_label": old_os_label if mode == "alongside" else "",
+                "old_os_device": old_os_device if mode == "alongside" else "",
+                "old_os_fstype": old_os_fstype if mode == "alongside" else "",
+                "boot_menu": menu_entries,
+                "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            }
+            (receipt_dir / "install-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            steps_done.append("Wrote /etc/sios/install-receipt.json")
 
             if mounted_esp:
                 _install_uefi_bootloader(

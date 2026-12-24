@@ -5,6 +5,41 @@ from __future__ import annotations
 import re
 
 
+def generate_grub_theme_txt() -> str:
+    """Minimal, calm SiOS GRUB theme with zero technical clutter."""
+    return "\n".join([
+        "# SiOS Boot Menu Theme — calm, minimal, two choices at most",
+        'title-text: "SiOS"',
+        'title-color: "#f2f3f8"',
+        'desktop-color: "#1b1e2e"',
+        'terminal-font: "Fixed Regular 13"',
+        "",
+        "+ boot_menu {",
+        "  left = 25%",
+        "  top = 36%",
+        "  width = 50%",
+        "  height = 30%",
+        '  item_color = "#b3b7cc"',
+        '  selected_item_color = "#ffffff"',
+        "  item_height = 44",
+        "  item_spacing = 12",
+        "  item_padding = 8",
+        "  icon_width = 0",
+        "  icon_height = 0",
+        "}",
+        "",
+        "+ label {",
+        "  left = 25%",
+        "  top = 72%",
+        "  width = 50%",
+        '  align = "center"',
+        '  color = "#8b90a8"',
+        '  text = "Use arrow keys and Enter. SiOS remembers your last choice."',
+        "}",
+        "",
+    ])
+
+
 def generate_grub_cfg(
     *,
     root_uuid: str,
@@ -12,10 +47,15 @@ def generate_grub_cfg(
     esp_uuid: str | None = None,
     old_os_efi_path: str | None = "/EFI/Microsoft/Boot/bootmgfw.efi",
     old_os_bios_root: str | None = None,
+    old_os_linux_uuid: str | None = None,
+    old_os_linux_kernel: str = "/boot/vmlinuz",
+    old_os_linux_initrd: str = "/boot/initrd.img",
     kernel_path: str = "/@/boot/vmlinuz",
     initrd_path: str = "/@/boot/initrd.img",
     timeout: int = 5,
     extra_cmdline: str = "quiet",
+    theme_path: str | None = None,
+    serial_console: bool = False,
 ) -> str:
     """Generate a clean grub.cfg with ONLY 'SiOS' and (when dual-boot) 'Your old OS'."""
     lines = [
@@ -37,9 +77,33 @@ def generate_grub_cfg(
         "}",
         "insmod part_gpt",
         "insmod btrfs",
+        "insmod ext2",
         "insmod fat",
         "insmod search_fs_uuid",
-        "terminal_output console",
+    ]
+
+    if serial_console:
+        lines += [
+            "serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1",
+            "terminal_input console serial",
+            "terminal_output console serial",
+        ]
+    elif theme_path:
+        lines += [
+            "if loadfont unicode ; then",
+            "  set gfxmode=auto",
+            "  insmod all_video",
+            "  insmod gfxterm",
+            "  terminal_output gfxterm",
+            f"  set theme={theme_path}",
+            "else",
+            "  terminal_output console",
+            "fi",
+        ]
+    else:
+        lines.append("terminal_output console")
+
+    lines += [
         "",
         'menuentry "SiOS" --id sios {',
         "  savedefault",
@@ -57,6 +121,10 @@ def generate_grub_cfg(
             lines.append("  insmod chain")
             lines.append(f"  search --no-floppy --fs-uuid --set=root {esp_uuid}")
             lines.append(f"  chainloader {old_os_efi_path}")
+        elif old_os_linux_uuid:
+            lines.append(f"  search --no-floppy --fs-uuid --set=root {old_os_linux_uuid}")
+            lines.append(f"  linux {old_os_linux_kernel} root=UUID={old_os_linux_uuid} ro quiet")
+            lines.append(f"  initrd {old_os_linux_initrd}")
         elif old_os_bios_root:
             lines.append("  insmod chain")
             lines.append(f"  set root={old_os_bios_root}")

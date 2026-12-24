@@ -90,3 +90,9 @@ def run_text_installer(
         return None, False
     output_fn("No valid choice made. Nothing was changed.")
     return None, False
+
+
+def format_plain_plan_preview(plan: Any, prechecks: dict[str, Any] | None = None) -> str:
+    """Format a SmartPlan in plain words for the installer preview."""
+    from sios.install.planner import format_plan_plain_words
+    return format_plan_plain_words(plan, prechecks=prechecks)
