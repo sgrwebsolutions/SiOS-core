@@ -17,7 +17,18 @@ from sios.helper.planner import (
     infer_plan,
 )
 
+from sios.helper.screen import (
+    FocusedWindow,
+    ScreenObserver,
+    ScreenOffer,
+    infer_screen_assistance,
+)
+
 __all__ = [
+    "FocusedWindow",
+    "ScreenObserver",
+    "ScreenOffer",
+    "infer_screen_assistance",
     "HelperDecision",
     "HelperExecutionResult",
     "HelperOffer",
