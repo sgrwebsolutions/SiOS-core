@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -164,6 +165,55 @@ def _shrink_partition_in_place(
     return new_end, sios_start
 
 
+def _ensure_partition_nodes(disk_path: str) -> None:
+    """Recreate /dev nodes for partitions the kernel knows about but that are missing.
+
+    Without a running udev (e.g. minimal containers, or loop devices with
+    loop max_part=0), re-reading the partition table with ``parted`` or
+    ``partprobe`` can drop the kernel's partitions and their /dev nodes, and
+    nothing recreates them. ``partx -a`` re-adds them from the table on disk
+    (creating the nodes itself when possible); if nodes are still missing they
+    are recreated from /sys/block/<disk>/<part>/dev. No-op when everything
+    already exists or when not running as root.
+    """
+    if os.geteuid() != 0:
+        return
+    base = os.path.basename(os.path.realpath(disk_path))
+    sysdir = Path("/sys/block") / base
+    if not sysdir.is_dir():
+        sysdir = Path("/sys/class/block") / base
+        if not sysdir.is_dir():
+            return
+    def _parts() -> list[Path]:
+        try:
+            return sorted(c for c in sysdir.iterdir() if (c / "partition").is_file())
+        except OSError:
+            return []
+
+    def _table_has_parts() -> bool:
+        proc = _run(["sfdisk", "-d", disk_path], timeout=15)
+        return proc.returncode == 0 and any(
+            " : " in line and line.strip().startswith("/dev/")
+            for line in proc.stdout.splitlines()
+        )
+
+    parts = _parts()
+    if (not parts or any(not (Path("/dev") / c.name).exists() for c in parts)) and shutil.which("partx"):
+        if not parts and not _table_has_parts():
+            return
+        _run(["partx", "-a", disk_path], timeout=15)
+        parts = _parts()
+    for child in parts:
+        node = Path("/dev") / child.name
+        if node.exists():
+            continue
+        try:
+            major_s, minor_s = (child / "dev").read_text().strip().split(":")
+            os.mknod(str(node), 0o660 | stat.S_IFBLK, os.makedev(int(major_s), int(minor_s)))
+        except (OSError, ValueError):
+            continue
+
+
 def _part_path(disk_path: str, part_num: int) -> str:
     if disk_path[-1].isdigit():
         return f"{disk_path}p{part_num}"
@@ -205,6 +255,8 @@ def inspect_disk(disk_path: str) -> tuple[int, list[PartitionInfo], int]:
 
     # Parse parted machine-readable byte layout for exact start/size and free gaps
     parted_proc = _run(["parted", "-m", "-s", disk_path, "unit", "B", "print", "free"], timeout=15)
+    # parted may re-read the table and drop partition nodes when udev is absent.
+    _ensure_partition_nodes(disk_path)
     partitions: list[PartitionInfo] = []
     max_free = 0
     for line in parted_proc.stdout.splitlines():

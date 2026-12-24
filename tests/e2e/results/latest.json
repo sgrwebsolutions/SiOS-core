@@ -1,9 +1,9 @@
 {
-  "timestamp_utc": "2026-12-24T19:50:18.045379+00:00",
+  "timestamp_utc": "2026-12-24T21:08:40.856374+00:00",
   "environment": "Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)",
   "passed_count": 16,
   "total_count": 16,
-  "total_duration_s": 49.28,
+  "total_duration_s": 49.26,
   "scenarios": [
     {
       "id": "scenario_a_local_audio",
@@ -11,8 +11,8 @@
       "rms_amplitude": 0.3453,
       "title": "Play local audio file from minimal system (install audio stack + player + verify playback)",
       "passed": true,
-      "duration_s": 12.62,
-      "goal_id": "goal-60ddb0d7",
+      "duration_s": 12.87,
+      "goal_id": "goal-e769ae85",
       "pre_state": {
         "has_sox": false,
         "audio_service_running": false
@@ -49,8 +49,8 @@
       "id": "scenario_b_browser_url",
       "title": "Play song URL needing browser (ask preference -> install firefox-esr -> open headless)",
       "passed": true,
-      "duration_s": 5.24,
-      "goal_id": "goal-e5c03573",
+      "duration_s": 5.42,
+      "goal_id": "goal-69a53b1e",
       "pre_state": {
         "browser": null
       },
@@ -77,8 +77,8 @@
       "id": "scenario_c_steam_on_demand",
       "title": "Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer)",
       "passed": true,
-      "duration_s": 16.82,
-      "goal_id": "goal-26188182",
+      "duration_s": 17.03,
+      "goal_id": "goal-67ea42e1",
       "pre_state": {
         "i386": false,
         "steam_installer": false
@@ -103,8 +103,8 @@
       "id": "scenario_d_composer_unseen_task",
       "title": "Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution)",
       "passed": true,
-      "duration_s": 0.09,
-      "goal_id": "goal-e7831810",
+      "duration_s": 0.1,
+      "goal_id": "goal-fdae1f06",
       "safety_safe": true,
       "sandbox_backend": "restricted_tempdir",
       "sandbox_ok": true,
@@ -121,12 +121,12 @@
       "id": "scenario_e_whole_goal_undo",
       "title": "Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip)",
       "passed": true,
-      "duration_s": 1.9,
+      "duration_s": 2.01,
       "zip_removed": true,
-      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-e7831810'.",
+      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-fdae1f06'.",
       "firefox_before_undo": true,
       "firefox_after_undo": false,
-      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-e5c03573'."
+      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-69a53b1e'."
     },
     {
       "id": "scenario_f_self_improvement_loop",
@@ -157,7 +157,7 @@
       "id": "scenario_h_open_docx",
       "title": "Open a .docx document from minimal system (install docx2txt + verify text)",
       "passed": true,
-      "duration_s": 0.95,
+      "duration_s": 1.1,
       "pre_has_viewer": false,
       "post_has_viewer": true,
       "text_verified": true,
@@ -168,7 +168,7 @@
       "id": "scenario_i_convert_video_mp4",
       "title": "Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify)",
       "passed": true,
-      "duration_s": 3.51,
+      "duration_s": 3.68,
       "pre_has_ffmpeg": false,
       "post_has_ffmpeg": true,
       "mp4_bytes": 1274,
@@ -179,7 +179,7 @@
       "id": "scenario_j_unpack_7z",
       "title": "Unpack a .7z archive from minimal system (install 7zip + verify extracted files)",
       "passed": true,
-      "duration_s": 1.02,
+      "duration_s": 1.07,
       "pre_has_7zip": false,
       "post_has_7zip": true,
       "content_verified": true,
@@ -190,7 +190,7 @@
       "id": "scenario_k_show_pdf",
       "title": "Show a PDF from minimal system (install poppler-utils + verify text/pages)",
       "passed": true,
-      "duration_s": 3.54,
+      "duration_s": 2.26,
       "pre_has_pdf_tool": false,
       "post_has_pdf_tool": true,
       "text_verified": true,
@@ -210,7 +210,7 @@
       "id": "scenario_m_shrink_photo",
       "title": "Unseen goal: shrink photo (install ImageMagick on demand + verify PNG)",
       "passed": true,
-      "duration_s": 1.49,
+      "duration_s": 1.61,
       "pre_has_imagemagick": false,
       "post_has_imagemagick": true,
       "output_bytes": 7967,
@@ -221,7 +221,7 @@
       "id": "scenario_n_md_to_pdf",
       "title": "Unseen goal: convert Markdown to PDF (install pandoc + verify valid PDF)",
       "passed": true,
-      "duration_s": 1.93,
+      "duration_s": 1.94,
       "pdf_bytes": 681,
       "summary": "Converted e2e_notes.md to PDF.",
       "error": ""
