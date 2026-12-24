@@ -7,6 +7,9 @@ Legacy 'sios.hive.*' imports remain available as thin compatibility aliases.
 
 from __future__ import annotations
 
+import importlib
+from typing import Any
+
 TIERS = ("weak", "mid", "strong")
 TIER_FOR_PROFILE = {"nano": "weak", "lite": "weak", "standard": "mid", "performance": "strong"}
 ANTS_PROTOCOL_VERSION = 3
@@ -14,32 +17,44 @@ ANTS_PROTOCOL_VERSION = 3
 from sios.ants import (  # noqa: E402
     bulletin,
     cli,
-    comfort_gate,
     consent,
-    crypto,
-    daemon,
-    dht,
     impact,
-    ledger,
     log,
     node,
     packet,
     privacy,
     quorum,
     relay,
-    relay_circuit,
-    reputation,
-    schema,
     scrub,
-    seeds,
     settings,
     signing,
     simulate,
     tierproof,
     transport,
     verifier,
-    verify_incoming,
 )
+
+_LAZY_SUBMODULES = frozenset(
+    {
+        "comfort_gate",
+        "crypto",
+        "daemon",
+        "dht",
+        "ledger",
+        "relay_circuit",
+        "reputation",
+        "schema",
+        "seeds",
+        "verify_incoming",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_SUBMODULES:
+        return importlib.import_module(f"sios.ants.{name}")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "ANTS_PROTOCOL_VERSION",
@@ -47,29 +62,19 @@ __all__ = [
     "TIER_FOR_PROFILE",
     "bulletin",
     "cli",
-    "comfort_gate",
     "consent",
-    "crypto",
-    "daemon",
-    "dht",
     "impact",
-    "ledger",
     "log",
     "node",
     "packet",
     "privacy",
     "quorum",
     "relay",
-    "relay_circuit",
-    "reputation",
-    "schema",
     "scrub",
-    "seeds",
     "settings",
     "signing",
     "simulate",
     "tierproof",
     "transport",
     "verifier",
-    "verify_incoming",
 ]

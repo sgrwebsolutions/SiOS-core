@@ -223,6 +223,8 @@ class GoalEngine:
             advisories["launch_options"] = ctx["launch_options"]
         if ctx.get("composed_recipes"):
             advisories["composed_recipes"] = ctx["composed_recipes"]
+        if ctx.get("alternatives"):
+            advisories["alternatives"] = ctx["alternatives"]
 
         heads_up = _compute_download_heads_up(steps, self.system) if (pending_question is None and not blockers) else None
         already = (not steps) and (not blockers) and (pending_question is None)
@@ -272,7 +274,8 @@ class GoalEngine:
             )
 
         if plan.blockers:
-            msg, alts = _plain_alternatives(intent, intent.target or intent.goal_id)
+            msg, default_alts = _plain_alternatives(intent, intent.target or intent.goal_id)
+            alts = list(plan.advisories.get("alternatives") or default_alts)
             return GoalExecutionResult(
                 ok=False,
                 goal_id=intent.goal_id,

@@ -10,7 +10,7 @@ from sios.goals.schema import GoalIntent
 
 AUDIO_EXTS = (".mp3", ".flac", ".wav", ".ogg", ".opus", ".m4a", ".aac")
 PRINT_EXTS = (".pdf", ".docx", ".doc", ".odt", ".txt", ".png", ".jpg", ".jpeg")
-FILE_EXT_RE = re.compile(r"([\w./~-]+\.(?:pdf|docx?|xlsx?|pptx?|odt|txt|md|png|jpe?g|webp|svg|mp4|mkv|avi|mp3|flac|wav|ogg|exe|msi|dmg|appimage|deb|zip|tar\.gz))", re.I)
+FILE_EXT_RE = re.compile(r"([\w./~-]+\.(?:pdf|docx?|xlsx?|pptx?|odt|txt|md|png|jpe?g|webp|svg|mp4|mkv|avi|webm|mov|y4m|mp3|flac|wav|ogg|exe|msi|dmg|appimage|deb|zip|7z|rar|tar\.gz))", re.I)
 URL_RE = re.compile(r"(https?://[^\s]+|(?:www\.)?[a-z0-9-]+\.(?:com|org|net|io|fr|be|ru|dev|tv|gg|edu|gov)(?:/[^\s]*)?)", re.I)
 
 
@@ -29,6 +29,89 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
         return None
     lower = raw.lower()
     lang = _detect_lang(raw)
+
+    # 0. Deliberately impossible or OS-exclusive goals (honest alternative, never a dead end)
+    if re.search(r"\b(final cut pro|xcode|logic pro)\b", lower):
+        return GoalIntent(
+            goal_id="impossible_goal",
+            raw_text=raw,
+            target=raw,
+            language=lang,
+            params={
+                "reason": "Apple-only macOS apps (Final Cut Pro / Logic Pro / Xcode) cannot run natively on Linux because they depend on closed macOS frameworks.",
+                "alternatives": [
+                    "Install Kdenlive or DaVinci Resolve for native Linux video editing",
+                    "Install Ardour or Audacity for audio production, or VS Code / GCC / Clang for development",
+                    "Use a macOS machine or cloud macOS runner if you specifically require Apple tooling",
+                ],
+            },
+            end_state="User receives an honest explanation and workable Linux alternatives",
+            required_capabilities=["impossible_check"],
+            ready_title="Here are honest alternatives that work on this PC.",
+            ready_primary_label="Done",
+            ready_secondary_label="Manual mode",
+        )
+    if re.search(r"\b(teleport|time travel|download more ram|quantum computer|make coffee from my cpu)\b", lower):
+        return GoalIntent(
+            goal_id="impossible_goal",
+            raw_text=raw,
+            target=raw,
+            language=lang,
+            params={
+                "reason": "That request isn't physically or technically possible on a computer.",
+                "alternatives": [
+                    "If your PC feels low on memory, I can enable zram/swap or close heavy background apps",
+                    "Tell me the real-world outcome you're aiming for and I'll find a practical tool for it",
+                ],
+            },
+            end_state="User receives an honest explanation and practical alternatives",
+            required_capabilities=["impossible_check"],
+            ready_title="That isn't possible, but here is what I can do instead.",
+            ready_primary_label="Done",
+            ready_secondary_label="Manual mode",
+        )
+
+    # 0b. Convert video to mp4 / mkv / webm (EN / FR / RU)
+    m_conv = re.search(
+        r"\b(?:convert|convertis|convertir|конвертируй|перекодируй)\b.*?\b(?:to|en|в)\s+(mp4|mkv|webm)\b",
+        lower,
+    )
+    if m_conv:
+        fmt = m_conv.group(1).lower()
+        m_vf = FILE_EXT_RE.search(raw)
+        src = m_vf.group(1) if m_vf else "video"
+        dst = str(Path(src).with_suffix(f".{fmt}")) if m_vf else f"output.{fmt}"
+        return GoalIntent(
+            goal_id="convert_video",
+            raw_text=raw,
+            target=src,
+            language=lang,
+            params={"source": src, "output": dst, "format": fmt},
+            end_state=f"'{src}' is converted to '{dst}'",
+            required_capabilities=["video_converter", "video_convert"],
+            ready_title=f"Converted {Path(src).name} to {Path(dst).name}.",
+            ready_primary_label="Done",
+            ready_secondary_label="Open folder",
+        )
+
+    # 0c. Unpack / extract .7z / .rar archive (EN / FR / RU)
+    m_unp = re.search(r"\b(?:unpack|extract|unarchive|décompresse|extrais|распакуй)\b", lower)
+    m_af = FILE_EXT_RE.search(raw)
+    if m_unp and m_af and m_af.group(1).lower().endswith((".7z", ".rar")):
+        src = m_af.group(1)
+        out_dir = str(Path(src).with_suffix("")) + "_extracted"
+        return GoalIntent(
+            goal_id="unpack_archive",
+            raw_text=raw,
+            target=src,
+            language=lang,
+            params={"archive": src, "output_dir": out_dir},
+            end_state=f"'{src}' is unpacked into '{out_dir}'",
+            required_capabilities=["archive_extractor", "archive_unpack"],
+            ready_title=f"Unpacked {Path(src).name}.",
+            ready_primary_label="Done",
+            ready_secondary_label="Open folder",
+        )
 
     # 1. Fix sound / audio issues (EN / FR / RU)
     if re.search(
@@ -227,6 +310,13 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
     m_file = FILE_EXT_RE.search(raw)
     if m_file or (m_edit and re.search(r"\b(photo|image|document|pdf|docx|file|spreadsheet)\b", lower)):
         target = m_file.group(1) if m_file else m_edit.group(1).strip().rstrip(".!?")  # type: ignore[union-attr]
+        t_low = target.lower()
+        if t_low.endswith(".docx"):
+            caps = ["docx_viewer", "docx_open"]
+        elif t_low.endswith(".pdf"):
+            caps = ["pdf_viewer", "pdf_open"]
+        else:
+            caps = ["file_opener"]
         return GoalIntent(
             goal_id="open_file",
             raw_text=raw,
@@ -234,7 +324,7 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             language=lang,
             params={"file": target},
             end_state=f"'{target}' is open in a suitable app",
-            required_capabilities=["file_opener"],
+            required_capabilities=caps,
             ready_title=f"Opened {Path(target).name}.",
             ready_primary_label="Done",
             ready_secondary_label="Close",
