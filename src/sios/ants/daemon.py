@@ -21,6 +21,7 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import socket
 import struct
@@ -46,6 +47,7 @@ from sios.ants.crypto import (
 )
 from sios.ants.dht import ALPHA, K_BUCKET_SIZE, KademliaTable, PeerInfo, ProviderStore
 from sios.ants.ledger import PrivacyLedger
+from sios.ants.relay_circuit import DEFAULT_MAX_CIRCUITS, DEFAULT_RELAY_RATE_BPS, RelayCircuitManager
 from sios.ants.reputation import ReputationStore
 from sios.ants.schema import (
     MAX_UDP_FRAME_BYTES,
@@ -104,6 +106,9 @@ class AntsNode:
         require_encryption: bool = True,
         rekey_after_messages: int = DEFAULT_REKEY_AFTER_MESSAGES,
         rekey_after_seconds: float = DEFAULT_REKEY_AFTER_SECONDS,
+        enable_relay: bool = False,
+        max_relay_circuits: int = DEFAULT_MAX_CIRCUITS,
+        relay_rate_bytes_per_sec: float = DEFAULT_RELAY_RATE_BPS,
     ) -> None:
         self.signer = signer or Signer.generate()
         self.node_id = derive_node_id(self.signer.public)
@@ -151,6 +156,18 @@ class AntsNode:
         self.wire_packets_sent: int = 0
         self.wire_bytes_received: int = 0
         self.wire_packets_received: int = 0
+
+        # Opt-in zero-knowledge circuit relay (disabled by default)
+        self.enable_relay = enable_relay
+        self.relay_manager = RelayCircuitManager(
+            enabled=enable_relay,
+            max_circuits=max_relay_circuits,
+            rate_bps=relay_rate_bytes_per_sec,
+        )
+        # Client-side active relay circuits: circuit_id -> (relay_addr, remote_peer_id)
+        self._relay_circuits: dict[str, tuple[tuple[str, int], str]] = {}
+        # Known volunteer relays discovered via PONG(relay_capable=True): relay_node_id -> addr
+        self.known_relays: dict[str, tuple[str, int]] = {}
 
         # NAT / observed address learned from peers' PONGs
         self.observed_addr: tuple[str, int] | None = None
@@ -261,6 +278,16 @@ class AntsNode:
         self._sessions_by_addr[addr] = session
         self._sessions_by_node[session.peer_node_id] = session
 
+    def _send_via_relay_circuit(self, virtual_dest: tuple[str, int], raw_ant3_frame: bytes) -> bool:
+        cid = virtual_dest[0].split("relay:", 1)[1]
+        entry = self._relay_circuits.get(cid)
+        if entry is None:
+            return False
+        relay_addr, _remote_id = entry
+        frame_b64 = base64.b64encode(raw_ant3_frame).decode("ascii")
+        sent = self._send_wire("RELAY_DATA", {"circuit_id": cid, "frame_b64": frame_b64}, relay_addr)
+        return sent is not None
+
     def _send_control_frame(
         self,
         op: str,
@@ -275,6 +302,8 @@ class AntsNode:
             return False
         if self.level == "off" or self.os_mode == "local":
             return False
+        if dest[0].startswith("relay:"):
+            return self._send_via_relay_circuit(dest, frame_bytes)
         if not self.comfort.consume_bandwidth(len(frame_bytes)):
             return False
         dest_label = f"{dest[0]}:{dest[1]}"
@@ -403,6 +432,8 @@ class AntsNode:
             if session is None:
                 return None
             wire_raw = session.encrypt_frame(plain_raw)
+            if dest[0].startswith("relay:"):
+                return msg if self._send_via_relay_circuit(dest, wire_raw) else None
             if not self.comfort.consume_bandwidth(len(wire_raw)):
                 return None
             dest_label = f"{dest[0]}:{dest[1]}"
@@ -603,8 +634,10 @@ class AntsNode:
         if self.reputation.is_banned(sender_id):
             return
 
-        # Learn/refresh sender in DHT table
-        self.table.update(PeerInfo(node_id=sender_id, ip=addr[0], port=addr[1]))
+        # Learn/refresh sender in DHT table (only real IP:port, not virtual relay circuits)
+        is_relayed = addr[0].startswith("relay:")
+        if not is_relayed:
+            self.table.update(PeerInfo(node_id=sender_id, ip=addr[0], port=addr[1]))
         self.reputation.reward(sender_id, "valid_message")
 
         body = msg["body"]
@@ -616,19 +649,20 @@ class AntsNode:
 
         op = msg["op"]
         if op == "PING":
-            self._send_wire(
-                "PONG",
-                {
-                    "reply_to": msg["nonce"],
-                    "observed_ip": addr[0],
-                    "observed_port": addr[1],
-                    "level_cap": "full" if self.level == "full" else "receive",
-                },
-                addr,
-            )
+            pong_body: dict[str, Any] = {
+                "reply_to": msg["nonce"],
+                "level_cap": "full" if self.level == "full" else "receive",
+                "relay_capable": bool(self.enable_relay),
+            }
+            if not is_relayed:
+                pong_body["observed_ip"] = addr[0]
+                pong_body["observed_port"] = addr[1]
+            self._send_wire("PONG", pong_body, addr)
         elif op == "PONG":
             if "observed_ip" in body and "observed_port" in body:
                 self.observed_addr = (str(body["observed_ip"]), int(body["observed_port"]))
+            if body.get("relay_capable") and not is_relayed:
+                self.known_relays[sender_id] = addr
             self.reputation.reward(sender_id, "valid_pong")
         elif op == "FIND_NODE":
             if self.level == "full":
@@ -711,6 +745,70 @@ class AntsNode:
             self.punch_events.append((peer_id, peer_ip, peer_port))
             # Immediately initiate an encrypted UDP PING to punch through our NAT
             self._spawn_bg(self.ping((peer_ip, peer_port), timeout=1.0))
+        elif op == "RELAY_REGISTER":
+            ttl_req = body.get("ttl")
+            accepted, ttl, reason = self.relay_manager.register(sender_id, addr, ttl=ttl_req)
+            self._send_wire(
+                "RELAY_REGISTERED",
+                {"reply_to": msg["nonce"], "accepted": accepted, "ttl": ttl, "reason": reason},
+                addr,
+            )
+        elif op == "RELAY_CONNECT":
+            target_id = body["target_id"]
+            circ, reason = self.relay_manager.open_circuit(sender_id, addr, target_id)
+            if circ is None:
+                self._send_wire(
+                    "RELAY_ACCEPTED",
+                    {
+                        "reply_to": msg["nonce"],
+                        "accepted": False,
+                        "circuit_id": "",
+                        "target_id": target_id,
+                        "reason": reason,
+                    },
+                    addr,
+                )
+            else:
+                self._send_wire(
+                    "RELAY_INCOMING",
+                    {"circuit_id": circ.circuit_id, "peer_id": sender_id},
+                    circ.peer_b_addr,
+                )
+                self._send_wire(
+                    "RELAY_ACCEPTED",
+                    {
+                        "reply_to": msg["nonce"],
+                        "accepted": True,
+                        "circuit_id": circ.circuit_id,
+                        "target_id": target_id,
+                        "reason": "ok",
+                    },
+                    addr,
+                )
+        elif op == "RELAY_INCOMING":
+            cid = body["circuit_id"]
+            peer_id = body["peer_id"]
+            self._relay_circuits[cid] = (addr, peer_id)
+        elif op == "RELAY_DATA":
+            cid = body["circuit_id"]
+            frame_b64 = body["frame_b64"]
+            if cid in self._relay_circuits:
+                # We are one endpoint of this circuit: unwrap E2E Noise_XX frame!
+                try:
+                    inner = base64.b64decode(frame_b64.encode("ascii"), validate=True)
+                except Exception:
+                    return
+                vaddr = (f"relay:{cid}", 0)
+                self._handle_encrypted_datagram(inner, vaddr, f"relay:{cid}")
+            elif self.enable_relay:
+                # We are the opt-in volunteer relay: validate & forward opaque ANT3 ciphertext
+                dest_ep, rerr = self.relay_manager.validate_and_route_frame(cid, sender_id, frame_b64)
+                if dest_ep is None:
+                    if "plaintext" in rerr or "rate limit" in rerr:
+                        self.reputation.penalize(sender_id, "relay_abuse")
+                    return
+                _target_id, target_addr = dest_ep
+                self._send_wire("RELAY_DATA", {"circuit_id": cid, "frame_b64": frame_b64}, target_addr)
 
     # ------------------------------------------------------------ high-level P2P operations
 
@@ -954,6 +1052,105 @@ class AntsNode:
         await asyncio.sleep(0.03)
         peer = await self.ping(target_addr, timeout=1.0)
         return peer is not None
+
+    async def register_with_relay(
+        self,
+        relay_addr: tuple[str, int],
+        *,
+        ttl: int = 300,
+        timeout: float = 1.5,
+    ) -> bool:
+        """Register this node with an opt-in volunteer circuit relay."""
+        if not self._started:
+            return False
+        res = await self.send_rpc("RELAY_REGISTER", {"ttl": ttl}, relay_addr, timeout=timeout)
+        if res is None:
+            return False
+        msg, _ = res
+        if bool(msg["body"].get("accepted")):
+            self.known_relays[msg["sender_id"]] = relay_addr
+            self.reputation.reward(msg["sender_id"], "relay_success")
+            return True
+        return False
+
+    async def connect_via_relay(
+        self,
+        relay_addr: tuple[str, int],
+        target_node_id: str,
+        *,
+        timeout: float = 2.0,
+    ) -> tuple[str, tuple[str, int]] | None:
+        """Open an end-to-end Noise_XX encrypted circuit to target_node_id via relay_addr."""
+        if not self._started:
+            return None
+        res = await self.send_rpc("RELAY_CONNECT", {"target_id": target_node_id}, relay_addr, timeout=timeout)
+        if res is None:
+            return None
+        msg, _ = res
+        relay_id = msg["sender_id"]
+        body = msg["body"]
+        if not body.get("accepted"):
+            return None
+        cid = str(body["circuit_id"])
+        vaddr = (f"relay:{cid}", 0)
+        self._relay_circuits[cid] = (relay_addr, target_node_id)
+        # Perform full end-to-end Noise_XX handshake with target peer through the relay!
+        sess = await self.ensure_session(vaddr, timeout=timeout)
+        if sess is None or sess.peer_node_id != target_node_id:
+            self._relay_circuits.pop(cid, None)
+            self.reputation.penalize(relay_id, "relay_drop")
+            return None
+        self.reputation.reward(relay_id, "relay_success")
+        return cid, vaddr
+
+    def _ordered_relays(self, preferred: tuple[str, int] | None = None) -> list[tuple[str | None, tuple[str, int]]]:
+        out: list[tuple[str | None, tuple[str, int]]] = []
+        seen: set[tuple[str, int]] = set()
+        if preferred is not None:
+            out.append((None, preferred))
+            seen.add(preferred)
+        ranked = sorted(
+            self.known_relays.items(),
+            key=lambda kv: self.reputation.score(kv[0]),
+            reverse=True,
+        )
+        for rid, raddr in ranked:
+            if raddr not in seen and not self.reputation.is_banned(rid):
+                out.append((rid, raddr))
+                seen.add(raddr)
+        return out
+
+    async def connect_or_relay(
+        self,
+        target_node_id: str,
+        target_addr: tuple[str, int],
+        *,
+        relay_addr: tuple[str, int] | None = None,
+        timeout: float = 0.8,
+    ) -> dict[str, Any]:
+        """Connect to a peer: direct UDP -> UDP hole-punch -> automatic E2E encrypted circuit relay."""
+        # 1. Direct UDP
+        peer = await self.ping(target_addr, timeout=timeout)
+        if peer is not None and peer.node_id == target_node_id:
+            return {"connected": True, "mode": "direct", "addr": target_addr, "circuit_id": None}
+
+        # 2. UDP hole-punch via known/provided relay
+        candidates = self._ordered_relays(relay_addr)
+        for _rid, raddr in candidates:
+            punched = await self.coordinate_hole_punch(raddr, target_node_id, target_addr)
+            if punched:
+                return {"connected": True, "mode": "hole_punch", "addr": target_addr, "circuit_id": None}
+
+        # 3. Automatic fallback to zero-knowledge E2E encrypted circuit relay
+        for rid, raddr in candidates:
+            circ = await self.connect_via_relay(raddr, target_node_id, timeout=max(timeout * 2, 1.5))
+            if circ is not None:
+                cid, vaddr = circ
+                return {"connected": True, "mode": "relay", "addr": vaddr, "circuit_id": cid, "relay_addr": raddr}
+            if rid is not None:
+                self.reputation.penalize(rid, "relay_drop")
+
+        return {"connected": False, "mode": "failed", "addr": None, "circuit_id": None}
 
     def verify_privacy_ledger(self) -> dict[str, Any]:
         """Prove that every single byte sent on the UDP socket is in the outgoing ledger."""

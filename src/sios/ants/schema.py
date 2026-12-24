@@ -10,6 +10,7 @@ injections are refused BEFORE serialization.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import ipaddress
 import json
@@ -52,13 +53,19 @@ ALLOWED_OPS = frozenset(
         "PUNCH_REQ",
         "PUNCH_NOTIFY",
         "LAN_BEACON",
+        "RELAY_REGISTER",
+        "RELAY_REGISTERED",
+        "RELAY_CONNECT",
+        "RELAY_ACCEPTED",
+        "RELAY_INCOMING",
+        "RELAY_DATA",
     }
 )
 
 # Exact allowed body keys per operation (no extra keys ever permitted).
 OP_BODY_KEYS: dict[str, frozenset[str]] = {
     "PING": frozenset({"reply_to", "level_cap"}),
-    "PONG": frozenset({"reply_to", "observed_ip", "observed_port", "level_cap"}),
+    "PONG": frozenset({"reply_to", "observed_ip", "observed_port", "level_cap", "relay_capable"}),
     "FIND_NODE": frozenset({"target_id", "k"}),
     "NODES": frozenset({"reply_to", "peers"}),
     "FIND_VALUE": frozenset({"key", "k"}),
@@ -74,6 +81,12 @@ OP_BODY_KEYS: dict[str, frozenset[str]] = {
     "PUNCH_REQ": frozenset({"target_id"}),
     "PUNCH_NOTIFY": frozenset({"peer_id", "peer_ip", "peer_port"}),
     "LAN_BEACON": frozenset({"listen_port", "proto"}),
+    "RELAY_REGISTER": frozenset({"ttl"}),
+    "RELAY_REGISTERED": frozenset({"reply_to", "accepted", "ttl", "reason"}),
+    "RELAY_CONNECT": frozenset({"target_id"}),
+    "RELAY_ACCEPTED": frozenset({"reply_to", "accepted", "circuit_id", "target_id", "reason"}),
+    "RELAY_INCOMING": frozenset({"circuit_id", "peer_id"}),
+    "RELAY_DATA": frozenset({"circuit_id", "frame_b64"}),
 }
 
 # Operations that a receive-only ant is permitted to send (strictly discovery & fetch, never sharing).
@@ -90,6 +103,9 @@ RECEIVE_ONLY_ALLOWED_OPS = frozenset(
         "NOISE_HS_1",
         "NOISE_HS_2",
         "NOISE_HS_3",
+        "RELAY_REGISTER",
+        "RELAY_CONNECT",
+        "RELAY_DATA",
     }
 )
 
@@ -288,6 +304,53 @@ def _validate_body(op: str, body: dict[str, Any]) -> tuple[bool, str]:
             return False, "LAN_BEACON.listen_port invalid"
         if body.get("proto") not in ("sios-ants-v2", "sios-ants-v3"):
             return False, "LAN_BEACON.proto must be 'sios-ants-v2' or 'sios-ants-v3'"
+    elif op == "RELAY_REGISTER":
+        if "ttl" in body:
+            ttl = body["ttl"]
+            if not isinstance(ttl, int) or isinstance(ttl, bool) or not (10 <= ttl <= 3600):
+                return False, "RELAY_REGISTER.ttl must be int in [10, 3600]"
+    elif op == "RELAY_REGISTERED":
+        if "reply_to" not in body or not is_valid_hex(body["reply_to"], 16):
+            return False, "RELAY_REGISTERED.reply_to invalid"
+        if not isinstance(body.get("accepted"), bool):
+            return False, "RELAY_REGISTERED.accepted must be bool"
+        ttl = body.get("ttl", 0)
+        if not isinstance(ttl, int) or isinstance(ttl, bool) or ttl < 0:
+            return False, "RELAY_REGISTERED.ttl invalid"
+        if "reason" in body and (not isinstance(body["reason"], str) or len(body["reason"]) > 120):
+            return False, "RELAY_REGISTERED.reason invalid"
+    elif op == "RELAY_CONNECT":
+        if "target_id" not in body or not is_valid_hex(body["target_id"], 40):
+            return False, "RELAY_CONNECT.target_id must be 40 hex chars"
+    elif op == "RELAY_ACCEPTED":
+        if "reply_to" not in body or not is_valid_hex(body["reply_to"], 16):
+            return False, "RELAY_ACCEPTED.reply_to invalid"
+        if not isinstance(body.get("accepted"), bool):
+            return False, "RELAY_ACCEPTED.accepted must be bool"
+        if "target_id" not in body or not is_valid_hex(body["target_id"], 40):
+            return False, "RELAY_ACCEPTED.target_id invalid"
+        cid = body.get("circuit_id", "")
+        if body["accepted"] and not is_valid_hex(cid, 24):
+            return False, "RELAY_ACCEPTED.circuit_id must be 24 hex chars"
+        if "reason" in body and (not isinstance(body["reason"], str) or len(body["reason"]) > 120):
+            return False, "RELAY_ACCEPTED.reason invalid"
+    elif op == "RELAY_INCOMING":
+        if "circuit_id" not in body or not is_valid_hex(body["circuit_id"], 24):
+            return False, "RELAY_INCOMING.circuit_id invalid"
+        if "peer_id" not in body or not is_valid_hex(body["peer_id"], 40):
+            return False, "RELAY_INCOMING.peer_id invalid"
+    elif op == "RELAY_DATA":
+        if "circuit_id" not in body or not is_valid_hex(body["circuit_id"], 24):
+            return False, "RELAY_DATA.circuit_id invalid"
+        fb = body.get("frame_b64")
+        if not isinstance(fb, str) or not fb or len(fb) > 65000:
+            return False, "RELAY_DATA.frame_b64 invalid"
+        try:
+            raw_f = base64.b64decode(fb.encode("ascii"), validate=True)
+        except Exception:
+            return False, "RELAY_DATA.frame_b64 not valid base64"
+        if not raw_f.startswith(b"ANT3"):
+            return False, "RELAY_DATA.frame_b64 must contain an ANT3 encrypted frame"
 
     return True, ""
 
