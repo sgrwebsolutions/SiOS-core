@@ -136,6 +136,12 @@ class UIController:
     helper_state: HelperUIState = HelperUIState.HIDDEN
     helper_offer: HelperOffer | None = None
     helper_plan: HelperPlan | None = None
+    goal_question: Any = None
+    goal_plan: Any = None
+    goal_result: Any = None
+    goal_prompt: str = ""
+    helper_game_running: bool = False
+    helper_call_active: bool = False
     history: list[dict[str, str]] = field(default_factory=list)
 
     @property
@@ -217,6 +223,67 @@ class UIController:
         self.helper_offer = None
         self.helper_plan = None
 
+    def show_goal_question(self, question: Any, prompt: str = "") -> None:
+        self.screen = UIScreen.HOME
+        self.goal_question = question
+        self.goal_plan = None
+        if prompt:
+            self.goal_prompt = prompt
+
+    def show_goal_plan(self, plan: Any, prompt: str = "") -> None:
+        self.screen = UIScreen.HOME
+        self.goal_question = None
+        self.goal_plan = plan
+        if prompt:
+            self.goal_prompt = prompt
+
+    def answer_goal_question_by_voice(self, spoken_text: str) -> tuple[str, str] | None:
+        """Match a spoken STT transcript against the active preference question's options."""
+        if self.goal_question is None:
+            return None
+        from sios.goals.preferences import match_preference_option
+
+        matched = match_preference_option(spoken_text, list(self.goal_question.options))
+        if matched is None:
+            return None
+        return self.goal_question.key, matched
+
+    def clear_goal_overlays(self) -> None:
+        self.goal_question = None
+        self.goal_plan = None
+
+    def finish_goal_ready(self, result: Any) -> None:
+        self.clear_goal_overlays()
+        self.goal_result = result
+        self.finish_ready(
+            title=getattr(result, "ready_title", "Everything is ready."),
+            primary=getattr(result, "ready_primary_label", "Open now"),
+            secondary=getattr(result, "ready_secondary_label", "Later"),
+        )
+
+    def defer_current_goal(self) -> dict[str, Any] | None:
+        """Remember the ready goal when the user clicks 'Later'."""
+        res = self.goal_result
+        entry = None
+        if res is not None:
+            from sios.goals.preferences import remember_deferred_goal
+
+            entry = remember_deferred_goal(
+                goal_id=getattr(res, "goal_id", "goal"),
+                target=getattr(res, "target", ""),
+                launch_uri=getattr(res, "launch_uri", None),
+                ready_title=getattr(res, "ready_title", ""),
+            )
+        self.goal_result = None
+        self.go_home()
+        return entry
+
+    def mark_goal_active(self, goal_id: str) -> None:
+        if goal_id == "play_game":
+            self.helper_game_running = True
+        elif goal_id == "video_call":
+            self.helper_call_active = True
+
     def snapshot(self) -> dict[str, Any]:
         return {
             "screen": self.screen.value,
@@ -227,4 +294,8 @@ class UIController:
             "ready_title": self.ready_title,
             "active_folder": self.active_folder,
             "helper_state": self.helper_state.value,
+            "has_goal_question": self.goal_question is not None,
+            "has_goal_plan": self.goal_plan is not None,
+            "helper_game_running": self.helper_game_running,
+            "helper_call_active": self.helper_call_active,
         }

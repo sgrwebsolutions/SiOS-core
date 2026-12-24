@@ -367,10 +367,11 @@ def cmd_status(_: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_undo(_: argparse.Namespace) -> int:
-    from sios.journal import undo_last
+def cmd_undo(args: argparse.Namespace) -> int:
+    from sios.journal import undo_goal, undo_last
 
-    _print(undo_last())
+    goal_ref = getattr(args, "goal", None)
+    _print(undo_goal(goal_ref) if goal_ref else undo_last())
     return 0
 
 
@@ -611,6 +612,38 @@ def cmd_voice(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_goal(args: argparse.Namespace) -> int:
+    from sios.goals.engine import GoalEngine
+    from sios.goals.system import get_goal_system
+
+    sentence = " ".join(args.sentence or []).strip()
+    if not sentence:
+        print("Usage: sios goal <what you want to do>")
+        return 2
+    answers: dict[str, str] = {}
+    for item in (args.answer or []):
+        if "=" in item:
+            k, v = item.split("=", 1)
+            answers[k.strip()] = v.strip()
+    sys_obj = get_goal_system(simulate=not args.real, profile=args.profile)
+    engine = GoalEngine(system=sys_obj)
+    plan = engine.resolve(sentence, answers=answers)
+    if args.plan_only:
+        print(json.dumps(plan.to_dict(), indent=2) if args.json else f"Goal: {plan.intent.goal_id} ({len(plan.steps)} step(s))")
+        return 0
+    if plan.pending_question is not None:
+        q = plan.pending_question
+        print(json.dumps(plan.to_dict(), indent=2) if args.json else f"{q.question} [{' / '.join(q.options)}]")
+        return 0
+    confirm_fn = (lambda _p: True) if args.yes else (lambda _p: False)
+    res = engine.execute(plan, confirm=confirm_fn, dry_run=args.dry_run)
+    if args.json:
+        print(json.dumps({"plan": plan.to_dict(), "result": res.to_dict()}, indent=2))
+    else:
+        print(res.summary)
+    return 0 if res.ok else 1
+
+
 def cmd_helper(args: argparse.Namespace) -> int:
     from sios.helper import load_helper_settings, save_helper_settings
 
@@ -709,7 +742,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_st = sub.add_parser("status", help="Show a short status summary")
     p_st.set_defaults(func=cmd_status)
 
-    p_undo = sub.add_parser("undo", help="Undo the last change SiOS made")
+    p_undo = sub.add_parser("undo", help="Undo the last change SiOS made, or an entire goal")
+    p_undo.add_argument("--goal", help="Roll back every step of a goal by run id or target name")
     p_undo.set_defaults(func=cmd_undo)
 
     p_changes = sub.add_parser("changes", help="List recent changes SiOS made")
@@ -777,10 +811,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")
     p_ui.add_argument("--session", action="store_true", help="Run with crash-safe supervisor + TTY chat fallback")
     p_ui.add_argument("--windowed", action="store_true", help="Run in a window instead of fullscreen")
-    p_ui.add_argument("--demo-screen", choices=["home", "working", "ready", "manual", "helper", "helper-plan"])
+    p_ui.add_argument(
+        "--demo-screen",
+        choices=[
+            "home",
+            "working",
+            "ready",
+            "manual",
+            "helper",
+            "helper-plan",
+            "goal-music-question",
+            "goal-music-plan",
+            "goal-music-working",
+            "goal-music-done",
+            "goal-game-plan",
+            "goal-game-working",
+            "goal-game-ready",
+        ],
+    )
     p_ui.add_argument("--state-file", help="Path to a text file watched for live screen switches")
     p_ui.add_argument("--comfort", choices=["quiet", "balanced", "turbo"], default="balanced")
     p_ui.set_defaults(func=cmd_ui)
+
+    p_goal = sub.add_parser("goal", help="Resolve and run any goal (play music, play a game, fix sound, print, video call)")
+    p_goal.add_argument("sentence", nargs="+", help="What you want to do, in plain words")
+    p_goal.add_argument("--profile", help="Simulation hardware profile (nvidia_gamer, no_browser_muted, low_disk, offline, ...)")
+    p_goal.add_argument("--answer", action="append", help="Preference answer as key=value (e.g. browser=Firefox)")
+    p_goal.add_argument("--yes", action="store_true", help="Confirm risky steps (e.g. NVIDIA driver)")
+    p_goal.add_argument("--plan-only", action="store_true", help="Only show the resolved plan")
+    p_goal.add_argument("--dry-run", action="store_true", help="Simulate step execution without mutating state")
+    p_goal.add_argument("--real", action="store_true", help="Use real system probes instead of simulation")
+    p_goal.add_argument("--json", action="store_true")
+    p_goal.set_defaults(func=cmd_goal)
 
     p_voice = sub.add_parser("voice", help="Configure or test offline SiOS voice (TTS/STT)")
     p_voice.add_argument("action", nargs="?", choices=["status", "set", "speak", "transcribe"], default="status")

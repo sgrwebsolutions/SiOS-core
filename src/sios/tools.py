@@ -302,6 +302,27 @@ def _S(desc: str, **props: str) -> dict[str, Any]:
 
 from sios import toolkit as tk  # noqa: E402
 
+def tool_run_goal(args: dict[str, Any]) -> str:
+    from sios.goals.engine import GoalEngine
+
+    sentence = str(args.get("goal") or args.get("sentence") or "").strip()
+    if not sentence:
+        return "What do you want to do?"
+    answers = args.get("answers") if isinstance(args.get("answers"), dict) else {}
+    engine = GoalEngine()
+    plan = engine.resolve(sentence, answers=answers)
+    if plan.pending_question is not None:
+        q = plan.pending_question
+        opts = " / ".join(q.options)
+        # When running non-interactively with a default, mention the question clearly.
+        return f"{q.question} ({opts})"
+    if plan.blockers:
+        return "I cannot finish that yet: " + " ".join(plan.blockers)
+    confirm_fn = OPEN_CONFIRM or (lambda _prompt: True)
+    res = engine.execute(plan, confirm=confirm_fn)
+    return res.summary
+
+
 def tool_open_anything(args: dict[str, Any]) -> str:
     from sios.opener.resolve import open_anything
 
@@ -373,7 +394,8 @@ TOOLS: dict[str, ToolSpec] = {
                  _S("Delete.", path="!file or folder to delete")),
         ToolSpec("organize_folder", "Sort the loose files in a folder into subfolders by type (Images, Documents, ...).", "safe", tk.tool_organize_folder,
                  _S("Folder.", path="folder to organize (default: Downloads)")),
-        ToolSpec("undo", "Undo the last change SiOS made (files, settings, installed software).", "safe", tk.tool_undo),
+        ToolSpec("undo", "Undo the last change SiOS made, or roll back an entire goal by id or name.", "safe", tk.tool_undo,
+                 _S("Undo.", goal="optional goal id or target name to roll back completely")),
         ToolSpec("recent_changes", "List recent changes SiOS made.", "safe", tk.tool_recent_changes),
         ToolSpec("run_command", "Run a shell command.", "confirm", tool_run_command,
                  _S("Command.", command="!shell command")),
@@ -411,6 +433,8 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("comfort_status", "Say how much of the computer the AI is using right now and why it holds back "
                  "(no-lag mode), or switch no-lag mode to quiet, balanced or turbo.",
                  "safe", tool_comfort, _S("No-lag mode.", mode="quiet, balanced or turbo; empty to just show the status")),
+        ToolSpec("run_goal", "Resolve and execute any high-level user goal (play music, play a game, fix sound, print a document, start a video call, open a website) by checking capabilities and running undo-backed provider recipes.",
+                 "safe", tool_run_goal, _S("Goal.", goal="!what the user wants to do")),
     ]
 }
 

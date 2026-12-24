@@ -59,9 +59,10 @@ def record(
     *,
     entry_id: str | None = None,
     request: str = "",
+    meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Append a journal entry. `undo` is None when the action cannot be undone."""
-    entry = {
+    entry: dict[str, Any] = {
         "id": entry_id or new_id(),
         "time": datetime.now().isoformat(timespec="seconds"),
         "action": action,
@@ -70,6 +71,9 @@ def record(
         "undone": False,
         "request": request,
     }
+    if meta:
+        entry.update(meta)
+    
     with journal_path().open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, sort_keys=True) + "\n")
     return entry
@@ -165,6 +169,10 @@ def _apply_undo(undo: dict[str, Any]) -> str:
         from sios.toolkit import package_undo
 
         return package_undo(undo)
+    if kind == "goal_step":
+        from sios.goals.system import undo_goal_step
+
+        return undo_goal_step(undo)
     raise ValueError("I do not know how to undo that.")
 
 
@@ -190,6 +198,48 @@ def undo_last() -> str:
     if skipped:
         return "The last actions can't be undone (" + "; ".join(skipped[:3]) + ")."
     return "There is nothing to undo."
+
+
+def undo_goal(goal_ref: str) -> str:
+    """Roll back every journaled step tagged with a goal run id, goal_id, or target name in reverse order."""
+    needle = (goal_ref or "").strip().lower()
+    if not needle:
+        return "Which goal should I undo?"
+    entries = read_entries()
+    matched_indices: list[int] = []
+    for idx, entry in enumerate(entries):
+        if entry.get("undone") or entry.get("action") == "undo" or not entry.get("undo"):
+            continue
+        run_id = str(entry.get("goal_run_id") or "").lower()
+        gid = str(entry.get("goal_id") or "").lower()
+        target = str(entry.get("goal_target") or "").lower()
+        req = str(entry.get("request") or "").lower()
+        if (
+            needle == run_id
+            or needle == gid
+            or (target and (needle in target or target in needle))
+            or (run_id and needle in req)
+        ):
+            matched_indices.append(idx)
+
+    if not matched_indices:
+        return f"I found no undoable changes for '{goal_ref}'."
+
+    undone_count = 0
+    errors: list[str] = []
+    for idx in reversed(matched_indices):
+        entry = entries[idx]
+        try:
+            _apply_undo(entry["undo"])
+            entries[idx]["undone"] = True
+            undone_count += 1
+        except Exception as exc:
+            errors.append(f"{entry.get('description')}: {exc}")
+    _write_entries(entries)
+    record("undo", f"Undid goal '{goal_ref}' ({undone_count} step(s))", None)
+    if errors:
+        return f"Undid {undone_count} step(s) for '{goal_ref}', with {len(errors)} issue(s): {'; '.join(errors[:2])}."
+    return f"Undone: rolled back all {undone_count} step(s) for '{goal_ref}'."
 
 
 def recent(limit: int = 10) -> list[dict[str, Any]]:

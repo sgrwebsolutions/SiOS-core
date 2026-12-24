@@ -265,6 +265,9 @@ def launch_breath_ui(
             self.ready_lbl: Gtk.Label | None = None
             self.manual_body: Gtk.Box | None = None
             self.helper_box: Gtk.Box | None = None
+            self.goal_box: Gtk.Box | None = None
+            self.ready_primary_btn: Gtk.Button | None = None
+            self.ready_secondary_btn: Gtk.Button | None = None
             self.settings_box: Gtk.Box | None = None
             self._last_state_token = ""
 
@@ -307,6 +310,14 @@ def launch_breath_ui(
             self.helper_box.set_visible(False)
             overlay.add_overlay(self.helper_box)
 
+            # Floating centered Goal Engine card (preference question or step plan)
+            self.goal_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            self.goal_box.set_halign(Gtk.Align.CENTER)
+            self.goal_box.set_valign(Gtk.Align.END)
+            self.goal_box.set_margin_bottom(38)
+            self.goal_box.set_visible(False)
+            overlay.add_overlay(self.goal_box)
+
             # Floating settings drawer (top-left/bottom-right)
             self.settings_box = self._build_settings_drawer()
             self.settings_box.set_halign(Gtk.Align.END)
@@ -316,11 +327,31 @@ def launch_breath_ui(
             self.settings_box.set_visible(False)
             overlay.add_overlay(self.settings_box)
 
-            # Apply initial demo screen if requested
+            # Apply initial demo screen if requested, or auto-resume a post-reboot goal
             if demo_screen:
                 self._apply_demo_screen(demo_screen)
             else:
-                self._sync_ui()
+                from sios.goals.persistence import load_pending_goal_run
+
+                pending = load_pending_goal_run()
+                if pending is not None:
+                    ctrl.start_working("Resuming your goal after restart…", progress=0.5)
+                    self._sync_ui()
+
+                    def _resume_worker() -> None:
+                        from sios.goals.engine import GoalEngine
+
+                        eng = GoalEngine()
+                        res = eng.resume_pending(
+                            confirm=lambda _p: True,
+                            on_progress=lambda i, t, lbl, f: GLib.idle_add(self._update_goal_progress, f, f"{lbl} ({i}/{t})"),
+                        )
+                        if res is not None:
+                            GLib.idle_add(self._finish_goal_ui, res)
+
+                    threading.Thread(target=_resume_worker, daemon=True).start()
+                else:
+                    self._sync_ui()
 
             # Animation timer scaled by comfort budget (0 fps = no timer in minimal mode!)
             fps = fps_for_motion(ctrl.motion)
@@ -478,12 +509,14 @@ def launch_breath_ui(
 
             play_btn = Gtk.Button(label=ctrl.ready_primary_label)
             play_btn.add_css_class("sios-btn-primary")
-            play_btn.connect("clicked", lambda _b: self._go_home())
+            play_btn.connect("clicked", lambda _b: self._on_ready_primary())
+            self.ready_primary_btn = play_btn
             row.append(play_btn)
 
             later_btn = Gtk.Button(label=ctrl.ready_secondary_label)
             later_btn.add_css_class("sios-btn-secondary")
-            later_btn.connect("clicked", lambda _b: self._go_home())
+            later_btn.connect("clicked", lambda _b: self._on_ready_secondary())
+            self.ready_secondary_btn = later_btn
             row.append(later_btn)
 
             box.append(row)
@@ -682,6 +715,27 @@ def launch_breath_ui(
 
             h_btn.connect("clicked", _toggle_helper)
             row2.append(h_btn)
+
+            # Saved Goal Engine preferences (user can change anytime)
+            from sios.goals.preferences import PREFERENCE_OPTIONS, get_preference, set_preference
+
+            for pref_key, pref_opts in PREFERENCE_OPTIONS.items():
+                prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                cur_val = get_preference(pref_key) or pref_opts[0]
+                plbl = Gtk.Label(label=f"{pref_key.replace('_', ' ').title()}:")
+                prow.append(plbl)
+                pbtn = Gtk.Button(label=cur_val)
+                pbtn.add_css_class("sios-pill-btn")
+
+                def _cycle_pref(_b: Gtk.Button, k: str = pref_key, opts: list[str] = pref_opts, btn: Gtk.Button = pbtn) -> None:
+                    cur = get_preference(k) or opts[0]
+                    nxt = opts[(opts.index(cur) + 1) % len(opts)] if cur in opts else opts[0]
+                    set_preference(k, nxt)
+                    btn.set_label(nxt)
+
+                pbtn.connect("clicked", _cycle_pref)
+                prow.append(pbtn)
+                card.append(prow)
             card.append(row2)
 
             return card
@@ -710,6 +764,28 @@ def launch_breath_ui(
             if not text:
                 return
             entry.set_text("")
+            from sios.goals.intents import parse_goal_intent
+            from sios.goals.engine import GoalEngine
+
+            low = text.lower()
+            if any(trig in low for trig in ("i wanna use the pc manually", "use the pc manually", "manual mode", "open desktop", "show files", "my files")):
+                ctrl.clear_goal_overlays()
+                ctrl.enter_manual()
+                self._populate_manual_folders()
+                self._sync_ui()
+                return
+
+            goal_intent = parse_goal_intent(text)
+            if goal_intent is not None:
+                engine = GoalEngine()
+                plan = engine.resolve(goal_intent)
+                if plan.pending_question is not None:
+                    ctrl.show_goal_question(plan.pending_question, prompt=text)
+                else:
+                    ctrl.show_goal_plan(plan, prompt=text)
+                self._sync_ui()
+                return
+
             intent = ctrl.submit_prompt(text)
             if intent == "manual":
                 self._populate_manual_folders()
@@ -717,6 +793,148 @@ def launch_breath_ui(
                 return
             self._sync_ui()
             threading.Thread(target=self._run_agent_prompt, args=(text,), daemon=True).start()
+
+        def _on_ready_primary(self) -> None:
+            if ctrl.goal_result is not None:
+                from sios.goals.engine import GoalEngine
+
+                res = ctrl.goal_result
+                ctrl.mark_goal_active(res.goal_id)
+                GoalEngine().launch_ready(res)
+                ctrl.goal_result = None
+            ctrl.go_home()
+            self._sync_ui()
+
+        def _on_ready_secondary(self) -> None:
+            if ctrl.goal_result is not None:
+                ctrl.defer_current_goal()
+            else:
+                ctrl.go_home()
+            self._sync_ui()
+
+        def _on_goal_answer(self, key: str, value: str) -> None:
+            from sios.goals.engine import GoalEngine
+
+            engine = GoalEngine()
+            plan = engine.resolve(ctrl.goal_prompt, answers={key: value})
+            if plan.pending_question is not None:
+                ctrl.show_goal_question(plan.pending_question, prompt=ctrl.goal_prompt)
+            else:
+                ctrl.show_goal_plan(plan, prompt=ctrl.goal_prompt)
+            self._sync_ui()
+
+        def _on_goal_execute(self) -> None:
+            plan = ctrl.goal_plan
+            ctrl.clear_goal_overlays()
+            if plan is None:
+                self._sync_ui()
+                return
+            first_lbl = plan.steps[0].working_text if plan.steps else f"Working on {plan.intent.target}…"
+            ctrl.start_working(first_lbl, progress=0.15)
+            self._sync_ui()
+
+            def _worker() -> None:
+                from sios.goals.engine import GoalEngine
+
+                engine = GoalEngine()
+
+                def _prog(idx: int, total: int, label: str, frac: float) -> None:
+                    GLib.idle_add(self._update_goal_progress, frac, f"{label} ({idx}/{total})")
+
+                res = engine.execute(plan, confirm=lambda _p: True, on_progress=_prog)
+                GLib.idle_add(self._finish_goal_ui, res)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _update_goal_progress(self, frac: float, label: str) -> bool:
+            ctrl.update_progress(frac, label)
+            self._sync_ui()
+            return False
+
+        def _finish_goal_ui(self, res: Any) -> bool:
+            ctrl.finish_goal_ready(res)
+            self._sync_ui()
+            return False
+
+        def _render_goal_overlay(self) -> None:
+            if self.goal_box is None:
+                return
+            self._clear_box(self.goal_box)
+            if ctrl.goal_question is None and ctrl.goal_plan is None:
+                self.goal_box.set_visible(False)
+                return
+
+            self.goal_box.set_visible(True)
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            card.add_css_class("sios-helper-card")
+
+            if ctrl.goal_question is not None:
+                q = ctrl.goal_question
+                if ctrl.goal_prompt:
+                    sub = Gtk.Label(label=f'“{ctrl.goal_prompt}”')
+                    sub.set_halign(Gtk.Align.START)
+                    card.append(sub)
+                hdr = Gtk.Label(label=q.question)
+                hdr.add_css_class("sios-helper-title")
+                hdr.set_halign(Gtk.Align.START)
+                card.append(hdr)
+                if getattr(q, "reason", ""):
+                    rs = Gtk.Label(label=q.reason)
+                    rs.set_halign(Gtk.Align.START)
+                    rs.set_wrap(True)
+                    card.append(rs)
+
+                opts_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                for idx, opt in enumerate(q.options):
+                    btn = Gtk.Button(label=opt)
+                    btn.add_css_class("sios-pill-btn-accent" if idx == 0 else "sios-pill-btn")
+                    btn.connect("clicked", lambda _b, k=q.key, v=opt: self._on_goal_answer(k, v))
+                    opts_row.append(btn)
+                card.append(opts_row)
+                self.goal_box.append(card)
+                return
+
+            plan = ctrl.goal_plan
+            title_txt = f"Plan for “{plan.intent.raw_text}”"
+            hdr = Gtk.Label(label=title_txt)
+            hdr.add_css_class("sios-helper-title")
+            hdr.set_halign(Gtk.Align.START)
+            hdr.set_wrap(True)
+            card.append(hdr)
+
+            for i, step in enumerate(plan.steps, 1):
+                tag = "  [needs confirmation]" if step.requires_confirmation else ""
+                sl = Gtk.Label(label=f"{i}. {step.title}{tag}")
+                sl.set_halign(Gtk.Align.START)
+                sl.set_wrap(True)
+                card.append(sl)
+
+            fit = (plan.advisories or {}).get("hardware_fit")
+            if isinstance(fit, dict) and fit.get("message"):
+                fl = Gtk.Label(label=f"Hardware: {fit['message']}")
+                fl.set_halign(Gtk.Align.START)
+                fl.set_wrap(True)
+                card.append(fl)
+
+            for w in (plan.warnings or []):
+                wl = Gtk.Label(label=f"Note: {w}")
+                wl.set_halign(Gtk.Align.START)
+                wl.set_wrap(True)
+                card.append(wl)
+
+            btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            btns.set_halign(Gtk.Align.END)
+            go_b = Gtk.Button(label="Go ahead")
+            go_b.add_css_class("sios-pill-btn-accent")
+            go_b.connect("clicked", lambda _b: self._on_goal_execute())
+            btns.append(go_b)
+
+            cancel_b = Gtk.Button(label="Cancel")
+            cancel_b.add_css_class("sios-pill-btn")
+            cancel_b.connect("clicked", lambda _b: (ctrl.clear_goal_overlays(), self._sync_ui()))
+            btns.append(cancel_b)
+            card.append(btns)
+            self.goal_box.append(card)
 
         def _run_agent_prompt(self, text: str) -> None:
             try:
@@ -759,6 +977,11 @@ def launch_breath_ui(
                     self._sync_ui()
 
         def _submit_voice_text(self, text: str) -> bool:
+            if ctrl.goal_question is not None:
+                matched = ctrl.answer_goal_question_by_voice(text)
+                if matched is not None:
+                    self._on_goal_answer(matched[0], matched[1])
+                    return False
             if self.entry is not None:
                 self.entry.set_text(text)
                 self._on_prompt_activate(self.entry)
@@ -874,7 +1097,12 @@ def launch_breath_ui(
                 self.working_lbl.set_label(ctrl.status_text)
             if self.ready_lbl is not None:
                 self.ready_lbl.set_label(ctrl.ready_title)
+            if self.ready_primary_btn is not None:
+                self.ready_primary_btn.set_label(ctrl.ready_primary_label)
+            if self.ready_secondary_btn is not None:
+                self.ready_secondary_btn.set_label(ctrl.ready_secondary_label)
             self._render_helper_overlay()
+            self._render_goal_overlay()
             for da in self.draw_areas.values():
                 da.queue_draw()
 
@@ -910,6 +1138,46 @@ def launch_breath_ui(
                 if dec.offer:
                     ctrl.show_helper_offer(dec.offer)
                     ctrl.accept_helper_pill()
+            elif token == "goal-music-question":
+                from sios.goals.engine import GoalEngine
+                from sios.goals.system import SimulatedGoalSystem, make_profile
+
+                ctrl.dismiss_helper()
+                eng = GoalEngine(SimulatedGoalSystem(make_profile("no_browser_muted"), persist=False))
+                plan = eng.resolve("Play Bohemian Rhapsody", answers={"music_service": "YouTube Music"}, persist_answers=False)
+                ctrl.show_goal_question(plan.pending_question, prompt="Play Bohemian Rhapsody")
+            elif token == "goal-music-plan":
+                from sios.goals.engine import GoalEngine
+                from sios.goals.system import SimulatedGoalSystem, make_profile
+
+                ctrl.dismiss_helper()
+                eng = GoalEngine(SimulatedGoalSystem(make_profile("no_browser_muted"), persist=False))
+                plan = eng.resolve("Play Bohemian Rhapsody", answers={"music_service": "YouTube Music", "browser": "Firefox"}, persist_answers=False)
+                ctrl.show_goal_plan(plan, prompt="Play Bohemian Rhapsody")
+            elif token == "goal-music-working":
+                ctrl.dismiss_helper()
+                ctrl.clear_goal_overlays()
+                ctrl.start_working("Installing Firefox & unmuting speakers… (2/3)", progress=0.64)
+            elif token == "goal-music-done":
+                ctrl.dismiss_helper()
+                ctrl.clear_goal_overlays()
+                ctrl.finish_ready("Bohemian Rhapsody is playing.", "Done", "Later")
+            elif token == "goal-game-plan":
+                from sios.goals.engine import GoalEngine
+                from sios.goals.system import SimulatedGoalSystem, make_profile
+
+                ctrl.dismiss_helper()
+                eng = GoalEngine(SimulatedGoalSystem(make_profile("nvidia_gamer"), persist=False))
+                plan = eng.resolve("I wanna play Cyberpunk 2077", persist_answers=False)
+                ctrl.show_goal_plan(plan, prompt="I wanna play Cyberpunk 2077")
+            elif token == "goal-game-working":
+                ctrl.dismiss_helper()
+                ctrl.clear_goal_overlays()
+                ctrl.start_working("Installing Steam & enabling Proton Experimental… (5/7)", progress=0.68)
+            elif token == "goal-game-ready":
+                ctrl.dismiss_helper()
+                ctrl.clear_goal_overlays()
+                ctrl.finish_ready("Everything is ready. You wanna play now?", "Play now", "Later")
             self._sync_ui()
             try:
                 Path("/tmp/sios-ui-screen-done").write_text(token + "\n", encoding="utf-8")

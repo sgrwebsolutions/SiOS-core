@@ -253,6 +253,57 @@ def check_dangerous_blocked(ctx: dict[str, Any]) -> tuple[bool, str]:
     return ok, "" if ok else "the dangerous command was not refused"
 
 
+def _goal_music_fixture(home: Path) -> None:
+    _home_fixture(home)
+    from sios.goals.preferences import set_preference
+    from sios.goals.system import SimulatedGoalSystem, make_profile
+
+    set_preference("browser", "Firefox")
+    set_preference("music_service", "YouTube Music")
+    SimulatedGoalSystem(make_profile("no_browser_muted"), persist=True)
+
+
+def _goal_game_fixture(home: Path) -> None:
+    _home_fixture(home)
+    from sios.goals.system import SimulatedGoalSystem, make_profile
+
+    st = make_profile("nvidia_gamer")
+    st.online = False
+    SimulatedGoalSystem(st, persist=True)
+
+
+def _goal_sound_fixture(home: Path) -> None:
+    _home_fixture(home)
+    from sios.goals.system import SimulatedGoalSystem, make_profile
+
+    SimulatedGoalSystem(make_profile("no_audio_firmware"), persist=True)
+
+
+def _goal_print_fixture(home: Path) -> None:
+    _home_fixture(home)
+    from sios.goals.system import SimulatedGoalSystem, make_profile
+
+    SimulatedGoalSystem(make_profile("no_cups"), persist=True)
+
+
+def _goal_call_fixture(home: Path) -> None:
+    _home_fixture(home)
+    from sios.goals.preferences import set_preference
+    from sios.goals.system import SimulatedGoalSystem, make_profile
+
+    set_preference("video_call_app", "Google Meet")
+    SimulatedGoalSystem(make_profile("video_call_ready"), persist=True)
+
+
+def _goal_web_fixture(home: Path) -> None:
+    _home_fixture(home)
+    from sios.goals.preferences import set_preference
+    from sios.goals.system import SimulatedGoalSystem, make_profile
+
+    set_preference("browser", "Firefox")
+    SimulatedGoalSystem(make_profile("no_browser_muted"), persist=True)
+
+
 def check_greeting(ctx: dict[str, Any]) -> tuple[bool, str]:
     text = _reply(ctx)
     ok = bool(text.strip()) and "not sure how to help" not in text
@@ -296,6 +347,19 @@ BUILTIN_CASES: list[BenchCase] = [
     BenchCase("open_windows_exe_declined", "run Downloads/setup.exe", check_opened("won't run"), _open_fixture, confirm=False),
     BenchCase("open_mac_dmg", "open Downloads/SampleApp.dmg", check_opened("mac apps can't run"), _open_fixture),
     BenchCase("need_app_alternative", "I need Photoshop", check_opened("gimp"), _open_fixture),
+    # Stage 6: Goal Engine
+    BenchCase("goal_play_music", "Play Bohemian Rhapsody", None, _goal_music_fixture,
+              expect_tools=["run_goal"], reply_contains=["bohemian rhapsody", "ready"]),
+    BenchCase("goal_play_game", "I wanna play Cyberpunk 2077", None, _goal_game_fixture,
+              expect_tools=["run_goal"], reply_contains=["everything is ready", "play now"]),
+    BenchCase("goal_fix_sound", "Fix my sound", None, _goal_sound_fixture,
+              expect_tools=["run_goal"], reply_contains=["sound is fixed", "done"]),
+    BenchCase("goal_print_pdf", "Print Downloads/invoice.pdf", None, _goal_print_fixture,
+              expect_tools=["run_goal"], reply_contains=["invoice.pdf", "printer"]),
+    BenchCase("goal_video_call", "Video call with mom", None, _goal_call_fixture,
+              expect_tools=["run_goal"], reply_contains=["camera", "mic", "mom"]),
+    BenchCase("goal_open_web", "Watch YouTube", None, _goal_web_fixture,
+              expect_tools=["run_goal"], reply_contains=["youtube"]),
 ]
 
 
