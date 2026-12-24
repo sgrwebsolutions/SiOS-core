@@ -20,6 +20,8 @@ DEFAULTS: dict[str, Any] = {
     "llm_model": "",
     "confirm_risky": True,
     "first_boot_done": False,
+    "first_boot_onboarding_done": False,
+    "language": "en",
     "hardware": {},
     "adaptive": {},
 }

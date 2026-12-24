@@ -16,6 +16,7 @@ class UIScreen(str, Enum):
     WORKING = "working"
     READY = "ready"
     MANUAL = "manual"
+    FIRST_BOOT = "first_boot"
 
 
 class HelperUIState(str, Enum):
@@ -140,6 +141,7 @@ class UIController:
     helper_state: HelperUIState = HelperUIState.HIDDEN
     helper_offer: HelperOffer | None = None
     helper_plan: HelperPlan | None = None
+    first_boot_flow: Any = None
     goal_question: Any = None
     goal_plan: Any = None
     goal_result: Any = None
@@ -311,3 +313,11 @@ class UIController:
             "helper_game_running": self.helper_game_running,
             "helper_call_active": self.helper_call_active,
         }
+
+    def start_first_boot(self, flow: Any) -> None:
+        self.first_boot_flow = flow
+        self.screen = UIScreen.FIRST_BOOT
+
+    def finish_first_boot(self) -> None:
+        self.first_boot_flow = None
+        self.screen = UIScreen.HOME
