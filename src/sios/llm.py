@@ -107,6 +107,16 @@ class MockLLM:
                 backend=self.name,
             )
 
+        if re.search(r"^(?:please\s+)?(?:run|execute|open|launch|start)\s+(?:this\s+|the\s+)?\S+\.(?:exe|msi|dmg|pkg|appimage|deb)\b", lower) \
+                or re.search(r"^(?:please\s+)?(?:open|launch)\s+(?:this|that|it)\b", lower) \
+                or re.search(r"^(?:please\s+)?open\s+(?!the file\b|https?://)\S+", lower) \
+                or re.search(r"^(?:i\s+)?(?:need|want)\s+(?:to\s+use\s+)?(?!to\b|you\b).+", lower) and not re.search(r"help|undo", lower):
+            return LLMResponse(
+                text="",
+                tool_calls=[ToolCall("open_anything", {"target": text})],
+                backend=self.name,
+            )
+
         if lower.startswith("run ") or lower.startswith("execute "):
             cmd = text.split(" ", 1)[1]
             return LLMResponse(

@@ -26,6 +26,10 @@ def static_checks(packet: dict[str, Any]) -> tuple[bool, str]:
     ok, why = check_signature(packet)
     if not ok:
         return False, why
+    if packet.get("type") == "recipe":
+        from sios.opener.hiverecipes import check_recipe_packet
+
+        return check_recipe_packet(packet)
     if packet.get("type") != "improvement":
         return False, "not an improvement packet"
     body = packet["body"]
@@ -52,6 +56,10 @@ def sandbox_retest(packet: dict[str, Any], root: Path | None = None) -> dict[str
         return {"verdict": "fail", "reason": why, "stage": "static", "executed": False}
 
     body = packet["body"]
+    if packet.get("type") == "recipe":
+        from sios.opener.hiverecipes import verify_recipe
+
+        return verify_recipe(packet)
     parent = Path(tempfile.mkdtemp(prefix="sios-hive-verify-"))
     copy = parent / "tree"
     try:

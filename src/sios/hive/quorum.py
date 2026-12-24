@@ -38,6 +38,7 @@ def rate_limited(log: HiveLog) -> set[str]:
         "improvement": MAX_IMPROVEMENTS_PER_AUTHOR_PER_DAY,
         "verification": MAX_VERIFICATIONS_PER_AUTHOR_PER_DAY,
         "bulletin": MAX_BULLETIN_PER_AUTHOR_PER_DAY,
+        "recipe": MAX_IMPROVEMENTS_PER_AUTHOR_PER_DAY,
     }
     counts: dict[tuple[str, str, str], int] = defaultdict(int)
     ignored: set[str] = set()
@@ -68,7 +69,9 @@ def improvements(log: HiveLog) -> dict[str, dict[str, Any]]:
     gone = deleted_authors(log)
     withdrawn = withdrawn_targets(log)
     out = {}
-    for _, p in log.packets("improvement"):
+    for _, p in log.packets():
+        if p["type"] not in {"improvement", "recipe"}:
+            continue
         pid = packet_id(p)
         if pid in ignored or p["author"] in gone or pid in withdrawn:
             continue
@@ -140,7 +143,7 @@ def _status(pid: str, packet: dict[str, Any], verifs: list[dict[str, Any]], rep:
 
 
 def cell_status(log: HiveLog) -> dict[str, dict[str, Any]]:
-    """Status of every improvement in the log: sealed, rejected or pending."""
+    """Status of every improvement and recipe in the log: sealed, rejected or pending."""
     imps = improvements(log)
     verifs = collect_verifications(log)
     rep = reputation(log)

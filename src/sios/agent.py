@@ -171,6 +171,10 @@ class Agent:
                 return "Okay, I will not do that."
         try:
             args = call.arguments if isinstance(call.arguments, dict) else {}
+            if call.name == "open_anything":
+                import sios.tools as tools_module
+
+                tools_module.OPEN_CONFIRM = self.confirm
             return spec.handler(args)
         except Exception as exc:  # Keep the chat alive if a tool fails.
             return f"That action failed: {exc}"

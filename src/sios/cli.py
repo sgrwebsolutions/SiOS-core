@@ -261,6 +261,39 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return 0 if report["passed"] == report["total"] else 1
 
 
+def cmd_open(args: argparse.Namespace) -> int:
+    from sios.opener.resolve import open_anything
+
+    def ask(question: str) -> bool:
+        if args.yes:
+            return True
+        if not sys.stdin.isatty():
+            return False
+        try:
+            return input(question + " [y/N] ").strip().lower() in {"y", "yes"}
+        except (EOFError, KeyboardInterrupt):
+            return False
+
+    result = open_anything(" ".join(args.target), confirm=ask)
+    _print(result.reply)
+    if args.explain:
+        _print("Tried: " + ", ".join(result.tried))
+        if result.isolation:
+            _print("Isolation: " + result.isolation)
+    return 0 if result.ok else 1
+
+
+def cmd_recipes(_: argparse.Namespace) -> int:
+    from sios.opener.recipes import load_recipes
+
+    items = load_recipes()
+    if not items:
+        _print("No recipes saved yet.")
+    for key, r in sorted(items.items()):
+        _print(f"{key}: {r.get('strategy')}" + (f" ({r['package']})" if r.get("package") else "") + f" [{r.get('verified_tier')} hardware]")
+    return 0
+
+
 def cmd_demo(_: argparse.Namespace) -> int:
     return run_demo()
 
@@ -364,6 +397,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.set_defaults(func=cmd_bench)
 
     add_hive_parser(sub)
+
+    p_open = sub.add_parser("open", help="Open a file, run a program, or get an app: SiOS finds the best way")
+    p_open.add_argument("target", nargs="+", help="File path, app name, or request")
+    p_open.add_argument("--yes", action="store_true", help="Answer yes to the one safety question for downloaded programs")
+    p_open.add_argument("--explain", action="store_true", help="Show which ways were tried")
+    p_open.set_defaults(func=cmd_open)
+
+    p_recipes = sub.add_parser("recipes", help="Show saved open-anything recipes")
+    p_recipes.set_defaults(func=cmd_recipes)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)
