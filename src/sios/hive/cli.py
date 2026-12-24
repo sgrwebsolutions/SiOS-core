@@ -9,7 +9,11 @@ from sios.hive import bulletin, consent, impact, node, privacy, settings, transp
 
 
 def add_parser(subparsers: argparse._SubParsersAction) -> None:
-    p = subparsers.add_parser("hive", help="Opt-in Hive: share and verify improvements with other SiOS PCs")
+    p = subparsers.add_parser(
+        "ants",
+        aliases=["hive"],
+        help="Opt-in Ants network: share and verify improvements with other SiOS PCs (alias: hive)",
+    )
     hs = p.add_subparsers(dest="hive_command")
 
     hs.add_parser("status", help="Show Hive level, signing method, mirrors, and log integrity")
@@ -81,7 +85,7 @@ def cmd_hive(args: argparse.Namespace) -> int:
         return 0
     if cmd == "level":
         if not args.value:
-            print(f"Hive level: {settings.get_level()} (choices: full, receive, off)")
+            print(f"Ants level: {settings.get_level()} (choices: full, receive, off)")
             return 0
         ok, msg = settings.set_level(args.value, confirm=True)
         print(msg)
@@ -227,7 +231,7 @@ def cmd_hive(args: argparse.Namespace) -> int:
         from sios.hive.relay import HiveRelay
 
         relay = HiveRelay(args.log_path or node.log_dir(), host=args.host, port=args.port)
-        print(f"SiOS Hive relay listening on {relay.url} (Ctrl-C to stop)")
+        print(f"SiOS Ants relay listening on {relay.url} (Ctrl-C to stop)")
         try:
             relay.server.serve_forever()
         except KeyboardInterrupt:

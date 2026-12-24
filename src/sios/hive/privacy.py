@@ -81,13 +81,13 @@ def format_shared(log: HiveLog | None = None, *, raw: bool = False) -> str:
     items = my_published_packets(log)
     level = settings.get_level()
     if not items:
-        return f"This computer has shared nothing with the Hive (current level: {level})."
-    lines = [f"What this computer shared with the Hive ({len(items)} packet(s), level: {level}):"]
+        return f"This computer has shared nothing with Ants (current level: {level})."
+    lines = [f"What this computer shared with Ants ({len(items)} packet(s), level: {level}):"]
     for item in items:
         lines.append("  - " + item["summary"])
         if raw:
             lines.append(json.dumps(item["packet"], indent=4, sort_keys=True, ensure_ascii=False))
-    lines.append("To ask the Hive to withdraw your contributions, run: sios hive delete")
+    lines.append("To ask the network to withdraw your contributions, run: sios ants delete")
     return "\n".join(lines)
 
 
@@ -133,7 +133,7 @@ def audit(log: HiveLog | None = None) -> dict[str, Any]:
 
 def format_audit(report: dict[str, Any]) -> str:
     lines = [
-        f"Hive privacy audit: {'PASS' if report['ok'] else 'ISSUES FOUND'}",
+        f"Ants privacy audit: {'PASS' if report['ok'] else 'ISSUES FOUND'}",
         f"  Packets checked: {report['packets_checked']} (level: {report['level']})",
     ]
     if report["privacy_issues"]:

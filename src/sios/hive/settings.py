@@ -28,7 +28,7 @@ LEVELS = ("off", "receive", "full")
 CONSENT_VERSION = "v1"
 
 CONSENT_TEXT = (
-    "Join the Hive? 🐝 Every SiOS learns from the others, like bees building one honeycomb. "
+    "Join the Ants? 🐜 Every SiOS learns from the others, like ants building one colony. "
     "Only tested fixes are shared, never your files, chats or anything personal. "
     "Every fix is checked by many computers before anyone uses it, which we call proof of verification. "
     "You can change this anytime."
@@ -164,19 +164,19 @@ def set_level(
     update_settings(**updates)
     if target == "full":
         identity()
-        sharing_log("level", "Switched Hive level to full (receive, verify, and share).", level=target, consent=consent)
+        sharing_log("level", "Switched Ants level to full (receive, verify, and share).", level=target, consent=consent)
         note = ""
         if mode() == "local":
             note = " You are in local mode, so nothing is shared until you switch to connected mode."
-        return True, "Hive is set to full (receive, verify, and share). Turn it off anytime with: sios hive level off." + note
+        return True, "Ants is set to full (receive, verify, and share). Turn it off anytime with: sios ants level off." + note
     if target == "receive":
-        sharing_log("level", "Switched Hive level to receive (pull sealed fixes only; publish nothing).", level=target, consent=consent)
+        sharing_log("level", "Switched Ants level to receive (pull sealed fixes only; publish nothing).", level=target, consent=consent)
         note = ""
         if mode() == "local":
             note = " You are in local mode, so nothing is pulled until you switch to connected mode."
-        return True, "Hive is set to receive (pull tested fixes only; nothing is shared or published)." + note
-    sharing_log("level", "Switched Hive level to off. Fully private and offline.", level=target, consent=consent)
-    return True, "Hive is off. Nothing is shared or pulled."
+        return True, "Ants is set to receive (pull tested fixes only; nothing is shared or published)." + note
+    sharing_log("level", "Switched Ants level to off. Fully private and offline.", level=target, consent=consent)
+    return True, "Ants is off. Nothing is shared or pulled."
 
 
 def record_decide_later(now: datetime | None = None) -> str:
@@ -185,8 +185,8 @@ def record_decide_later(now: datetime | None = None) -> str:
     ts = (now or datetime.now()).isoformat(timespec="seconds")
     update_settings(decide_later_at=ts, intro_shown_count=count)
     if count >= 2:
-        return "Okay, keeping the Hive off. I will not ask again. You can change it anytime with: sios hive level full|receive|off."
-    return "Okay, keeping the Hive off for now. I will ask once more in a week, then never again."
+        return "Okay, keeping Ants off. I will not ask again. You can change it anytime with: sios ants level full|receive|off."
+    return "Okay, keeping Ants off for now. I will ask once more in a week, then never again."
 
 
 def should_prompt_consent(now: datetime | None = None) -> bool:

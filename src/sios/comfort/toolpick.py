@@ -37,7 +37,7 @@ GROUPS: dict[str, tuple[set[str], str]] = {
     "settings": (
         {"settings", "change_setting", "set_mode", "mode_status", "recall", "forget", "recent_changes", "comfort_status"},
         r"\b(setting|settings|mode|confirm|confirmation|remember|recall|forget|preference|language|comfort|"
-        r"quiet|turbo|balanced|hive|honey|shared|audit|réglage|настрой)\w*",
+        r"quiet|turbo|balanced|ants|ant|hive|honey|shared|audit|réglage|настрой)\w*",
     ),
     "improve": (
         {"improve_self", "rollback", "recent_changes"},

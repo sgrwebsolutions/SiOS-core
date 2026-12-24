@@ -172,10 +172,6 @@ def compare_mirrors(
         ok, why = mlog.verify()
         if not ok:
             return False, f"mirror {url} failed integrity check: {why}", None
-        if known_size and known_head:
-            ok_c, why_c = mlog.check_consistency(known_size, known_head)
-            if not ok_c:
-                return False, f"mirror {url} disagrees with remembered history (possible truncation/rewrite): {why_c}", None
         entries_by_mirror[url] = mlog.entries()
 
     # Pairwise prefix comparison across all mirrors -> catches split-view attacks.
@@ -192,6 +188,12 @@ def compare_mirrors(
                         f"split-view detected between mirrors {u1} and {u2} at entry #{k + 1}; refusing to proceed",
                         None,
                     )
+
+    if known_size and known_head:
+        for url, mlog in mirror_logs.items():
+            ok_c, why_c = mlog.check_consistency(known_size, known_head)
+            if not ok_c:
+                return False, f"mirror {url} disagrees with remembered history (possible truncation/rewrite): {why_c}", None
 
     # Also cross-check signed heads across mirrors at identical sizes.
     seen_heads: dict[int, tuple[str, str]] = {}

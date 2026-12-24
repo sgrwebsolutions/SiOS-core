@@ -406,7 +406,7 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("open_anything", "Open a file, run a downloaded program, or get an app the user asks for. "
                  "SiOS finds the best way by itself: a native Linux app, a Linux alternative, or Windows compatibility (Wine).",
                  "safe", tool_open_anything, _S("What to open.", target="!file path, app name, or the user's request")),
-        ToolSpec("hive_control", "Manage the Hive: set level (full, receive, off), show what this computer shared, run privacy audit, or show impact and honey.",
+        ToolSpec("hive_control", "Manage the Ants network: set level (full, receive, off), show what this computer shared, run privacy audit, or show impact and honey.",
                  "safe", tool_hive, _S("Hive action.", action="status, shared, audit, impact, or a level", level="full, receive, or off")),
         ToolSpec("comfort_status", "Say how much of the computer the AI is using right now and why it holds back "
                  "(no-lag mode), or switch no-lag mode to quiet, balanced or turbo.",

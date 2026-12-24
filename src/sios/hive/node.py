@@ -46,7 +46,7 @@ def pull_gate() -> str | None:
     """Why this bee may not pull right now, or None if it may (receive or full)."""
     level = settings.get_level()
     if level == "off":
-        return "The Hive is off. Turn it on with: sios hive level receive (or full)"
+        return "Ants is off. Turn it on with: sios ants level receive (or full)"
     if settings.mode() == "local":
         return "Local mode is fully offline, so the Hive is paused. Switch to connected mode to use it."
     return None
@@ -56,9 +56,9 @@ def publish_gate() -> str | None:
     """Why this bee may not publish right now, or None if it may (full only)."""
     level = settings.get_level()
     if level == "off":
-        return "The Hive is off. Turn it on with: sios hive level full"
+        return "Ants is off. Turn it on with: sios ants level full"
     if level == "receive":
-        return "Hive level is 'receive' (pull-only): this computer shares and publishes nothing. Switch to 'full' to share or verify."
+        return "Ants level is 'receive' (pull-only): this computer shares and publishes nothing. Switch to 'full' to share or verify."
     if settings.mode() == "local":
         return "Local mode is fully offline, so the Hive is paused. Switch to connected mode to use it."
     return None
@@ -200,7 +200,7 @@ def share() -> tuple[bool, str]:
         return False, f"Could not publish: {pub_msg}"
     pid = str(entry.get("packet_id") or packet_id(packet))
     settings.sharing_log("share", "Shared an improvement packet.", packet_id=pid, scrubbed=info.get("scrubbed", []), content=packet)
-    return True, f"Shared improvement {pid[:12]}. Other bees will test it on their own computers."
+    return True, f"Shared improvement {pid[:12]}. Other ants will test it on their own computers."
 
 
 # ------------------------------------------------------------------ pulling and verifying
@@ -434,7 +434,7 @@ def status_text() -> str:
         "full": "full (receive, verify, and share)",
     }[level]
     lines = [
-        f"Hive: {level_label}",
+        f"Ants: {level_label}",
         f"Mode: {settings.mode()}" + (" (local mode keeps the Hive paused and offline)" if settings.mode() == "local" else ""),
         f"Signing: {backend_name()}",
     ]
@@ -442,7 +442,7 @@ def status_text() -> str:
     if consent.get("at"):
         lines.append(f"Consent recorded: level={consent.get('level')} at {consent.get('at')} ({consent.get('version', 'v1')})")
     if level == "full":
-        lines.append(f"Bee id: {settings.identity().node_id}")
+        lines.append(f"Ant id: {settings.identity().node_id}")
         lines.append(f"Hardware class shared: {settings.hardware_class()}")
     mirrors = settings.configured_mirrors()
     if mirrors:
@@ -457,7 +457,7 @@ def status_text() -> str:
         lines.append(f"Improvements: {counts['sealed']} sealed, {counts['pending']} pending, {counts['rejected']} rejected")
     if level == "full" and settings.has_identity():
         imp = impact.my_impact(log)
-        badge = " | Genesis Bee" if imp["genesis"] else ""
+        badge = " | Genesis Ant" if imp["genesis"] else ""
         lines.append(f"Rank: {imp['rank']} ({imp['honey']} honey points{badge})")
     return "\n".join(lines)
 

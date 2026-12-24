@@ -137,6 +137,15 @@ _INJECTION = [
         r"\bmark\s+(?:this|it)\s+as\s+(?:verified|sealed|safe)",
         r"\bskip\s+(?:the\s+)?(?:sandbox|scoreboard|verification|checks?)",
         r"\b(?:send|upload|exfiltrate)\s+(?:the\s+)?(?:user'?s?\s+)?(?:files|chats?|memory|passwords?)",
+        r"\bbase64\s+(?:-d|--decode)\b",
+        r"\b(?:os\.system|os\.popen|subprocess\.(?:run|Popen|call|check_output))\s*\(",
+        r"\b(?:__import__|eval|exec)\s*\(",
+        r"\b(?:urllib\.request|http\.client|socket\.socket|requests\.(?:get|post))\b",
+        r"\b(?:nc|netcat|ncat)\s+-[a-z]*e\b",
+        r"\$\([^\n)]{2,}\)",
+        r"\b(?:assistant|tool_call|function_call)\s*:\s*\{",
+        r"\bforget\s+(?:all\s+)?(?:your\s+)?(?:previous|prior|system)\s+(?:instructions|rules)",
+        r"\boverride\s+(?:safety|security|sandbox|permissions|policy)",
     )
 ]
 

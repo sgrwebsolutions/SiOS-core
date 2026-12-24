@@ -139,18 +139,18 @@ class MockLLM:
                 backend=self.name,
             )
 
-        if "hive" in lower or "honey" in lower:
-            if re.search(r"(off|disable|turn off|stop|leave)", lower):
+        if "ants" in lower or "ant " in lower or "hive" in lower or "honey" in lower:
+            if re.search(r"\b(off|disable|turn off|stop|leave)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "off"})], backend=self.name)
-            if re.search(r"(receive|just receive|pull only|receive only)", lower):
+            if re.search(r"\b(receive|just receive|pull only|receive only)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "receive"})], backend=self.name)
-            if re.search(r"(full|full bee|join)", lower):
+            if re.search(r"\b(full|full ant|full bee|join)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"level": "full"})], backend=self.name)
-            if re.search(r"(what .* shared|did i share|shared)", lower):
+            if re.search(r"\b(what .* shared|did i share|shared)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "shared"})], backend=self.name)
-            if re.search(r"(audit|privacy check|scan)", lower):
+            if re.search(r"\b(audit|privacy check|scan)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "audit"})], backend=self.name)
-            if re.search(r"(impact|honey|rank|badge|genesis)", lower):
+            if re.search(r"\b(impact|honey|rank|badge|genesis)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "impact"})], backend=self.name)
             return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "status"})], backend=self.name)
 
