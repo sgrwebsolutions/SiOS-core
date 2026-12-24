@@ -1,0 +1,126 @@
+{
+  "timestamp_utc": "2026-12-24T14:57:19.276827+00:00",
+  "environment": "Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)",
+  "passed_count": 5,
+  "total_count": 5,
+  "total_duration_s": 40.73,
+  "scenarios": [
+    {
+      "id": "scenario_a_local_audio",
+      "title": "Play local audio file from minimal system (install audio stack + player + verify playback)",
+      "passed": true,
+      "duration_s": 14.02,
+      "goal_id": "goal-4746afde",
+      "pre_state": {
+        "has_sox": false,
+        "audio_service_running": false
+      },
+      "post_state": {
+        "audio_service_running": true,
+        "sinks": [
+          "auto_null"
+        ],
+        "has_player": true,
+        "playback_event": {
+          "action": "play_local_audio",
+          "player": "paplay",
+          "target": "/tmp/e2e_song.wav",
+          "ok": true,
+          "sink": "0\tauto_null\tmodule-null-sink.c\ts16le 2ch 44100Hz\tIDLE"
+        }
+      },
+      "steps_completed": [
+        "Start PipeWire audio service",
+        "Switch audio output from none to default",
+        "Unmute audio output and set comfortable volume",
+        "Install local audio player (sox)",
+        "Play '/tmp/e2e_song.wav' locally"
+      ],
+      "summary": "Ready to play /tmp/e2e_song.wav.",
+      "error": ""
+    },
+    {
+      "id": "scenario_b_browser_url",
+      "title": "Play song URL needing browser (ask preference -> install firefox-esr -> open headless)",
+      "passed": true,
+      "duration_s": 6.37,
+      "goal_id": "goal-c7314471",
+      "pre_state": {
+        "browser": null
+      },
+      "asked_browser_preference": true,
+      "post_state": {
+        "firefox_esr_installed": true,
+        "launch_event": {
+          "action": "launch_uri",
+          "browser": "firefox-esr",
+          "uri": "https://example.com",
+          "headless": true,
+          "screenshot": "/root/.sios-e2e/e2e_browser_shot.png",
+          "ok": true
+        }
+      },
+      "steps_completed": [
+        "Install Firefox browser",
+        "Open https://example.com"
+      ],
+      "summary": "Ready to open https://example.com.",
+      "error": ""
+    },
+    {
+      "id": "scenario_c_steam_on_demand",
+      "title": "Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer)",
+      "passed": true,
+      "duration_s": 18.06,
+      "goal_id": "goal-a8dcd23a",
+      "pre_state": {
+        "i386": false,
+        "steam_installer": false
+      },
+      "post_state": {
+        "i386": true,
+        "contrib_enabled": true,
+        "steam_installer_installed": true
+      },
+      "steps_completed": [
+        "Enable 32-bit (i386) multiarch support",
+        "Enable contrib and non-free package repositories",
+        "Install Steam",
+        "Install GameMode for smoother frame pacing",
+        "Sign in to Steam (official window \u2014 SiOS never stores passwords)"
+      ],
+      "summary": "I couldn't finish 'Sign in to Steam (official window \u2014 SiOS never stores passwords)' right now, even after trying backup options. Nothing was left broken. You can try: Try running Steam in Manual Mode to inspect the library.",
+      "error": "",
+      "note": "Steam account sign-in is intentionally skipped in headless E2E (user signs in interactively)."
+    },
+    {
+      "id": "scenario_d_composer_unseen_task",
+      "title": "Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution)",
+      "passed": true,
+      "duration_s": 0.1,
+      "goal_id": "goal-b37ecff3",
+      "safety_safe": true,
+      "sandbox_backend": "restricted_tempdir",
+      "sandbox_ok": true,
+      "output_zip": "/tmp/e2e_photos/photos.zip",
+      "zip_contents": [
+        "beach.jpg",
+        "mountain.jpg",
+        "notes.txt"
+      ],
+      "summary": "Done. Your photos are zipped.",
+      "error": ""
+    },
+    {
+      "id": "scenario_e_whole_goal_undo",
+      "title": "Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip)",
+      "passed": true,
+      "duration_s": 2.18,
+      "zip_removed": true,
+      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-b37ecff3'.",
+      "firefox_before_undo": true,
+      "firefox_after_undo": false,
+      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-c7314471'."
+    }
+  ]
+}
