@@ -1,0 +1,308 @@
+"""GTK widget that shows the Breath evolved liquid-glass form.
+
+Two renderers share one look:
+* ``gl``     - Gtk.GLArea + the GLSL shader (assets/glass/glass.frag), live morph.
+* ``frames`` - pre-rendered loop of the same animation (assets/glass/frames),
+               drawn with Cairo; a single still frame when motion is off.
+
+The GL path falls back to frames automatically on any error, and a marker file
+written before the GL context is created makes the next start skip GL if the
+previous attempt crashed the process.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from sios.ui.glassform import ASSET_DIR, choose_renderer, gl_failure_marker
+
+FRAME_DIR = ASSET_DIR / "frames"
+
+# form display size: sprite pixels per widget "unit".  Each form is drawn at
+# FORM_PX sprite pixels per `size` logical pixels.
+FORM_UNITS = {
+    # sprite pixels that correspond to the widget height
+    # (smaller value = bigger form).  Sized so the form fills roughly the same
+    # share of the screen as in the owner's "Breath evolved" mockup.
+    "home": 480.0,
+    "ready": 450.0,
+    "working": 520.0,
+}
+
+MODE_IDS = {"home": 0, "working": 1, "ready": 2, "listening": 3, "speaking": 4, "mini": 0}
+
+
+def frame_files(form: str) -> list[Path]:
+    d = FRAME_DIR / form
+    if not d.is_dir():
+        return []
+    return sorted(d.glob("*.png"))
+
+
+class GlassFormView:
+    """Wraps either a GLArea or a DrawingArea in a Gtk.Stack."""
+
+    def __init__(
+        self,
+        Gtk: Any,
+        *,
+        form: str,
+        width: int,
+        height: int,
+        renderer: str,
+        animated: bool,
+        state_getter: Callable[[], tuple[str, float]],
+    ) -> None:
+        self.Gtk = Gtk
+        self.form = form  # home / ready / working
+        self.renderer = renderer
+        self.animated = animated
+        self.state_getter = state_getter
+        self.t0 = time.monotonic()
+        self.gl_area: Any = None
+        self.gl_renderer: Any = None
+        self.frames: list[Any] = []
+        self.liquid_frames: list[Any] = []
+        self.frame_area: Any = None
+        self.failed = False
+
+        stack = Gtk.Stack()
+        stack.set_size_request(width, height)
+        stack.set_halign(Gtk.Align.CENTER)
+        stack.set_valign(Gtk.Align.CENTER)
+        self.stack = stack
+        self._build_frames(width, height)
+        if renderer == "gl":
+            self._build_gl(width, height)
+        stack.set_visible_child_name("gl" if self.gl_area is not None else "frames")
+
+    @property
+    def widget(self) -> Any:
+        return self.stack
+
+    @property
+    def active_renderer(self) -> str:
+        return "gl" if self.stack.get_visible_child_name() == "gl" else "frames"
+
+    # -- frames -------------------------------------------------------------
+    def _build_frames(self, width: int, height: int) -> None:
+        Gtk = self.Gtk
+        da = Gtk.DrawingArea()
+        da.set_content_width(width)
+        da.set_content_height(height)
+        da.set_draw_func(self._draw_frame)
+        self.frame_area = da
+        self.stack.add_named(da, "frames")
+
+    def _load_frames(self) -> None:
+        if self.frames:
+            return
+        import gi
+
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+
+        state, _ = self.state_getter()
+        form = self._frame_form(state)
+        files = frame_files(form)
+        if not files:
+            # fall back to the still sprite
+            from sios.ui.glassform import SPRITES
+
+            name = {"home": "home", "ready": "ready", "working": "shell"}[form]
+            files = [ASSET_DIR / SPRITES[name]]
+        self.frames = [GdkPixbuf.Pixbuf.new_from_file(str(f)) for f in files]
+        self.frames_form = form
+
+    def _frame_form(self, state: str) -> str:
+        if self.form == "working":
+            return "working"
+        if self.form == "ready":
+            return "ready"
+        return "home"
+
+    def _load_liquid(self) -> None:
+        if self.liquid_frames:
+            return
+        import gi
+
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+
+        files = frame_files("liquid") or [ASSET_DIR / "work_liquid.png"]
+        self.liquid_frames = [GdkPixbuf.Pixbuf.new_from_file(str(f)) for f in files]
+
+    def _draw_frame(self, _area: Any, cr: Any, width: int, height: int) -> None:
+        try:
+            import gi
+
+            gi.require_version("GdkPixbuf", "2.0")
+            from gi.repository import Gdk, GdkPixbuf
+
+            state, progress = self.state_getter()
+            form = self._frame_form(state)
+            if self.frames and getattr(self, "frames_form", None) != form:
+                self.frames = []
+            self._load_frames()
+            n = len(self.frames)
+            if n == 0:
+                return
+            elapsed = time.monotonic() - self.t0
+            idx = int(elapsed * FRAME_FPS) % n if (self.animated and n > 1) else 0
+            pb = self.frames[idx]
+            units = FORM_UNITS[form]
+            scale = height / units
+            cx, cy = SPRITE_CENTERS[form]
+            x = width / 2.0 - cx * scale
+            y = height / 2.0 - cy * scale
+
+            def paint(p: Any) -> None:
+                cr.save()
+                cr.translate(x, y)
+                cr.scale(scale, scale)
+                Gdk.cairo_set_source_pixbuf(cr, p, 0, 0)
+                cr.paint()
+                cr.restore()
+
+            if form == "working":
+                self._load_liquid()
+                liq = self.liquid_frames[idx % len(self.liquid_frames)]
+                prog = min(1.0, max(0.0, progress))
+                top, bot = 37.0, 435.0
+                level = bot - (bot - top) * prog
+                t = elapsed if self.animated else 0.0
+                fade = min(1.0, prog / 0.12) * min(1.0, (1.0 - prog) / 0.12)
+
+                def surf(sx: float) -> float:
+                    xn = (sx - cx) / 170.0
+                    return level + fade * (4.0 * math.sin(xn * 2.2 + t * 1.6) + 1.8 * math.sin(xn * 4.1 - t * 2.3))
+
+                xs = list(range(0, liq.get_width() + 8, 8))
+                cr.save()
+                cr.translate(x, y)
+                cr.scale(scale, scale)
+                cr.move_to(xs[0], surf(xs[0]))
+                for sx in xs[1:]:
+                    cr.line_to(sx, surf(sx))
+                cr.line_to(liq.get_width() + 20, liq.get_height() + 20)
+                cr.line_to(-20, liq.get_height() + 20)
+                cr.close_path()
+                cr.clip()
+                Gdk.cairo_set_source_pixbuf(cr, liq, 0, 0)
+                cr.paint()
+                cr.restore()
+                if 0.02 < prog < 0.985:
+                    cr.save()
+                    cr.translate(x, y)
+                    cr.scale(scale, scale)
+                    cr.move_to(xs[0], surf(xs[0]))
+                    for sx in xs[1:]:
+                        cr.line_to(sx, surf(sx))
+                    cr.set_line_width(3.0)
+                    cr.set_source_rgba(1.0, 0.94, 0.93, 0.7)
+                    cr.stroke()
+                    cr.restore()
+            paint(pb)
+        except Exception:
+            pass
+
+    # -- GL --------------------------------------------------------------------
+    def _build_gl(self, width: int, height: int) -> None:
+        Gtk = self.Gtk
+        area = Gtk.GLArea()
+        area.set_size_request(width, height)
+        try:
+            area.set_has_depth_buffer(False)
+            area.set_has_stencil_buffer(False)
+        except Exception:
+            pass
+        area.connect("realize", self._on_realize)
+        area.connect("render", self._on_render)
+        self.gl_area = area
+        self.stack.add_named(area, "gl")
+
+    def _fallback(self, why: str) -> None:
+        self.failed = True
+        try:
+            gl_failure_marker().write_text(why[:500], encoding="utf-8")
+        except OSError:
+            pass
+        self.stack.set_visible_child_name("frames")
+
+    def _on_realize(self, area: Any) -> None:
+        marker = gl_failure_marker()
+        try:
+            marker.write_text("gl init in progress", encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            area.make_current()
+            if area.get_error() is not None:
+                raise RuntimeError(str(area.get_error()))
+            from sios.ui.glassgl import GlassGLRenderer
+
+            self.gl_renderer = GlassGLRenderer()
+            self.gl_renderer.init()
+        except Exception as exc:  # noqa: BLE001
+            self._fallback(f"realize: {exc}")
+            return
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+
+    def _on_render(self, area: Any, _ctx: Any) -> bool:
+        if self.failed or self.gl_renderer is None:
+            return True
+        try:
+            state, progress = self.state_getter()
+            mode = MODE_IDS.get(state, 0)
+            form = self._frame_form(state)
+            tex = {"home": "home", "ready": "ready", "working": "shell"}[form]
+            if self.form == "home" and state in ("listening", "speaking"):
+                mode = MODE_IDS[state]
+            scale_factor = area.get_scale_factor()
+            w = int(area.get_width() * scale_factor)
+            h = int(area.get_height() * scale_factor)
+            t = (time.monotonic() - self.t0) if self.animated else 0.0
+            units = FORM_UNITS[form]
+            self.gl_renderer.draw(
+                w, h, mode=mode if form != "working" else 1, time_s=t, progress=progress,
+                form=tex, sprite_units=(h / units),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._fallback(f"render: {exc}")
+        return True
+
+    def queue_draw(self) -> None:
+        if self.active_renderer == "gl" and self.gl_area is not None:
+            self.gl_area.queue_render()
+        else:
+            self.frame_area.queue_draw()
+
+    def get_mapped(self) -> bool:
+        return bool(self.stack.get_mapped())
+
+
+FRAME_FPS = 12.0
+
+SPRITE_CENTERS = {
+    "home": (291.0, 219.0),
+    "ready": (291.5, 239.0),
+    "working": (290.5, 236.0),
+}
+
+
+def resolve_renderer() -> str:
+    marker = gl_failure_marker()
+    failed_before = marker.exists()
+    if failed_before:
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+    return choose_renderer(gl_failed_before=failed_before)
