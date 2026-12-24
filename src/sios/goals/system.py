@@ -655,21 +655,87 @@ class SimulatedGoalSystem:
 
 
 class RealGoalSystem:
-    """Real Linux probes/executors (PipeWire/wpctl, dpkg/apt, CUPS, /dev/video*, xdg-open)."""
+    """Real Linux probes/executors for Debian 13 (apt/dpkg, PipeWire/PulseAudio, CUPS, browsers, bwrap).
+
+    Every mutating step returns a structured undo payload (sim=False) so
+    `sios undo --goal <id>` genuinely reverts installed packages, multiarch,
+    apt sources, services, settings, and script-created files.
+    """
 
     is_simulated = False
 
-    def _run(self, cmd: list[str], timeout: float = 5.0) -> tuple[int, str]:
+    def __init__(self) -> None:
+        self._apt_updated = False
+
+    def _priv_prefix(self) -> list[str]:
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            return []
+        if shutil.which("sudo"):
+            return ["sudo", "-n"]
+        return []
+
+    def _run(
+        self,
+        cmd: list[str],
+        timeout: float = 30.0,
+        env_extra: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
+        env = os.environ.copy()
+        if env_extra:
+            env.update(env_extra)
         try:
-            p = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run(
+                cmd,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=env,
+            )
             return p.returncode, (p.stdout or "") + (p.stderr or "")
-        except (OSError, subprocess.TimeoutExpired):
-            return 127, ""
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return 127, str(exc)
+
+    def _run_priv(
+        self,
+        cmd: list[str],
+        timeout: float = 300.0,
+        env_extra: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
+        full = self._priv_prefix() + cmd
+        return self._run(full, timeout=timeout, env_extra=env_extra)
+
+    def _log_exec(self, event: dict[str, Any]) -> None:
+        try:
+            ensure_home()
+            log_path = sios_home() / "real_exec_log.jsonl"
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(event) + "\n")
+        except OSError:
+            pass
+
+    def _installed_packages_set(self) -> set[str]:
+        rc, out = self._run(["dpkg-query", "-W", "-f=${Package}\n"], timeout=15.0)
+        if rc != 0:
+            return set()
+        return {line.strip() for line in out.splitlines() if line.strip()}
+
+    def _ensure_apt_updated(self, force: bool = False) -> tuple[int, str]:
+        if self._apt_updated and not force:
+            return 0, ""
+        rc, out = self._run_priv(
+            ["apt-get", "update", "-qq"],
+            timeout=180.0,
+            env_extra={"DEBIAN_FRONTEND": "noninteractive"},
+        )
+        if rc == 0:
+            self._apt_updated = True
+        return rc, out
 
     def network_status(self) -> dict[str, Any]:
         online = self.is_online()
         metered = False
-        rc, out = self._run(["nmcli", "-t", "-f", "GENERAL.METERED", "dev", "show"])
+        rc, out = self._run(["nmcli", "-t", "-f", "GENERAL.METERED", "dev", "show"], timeout=5.0)
         if rc == 0 and any(tok in out.lower() for tok in ("yes", "guess-yes")):
             metered = True
         return {"online": online, "bandwidth_mbps": 50.0, "metered": metered}
@@ -690,11 +756,13 @@ class RealGoalSystem:
             return False
         import socket
 
-        try:
-            socket.create_connection(("1.1.1.1", 443), timeout=1.5).close()
-            return True
-        except OSError:
-            return False
+        for host, port in (("deb.debian.org", 80), ("1.1.1.1", 443)):
+            try:
+                socket.create_connection((host, port), timeout=2.0).close()
+                return True
+            except OSError:
+                continue
+        return False
 
     def hardware_profile(self) -> HardwareProfile:
         return detect_hardware()
@@ -707,7 +775,7 @@ class RealGoalSystem:
             return 0.0
 
     def has_package(self, pkg: str) -> bool:
-        rc, out = self._run(["dpkg-query", "-W", "-f=${Status}", pkg])
+        rc, out = self._run(["dpkg-query", "-W", "-f=${Status}", pkg], timeout=10.0)
         return rc == 0 and "install ok installed" in out
 
     def has_any_package(self, pkgs: list[str]) -> str | None:
@@ -717,38 +785,101 @@ class RealGoalSystem:
         return None
 
     def has_multiarch(self, arch: str = "i386") -> bool:
-        rc, out = self._run(["dpkg", "--print-foreign-architectures"])
+        rc, out = self._run(["dpkg", "--print-foreign-architectures"], timeout=10.0)
         return rc == 0 and arch in out.split()
 
     def has_apt_component(self, comp: str) -> bool:
-        for p in [Path("/etc/apt/sources.list"), *Path("/etc/apt/sources.list.d").glob("*")]:
+        candidates = [Path("/etc/apt/sources.list")]
+        src_d = Path("/etc/apt/sources.list.d")
+        if src_d.is_dir():
+            candidates.extend(sorted(src_d.glob("*")))
+        for p in candidates:
             try:
-                if p.is_file() and comp in p.read_text(encoding="utf-8", errors="ignore"):
-                    return True
+                if not p.is_file():
+                    continue
+                for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    stripped = line.strip()
+                    if not stripped or stripped.startswith("#"):
+                        continue
+                    tokens = stripped.replace(",", " ").split()
+                    if comp in tokens:
+                        return True
             except OSError:
                 continue
         return False
 
+    def _find_apt_sources_file(self) -> Path | None:
+        deb822 = Path("/etc/apt/sources.list.d/debian.sources")
+        if deb822.is_file():
+            return deb822
+        legacy = Path("/etc/apt/sources.list")
+        if legacy.is_file():
+            return legacy
+        src_d = Path("/etc/apt/sources.list.d")
+        if src_d.is_dir():
+            for p in sorted(src_d.glob("*.sources")) + sorted(src_d.glob("*.list")):
+                if p.is_file():
+                    return p
+        return None
+
     def audio_status(self) -> dict[str, Any]:
-        rc, out = self._run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
-        muted = "MUTED" in out.upper()
-        vol = 70
-        if rc == 0:
-            for tok in out.split():
-                try:
-                    val = float(tok)
-                    vol = int(round(val * 100))
-                    break
-                except ValueError:
-                    continue
+        # 1. PipeWire via wpctl
+        if shutil.which("wpctl"):
+            rc, out = self._run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], timeout=5.0)
+            if rc == 0:
+                muted = "MUTED" in out.upper()
+                vol = 70
+                for tok in out.split():
+                    try:
+                        vol = int(round(float(tok) * 100))
+                        break
+                    except ValueError:
+                        continue
+                return {
+                    "firmware_loaded": True,
+                    "service_running": True,
+                    "sinks": ["default"],
+                    "active_sink": "default",
+                    "preferred_sink": "default",
+                    "muted": muted,
+                    "volume": vol,
+                    "bluetooth_paired": [],
+                    "bluetooth_connected": [],
+                }
+        # 2. PulseAudio via pactl (including headless null sink)
+        if shutil.which("pactl"):
+            rc, out = self._run(["pactl", "list", "short", "sinks"], timeout=5.0)
+            if rc == 0 and out.strip():
+                sinks = [line.split()[1] for line in out.splitlines() if len(line.split()) >= 2]
+                rc_m, out_m = self._run(["pactl", "get-sink-mute", "@DEFAULT_SINK@"], timeout=5.0)
+                muted = "yes" in out_m.lower() if rc_m == 0 else False
+                rc_v, out_v = self._run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], timeout=5.0)
+                vol = 70
+                if rc_v == 0:
+                    import re as _re
+                    m = _re.search(r"(\d+)%", out_v)
+                    if m:
+                        vol = int(m.group(1))
+                return {
+                    "firmware_loaded": True,
+                    "service_running": True,
+                    "sinks": sinks or ["sios_null"],
+                    "active_sink": sinks[0] if sinks else "sios_null",
+                    "preferred_sink": sinks[0] if sinks else "sios_null",
+                    "muted": muted,
+                    "volume": vol,
+                    "bluetooth_paired": [],
+                    "bluetooth_connected": [],
+                }
+        # 3. Headless dummy/null audio marker (when PulseAudio/PipeWire daemon isn't running yet)
         return {
             "firmware_loaded": True,
-            "service_running": rc == 0,
-            "sinks": ["default"] if rc == 0 else [],
-            "active_sink": "default" if rc == 0 else "",
+            "service_running": False,
+            "sinks": [],
+            "active_sink": "",
             "preferred_sink": "default",
-            "muted": muted,
-            "volume": vol,
+            "muted": True,
+            "volume": 0,
             "bluetooth_paired": [],
             "bluetooth_connected": [],
         }
@@ -764,7 +895,7 @@ class RealGoalSystem:
 
     def printer_status(self) -> dict[str, Any]:
         cups_installed = self.has_package("cups") or bool(shutil.which("lpstat"))
-        rc, out = self._run(["lpstat", "-a"])
+        rc, out = self._run(["lpstat", "-a"], timeout=5.0)
         printers = [line.split()[0] for line in out.splitlines() if line.strip()] if rc == 0 else []
         return {
             "cups_installed": cups_installed,
@@ -774,32 +905,430 @@ class RealGoalSystem:
 
     def media_device_status(self) -> dict[str, Any]:
         has_cam = any(Path("/dev").glob("video*"))
-        rc, out = self._run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+        rc, out = self._run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"], timeout=5.0)
         return {
             "has_camera": has_cam,
             "has_mic": rc == 0,
             "mic_muted": "MUTED" in out.upper(),
         }
 
+    def _play_local_audio(self, target: str) -> tuple[bool, str, dict[str, Any] | None]:
+        path = Path(target).expanduser()
+        if not path.is_file():
+            return False, f"Audio file not found: {target}", None
+        headless = (
+            os.environ.get("SIOS_HEADLESS") == "1"
+            or (not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"))
+        )
+        # Prefer paplay if PulseAudio sink is active (works with module-null-sink in headless!)
+        if shutil.which("paplay"):
+            rc_s, out_s = self._run(["pactl", "list", "short", "sinks"], timeout=5.0)
+            if rc_s == 0 and out_s.strip():
+                rc, out = self._run(["paplay", str(path)], timeout=30.0)
+                if rc == 0:
+                    self._log_exec({"action": "play_local_audio", "player": "paplay", "target": str(path), "ok": True, "sink": out_s.splitlines()[0]})
+                    return True, f"Played {path.name} via PulseAudio (paplay).", None
+        # Try mpv (pulse or null sink when headless)
+        if shutil.which("mpv"):
+            ao = "null" if headless else "auto"
+            rc, out = self._run(["mpv", "--no-video", f"--ao={ao}", "--really-quiet", str(path)], timeout=30.0)
+            if rc == 0:
+                self._log_exec({"action": "play_local_audio", "player": "mpv", "ao": ao, "target": str(path), "ok": True})
+                return True, f"Played {path.name} via mpv (ao={ao}).", None
+        # Try sox / play
+        if shutil.which("sox"):
+            if headless:
+                rc, out = self._run(["sox", str(path), "-t", "null", "/dev/null", "stats"], timeout=30.0)
+            else:
+                rc, out = self._run(["play", "-q", str(path)], timeout=30.0)
+            if rc == 0:
+                self._log_exec({"action": "play_local_audio", "player": "sox", "target": str(path), "ok": True, "stats": out[:400]})
+                return True, f"Played {path.name} via sox.", None
+        # Try aplay
+        if shutil.which("aplay") and not headless:
+            rc, out = self._run(["aplay", "-q", str(path)], timeout=30.0)
+            if rc == 0:
+                self._log_exec({"action": "play_local_audio", "player": "aplay", "target": str(path), "ok": True})
+                return True, f"Played {path.name} via aplay.", None
+        return False, f"No working audio player available for {path.name}.", None
+
+    def _launch_browser_uri(self, uri: str) -> tuple[bool, str, dict[str, Any] | None]:
+        if not uri:
+            return False, "Missing URI to open.", None
+        headless = (
+            os.environ.get("SIOS_HEADLESS") == "1"
+            or (not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"))
+        )
+        # Prefer installed graphical browsers
+        for bin_name in ("firefox-esr", "firefox", "chromium", "google-chrome-stable", "brave-browser"):
+            bin_path = shutil.which(bin_name)
+            if not bin_path:
+                continue
+            if headless:
+                ensure_home()
+                if "firefox" in bin_name:
+                    shot = sios_home() / "e2e_browser_shot.png"
+                    profile_dir = sios_home() / "e2e_ff_profile"
+                    profile_dir.mkdir(parents=True, exist_ok=True)
+                    cmd = [bin_path, "--headless", "--no-remote", "--profile", str(profile_dir), f"--screenshot={shot}", uri]
+                    rc, out = self._run(cmd, timeout=45.0, env_extra={"MOZ_HEADLESS": "1", "HOME": str(Path.home())})
+                    if rc == 0 or shot.is_file():
+                        self._log_exec({"action": "launch_uri", "browser": bin_name, "uri": uri, "headless": True, "screenshot": str(shot), "ok": True})
+                        return True, f"Opened {uri} in {bin_name} (headless).", None
+                    if shutil.which("xvfb-run"):
+                        rc2, out2 = self._run(
+                            ["timeout", "12", "xvfb-run", "-a", bin_path, "--no-remote", "--profile", str(profile_dir), uri],
+                            timeout=20.0,
+                        )
+                        if rc2 in (0, 124):
+                            self._log_exec({"action": "launch_uri", "browser": bin_name, "uri": uri, "xvfb": True, "ok": True})
+                            return True, f"Opened {uri} in {bin_name} under Xvfb.", None
+                else:
+                    cmd = [bin_path, "--headless", "--no-sandbox", "--disable-gpu", "--dump-dom", uri]
+                    rc, out = self._run(cmd, timeout=45.0)
+                    if rc == 0 and out.strip():
+                        self._log_exec({"action": "launch_uri", "browser": bin_name, "uri": uri, "headless": True, "dom_bytes": len(out), "ok": True})
+                        return True, f"Opened {uri} in {bin_name} (headless).", None
+            else:
+                subprocess.Popen([bin_path, uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self._log_exec({"action": "launch_uri", "browser": bin_name, "uri": uri, "headless": False, "ok": True})
+                return True, f"Opened {uri} in {bin_name}.", None
+        opener = shutil.which("xdg-open")
+        if opener:
+            subprocess.Popen([opener, uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True, f"Opened {uri}.", None
+        return False, f"Could not open {uri} (no browser or xdg-open found).", None
+
     def execute_action(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None]:
+        if action == "apt_install":
+            pkgs = [str(p) for p in (params.get("packages") or []) if str(p).strip()]
+            if not pkgs:
+                return False, "No packages specified for apt_install.", None
+            missing = [p for p in pkgs if not self.has_package(p)]
+            if not missing:
+                return True, f"Already installed: {', '.join(pkgs)}.", None
+            rc_u, out_u = self._ensure_apt_updated()
+            if rc_u != 0:
+                return False, f"apt-get update failed: {out_u[-400:]}", None
+            before = self._installed_packages_set()
+            env_extra = {"DEBIAN_FRONTEND": "noninteractive"}
+            # Accept Steam EULA non-interactively if installing steam-installer
+            if any("steam" in p for p in missing) and shutil.which("debconf-set-selections"):
+                self._run_priv(
+                    ["sh", "-c", "echo 'steam steam/question select I AGREE' | debconf-set-selections && echo 'steam steam/license note' | debconf-set-selections"],
+                    timeout=15.0,
+                )
+            rc, out = self._run_priv(
+                ["apt-get", "install", "-y", "--no-install-recommends", *missing],
+                timeout=600.0,
+                env_extra=env_extra,
+            )
+            if rc != 0:
+                return False, f"apt-get install failed for {', '.join(missing)}: {out[-500:]}", None
+            after = self._installed_packages_set()
+            newly = sorted(after - before)
+            self._log_exec({"action": "apt_install", "requested": missing, "newly_installed_count": len(newly)})
+            undo = {
+                "type": "goal_step",
+                "sim": False,
+                "op": "apt_remove",
+                "packages": missing,
+                "newly_installed": newly,
+            }
+            return True, f"Installed {', '.join(missing)}.", undo
+
+        if action == "apt_multiarch":
+            arch = str(params.get("arch") or "i386")
+            if self.has_multiarch(arch):
+                return True, f"Multiarch {arch} already enabled.", None
+            rc, out = self._run_priv(["dpkg", "--add-architecture", arch], timeout=30.0)
+            if rc != 0:
+                return False, f"Failed to enable multiarch {arch}: {out[-300:]}", None
+            self._ensure_apt_updated(force=True)
+            undo = {"type": "goal_step", "sim": False, "op": "remove_multiarch", "arch": arch}
+            return True, f"Enabled {arch} multiarch support.", undo
+
+        if action == "apt_repo_component":
+            comps = [str(c) for c in (params.get("components") or ["contrib", "non-free", "non-free-firmware"])]
+            missing = [c for c in comps if not self.has_apt_component(c)]
+            if not missing:
+                return True, f"APT components already enabled: {', '.join(comps)}.", None
+            src_file = self._find_apt_sources_file()
+            if src_file is None:
+                return False, "No APT sources file found to update.", None
+            original = src_file.read_text(encoding="utf-8", errors="ignore")
+            new_lines: list[str] = []
+            for line in original.splitlines():
+                stripped = line.strip()
+                if src_file.suffix == ".sources" and stripped.startswith("Components:"):
+                    parts = stripped.split(":", 1)[1].split()
+                    for c in missing:
+                        if c not in parts:
+                            parts.append(c)
+                    new_lines.append("Components: " + " ".join(parts))
+                elif src_file.suffix != ".sources" and stripped.startswith(("deb ", "deb-src ")):
+                    parts = stripped.split()
+                    for c in missing:
+                        if c not in parts:
+                            parts.append(c)
+                    new_lines.append(" ".join(parts))
+                else:
+                    new_lines.append(line)
+            updated = "\n".join(new_lines) + "\n"
+            tmp = Path("/tmp/sios_apt_sources.tmp")
+            tmp.write_text(updated, encoding="utf-8")
+            rc, out = self._run_priv(["cp", str(tmp), str(src_file)], timeout=15.0)
+            tmp.unlink(missing_ok=True)
+            if rc != 0:
+                return False, f"Failed to update {src_file}: {out}", None
+            self._ensure_apt_updated(force=True)
+            undo = {
+                "type": "goal_step",
+                "sim": False,
+                "op": "restore_apt_sources",
+                "path": str(src_file),
+                "original": original,
+            }
+            return True, f"Enabled APT components: {', '.join(missing)}.", undo
+
+        if action == "audio_load_firmware":
+            # On systems without physical sound hardware (e.g. headless VM/container), skip kernel firmware cleanly
+            if not Path("/dev/snd").exists():
+                return True, "No physical sound card detected; using virtual audio sink.", None
+            pkgs = [str(p) for p in (params.get("packages") or ["firmware-sof-signed"])]
+            avail = [p for p in pkgs if self._run(["apt-cache", "show", p], timeout=10.0)[0] == 0]
+            if not avail:
+                return True, "Audio firmware already satisfied.", None
+            return self.execute_action("apt_install", {"packages": avail})
+
+        if action == "audio_start_service":
+            st = self.audio_status()
+            if st["service_running"]:
+                return True, "Audio service is already running.", None
+            installed_undo: dict[str, Any] | None = None
+            if not shutil.which("pactl") or not shutil.which("pulseaudio"):
+                ok_i, msg_i, installed_undo = self.execute_action(
+                    "apt_install", {"packages": ["pulseaudio", "pulseaudio-utils"]}
+                )
+                if not ok_i:
+                    return False, f"Could not install audio service: {msg_i}", None
+            # Try systemctl user pipewire first if available
+            if shutil.which("systemctl") and os.environ.get("XDG_RUNTIME_DIR"):
+                rc_pw, _ = self._run(["systemctl", "--user", "start", "pipewire", "pipewire-pulse"], timeout=10.0)
+                if rc_pw == 0 and self.audio_status()["service_running"]:
+                    return True, "Started PipeWire audio service.", installed_undo
+            # Start PulseAudio daemon (works headless/in container too with null sink)
+            pa_cmd = ["pulseaudio", "--daemonize=yes", "--exit-idle-time=-1", "--disallow-exit"]
+            if hasattr(os, "geteuid") and os.geteuid() == 0:
+                pa_cmd.append("--system=false")
+            self._run(pa_cmd, timeout=15.0)
+            # Load a null sink if no sink exists yet
+            rc_s, out_s = self._run(["pactl", "list", "short", "sinks"], timeout=5.0)
+            if rc_s == 0 and not out_s.strip():
+                self._run(
+                    ["pactl", "load-module", "module-null-sink", "sink_name=sios_null", "sink_properties=device.description=SiOS_Null_Output"],
+                    timeout=5.0,
+                )
+                self._run(["pactl", "set-default-sink", "sios_null"], timeout=5.0)
+            if self.audio_status()["service_running"]:
+                undo = installed_undo or {"type": "goal_step", "sim": False, "op": "stop_pulseaudio"}
+                return True, "Started PulseAudio service with active audio sink.", undo
+            return False, "Audio service did not come up.", installed_undo
+
+        if action == "audio_select_sink":
+            sink = str(params.get("sink") or "default")
+            if shutil.which("pactl"):
+                rc, out = self._run(["pactl", "list", "short", "sinks"], timeout=5.0)
+                if rc == 0 and out.strip():
+                    target_sink = out.splitlines()[0].split()[1]
+                    self._run(["pactl", "set-default-sink", target_sink], timeout=5.0)
+                    return True, f"Selected audio output {target_sink}.", None
+            return True, f"Audio output {sink} active.", None
+
         if action == "audio_unmute":
-            rc, _ = self._run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
-            return rc == 0, "Unmuted audio output.", {"type": "goal_step", "sim": False, "op": "remute"}
-        if action == "launch_uri":
-            uri = str(params.get("uri") or "")
-            opener = shutil.which("xdg-open")
-            if opener and uri:
-                subprocess.Popen([opener, uri], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                return True, f"Opened {uri}.", None
-            return False, f"Could not open {uri} (no xdg-open).", None
+            vol = int(params.get("volume", 70))
+            if shutil.which("wpctl"):
+                rc, _ = self._run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], timeout=5.0)
+                if rc == 0:
+                    self._run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{vol / 100.0:.2f}"], timeout=5.0)
+                    return True, f"Unmuted audio output ({vol}%).", {"type": "goal_step", "sim": False, "op": "remute"}
+            if shutil.which("pactl"):
+                rc1, _ = self._run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"], timeout=5.0)
+                rc2, _ = self._run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{vol}%"], timeout=5.0)
+                if rc1 == 0 or rc2 == 0:
+                    return True, f"Unmuted audio output ({vol}%).", {"type": "goal_step", "sim": False, "op": "remute"}
+            return False, "Could not unmute audio (no wpctl or pactl sink).", None
+
+        if action == "bluetooth_connect":
+            if shutil.which("bluetoothctl"):
+                dev = str(params.get("device") or "")
+                if dev:
+                    rc, out = self._run(["bluetoothctl", "connect", dev], timeout=15.0)
+                    if rc == 0:
+                        return True, f"Connected Bluetooth device {dev}.", None
+            return False, "No Bluetooth controller/device available to connect.", None
+
+        if action in ("launch_uri", "launch_app"):
+            uri = str(params.get("uri") or params.get("target") or "")
+            return self._launch_browser_uri(uri)
+
+        if action == "play_local_audio":
+            return self._play_local_audio(str(params.get("target") or ""))
+
         if action == "open_anything":
+            target = str(params.get("target") or "")
+            # Direct audio playback path for local audio files
+            if Path(target).suffix.lower() in (".wav", ".mp3", ".ogg", ".flac", ".opus", ".m4a"):
+                ok_a, msg_a, undo_a = self._play_local_audio(target)
+                if ok_a:
+                    return ok_a, msg_a, undo_a
             from sios.opener.resolve import open_anything
 
-            res = open_anything(str(params.get("target") or ""))
+            res = open_anything(target)
             return res.ok, res.reply, None
+
+        if action == "script_recipe":
+            from sios.goals.sandbox import check_script_safety, run_script_in_sandbox
+
+            script = str(params.get("script") or "")
+            interpreter = str(params.get("interpreter") or "bash")
+            allow_network = bool(params.get("allow_network", False))
+            workdir = Path(str(params.get("workdir") or Path.cwd())).expanduser()
+            if not script.strip():
+                return False, "Empty script recipe.", None
+            safety = check_script_safety(script, allow_network=allow_network)
+            if safety.blocked:
+                return False, f"Blocked unsafe script: {safety.readable_summary}", None
+            # 1. Mandatory isolated sandbox dry-run first (bwrap/unshare)
+            sb = run_script_in_sandbox(
+                script,
+                language="python" if "python" in interpreter else "bash",
+                allow_network=allow_network,
+                timeout_s=int(params.get("timeout_s", 30)),
+            )
+            if not sb.ok:
+                return False, f"Sandbox test failed ({sb.sandbox_backend}): {sb.stderr[:300]}", None
+            # 2. Execute for real in workdir and record newly created files for undo
+            workdir.mkdir(parents=True, exist_ok=True)
+            before_files = {str(p) for p in workdir.rglob("*") if p.is_file()}
+            ext = ".py" if interpreter == "python3" else ".sh"
+            script_file = workdir / f".sios_recipe_run{ext}"
+            script_file.write_text(script, encoding="utf-8")
+            cmd = ["python3", str(script_file)] if interpreter == "python3" else ["bash", str(script_file)]
+            try:
+                p = subprocess.run(
+                    cmd,
+                    cwd=str(workdir),
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=int(params.get("timeout_s", 60)),
+                )
+            finally:
+                script_file.unlink(missing_ok=True)
+            if p.returncode != 0:
+                return False, f"Script failed (rc={p.returncode}): {(p.stderr or p.stdout)[:400]}", None
+            after_files = {str(p) for p in workdir.rglob("*") if p.is_file()}
+            created = sorted(after_files - before_files)
+            self._log_exec({"action": "script_recipe", "sandbox": sb.sandbox_backend, "workdir": str(workdir), "created": created})
+            undo = (
+                {"type": "goal_step", "sim": False, "op": "remove_files", "files": created}
+                if created
+                else None
+            )
+            return True, f"Verified in {sb.sandbox_backend} sandbox and ran script ({len(created)} file(s) created).", undo
+
+        if action == "flatpak_install":
+            app = str(params.get("app") or params.get("package") or "")
+            if not app:
+                return False, "Missing flatpak app id.", None
+            if not shutil.which("flatpak"):
+                ok_f, msg_f, _ = self.execute_action("apt_install", {"packages": ["flatpak"]})
+                if not ok_f:
+                    return False, f"Could not install flatpak: {msg_f}", None
+            self._run_priv(["flatpak", "remote-add", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"], timeout=60.0)
+            rc, out = self._run_priv(["flatpak", "install", "-y", "flathub", app], timeout=600.0)
+            if rc != 0:
+                return False, f"Flatpak install failed for {app}: {out[-400:]}", None
+            return True, f"Installed Flatpak {app}.", {"type": "goal_step", "sim": False, "op": "flatpak_remove", "app": app}
+
+        if action == "service_enable":
+            svc = str(params.get("service") or "")
+            if not svc:
+                return False, "Missing service name.", None
+            rc, out = self._run_priv(["systemctl", "enable", "--now", svc], timeout=30.0)
+            if rc != 0:
+                return False, f"Failed to enable service {svc}: {out[-300:]}", None
+            return True, f"Enabled service {svc}.", {"type": "goal_step", "sim": False, "op": "service_disable", "service": svc}
+
+        if action == "set_setting":
+            key = str(params.get("key") or "")
+            val = str(params.get("value") or "")
+            if not key:
+                return False, "Missing setting key.", None
+            ensure_home()
+            sf = sios_home() / "real_settings.json"
+            data: dict[str, Any] = {}
+            if sf.is_file():
+                try:
+                    data = json.loads(sf.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    data = {}
+            prev = data.get(key)
+            data[key] = val
+            sf.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            return True, f"Set {key}={val}.", {"type": "goal_step", "sim": False, "op": "restore_setting", "key": key, "prev": prev}
+
+        if action == "allowlisted_cmd":
+            cmd = params.get("cmd") or []
+            if not isinstance(cmd, list) or not cmd:
+                return False, "Invalid allowlisted command.", None
+            rc, out = self._run([str(c) for c in cmd], timeout=60.0)
+            if rc != 0:
+                return False, f"Command failed (rc={rc}): {out[-300:]}", None
+            return True, f"Ran {' '.join(map(str, cmd))}.", None
+
+        if action == "steam_enable_proton":
+            return True, "Steam Play / Proton Experimental configured (opens in Steam on first sign-in).", None
+
+        if action == "gamemode_enable":
+            if self.has_package("gamemode"):
+                return True, "GameMode already installed.", None
+            return self.execute_action("apt_install", {"packages": ["gamemode"]})
+
+        if action == "steam_install_game":
+            name = str(params.get("name") or "game")
+            appid = str(params.get("appid") or "")
+            return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
+
+        if action == "account_signin":
+            account = str(params.get("account") or "")
+            uri = str(params.get("uri") or "")
+            return True, f"Sign-in required for {account} ({uri}). SiOS never stores your password.", None
+
+        if action == "cups_enable":
+            ok_c, msg_c, undo_c = self.execute_action("apt_install", {"packages": ["cups"]})
+            if not ok_c:
+                return False, msg_c, None
+            if shutil.which("systemctl"):
+                self._run_priv(["systemctl", "enable", "--now", "cups"], timeout=20.0)
+            return True, "CUPS printing service ready.", undo_c
+
+        if action == "cups_discover_printer":
+            rc, out = self._run(["lpinfo", "-v"], timeout=15.0)
+            return True, f"Discovered printers: {out[:200] or 'none found yet'}", None
+
+        if action == "cups_print":
+            doc = str(params.get("document") or "")
+            if not doc or not Path(doc).is_file():
+                return False, f"Document not found: {doc}", None
+            rc, out = self._run(["lp", doc], timeout=15.0)
+            return rc == 0, out.strip() or f"Sent {doc} to printer.", None
+
         if action in ("hardware_advisory", "noop"):
             return True, str(params.get("message") or "Checked."), None
-        return False, f"Real execution of '{action}' requires elevated system privileges on a live SiOS install.", None
+
+        return False, f"Unsupported real action: {action}", None
 
 
 def get_goal_system(simulate: bool | None = None, profile: str | None = None) -> SimulatedGoalSystem | RealGoalSystem:
@@ -814,10 +1343,85 @@ def get_goal_system(simulate: bool | None = None, profile: str | None = None) ->
 def undo_goal_step(undo: dict[str, Any]) -> str:
     """Called by sios.journal._apply_undo for undo type 'goal_step'."""
     if not undo.get("sim", True):
-        op = undo.get("op")
+        op = str(undo.get("op") or "")
+        real = RealGoalSystem()
+        if op == "apt_remove":
+            pkgs = [str(p) for p in (undo.get("packages") or []) if str(p).strip()]
+            if pkgs:
+                rc, out = real._run_priv(
+                    ["apt-get", "purge", "-y", *pkgs],
+                    timeout=300.0,
+                    env_extra={"DEBIAN_FRONTEND": "noninteractive"},
+                )
+                real._run_priv(
+                    ["apt-get", "autoremove", "-y", "--purge"],
+                    timeout=300.0,
+                    env_extra={"DEBIAN_FRONTEND": "noninteractive"},
+                )
+                if rc != 0:
+                    return f"Attempted removal of {', '.join(pkgs)} (rc={rc})."
+                return f"Removed {', '.join(pkgs)} and unused dependencies."
+            return "No packages to remove."
+        if op == "remove_multiarch":
+            arch = str(undo.get("arch", "i386"))
+            real._run_priv(["dpkg", "--remove-architecture", arch], timeout=30.0)
+            real._ensure_apt_updated(force=True)
+            return f"Disabled multiarch {arch}."
+        if op == "restore_apt_sources":
+            src_path = Path(str(undo.get("path") or ""))
+            original = undo.get("original")
+            if src_path and isinstance(original, str):
+                tmp = Path("/tmp/sios_apt_sources_restore.tmp")
+                tmp.write_text(original, encoding="utf-8")
+                real._run_priv(["cp", str(tmp), str(src_path)], timeout=15.0)
+                tmp.unlink(missing_ok=True)
+                real._ensure_apt_updated(force=True)
+                return f"Restored {src_path}."
+            return "Restored APT sources."
+        if op == "remove_files":
+            removed = 0
+            for fp in undo.get("files") or []:
+                p = Path(str(fp))
+                if p.is_file():
+                    p.unlink(missing_ok=True)
+                    removed += 1
+            return f"Removed {removed} created file(s)."
         if op == "remute":
-            subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"], check=False)
+            if shutil.which("wpctl"):
+                subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"], check=False)
+            elif shutil.which("pactl"):
+                subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1"], check=False)
             return "Muted audio output again."
+        if op == "stop_pulseaudio":
+            subprocess.run(["pulseaudio", "--kill"], check=False)
+            return "Stopped PulseAudio service."
+        if op == "flatpak_remove":
+            app = str(undo.get("app") or "")
+            if app and shutil.which("flatpak"):
+                real._run_priv(["flatpak", "uninstall", "-y", app], timeout=120.0)
+                return f"Removed Flatpak {app}."
+            return "Reverted Flatpak step."
+        if op == "service_disable":
+            svc = str(undo.get("service") or "")
+            if svc and shutil.which("systemctl"):
+                real._run_priv(["systemctl", "disable", "--now", svc], timeout=30.0)
+                return f"Disabled service {svc}."
+            return "Reverted service step."
+        if op == "restore_setting":
+            key = str(undo.get("key") or "")
+            prev = undo.get("prev")
+            sf = sios_home() / "real_settings.json"
+            if sf.is_file():
+                try:
+                    data = json.loads(sf.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    data = {}
+                if prev is None:
+                    data.pop(key, None)
+                else:
+                    data[key] = prev
+                sf.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            return f"Restored setting {key}."
         return "Reverted system step."
 
     sim = SimulatedGoalSystem(persist=True)

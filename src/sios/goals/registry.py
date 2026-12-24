@@ -63,6 +63,14 @@ BUILTIN_RECIPES: dict[str, CapabilityRecipe] = {
             requires=["audio_service"],
         ),
         CapabilityRecipe(
+            id="audio.install-player",
+            capability="audio_player",
+            title="Install local audio player (sox)",
+            working_text="Installing audio player…",
+            action="apt_install",
+            params={"packages": ["sox", "libsox-fmt-mp3"]},
+        ),
+        CapabilityRecipe(
             id="audio.unmute",
             capability="audio_unmuted",
             title="Unmute audio output and set comfortable volume",
@@ -410,6 +418,13 @@ def probe_and_select(
         ctx["music_service"] = service
         return ProbeResult("music_source", True, f"Using {service}", {"service": service}), None, ["browser"], None
 
+    if capability == "audio_player":
+        installed = system.has_any_package(["sox", "mpv", "paplay", "aplay", "mpg123", "vlc", "ffplay"])
+        if installed:
+            return ProbeResult("audio_player", True, f"Audio player available ({installed})"), None, [], None
+        rec = all_recipes()["audio.install-player"]
+        return ProbeResult("audio_player", False, "No audio player installed"), _step_from_recipe(rec), [], None
+
     if capability == "music_play":
         song = intent.target or "music"
         if intent.params.get("is_local_file"):
@@ -423,7 +438,8 @@ def probe_and_select(
                 params={"target": song},
                 undoable=False,
             )
-            return ProbeResult("music_play", False, "Ready to play local file"), step, [], None
+            sub_local = [] if getattr(system, "is_simulated", True) else ["audio_player"]
+            return ProbeResult("music_play", False, "Ready to play local file"), step, sub_local, None
         service = ctx.get("music_service") or _pref("music_service", answers) or "YouTube Music"
         q_enc = urllib.parse.quote(song)
         uri = (

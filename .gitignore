@@ -14,3 +14,8 @@ venv/
 htmlcov/
 *.log
 .DS_Store
+
+*.qcow2
+*.img
+*.iso
+sios-e2e/
