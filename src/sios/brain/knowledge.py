@@ -1,19 +1,11 @@
 """Knowledge transfer across brain swaps, background semantic re-indexing, and LoRA hook.
 
 Core principle:
-User knowledge (preferences, facts, habits, history, learned recipes) lives in SiOS's own
-local memory ($SIOS_HOME/memory.json, history.jsonl, learned_goal_recipes.json), NEVER
-inside model weights. Swapping the LLM plugs the new brain directly into the same memory.
-
-When the embedding model changes:
-- Re-index the local semantic index in the background under the comfort budget.
-- Keep the old index live until the new index finishes, then swap atomically.
-
-When the LLM changes:
-- Re-validate learned recipes in a sandbox dry-run with the new brain context.
-
-LoRA fine-tuning hook:
-- Clean interface + hardware eligibility check only; disabled by default.
+User knowledge (preferences, facts, habits, goal history, learned recipes, improvement
+journal) lives in SiOS's own local model-agnostic stores under $SIOS_HOME, NEVER
+inside model weights. Swapping the LLM plugs the new brain directly into the same
+knowledge layer, rebuilds the semantic index atomically, adapts prompting to the new
+model family, and re-validates learned recipes in a sandbox dry-run.
 """
 
 from __future__ import annotations
@@ -21,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -47,16 +40,55 @@ def _default_comfort_allows() -> bool:
         return True
 
 
-def _lightweight_embed(text: str, embedding_model: str, dims: int = 16) -> list[float]:
-    """Deterministic local bag-of-trigrams projection for offline semantic indexing."""
+def _read_improvement_journal(limit: int = 50) -> list[dict[str, Any]]:
+    """Read recent self-improvement journal entries without depending on model state."""
+    try:
+        from sios.self_improve.journal import read_journal
+
+        out: list[dict[str, Any]] = []
+        for entry in read_journal(limit=limit):
+            if isinstance(entry, dict):
+                out.append(entry)
+            elif hasattr(entry, "to_dict"):
+                out.append(entry.to_dict())
+        return out
+    except Exception:
+        return []
+
+
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u00c0-\u024f\u0400-\u04ff]{2,}")
+
+
+def _tokenize(text: str) -> list[str]:
+    return _TOKEN_RE.findall((text or "").lower())
+
+
+def _lightweight_embed(text: str, embedding_model: str, dims: int = 32) -> list[float]:
+    """Deterministic local token+trigram projection for offline semantic indexing."""
     vec = [0.0] * dims
-    tokens = (text or "").lower().split()
+    tokens = _tokenize(text)
+    features: list[str] = list(tokens)
     for tok in tokens:
-        h = hashlib.sha256(f"{embedding_model}:{tok}".encode("utf-8")).digest()
+        if len(tok) >= 4:
+            for i in range(len(tok) - 2):
+                features.append(tok[i : i + 3])
+    for feat in features:
+        h = hashlib.sha256(f"{embedding_model}:{feat}".encode("utf-8")).digest()
         for i in range(dims):
-            vec[i] += (h[i] / 255.0) - 0.5
+            vec[i] += (h[i % len(h)] / 255.0) - 0.5
     norm = sum(v * v for v in vec) ** 0.5 or 1.0
     return [round(v / norm, 4) for v in vec]
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = sum(x * x for x in a) ** 0.5
+    nb = sum(y * y for y in b) ** 0.5
+    if na <= 0.0 or nb <= 0.0:
+        return 0.0
+    return dot / (na * nb)
 
 
 def load_memory_index() -> dict[str, Any]:
@@ -82,6 +114,30 @@ class ReindexResult:
         return asdict(self)
 
 
+def _collect_indexable_docs() -> list[dict[str, str]]:
+    """Collect all model-agnostic knowledge documents for semantic indexing."""
+    docs: list[dict[str, str]] = []
+    mem = load_memory()
+    for fact in mem.get("facts") or []:
+        if isinstance(fact, dict) and fact.get("text"):
+            docs.append({"kind": "fact", "text": str(fact["text"])})
+    for k, v in (mem.get("preferences") or {}).items():
+        docs.append({"kind": "preference", "text": f"{k}: {v}"})
+    for h in read_history(limit=50):
+        req_txt = h.get("user") or h.get("request")
+        if req_txt:
+            docs.append({"kind": "history", "text": str(req_txt)})
+    for rid, rec in load_learned_recipes().items():
+        title = getattr(rec, "title", "") or rid
+        cap = getattr(rec, "capability", "") or ""
+        docs.append({"kind": "recipe", "text": f"{rid}: {title} ({cap})"})
+    for entry in _read_improvement_journal(limit=50):
+        summary = entry.get("summary") or entry.get("title") or entry.get("kind") or ""
+        if summary:
+            docs.append({"kind": "improvement", "text": str(summary)})
+    return docs
+
+
 def reindex_memory_background(
     new_embedding_model: str,
     *,
@@ -103,18 +159,7 @@ def reindex_memory_background(
 
     check_comfort = comfort_allows or _default_comfort_allows
     embed = embed_fn or _lightweight_embed
-
-    mem = load_memory()
-    docs: list[dict[str, str]] = []
-    for fact in mem.get("facts") or []:
-        if isinstance(fact, dict) and fact.get("text"):
-            docs.append({"kind": "fact", "text": str(fact["text"])})
-    for k, v in (mem.get("preferences") or {}).items():
-        docs.append({"kind": "preference", "text": f"{k}: {v}"})
-    for h in read_history(limit=50):
-        req_txt = h.get("user") or h.get("request")
-        if req_txt:
-            docs.append({"kind": "history", "text": str(req_txt)})
+    docs = _collect_indexable_docs()
 
     new_entries: list[dict[str, Any]] = []
     for doc in docs:
@@ -152,6 +197,42 @@ def reindex_memory_background(
     )
 
 
+def search_memory_index(
+    query: str,
+    *,
+    top_k: int = 5,
+    kinds: set[str] | None = None,
+    embed_fn: Callable[[str, str], list[float]] | None = None,
+) -> list[dict[str, Any]]:
+    """Search the rebuilt semantic index for relevant facts, preferences, recipes, or history."""
+    idx = load_memory_index()
+    entries = idx.get("entries") or []
+    if not entries:
+        return []
+    emb_model = str(idx.get("embedding_model") or "local-default")
+    embed = embed_fn or _lightweight_embed
+    q_vec = embed(query, emb_model)
+    q_tokens = set(_tokenize(query))
+
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for ent in entries:
+        if not isinstance(ent, dict):
+            continue
+        kind = str(ent.get("kind") or "")
+        if kinds and kind not in kinds:
+            continue
+        text = str(ent.get("text") or "")
+        vec = ent.get("vector") or []
+        cos = _cosine(q_vec, vec)
+        e_tokens = set(_tokenize(text))
+        overlap = len(q_tokens & e_tokens) / max(1, len(q_tokens)) if q_tokens else 0.0
+        score = round(cos * 0.55 + overlap * 0.45, 4)
+        scored.append((score, {"kind": kind, "text": text, "score": score}))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in scored[: max(1, top_k)] if item[0] > 0.05]
+
+
 @dataclass
 class RecipeRevalidationReport:
     total: int
@@ -174,6 +255,147 @@ def revalidate_learned_recipes() -> RecipeRevalidationReport:
         else:
             failed[rid] = detail
     return RecipeRevalidationReport(total=len(recipes), passed=passed, failed=failed)
+
+
+@dataclass
+class KnowledgeInventory:
+    """Model-agnostic snapshot of all persistent user knowledge stores."""
+
+    facts_count: int
+    preferences_count: int
+    history_count: int
+    learned_recipes_count: int
+    improvement_journal_count: int
+    index_embedding_model: str
+    index_entries_count: int
+    store_digests: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def _stable_sha256(obj: Any) -> str:
+    raw = json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def collect_knowledge_inventory() -> KnowledgeInventory:
+    """Snapshot counts and SHA-256 digests of every model-agnostic knowledge store."""
+    mem = load_memory()
+    facts = list(mem.get("facts") or [])
+    prefs = dict(mem.get("preferences") or {})
+    hist = read_history(limit=200)
+    recipes = load_learned_recipes()
+    imp = _read_improvement_journal(limit=200)
+    idx = load_memory_index()
+
+    digests = {
+        "facts": _stable_sha256(facts),
+        "preferences": _stable_sha256(prefs),
+        "history": _stable_sha256(hist),
+        "learned_recipes": _stable_sha256({k: getattr(v, "to_dict", lambda: str(v))() for k, v in recipes.items()}),
+        "improvement_journal": _stable_sha256(imp),
+    }
+    return KnowledgeInventory(
+        facts_count=len(facts),
+        preferences_count=len(prefs),
+        history_count=len(hist),
+        learned_recipes_count=len(recipes),
+        improvement_journal_count=len(imp),
+        index_embedding_model=str(idx.get("embedding_model") or ""),
+        index_entries_count=len(idx.get("entries") or []),
+        store_digests=digests,
+    )
+
+
+@dataclass
+class TransferVerificationReport:
+    ok: bool
+    new_model_id: str
+    preserved_stores: dict[str, bool] = field(default_factory=dict)
+    index_rebuilt: bool = False
+    recipes_revalidated: int = 0
+    recipes_failed: dict[str, str] = field(default_factory=dict)
+    issues: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def verify_knowledge_transfer(
+    before: KnowledgeInventory,
+    new_model_id: str,
+    *,
+    expected_embedding_model: str | None = None,
+) -> TransferVerificationReport:
+    """Verify that every knowledge store survived a model switch with zero data loss."""
+    after = collect_knowledge_inventory()
+    preserved: dict[str, bool] = {}
+    issues: list[str] = []
+    for store, before_sha in before.store_digests.items():
+        same = after.store_digests.get(store) == before_sha
+        preserved[store] = same
+        if not same:
+            issues.append(f"Store {store!r} digest changed during model switch.")
+
+    recipe_rep = revalidate_learned_recipes()
+    if recipe_rep.failed:
+        issues.append(f"{len(recipe_rep.failed)} learned recipe(s) failed sandbox dry-run.")
+
+    expected_emb = expected_embedding_model or f"embed:{new_model_id}"
+    index_rebuilt = after.index_embedding_model == expected_emb
+    if expected_embedding_model and not index_rebuilt:
+        issues.append(f"Semantic index embedding_model={after.index_embedding_model!r} != {expected_emb!r}.")
+
+    return TransferVerificationReport(
+        ok=not issues,
+        new_model_id=new_model_id,
+        preserved_stores=preserved,
+        index_rebuilt=index_rebuilt,
+        recipes_revalidated=len(recipe_rep.passed),
+        recipes_failed=dict(recipe_rep.failed),
+        issues=issues,
+    )
+
+
+def build_knowledge_context(
+    query: str = "",
+    *,
+    max_facts: int = 6,
+    max_recipes: int = 6,
+) -> str:
+    """Build a concise, model-agnostic knowledge prompt block from local SiOS stores."""
+    mem = load_memory()
+    prefs = mem.get("preferences") or {}
+    facts = [str(f.get("text")) for f in (mem.get("facts") or []) if isinstance(f, dict) and f.get("text")]
+    recipes = load_learned_recipes()
+
+    lines: list[str] = []
+    if prefs:
+        pref_str = ", ".join(f"{k}={v}" for k, v in list(prefs.items())[:10])
+        lines.append(f"User preferences: {pref_str}")
+
+    recalled: list[str] = []
+    if query.strip():
+        for hit in search_memory_index(query, top_k=max_facts, kinds={"fact", "preference"}):
+            txt = str(hit.get("text") or "")
+            if txt and txt not in recalled:
+                recalled.append(txt)
+    for f in reversed(facts):
+        if len(recalled) >= max_facts:
+            break
+        if f not in recalled:
+            recalled.append(f)
+    if recalled:
+        lines.append("Remembered user facts: " + "; ".join(recalled[:max_facts]))
+
+    if recipes:
+        rec_names = [f"{rid} ({getattr(r, 'title', rid)})" for rid, r in list(recipes.items())[:max_recipes]]
+        lines.append("Learned reusable skills: " + ", ".join(rec_names))
+
+    if not lines:
+        return ""
+    return "SiOS persistent user knowledge (model-agnostic):\n" + "\n".join(f"- {ln}" for ln in lines)
 
 
 class LoRAAdapterHook(Protocol):

@@ -896,6 +896,7 @@ def cmd_helper(args: argparse.Namespace) -> int:
 def cmd_brain(args: argparse.Namespace) -> int:
     from sios.brain.manager import (
         brain_status,
+        check_post_switch_regression,
         pin_model,
         rollback_model,
         scout_models,
@@ -913,7 +914,11 @@ def cmd_brain(args: argparse.Namespace) -> int:
         if not args.model_id:
             print("Usage: sios brain tryout <model_id>")
             return 2
-        out = tryout_candidate(args.model_id, share_to_ants=bool(getattr(args, "share_ants", False)))
+        out = tryout_candidate(
+            args.model_id,
+            share_to_ants=bool(getattr(args, "share_ants", False)),
+            include_tuning_goals=bool(getattr(args, "tuning", False)),
+        )
     elif action == "switch":
         if not args.model_id:
             print("Usage: sios brain switch <model_id>")
@@ -925,6 +930,8 @@ def cmd_brain(args: argparse.Namespace) -> int:
         out = pin_model(args.model_id or None)
     elif action == "unpin":
         out = unpin_model()
+    elif action == "watchdog":
+        out = check_post_switch_regression()
     else:
         print(f"Unknown brain action: {action}")
         return 2
@@ -1083,11 +1090,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_model.set_defaults(func=cmd_model)
 
     p_brain = sub.add_parser("brain", help="Model Scout: inspect, scout, tryout, switch, rollback, or pin the local AI brain")
-    p_brain.add_argument("action", nargs="?", choices=["status", "scout", "tryout", "switch", "rollback", "pin", "unpin"], default="status")
+    p_brain.add_argument("action", nargs="?", choices=["status", "scout", "tryout", "switch", "rollback", "pin", "unpin", "watchdog"], default="status")
     p_brain.add_argument("model_id", nargs="?", default="")
     p_brain.add_argument("--force", action="store_true")
     p_brain.add_argument("--scheduled", action="store_true")
     p_brain.add_argument("--share-ants", action="store_true")
+    p_brain.add_argument("--tuning", action="store_true", help="Include stratified held-out tuning goals in tryout")
     p_brain.add_argument("--json", action="store_true")
     p_brain.set_defaults(func=cmd_brain)
 

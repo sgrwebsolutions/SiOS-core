@@ -280,12 +280,35 @@ class MockLLM:
         if re.search(r"\b(bring over my files|import my (?:old )?files|copy files from (?:windows|macos|old os)|old os import)\b", lower):
             return call("old_os_import", action="offer", old_os="Windows")
 
-        if re.search(r"\b(go back to the old brain|old brain|rollback brain|revert brain|previous brain)\b", lower):
+        if re.search(
+            r"(go back to the (?:old|previous) (?:brain|model)|old brain|rollback (?:brain|model)|revert (?:brain|model)|previous (?:brain|model)|"
+            r"reviens au mod[èe]le pr[ée]c[ée]dent|reviens [àa] l'ancien cerveau|annule le changement de mod[èe]le|"
+            r"вернись к предыдущей модели|вернись к старому мозгу|откати модель)",
+            lower,
+        ):
             return call("brain_control", action="rollback")
 
-        if re.search(r"\b(brain status|which brain|what model|scout models|check for new models)\b", lower):
-            act = "scout" if ("scout" in lower or "new model" in lower) else "status"
-            return call("brain_control", action=act)
+        if re.search(
+            r"(upgrade (?:your |the )?(?:brain|ai|model)|better model|scout models|check for new models|"
+            r"mets [àa] jour ton cerveau|am[ée]liore ton (?:ia|mod[èe]le)|cherche un meilleur mod[èe]le|"
+            r"обнови (?:свой )?(?:мозг|ии|модель)|найди лучшую модель)",
+            lower,
+        ):
+            return call("brain_control", action="upgrade")
+
+        if re.search(r"(unpin (?:the )?(?:brain|model)|d[ée]s[ée]pingle ce mod[èe]le|открепи модель)", lower):
+            return call("brain_control", action="unpin")
+
+        if re.search(r"(pin (?:this |the )?(?:brain|model)|[ée]pingle ce mod[èe]le|закрепи эту модель)", lower):
+            return call("brain_control", action="pin")
+
+        if re.search(
+            r"(brain status|which (?:brain|ai|model)|what (?:ai|model) are you using|what model|"
+            r"quel mod[èe]le utilises|quelle ia utilises|statut du cerveau|"
+            r"какую модель ты используешь|какой ии ты используешь|статус мозга)",
+            lower,
+        ):
+            return call("brain_control", action="status")
 
         if re.search(r"\b(remember|note that)\b", lower) and not lower.startswith("do you remember"):
             fact = re.sub(r"^.*?\b(remember( that)?|note that)\b[:,]?\s*", "", text, flags=re.I).strip()
@@ -667,6 +690,12 @@ class OllamaLLM:
             if fn.get("name"):
                 calls.append(ToolCall(name=str(fn["name"]), arguments=args if isinstance(args, dict) else {}))
         content = (message.get("content") or "").strip()
+        try:
+            from sios.brain.adapters import clean_model_output
+
+            content = clean_model_output(content, self.model, json_mode=json_mode)
+        except Exception:
+            pass
         if not calls and content.startswith("{") and "tool_calls" in content:
             return _parse_model_json(content, self.name)
         if not calls and "<tool_call>" in content:
@@ -696,6 +725,15 @@ def select_backend(force: str | None = None) -> LLMBackend:
     api_key = os.environ.get("SIOS_LLM_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
     base_url = os.environ.get("SIOS_LLM_BASE_URL") or cfg.get("llm_base_url") or ""
     model = os.environ.get("SIOS_LLM_MODEL") or cfg.get("llm_model") or ""
+    if not model:
+        try:
+            from sios.brain.manager import brain_state_path, load_brain_state
+
+            if brain_state_path().is_file():
+                bstate = load_brain_state()
+                model = str(bstate.get("pinned_model") or bstate.get("active_model") or "")
+        except Exception:
+            pass
     ollama_base = base_url.removesuffix("/v1") if base_url and choice == "ollama" else OLLAMA_BASE
 
     def ollama_backend(require_enabled: bool) -> LLMBackend | None:

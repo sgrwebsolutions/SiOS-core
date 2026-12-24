@@ -1,4 +1,4 @@
-"""Brain Manager: orchestrates Model Scout discovery, tryout, safe swap, rollback, pinning, and GC.
+"""Brain Manager: orchestrates Model Scout discovery, tryout, safe swap, rollback, pinning, watchdog, and GC.
 
 Persistent state lives in $SIOS_HOME/brain_state.json.
 """
@@ -8,11 +8,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from dataclasses import fields
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
 from sios import journal
+from sios.brain.adapters import detect_model_family, get_prompt_adapter
 from sios.brain.ants import ModelFitReport, pull_peer_fit_scores, share_model_fit_score
 from sios.brain.catalog import (
     ModelCandidate,
@@ -27,8 +29,10 @@ from sios.brain.fit import (
 )
 from sios.brain.knowledge import (
     DisabledLoRAHook,
+    collect_knowledge_inventory,
     reindex_memory_background,
     revalidate_learned_recipes,
+    verify_knowledge_transfer,
 )
 from sios.brain.tryout import (
     SwitchDecision,
@@ -38,11 +42,25 @@ from sios.brain.tryout import (
 )
 from sios.config import load_config, update_config
 from sios.hardware import HardwareProfile, detect_hardware
+from sios.modes import current_mode
 from sios.paths import ensure_home, sios_home
 
 DEFAULT_FALLBACK_MODEL = "qwen2.5:0.5b"
 DEFAULT_RETENTION_DAYS = 7
 DEFAULT_MIN_MARGIN = 5.0
+
+_REGRESSION_SIGNALS = frozenset({"goal_failure", "app_crash", "comfort_breach"})
+
+
+def _metrics_from_dict(raw: dict[str, Any] | None) -> TryoutMetrics | None:
+    if not isinstance(raw, dict):
+        return None
+    valid = {f.name for f in fields(TryoutMetrics)}
+    filtered = {k: v for k, v in raw.items() if k in valid}
+    try:
+        return TryoutMetrics(**filtered)
+    except TypeError:
+        return None
 
 
 def brain_state_path() -> Path:
@@ -69,6 +87,7 @@ def _default_state() -> dict[str, Any]:
         "active_metrics": None,
         "previous_model": None,
         "previous_activated_at": None,
+        "previous_metrics": None,
         "fallback_model": DEFAULT_FALLBACK_MODEL,
         "pinned_model": None,
         "auto_switch_policy": "ask",  # "ask" | "never_auto"
@@ -78,6 +97,7 @@ def _default_state() -> dict[str, Any]:
         "lora_enabled": False,
         "last_scout_at": None,
         "pending_offer": None,
+        "last_watchdog_check": None,
         "installed_models": {
             DEFAULT_FALLBACK_MODEL: {
                 "id": DEFAULT_FALLBACK_MODEL,
@@ -117,9 +137,15 @@ def brain_status(hw: HardwareProfile | None = None) -> dict[str, Any]:
     hw_class, hw_bucket = hardware_class_and_bucket(hw)
     lora = DisabledLoRAHook()
     lora_ok, lora_msg = lora.is_eligible(hw)
+    active = str(state["active_model"])
+    adapter = get_prompt_adapter(active)
     return {
-        "active_model": state["active_model"],
+        "active_model": active,
+        "model_family": adapter.family,
+        "adapter": adapter.to_dict(),
+        "mode": current_mode(),
         "activated_at": state.get("activated_at"),
+        "active_metrics": state.get("active_metrics"),
         "previous_model": state.get("previous_model"),
         "fallback_model": state.get("fallback_model", DEFAULT_FALLBACK_MODEL),
         "pinned_model": state.get("pinned_model"),
@@ -162,12 +188,21 @@ def set_auto_switch_policy(policy: str) -> dict[str, Any]:
     return {"status": "updated", "auto_switch_policy": policy}
 
 
+def _default_bandwidth_allows() -> bool:
+    """Respect metered/offline bandwidth comfort settings for scheduled connected-mode scouting."""
+    cfg = load_config()
+    if cfg.get("metered_network") or os.environ.get("SIOS_METERED_NETWORK") == "1":
+        return False
+    return True
+
+
 def scout_models(
     *,
     hw: HardwareProfile | None = None,
     scheduled: bool = False,
     http_get: Callable[[str], Any] | None = None,
     comfort_allows: Callable[[], bool] | None = None,
+    bandwidth_allows: Callable[[], bool] | None = None,
     ants_log_dir: Path | None = None,
     bypass_ants_gate: bool = False,
 ) -> dict[str, Any]:
@@ -176,10 +211,17 @@ def scout_models(
     state = load_brain_state()
     hw_class, hw_bucket = hardware_class_and_bucket(hw)
 
+    def _combined_comfort() -> bool:
+        cpu_ok = comfort_allows() if comfort_allows is not None else True
+        bw_ok = bandwidth_allows() if bandwidth_allows is not None else _default_bandwidth_allows()
+        return bool(cpu_ok and bw_ok)
+
+    effective_comfort = _combined_comfort if (comfort_allows is not None or bandwidth_allows is not None or scheduled) else None
+
     disc = discover_candidates(
         scheduled=scheduled,
         http_get=http_get,
-        comfort_allows=comfort_allows,
+        comfort_allows=effective_comfort,
     )
     peer_scores = pull_peer_fit_scores(
         hw_bucket,
@@ -197,6 +239,7 @@ def scout_models(
 
     return {
         "status": "deferred_comfort" if disc.deferred_comfort else "ok",
+        "mode": current_mode(),
         "network_used": disc.network_used,
         "sources_queried": disc.sources_queried,
         "rejected_count": disc.rejected_count,
@@ -230,6 +273,9 @@ def tryout_candidate(
     share_to_ants: bool = False,
     ants_log_dir: Path | None = None,
     bypass_ants_gate: bool = False,
+    include_tuning_goals: bool = False,
+    tuning_sample_size: int = 12,
+    max_latency_ms: float | None = None,
 ) -> dict[str, Any]:
     """Download (if needed) and evaluate a candidate model, producing a switch decision."""
     hw = hw or detect_hardware()
@@ -247,7 +293,6 @@ def tryout_candidate(
             "message": fit.reason,
         }
 
-    # Optional download step (uses resumable + SHA-verified models.py fetcher when no custom download_fn)
     model_path = models_cache_dir() / (cand.filename or f"{cand.id.replace(':', '_').replace('/', '_')}.gguf")
     if download_fn is not None:
         dl_ok, dl_path, dl_msg = download_fn(cand, model_path)
@@ -261,9 +306,16 @@ def tryout_candidate(
 
         backend = select_backend()
 
-    cand_metrics = evaluate_model(cand.id, backend, candidate=cand, hw=hw)
-    cur_raw = state.get("active_metrics")
-    cur_metrics = TryoutMetrics(**cur_raw) if isinstance(cur_raw, dict) else None
+    cand_metrics = evaluate_model(
+        cand.id,
+        backend,
+        candidate=cand,
+        hw=hw,
+        include_tuning_goals=include_tuning_goals,
+        tuning_sample_size=tuning_sample_size,
+        max_latency_ms=max_latency_ms,
+    )
+    cur_metrics = _metrics_from_dict(state.get("active_metrics"))
 
     decision: SwitchDecision = should_switch(
         cur_metrics,
@@ -314,6 +366,7 @@ def switch_model(
     *,
     metrics: dict[str, Any] | None = None,
     embedding_model: str | None = None,
+    reindex_for_model: bool = False,
     force: bool = False,
     comfort_allows: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
@@ -329,9 +382,11 @@ def switch_model(
     if old_model == model_id and not force:
         return {"status": "already_active", "active_model": model_id, "message": f"{model_id} is already active."}
 
+    before_inv = collect_knowledge_inventory()
     now_iso = datetime.now().isoformat(timespec="seconds")
     state["previous_model"] = old_model
     state["previous_activated_at"] = state.get("activated_at")
+    state["previous_metrics"] = state.get("active_metrics")
     state["active_model"] = model_id
     state["activated_at"] = now_iso
     if metrics is not None:
@@ -343,15 +398,21 @@ def switch_model(
         {"id": model_id, "path": "", "fallback": False, "installed_at": now_iso},
     )
 
-    # Knowledge transfer: re-index semantic memory if embedding model changed
+    # Knowledge transfer: re-index semantic memory if embedding model changed or model-specific reindex requested
     reindex_res = None
-    if embedding_model and embedding_model != state.get("embedding_model"):
-        reindex_res = reindex_memory_background(embedding_model, comfort_allows=comfort_allows).to_dict()
+    target_embed = embedding_model or (f"embed:{model_id}" if reindex_for_model else None)
+    if target_embed and target_embed != state.get("embedding_model"):
+        reindex_res = reindex_memory_background(target_embed, comfort_allows=comfort_allows).to_dict()
         if reindex_res["status"] == "completed":
-            state["embedding_model"] = embedding_model
+            state["embedding_model"] = target_embed
 
-    # Knowledge transfer: re-validate learned recipes in sandbox dry-run
+    # Knowledge transfer: re-validate learned recipes in sandbox dry-run and verify zero store loss
     recipe_report = revalidate_learned_recipes().to_dict()
+    transfer_report = verify_knowledge_transfer(
+        before_inv,
+        model_id,
+        expected_embedding_model=target_embed if (reindex_res and reindex_res["status"] == "completed") else None,
+    ).to_dict()
 
     save_brain_state(state)
     update_config(llm_model=model_id)
@@ -360,7 +421,7 @@ def switch_model(
         journal.record(
             "config_change",
             f"Switched SiOS brain from {old_model} to {model_id}",
-            {"kind": "brain_switch", "old_model": old_model, "new_model": model_id},
+            {"kind": "brain_switch", "old_model": old_model, "new_model": model_id, "family": detect_model_family(model_id)},
         )
     except Exception:
         pass
@@ -369,23 +430,30 @@ def switch_model(
         "status": "switched",
         "previous_model": old_model,
         "active_model": model_id,
-        "knowledge_preserved": True,
+        "model_family": detect_model_family(model_id),
+        "adapter": get_prompt_adapter(model_id).to_dict(),
+        "knowledge_preserved": bool(transfer_report["ok"]),
         "reindex": reindex_res,
         "recipe_revalidation": recipe_report,
+        "transfer_verification": transfer_report,
         "message": f"Switched brain to {model_id}. Previous brain ({old_model}) kept for instant rollback.",
     }
 
 
-def rollback_model() -> dict[str, Any]:
-    """One-command / chat rollback to the previous brain (or bundled tiny fallback)."""
+def rollback_model(*, reason: str = "manual") -> dict[str, Any]:
+    """One-command / chat / automatic watchdog rollback to the previous brain (or bundled tiny fallback)."""
     state = load_brain_state()
     current = str(state["active_model"])
     target = state.get("previous_model") or state.get("fallback_model") or DEFAULT_FALLBACK_MODEL
     if target == current:
         return {"status": "nothing_to_rollback", "active_model": current, "message": f"Already on {current}."}
 
+    prev_metrics = state.get("previous_metrics")
     state["active_model"] = target
     state["previous_model"] = current
+    state["previous_metrics"] = state.get("active_metrics")
+    if prev_metrics is not None:
+        state["active_metrics"] = prev_metrics
     state["activated_at"] = datetime.now().isoformat(timespec="seconds")
     state["pending_offer"] = None
     save_brain_state(state)
@@ -394,17 +462,122 @@ def rollback_model() -> dict[str, Any]:
     try:
         journal.record(
             "config_change",
-            f"Rolled back SiOS brain from {current} to {target}",
-            {"kind": "brain_rollback", "old_model": current, "new_model": target},
+            f"Rolled back SiOS brain from {current} to {target} ({reason})",
+            {"kind": "brain_rollback", "old_model": current, "new_model": target, "reason": reason},
         )
     except Exception:
         pass
 
     return {
         "status": "rolled_back",
+        "reason": reason,
         "previous_model": current,
         "active_model": target,
         "message": f"Rolled back to your previous brain ({target}). All your memory and recipes are intact.",
+    }
+
+
+def check_post_switch_regression(
+    *,
+    events: list[dict[str, Any]] | None = None,
+    new_metrics: TryoutMetrics | dict[str, Any] | None = None,
+    min_failures: int = 3,
+    max_quality_drop: float = 10.0,
+    force_on_crash: bool = False,
+) -> dict[str, Any]:
+    """Post-switch regression watchdog (wired to self_improve.observe).
+
+    Inspects recent operational failures since the last brain switch and/or a follow-up
+    tryout metric. If the new brain regressed, automatically rolls back to the previous
+    brain (respecting pinning unless force_on_crash=True).
+    """
+    state = load_brain_state()
+    active = str(state["active_model"])
+    prev = state.get("previous_model")
+    if not prev or prev == active:
+        return {"status": "no_previous_model", "active_model": active, "rolled_back": False}
+
+    activated_raw = str(state.get("activated_at") or "")
+    try:
+        activated_dt = datetime.fromisoformat(activated_raw) if activated_raw else datetime.min
+    except ValueError:
+        activated_dt = datetime.min
+
+    if events is None:
+        try:
+            from sios.self_improve.observe import TelemetryStore
+
+            events = [e.to_dict() for e in TelemetryStore().read_events(limit=200)]
+        except Exception:
+            events = []
+
+    local_tz = datetime.now().astimezone().tzinfo
+    activated_aware = (
+        activated_dt.replace(tzinfo=local_tz)
+        if activated_dt != datetime.min and activated_dt.tzinfo is None
+        else activated_dt
+    )
+
+    recent_failures: list[dict[str, Any]] = []
+    for ev in events:
+        if hasattr(ev, "to_dict"):
+            ev = ev.to_dict()
+        if not isinstance(ev, dict):
+            continue
+        sig = str(ev.get("signal") or "")
+        if sig not in _REGRESSION_SIGNALS:
+            continue
+        ts_raw = str(ev.get("timestamp") or ev.get("ts") or ev.get("time") or "")
+        if ts_raw and activated_dt != datetime.min:
+            try:
+                ev_dt = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                if ev_dt.tzinfo is None:
+                    ev_dt = ev_dt.replace(tzinfo=local_tz)
+                if ev_dt < activated_aware:
+                    continue
+            except ValueError:
+                pass
+        recent_failures.append(ev)
+
+    reasons: list[str] = []
+    if len(recent_failures) >= min_failures:
+        reasons.append(f"{len(recent_failures)} post-switch failures observed (>= {min_failures})")
+
+    prev_m = _metrics_from_dict(state.get("previous_metrics"))
+    cur_m = new_metrics if isinstance(new_metrics, TryoutMetrics) else _metrics_from_dict(new_metrics)
+    if prev_m is not None and cur_m is not None:
+        drop = round(prev_m.quality_score - cur_m.quality_score, 2)
+        if drop >= max_quality_drop:
+            reasons.append(f"quality dropped {drop:.1f} pts ({cur_m.quality_score:.1f} vs {prev_m.quality_score:.1f})")
+
+    state["last_watchdog_check"] = datetime.now().isoformat(timespec="seconds")
+    save_brain_state(state)
+
+    if not reasons:
+        return {
+            "status": "healthy",
+            "active_model": active,
+            "failures_observed": len(recent_failures),
+            "rolled_back": False,
+        }
+
+    reason_text = "auto_watchdog: " + "; ".join(reasons)
+    if state.get("pinned_model") == active and not force_on_crash:
+        return {
+            "status": "regression_detected_pinned",
+            "active_model": active,
+            "failures_observed": len(recent_failures),
+            "reason": reason_text,
+            "rolled_back": False,
+        }
+
+    rb = rollback_model(reason=reason_text)
+    return {
+        "status": "auto_rolled_back",
+        "reason": reason_text,
+        "failures_observed": len(recent_failures),
+        "rolled_back": rb.get("status") == "rolled_back",
+        "rollback": rb,
     }
 
 

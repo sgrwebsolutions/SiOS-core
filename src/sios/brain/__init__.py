@@ -1,5 +1,12 @@
-"""SiOS Model Scout & Evolving Brain (ADR 0021)."""
+"""SiOS Model Scout & Evolving Brain (ADR 0021 / ADR 0036)."""
 
+from sios.brain.adapters import (
+    ModelPromptAdapter,
+    adapt_messages,
+    clean_model_output,
+    detect_model_family,
+    get_prompt_adapter,
+)
 from sios.brain.ants import ModelFitReport, pull_peer_fit_scores, share_model_fit_score
 from sios.brain.catalog import (
     TRUSTED_PUBLISHERS,
@@ -18,12 +25,19 @@ from sios.brain.fit import (
 )
 from sios.brain.knowledge import (
     DisabledLoRAHook,
+    KnowledgeInventory,
     LoRAAdapterHook,
+    TransferVerificationReport,
+    build_knowledge_context,
+    collect_knowledge_inventory,
     reindex_memory_background,
     revalidate_learned_recipes,
+    search_memory_index,
+    verify_knowledge_transfer,
 )
 from sios.brain.manager import (
     brain_status,
+    check_post_switch_regression,
     garbage_collect_models,
     pin_model,
     rollback_model,
@@ -37,11 +51,18 @@ from sios.brain.tryout import (
     SwitchDecision,
     TryoutMetrics,
     build_private_eval_set,
+    build_tuning_eval_set,
     evaluate_model,
+    evaluate_ollama_model,
     should_switch,
 )
 
 __all__ = [
+    "ModelPromptAdapter",
+    "detect_model_family",
+    "get_prompt_adapter",
+    "adapt_messages",
+    "clean_model_output",
     "TRUSTED_PUBLISHERS",
     "DiscoveryResult",
     "ModelCandidate",
@@ -56,10 +77,18 @@ __all__ = [
     "TryoutMetrics",
     "SwitchDecision",
     "build_private_eval_set",
+    "build_tuning_eval_set",
     "evaluate_model",
+    "evaluate_ollama_model",
     "should_switch",
     "DisabledLoRAHook",
     "LoRAAdapterHook",
+    "KnowledgeInventory",
+    "TransferVerificationReport",
+    "collect_knowledge_inventory",
+    "verify_knowledge_transfer",
+    "build_knowledge_context",
+    "search_memory_index",
     "reindex_memory_background",
     "revalidate_learned_recipes",
     "ModelFitReport",
@@ -70,6 +99,7 @@ __all__ = [
     "tryout_candidate",
     "switch_model",
     "rollback_model",
+    "check_post_switch_regression",
     "pin_model",
     "unpin_model",
     "set_auto_switch_policy",
