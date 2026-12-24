@@ -32,6 +32,7 @@ from sios.modes import (
     set_mother_remote,
 )
 from sios.ants.cli import add_parser as add_hive_parser
+from sios.updates.cli import add_updates_parsers
 from sios.paths import ensure_home
 
 
@@ -1164,6 +1165,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.set_defaults(func=cmd_bench)
 
     add_hive_parser(sub)
+    add_updates_parsers(sub)
 
     p_open = sub.add_parser("open", help="Open a file, run a program, or get an app: SiOS finds the best way")
     p_open.add_argument("target", nargs="*", help="File path, app name, or request")
