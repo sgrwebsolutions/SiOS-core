@@ -136,6 +136,12 @@ def _apply_undo(undo: dict[str, Any]) -> str:
 
         update_config(**(undo.get("previous") or {}))
         return undo.get("message") or "Restored the previous setting."
+    if kind == "hive_snapshot":
+        from sios.improve import rollback_to
+
+        if rollback_to(str(undo.get("snapshot_id", ""))):
+            return undo.get("message") or "Restored the previous version."
+        raise ValueError("the saved version is missing")
     if kind == "package":
         from sios.toolkit import package_undo
 

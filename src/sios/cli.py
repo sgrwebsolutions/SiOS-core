@@ -30,6 +30,7 @@ from sios.modes import (
     set_mode,
     set_mother_remote,
 )
+from sios.hive.cli import add_parser as add_hive_parser
 from sios.paths import ensure_home
 
 
@@ -361,6 +362,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_bench.add_argument("--expect-reply", help="With --add: text the reply should contain (| for alternatives)")
     p_bench.add_argument("--add-failed", action="store_true", help="Add failed tasks from history as bench cases")
     p_bench.set_defaults(func=cmd_bench)
+
+    add_hive_parser(sub)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)
