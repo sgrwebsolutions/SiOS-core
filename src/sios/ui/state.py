@@ -131,6 +131,10 @@ class UIController:
     ready_primary_label: str = "Play now"
     ready_secondary_label: str = "Later"
     reply_text: str = ""
+    voice_listening_state: str = "idle_ptt"
+    voice_indicator_text: str = "Push-to-talk ready"
+    voice_mic_available: bool = True
+    voice_wake_enabled: bool = False
     active_folder: str | None = None
     settings_open: bool = False
     helper_state: HelperUIState = HelperUIState.HIDDEN
@@ -157,6 +161,14 @@ class UIController:
         self.active_folder = None
         self.status_text = ""
         self.progress = 0.0
+
+    def set_voice_indicator(self, state_name: str, label: str, *, mic_available: bool | None = None, wake_enabled: bool | None = None) -> None:
+        self.voice_listening_state = state_name
+        self.voice_indicator_text = label
+        if mic_available is not None:
+            self.voice_mic_available = bool(mic_available)
+        if wake_enabled is not None:
+            self.voice_wake_enabled = bool(wake_enabled)
 
     def start_listening(self) -> None:
         self.screen = UIScreen.LISTENING

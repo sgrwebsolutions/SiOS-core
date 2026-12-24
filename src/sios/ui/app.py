@@ -34,6 +34,9 @@ from sios.voice import (
     VoiceSynthesizer,
     load_voice_settings,
     save_voice_settings,
+    ListeningState,
+    pick_best_input_device,
+    transcribe_pcm,
     transcribe_wav,
 )
 from sios.voice.stt import PushToTalkRecorder
@@ -245,7 +248,8 @@ def launch_breath_ui(
     voice_cfg = load_voice_settings()
     helper_cfg = load_helper_settings()
     detector = StruggleDetector(settings=helper_cfg)
-    recorder = PushToTalkRecorder()
+    recorder = PushToTalkRecorder(preferred_mic=voice_cfg.preferred_mic, store_audio_opt_in=voice_cfg.store_audio_opt_in)
+    active_synth = VoiceSynthesizer(voice_cfg, comfort_mode=comfort_mode)
     state_watch_path = Path(state_file) if state_file else (
         Path(os.environ["SIOS_UI_STATE_FILE"]) if os.environ.get("SIOS_UI_STATE_FILE") else None
     )
@@ -442,6 +446,29 @@ def launch_breath_ui(
             mic_btn.connect("clicked", lambda _b: self._toggle_voice_input())
             bar.append(mic_btn)
             center.append(bar)
+
+            # Visible local-only voice listening indicator
+            mic_st = pick_best_input_device(voice_cfg.preferred_mic)
+            init_vstate = (
+                ListeningState.OFF
+                if not voice_cfg.enabled
+                else (
+                    ListeningState.NO_MIC_FALLBACK
+                    if not mic_st.available
+                    else (ListeningState.WAKE_ARMED if voice_cfg.wake_word_enabled else ListeningState.IDLE_PTT)
+                )
+            )
+            ctrl.set_voice_indicator(
+                init_vstate.value,
+                init_vstate.indicator_label,
+                mic_available=mic_st.available,
+                wake_enabled=voice_cfg.wake_word_enabled,
+            )
+            v_ind = Gtk.Label(label=ctrl.voice_indicator_text)
+            v_ind.add_css_class("sios-subtle-pill")
+            v_ind.set_halign(Gtk.Align.CENTER)
+            self.voice_indicator_lbl = v_ind
+            center.append(v_ind)
 
             reply = Gtk.Label(label="")
             reply.add_css_class("sios-reply-box")
@@ -715,6 +742,26 @@ def launch_breath_ui(
 
             h_btn.connect("clicked", _toggle_helper)
             row2.append(h_btn)
+
+            # Opt-in local wake word (OFF by default) + privacy notice
+            w_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            w_btn = Gtk.Button(label=f'Wake word ("Hey SiOS"): {"On (local)" if voice_cfg.wake_word_enabled else "Off"}')
+            w_btn.add_css_class("sios-pill-btn")
+
+            def _toggle_wake(_b: Gtk.Button) -> None:
+                nonlocal voice_cfg
+                voice_cfg.wake_word_enabled = not voice_cfg.wake_word_enabled
+                voice_cfg = save_voice_settings(voice_cfg)
+                w_btn.set_label(f'Wake word ("Hey SiOS"): {"On (local)" if voice_cfg.wake_word_enabled else "Off"}')
+                self._update_voice_indicator(
+                    ListeningState.WAKE_ARMED if voice_cfg.wake_word_enabled else ListeningState.IDLE_PTT
+                )
+
+            w_btn.connect("clicked", _toggle_wake)
+            w_row.append(w_btn)
+            w_priv = Gtk.Label(label="100% local · 0 bytes sent · audio never saved")
+            w_row.append(w_priv)
+            card.append(w_row)
 
             # Saved Goal Engine preferences (user can change anytime)
             from sios.goals.preferences import PREFERENCE_OPTIONS, get_preference, set_preference
@@ -1080,28 +1127,45 @@ def launch_breath_ui(
                 self._sync_ui()
                 if voice_cfg.enabled:
                     threading.Thread(
-                        target=lambda: VoiceSynthesizer(voice_cfg, comfort_mode=comfort_mode).speak(ctrl.reply_text[:240]),
+                        target=lambda: active_synth.speak(ctrl.reply_text[:240]),
                         daemon=True,
                     ).start()
                 return False
 
             GLib.idle_add(_done)
 
+        def _update_voice_indicator(self, vstate: ListeningState) -> None:
+            ctrl.set_voice_indicator(vstate.value, vstate.indicator_label, wake_enabled=voice_cfg.wake_word_enabled)
+            lbl = getattr(self, "voice_indicator_lbl", None)
+            if lbl is not None:
+                lbl.set_label(ctrl.voice_indicator_text)
+
         def _toggle_voice_input(self) -> None:
+            # Barge-in: tapping mic/glass bar immediately interrupts active TTS playback
+            if voice_cfg.barge_in_enabled and active_synth.is_speaking:
+                active_synth.stop_speaking()
             if recorder.recording:
-                wav = recorder.stop()
+                pcm = recorder.stop_pcm()
                 ctrl.stop_listening()
+                self._update_voice_indicator(ListeningState.PROCESSING if pcm else ListeningState.IDLE_PTT)
                 self._sync_ui()
-                if wav:
+                if pcm:
                     def _stt() -> None:
-                        res = transcribe_wav(wav, settings=voice_cfg, comfort_mode=comfort_mode)
+                        res = transcribe_pcm(pcm, settings=voice_cfg, comfort_mode=comfort_mode)
+                        idle_st = ListeningState.WAKE_ARMED if voice_cfg.wake_word_enabled else ListeningState.IDLE_PTT
+                        GLib.idle_add(self._update_voice_indicator, idle_st)
                         if res.ok and res.text:
                             GLib.idle_add(self._submit_voice_text, res.text)
                     threading.Thread(target=_stt, daemon=True).start()
             else:
-                if recorder.start() is not None:
+                if recorder.start():
                     ctrl.start_listening()
+                    self._update_voice_indicator(ListeningState.LISTENING)
                     self._sync_ui()
+                else:
+                    self._update_voice_indicator(ListeningState.NO_MIC_FALLBACK)
+                    if self.entry is not None:
+                        self.entry.grab_focus()
 
         def _submit_voice_text(self, text: str) -> bool:
             if ctrl.goal_question is not None:

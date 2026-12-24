@@ -17,7 +17,7 @@ URL_RE = re.compile(r"(https?://[^\s]+|(?:www\.)?[a-z0-9-]+\.(?:com|org|net|io|f
 def _detect_lang(text: str) -> str:
     if re.search(r"[а-яА-ЯёЁ]", text):
         return "ru"
-    if re.search(r"\b(je|veux|jouer|joue|mets|musique|chanson|son|imprime|appel|vidéo|ouvre|répare|écouter)\b", text, re.I):
+    if re.search(r"\b(je|veux|jouer|joues?|mets|musique|chanson|son|imprime|appel|vidéo|ouvre|répare|écouter)\b", text, re.I):
         return "fr"
     return "en"
 
@@ -154,7 +154,7 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
 
     m_play = re.search(
         r"(?:i\s+(?:wanna|want\s+to)\s+play|let'?s\s+play|play|launch\s+game|"
-        r"listen\s+to|je\s+veux\s+jouer\s+à|joue|mets|écouter|"
+        r"listen\s+to|je\s+veux\s+jouer\s+à|jou(?:es?|tes?)|mets|écouter|"
         r"хочу\s+поиграть\s+в|поиграть\s+в|играть\s+в|включи|поставь)\s+(.+)",
         raw,
         re.I,
@@ -169,6 +169,7 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             target,
             flags=re.I,
         ).strip()
+        target = target or m_play.group(1).strip().rstrip(".!?")
 
         explicit_store = ""
         m_store = re.search(r"\s+(?:on|via|from|sur|через|в)\s+(steam|gog|epic(?:\s+games)?|heroic|lutris|battle\.net)\b", target, re.I)

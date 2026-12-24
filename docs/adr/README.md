@@ -31,3 +31,4 @@
 - [0027 — Optional Old-OS File Import (Read-Only, Copy-Only, Resumable, Undoable)](0027-optional-old-os-file-import.md)
 - [0028 — Ants v2: Real Serverless P2P Network & Verifiable Privacy Ledger](0028-ants-v2-serverless-p2p.md)
 - [0029-real-self-improvement-loop.md](0029-real-self-improvement-loop.md) — Real end-to-end self-improvement loop (observe, propose, isolate, measure, watchdog apply/rollback, multilingual journal & opt-in Ants sharing)
+| [0030](0030-local-voice-input.md) | Real local voice input: capture, opt-in wake word, hardware-fit EN/FR/RU STT, barge-in, and voice privacy |
