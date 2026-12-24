@@ -14,3 +14,4 @@
 | [0010](0010-hardware-tier-model-choice.md) | The hardware tier picks the local model |
 | [0011](0011-comfort-budget-resource-scheduler.md) | Comfort budget and resource scheduler for the local AI |
 | [0012](0012-hive-proof-of-verification.md) | The Hive: opt-in sharing of improvements with proof of verification |
+| [0013](0013-open-anything.md) | Open anything |

@@ -93,6 +93,16 @@ PYTHONPATH=src python3 -m sios contribute --allow
 The intended long-term mother repository is under the GitHub account
 `sgrwebsolutions`. SiOS does not hard-code that remote.
 
+## Open anything
+
+Say "open this", "run setup.exe" or "I need Photoshop". SiOS finds the best
+way by itself: a Linux app, a Linux alternative, or Windows compatibility
+(Wine). See [docs/OPEN_ANYTHING.md](docs/OPEN_ANYTHING.md).
+
+```bash
+PYTHONPATH=src python3 -m sios open Downloads/setup.exe --explain
+```
+
 ## The Hive (optional)
 
 The Hive lets SiOS computers share small, tested improvements with each
@@ -128,6 +138,7 @@ See [docs/HIVE.md](docs/HIVE.md).
 | `sios recover` | Minimal recovery path |
 | `sios installer --choice dual-boot` | Print an install plan; change no disks |
 | `sios demo` | Run the end-to-end demo |
+| `sios open <file-or-app>` | Open a file, run a program, or get an app |
 | `sios hive ...` | The Hive: opt-in sharing of tested improvements |
 
 ## Language models
@@ -159,6 +170,7 @@ improvement target.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit
 - [docs/MODELS.md](docs/MODELS.md) — local models and offline import
 - [docs/INSTALLER.md](docs/INSTALLER.md) — USB installer concept and ISO path
+- [docs/OPEN_ANYTHING.md](docs/OPEN_ANYTHING.md) — open anything
 - [docs/HIVE.md](docs/HIVE.md) — the Hive: sharing tested improvements safely
 - [docs/adr/](docs/adr/) — decisions
 - [ROADMAP.md](ROADMAP.md) — what comes next

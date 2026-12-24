@@ -35,7 +35,18 @@
 - Local swarm simulation `sios hive simulate` / `scripts/hive_sim.sh`; 96 tests
 - See [docs/HIVE.md](docs/HIVE.md) and [ADR 0012](docs/adr/0012-hive-proof-of-verification.md)
 
-## Next milestone: comfort budget and resource scheduler (core principle)
+## Done (milestone 3: open anything)
+
+- "Open this", "run setup.exe", "I need Photoshop": SiOS finds a way by itself
+- Detection by magic bytes and extension: Windows .exe/.msi, Mac .dmg/.pkg, AppImage, .deb, documents, media, archives
+- Ladder: saved recipe, installed app, native distro package, Linux equivalent, Wine in a per-app prefix inside bubblewrap, then a friendly alternative
+- Verification after opening (window, process alive, clean exit, headless check) and fall-through on failure
+- Local recipes, reused next time; Hive `recipe` packets (data only) through scrubbing, signing, verification and quorum, fetched on demand
+- Trusted installs without step-by-step prompts, journaled for undo; downloaded programs ask once
+- `sios open`, `sios recipes`, chat tool `open_anything`; 6 scoreboard tasks; 121 tests
+- See [docs/OPEN_ANYTHING.md](docs/OPEN_ANYTHING.md) and [ADR 0013](docs/adr/0013-open-anything.md)
+
+## Next milestone: no-lag comfort budget and resource scheduler (core principle)
 
 **Core principle:** the system must never lag because of the AI, on any PC.
 
@@ -52,12 +63,15 @@
 
 See [ADR 0011](docs/adr/0011-comfort-budget-resource-scheduler.md).
 
-## After that: Hive v1 (real network transport)
+## After that, in order
 
-- Pull packets from git/HTTPS mirrors (several mirrors, no single owner), later peer-to-peer
-- Compare signed log heads across mirrors to detect split views; witness cosigning
-- Stronger Sybil resistance (identity cost or attestation) and real maintainer keys for k-of-n core releases
-- Share skill and prompt improvements found by the real model, not only lab changes
+1. **Hive v1, built into the OS.** Real network transport (git/HTTPS mirrors, later peer-to-peer), with:
+   - a clear explanation screen that says what the Hive is and what it shares;
+   - one obvious off switch;
+   - a "what I shared" privacy screen that users can check themselves.
+   Also: compare signed log heads across mirrors, stronger Sybil resistance, and sharing opener recipes.
+2. **Bootable USB installer.** ISO, USB writer instructions, real partitioning behind explicit flags, boot menu with only `SiOS` and `Your old OS`.
+3. **Voice and the hidden desktop.** Voice in and out on machines that can afford it; a hidden desktop for apps that need windows.
 
 ## Later milestone ideas
 
