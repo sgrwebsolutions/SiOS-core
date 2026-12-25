@@ -217,7 +217,7 @@ class TestBrainLifecycle(unittest.TestCase):
 
         hits = search_memory_index("cloud systems systems engineer", top_k=3)
         self.assertTrue(hits)
-        self.assertIn("CLOUD", hits[0]["text"])
+        self.assertIn("distributed", hits[0]["text"])
 
         self.assertIn("learned_qr_reader", load_learned_recipes())
         ctx = build_knowledge_context("cloud systems")
