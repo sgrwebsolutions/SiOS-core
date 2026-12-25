@@ -148,10 +148,28 @@ def find_button(name):
     return None
 
 
+def frame_extents():
+    """Return GTK4 CSD shadow margin (left, top) inside the X11 window.
+
+    AT-SPI CoordType.WINDOW is relative to the content frame (excluding CSD shadow),
+    while xdotool --window uses the full X11 window including _GTK_FRAME_EXTENTS.
+    """
+    r = sh("xprop", "-id", wid, "_GTK_FRAME_EXTENTS")
+    if "=" in r.stdout:
+        try:
+            vals = [int(v.strip()) for v in r.stdout.split("=", 1)[1].split(",")]
+            if len(vals) >= 3:
+                return vals[0], vals[2]
+        except ValueError:
+            pass
+    return 0, 0
+
+
 def click_button(name):
     b = find_button(name)
     assert b is not None, f"button {name!r} not found in AT-SPI tree: {labels_now()}"
-    x, y = b["x"] + b["w"] // 2, b["y"] + b["h"] // 2
+    dx, dy = frame_extents()
+    x, y = b["x"] + dx + int(b["w"] * 0.75), b["y"] + dy + int(b["h"] * 0.75)
     sh("xdotool", "mousemove", "--window", wid, str(x), str(y), "click", "1")
     return (x, y)
 
@@ -249,7 +267,7 @@ print("PASS failed_clicks_offer", json.dumps({
     "clicks": 3, "offer_reason": off["reason"], "pill_visible_after_s": round(dt_offer, 2),
     "atspi_pill": [l for l in labels_now() if l in ("Do you want some help?", "Yes", "No thanks")],
 }))
-activate_button("No thanks")
+click_button("No thanks")
 assert wait_for(lambda: "Do you want some help?" not in labels_now())
 time.sleep(0.5)
 
@@ -282,14 +300,14 @@ off = offers()[-1]
 assert off["event"]["kind"] == "help_query_in_search", off
 print("PASS help_search_offer", json.dumps({"query": off["event"]["target"], "offer_reason": off["reason"]}))
 
-activate_button("Yes")
+click_button("Yes")
 assert wait_for(lambda: any("is this what you wanted to do?" in l for l in labels_now())), labels_now()
 question = next(l for l in labels_now() if "is this what you wanted to do?" in l)
 assert "display scaling" in question.lower(), f"wrong guess for 'make text bigger': {question}"
 print("PASS confirm_guess", json.dumps({"question": question}))
 
 before_scale = scale_cfg()
-activate_button("Yes, do it")
+click_button("Yes, do it")
 assert wait_for(lambda: scale_cfg() != before_scale, 15), "display scale did not change"
 time.sleep(2.0)
 after_scale = scale_cfg()

@@ -426,9 +426,46 @@ class GoalEngine:
                             signed_in = True
                             break
                         time.sleep(0.01)
-                ok = signed_in
-                if not ok:
-                    detail = f"Still waiting for {account.title()} sign-in."
+                if not signed_in:
+                    handoff_msg = (
+                        f"{account.title()} is installed and ready. Please sign in to {account.title()} "
+                        f"in the official window ({uri}) — SiOS never stores your password. "
+                        f"Once you're signed in, SiOS will continue."
+                    )
+                    executed.append(
+                        {
+                            "step_id": step.id,
+                            "title": used_title,
+                            "ok": True,
+                            "detail": handoff_msg,
+                            "reprobed_satisfied": False,
+                            "awaiting_signin": True,
+                        }
+                    )
+                    save_goal_run(
+                        goal_run_id,
+                        plan,
+                        next_step_index=idx,
+                        status="awaiting_signin",
+                        steps_executed=executed,
+                        journal_ids=journal_ids,
+                    )
+                    return GoalExecutionResult(
+                        ok=True,
+                        goal_id=intent.goal_id,
+                        target=intent.target,
+                        end_state_reached=False,
+                        summary=handoff_msg,
+                        steps_executed=executed,
+                        journal_ids=journal_ids,
+                        warnings=list(plan.warnings),
+                        ready_title=f"Sign in to {account.title()} to continue.",
+                        ready_primary_label=f"Open {account.title()}",
+                        ready_secondary_label="Later",
+                        goal_run_id=goal_run_id,
+                        awaiting_signin=True,
+                    )
+                ok = True
 
             if ok and undo is not None:
                 entry = journal.record(

@@ -621,5 +621,20 @@ class GoalEngineStage6Tests(unittest.TestCase):
         self.assertIsNone(get_preference("browser"))
 
 
+
+    def test_steam_signin_handoff_is_honest_not_failure(self) -> None:
+        st = make_profile("unsigned_steam")
+        sim = SimulatedGoalSystem(st, persist=True)
+        engine = GoalEngine(sim)
+        plan = engine.resolve("I wanna play Stardew Valley", answers={"game_store": "Steam"})
+        res = engine.execute(plan, confirm=lambda _p: True, confirm_download=lambda _p: True)
+        self.assertTrue(res.ok)
+        self.assertTrue(res.awaiting_signin)
+        self.assertFalse(res.end_state_reached)
+        self.assertNotIn("couldn't finish", res.summary.lower())
+        self.assertIn("sign in to steam", res.summary.lower())
+        self.assertIn("never stores your password", res.summary.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

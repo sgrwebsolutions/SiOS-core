@@ -158,8 +158,16 @@ def scenario_c_steam_on_demand(sys_real: RealGoalSystem) -> dict[str, Any]:
     post_contrib = sys_real.has_apt_component("contrib")
     post_steam = sys_real.has_package("steam-installer")
 
-    stopped_at_signin = any("Sign in to Steam" in str(s) for s in res.steps_executed)
-    passed = bool(post_i386 and post_contrib and post_steam and (res.ok or stopped_at_signin))
+    stopped_at_signin = bool(getattr(res, "awaiting_signin", False)) and any(
+        "Sign in to Steam" in str(s) for s in res.steps_executed
+    )
+    summary_low = (res.summary or "").lower()
+    honest_handoff = (
+        "couldn't finish" not in summary_low
+        and "sign in to steam" in summary_low
+        and "never stores your password" in summary_low
+    )
+    passed = bool(post_i386 and post_contrib and post_steam and res.ok and stopped_at_signin and honest_handoff)
     return {
         "id": "scenario_c_steam_on_demand",
         "title": "Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer)",

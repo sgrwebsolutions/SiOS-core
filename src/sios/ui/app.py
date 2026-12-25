@@ -380,14 +380,6 @@ def launch_breath_ui(
             stack.add_named(self._build_manual_screen(), "manual")
             stack.add_named(self._build_first_boot_screen(), "first_boot")
 
-            # Floating non-modal "Need a hand?" container at bottom center
-            self.helper_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            self.helper_box.set_halign(Gtk.Align.CENTER)
-            self.helper_box.set_valign(Gtk.Align.END)
-            self.helper_box.set_margin_bottom(26)
-            self.helper_box.set_visible(False)
-            overlay.add_overlay(self.helper_box)
-
             # Floating centered Goal Engine card (preference question or step plan)
             self.goal_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
             self.goal_box.set_halign(Gtk.Align.CENTER)
@@ -422,6 +414,15 @@ def launch_breath_ui(
             self.notifications_box.set_margin_top(92)
             self.notifications_box.set_visible(False)
             overlay.add_overlay(self.notifications_box)
+
+            # Floating non-modal "Need a hand?" container at bottom center (topmost overlay)
+            self.helper_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            self.helper_box.set_halign(Gtk.Align.CENTER)
+            self.helper_box.set_valign(Gtk.Align.END)
+            self.helper_box.set_margin_bottom(26)
+            self.helper_box.set_can_target(True)
+            self.helper_box.set_visible(False)
+            overlay.add_overlay(self.helper_box)
 
             # Real display scaling: enlarge the whole SiOS shell when the stored scale changes
             self._apply_display_scale(force=True)
