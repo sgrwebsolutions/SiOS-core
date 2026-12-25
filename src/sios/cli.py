@@ -44,6 +44,9 @@ def add_updates_parsers(*args, **kwargs):
 def add_games_parser(*args, **kwargs):
     from sios.games.cli import add_games_parser as _add_games_parser
     return _add_games_parser(*args, **kwargs)
+def add_files_parser(*args, **kwargs):
+    from sios.files.cli import add_files_parser as _add_files_parser
+    return _add_files_parser(*args, **kwargs)
 from sios.paths import ensure_home
 
 
@@ -1188,6 +1191,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_hive_parser(sub)
     add_updates_parsers(sub)
     add_games_parser(sub)
+    add_files_parser(sub)
 
     p_open = sub.add_parser("open", help="Open a file, run a program, or get an app: SiOS finds the best way")
     p_open.add_argument("target", nargs="*", help="File path, app name, or request")

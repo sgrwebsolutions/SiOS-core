@@ -2711,6 +2711,72 @@ def scenario_al_chaos_and_resilience(sys_real: Path) -> dict[str, Any]:
 
 
 
+
+
+def scenario_an_local_file_intelligence(sys_real: Path) -> dict[str, Any]:
+    """Scenario AN: 100% Local File Intelligence & Everyday Organizer (ADR 0071)."""
+    t0 = time.monotonic()
+    import tempfile
+    from sios.files.index import LocalFileIndex
+    from sios.files.organizer import (
+        apply_batch_rename_by_date,
+        apply_folder_cleanup,
+        compress_folder_safe,
+        deduplicate_to_trash,
+        find_duplicates,
+        undo_folder_cleanup,
+    )
+    from sios.privacy.receipt import build_weekly_receipt
+
+    with tempfile.TemporaryDirectory(prefix="sios_e2e_files_") as td:
+        root = Path(td)
+        base = root / "home"
+        dl = root / "Downloads"
+        ssh = root / ".ssh"
+        dl.mkdir(parents=True)
+        ssh.mkdir(parents=True)
+        (ssh / "id_rsa").write_text("SECRET SSH KEY", encoding="utf-8")
+        (dl / "acme_invoice_2026.txt").write_text("Invoice #2026-11 Consulting Services EUR 1450", encoding="utf-8")
+        (dl / "dup1.bin").write_bytes(b"DUP-BLOCK-" * 512)
+        (dl / "dup2.bin").write_bytes(b"DUP-BLOCK-" * 512)
+        (dl / "photo.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+
+        idx = LocalFileIndex(base_dir=base)
+        st = idx.index_directory(root)
+        en = idx.search("find invoice consulting")
+        fr = idx.search("trouve ma facture")
+        ru = idx.search("найди счёт")
+        no_ssh = idx.search("SECRET SSH KEY") == []
+
+        dups = find_duplicates(dl)
+        ded = deduplicate_to_trash(dl, confirm=True, base_dir=base)
+        before = sorted(p.name for p in dl.iterdir() if p.is_file())
+        cln = apply_folder_cleanup(dl, base_dir=base)
+        und = undo_folder_cleanup(dl, cln["rewind_snapshot_id"], base_dir=base)
+        after = sorted(p.name for p in dl.iterdir() if p.is_file())
+        ren = apply_batch_rename_by_date(dl, base_dir=base)
+        arc = compress_folder_safe(dl, root / "dl.zip", fmt="zip")
+        rec = build_weekly_receipt(base_dir=base)["payload"]["file_intelligence"]
+
+        ok = bool(
+            st["ok"]
+            and en and fr and ru and no_ssh
+            and len(dups["groups"]) == 1 and ded["moved"] == 1
+            and cln["ok"] and und["ok"] and before == after
+            and ren["renamed"] >= 1 and arc["ok"]
+            and rec["index_local_only"] and rec["cloud_egress_bytes"] == 0 and rec["sensitive_dirs_excluded"]
+        )
+        summary = f"indexed={st['indexed']} en_fr_ru={bool(en and fr and ru)} undo_exact={before==after} dedup={ded['moved']} receipt_local={rec['index_local_only']}"
+    return {
+        "id": "scenario_an_local_file_intelligence",
+        "title": "100% Local File Intelligence & Everyday Organizer (FTS5 + EN/FR/RU + Rewind cleanup/undo + dedup + receipt)",
+        "passed": ok,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": summary,
+        "error": "" if ok else summary,
+    }
+
+
 def scenario_am_key_sealing_and_security_r4(sys_real: Path) -> dict[str, Any]:
     """Scenario AM: TPM 2.0 / Passphrase Key Sealing & Security Audit Round 4 (ADR 0070)."""
     t0 = time.monotonic()
@@ -3011,6 +3077,11 @@ def main() -> int:
     res_am = scenario_am_key_sealing_and_security_r4(sys_real)
     scenarios.append(res_am)
     print(f"[E2E] Scenario AM: {'PASS' if res_am['passed'] else 'FAIL'} ({res_am['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AN: 100% Local File Intelligence & Everyday Organizer...", flush=True)
+    res_an = scenario_an_local_file_intelligence(sys_real)
+    scenarios.append(res_an)
+    print(f"[E2E] Scenario AN: {'PASS' if res_an['passed'] else 'FAIL'} ({res_an['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

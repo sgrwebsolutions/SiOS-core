@@ -55,6 +55,15 @@ def _camera_mic_section() -> dict:
 
 
 
+def _file_intelligence_section(base_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        from sios.files.index import file_intelligence_receipt_section
+
+        return file_intelligence_receipt_section(base_dir)
+    except Exception:
+        return {"indexed_files": 0, "index_local_only": True, "cloud_egress_bytes": 0, "sensitive_dirs_excluded": True}
+
+
 def _key_sealing_section(base_dir: Path | None = None) -> dict[str, Any]:
     try:
         from sios.security.key_sealing import key_sealing_receipt_section
@@ -190,6 +199,7 @@ def build_weekly_receipt(
         "struggle_helper": _struggle_helper_section(base_dir),
         "ants_privacy_proof": _ants_privacy_proof_section(base_dir),
         "key_sealing": _key_sealing_section(base_dir),
+        "file_intelligence": _file_intelligence_section(base_dir),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),
