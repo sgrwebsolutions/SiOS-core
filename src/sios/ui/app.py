@@ -2085,6 +2085,14 @@ def launch_breath_ui(
                     if self.stack.get_child_by_name("offline") is None:
                         self.stack.add_named(card, "offline")
                     self.stack.set_visible_child_name("offline")
+            elif token == "privacy":
+                ctrl.dismiss_helper()
+                from sios.ui.privacy_card import build_privacy_card
+                card = build_privacy_card(Gtk)
+                if hasattr(self, "stack") and self.stack is not None:
+                    if self.stack.get_child_by_name("privacy") is None:
+                        self.stack.add_named(card, "privacy")
+                    self.stack.set_visible_child_name("privacy")
             elif token == "manual-apps":
                 ctrl.dismiss_helper()
                 ctrl.enter_manual()

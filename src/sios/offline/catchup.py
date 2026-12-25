@@ -142,6 +142,11 @@ def run_catchup(
                 lan_hits += 1
                 saved_bytes += u.full_bytes
                 details.append(f"{u.name}: fetched from ship LAN peer {pid} (0 satellite bytes)")
+                try:
+                    from sios.privacy.ledger import record_egress
+                    record_egress("offline_lan", pid, 64, bytes_received=len(data), encrypted=True, reason=f"Ship LAN cache fetch {u.name}")
+                except Exception:
+                    pass
                 return
 
         # 2. Check remaining weekly data budget

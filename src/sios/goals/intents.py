@@ -250,6 +250,31 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_primary_label="Done",
             ready_secondary_label="Queue",
         )
+    # 0a6. Weekly Privacy Receipt & Kill Switch (EN / FR / RU)
+    if re.search(
+        r"(?:what did my pc share|privacy receipt|verify (?:my )?privacy|ants kill switch|" 
+        r"qu'est-ce que mon pc a partag[ée]|re[çc]u de confidentialit[ée]|coupe-circuit ants|" 
+        r"что мой пк отправил|квитанция приватности|проверить приватность|рубильник ants)",
+        lower,
+    ):
+        if re.search(r"kill switch|coupe-circuit|рубильник", lower):
+            action_mode = "kill_switch"
+        elif re.search(r"verify|v[ée]rifier|проверить", lower):
+            action_mode = "verify"
+        else:
+            action_mode = "receipt"
+        return GoalIntent(
+            goal_id="privacy_receipt",
+            raw_text=raw,
+            target=action_mode,
+            language=lang,
+            params={"mode": action_mode},
+            end_state=f"Verifiable Privacy Receipt ({action_mode}) completed",
+            required_capabilities=["privacy_receipt_ready"],
+            ready_title="Privacy receipt ready.",
+            ready_primary_label="Done",
+            ready_secondary_label="Export HTML",
+        )
     # 0b. Convert video to mp4 / mkv / webm (EN / FR / RU)
     m_conv = re.search(
         r"\b(?:convert|convertis|convertir|конвертируй|перекодируй)\b.*?\b(?:to|en|в)\s+(mp4|mkv|webm)\b",

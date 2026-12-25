@@ -642,6 +642,20 @@ class SimulatedGoalSystem:
             self.save()
             return True, f"Ran safe command {' '.join(map(str, cmd))} (simulated).", None
 
+        if action == "privacy_receipt_execute":
+            from sios.privacy import build_weekly_receipt, load_privacy_policy, save_privacy_policy, verify_receipt
+            mode = str(params.get("mode") or "receipt")
+            if mode == "kill_switch":
+                pol = load_privacy_policy()
+                pol.ants_kill_switch = True
+                save_privacy_policy(pol)
+                return True, "Ants network kill switch is now ON — all P2P/power/sharing outbound traffic is blocked.", None
+            rec = build_weekly_receipt()
+            if mode == "verify":
+                ok_v, notes = verify_receipt(rec)
+                return ok_v, "; ".join(notes), None
+            p = rec["payload"]
+            return True, f"Weekly Privacy Receipt: sent {p['total_bytes_sent']} B ({p['encrypted_pct']}% encrypted), blocked {p['blocked_count']}, Merkle root {p['merkle_root'][:16]}…", None
         if action == "offline_catchup_execute":
             from sios.offline import classify_connection, load_offline_settings, prepare_offline_plan, run_catchup, save_offline_settings
             mode = str(params.get("mode") or "prepare")
@@ -1493,6 +1507,20 @@ class RealGoalSystem:
             appid = str(params.get("appid") or "")
             return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
 
+        if action == "privacy_receipt_execute":
+            from sios.privacy import build_weekly_receipt, load_privacy_policy, save_privacy_policy, verify_receipt
+            mode = str(params.get("mode") or "receipt")
+            if mode == "kill_switch":
+                pol = load_privacy_policy()
+                pol.ants_kill_switch = True
+                save_privacy_policy(pol)
+                return True, "Ants network kill switch is now ON — all P2P/power/sharing outbound traffic is blocked.", None
+            rec = build_weekly_receipt()
+            if mode == "verify":
+                ok_v, notes = verify_receipt(rec)
+                return ok_v, "; ".join(notes), None
+            p = rec["payload"]
+            return True, f"Weekly Privacy Receipt: sent {p['total_bytes_sent']} B ({p['encrypted_pct']}% encrypted), blocked {p['blocked_count']}, Merkle root {p['merkle_root'][:16]}…", None
         if action == "offline_catchup_execute":
             from sios.offline import classify_connection, load_offline_settings, prepare_offline_plan, run_catchup, save_offline_settings
             mode = str(params.get("mode") or "prepare")

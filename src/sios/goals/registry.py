@@ -898,6 +898,20 @@ def probe_and_select(
         )
         return ProbeResult("video_converter", False, "ffmpeg not installed"), step, [], None
 
+    if capability == "privacy_receipt_ready":
+        mode = str(intent.params.get("mode") or "receipt")
+        title = f"Weekly Privacy Receipt ({mode})"
+        step = PlanStep(
+            id="privacy.receipt",
+            capability="privacy_receipt_ready",
+            recipe_id="privacy.receipt",
+            title=title,
+            working_text="Verifying PrivacyLedger hash chain and generating receipt…",
+            action="privacy_receipt_execute",
+            params={"mode": mode},
+            undoable=True,
+        )
+        return ProbeResult("privacy_receipt_ready", False, title), step, [], None
     if capability == "offline_catchup_ready":
         mode = str(intent.params.get("mode") or "prepare")
         days = int(intent.params.get("days", 42))

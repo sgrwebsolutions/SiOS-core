@@ -311,6 +311,22 @@ def guess_intent(
             )
         )
 
+    # 6e. Privacy / suspicious network activity -> offer Weekly Privacy Receipt & Kill Switch
+    if any(k in blob for k in ("privacy receipt", "what did my pc share", "unexplained traffic", "kill switch", "network leak", "telemetry")):
+        candidates.append(
+            IntentGuess(
+                intent_phrase="Open your verifiable Weekly Privacy Receipt",
+                goal_prompt="what did my PC share this week?",
+                action_kind="goal",
+                target="privacy_receipt",
+                steps=[
+                    "Verify PrivacyLedger hash chain & Merkle root",
+                    "Show what left your PC with one-tap block & Ants kill switch",
+                ],
+                confidence=0.93,
+                params={"mode": "receipt"},
+            )
+        )
     # 6d. Offline / metered satellite link -> offer Offline readiness or Catch-up
     if any(k in blob for k in ("no internet", "offline", "vsat", "starlink", "metered", "going to sea", "data cap", "catch up")):
         candidates.append(
