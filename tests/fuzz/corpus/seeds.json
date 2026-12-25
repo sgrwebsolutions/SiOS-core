@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "note": "Regression & seed corpus for tests/fuzz/run_fuzz.py (ADR 0056)",
+  "goal_engine_regressions": [
+    "rewind to 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999 minutes ago",
+    "convert a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a to mp4",
+    "open my thesis stuff",
+    "qu'est-ce que tu sais sur moi"
+  ],
+  "tuf_regressions": [
+    [],
+    null,
+    "not-a-dict",
+    {
+      "signed": null,
+      "signatures": "bad"
+    }
+  ],
+  "ants_seeds": [
+    "sios-seed=v1|1.2.3.4|999999|aa|bb",
+    "SIOS-PEER-bad!!!",
+    "2001:db8::1"
+  ]
+}
