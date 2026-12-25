@@ -312,7 +312,7 @@ class HardenedOpenerCorpusTests(unittest.TestCase):
         self.assertTrue(r_game.cgroups_applied)
         self.assertFalse(r_game.network_allowed)  # unsigned -> network blocked by default!
         self.assertIn("--unshare-net", r_game.details["command"])
-        self.assertIn("MemoryMax=2048M", r_game.details["command"])
+        self.assertTrue("MemoryMax=2048M" in r_game.details["command"] or ("--memory-mb" in r_game.details["command"] and "2048" in r_game.details["command"]))
 
         # Power-user Wine prefix inspection
         pref_info = inspect_wine_prefix("cyberpunk")
@@ -335,8 +335,9 @@ class HardenedOpenerCorpusTests(unittest.TestCase):
 
         r_fb = hardened_open(custom_exe, runner=fake_runner, use_bwrap=True, use_cgroups=True)
         self.assertTrue(r_fb.ok)
-        self.assertEqual(r_fb.strategy, "bottles_isolated")
-        self.assertEqual(r_fb.tried, ["wine_sandboxed", "bottles_isolated"])
+        self.assertIn(r_fb.strategy, ("bottles_isolated", "wine_fresh_prefix"))
+        self.assertEqual(r_fb.tried[0], "wine_sandboxed")
+        self.assertIn(r_fb.tried[1], ("bottles_isolated", "wine_fresh_prefix"))
         self.assertIn("dotnet48", r_fb.winetricks_deps)
         self.assertFalse(r_fb.shared_to_ants)  # Ants is off by default!
 
@@ -344,7 +345,9 @@ class HardenedOpenerCorpusTests(unittest.TestCase):
         r_vm = hardened_open(custom_exe, runner=lambda c, e, t: (1, "crash"), use_bwrap=True, use_cgroups=True)
         self.assertFalse(r_vm.ok)
         self.assertEqual(r_vm.strategy, "vm_fallback")
-        self.assertEqual(r_vm.tried, ["wine_sandboxed", "bottles_isolated", "vm_fallback"])
+        self.assertEqual(r_vm.tried[0], "wine_sandboxed")
+        self.assertIn(r_vm.tried[1], ("bottles_isolated", "wine_fresh_prefix"))
+        self.assertEqual(r_vm.tried[2], "vm_fallback")
         self.assertIn("vm", r_vm.reply.lower())
 
         # Manual "open with..." still works!

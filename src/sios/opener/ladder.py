@@ -89,6 +89,50 @@ class HardenedOpenResult:
         return asdict(self)
 
 
+
+def _wine_env(prefix: Path, display: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in {"DISPLAY", "WAYLAND_DISPLAY"}}
+    env.update({
+        "WINEPREFIX": str(prefix),
+        "HOME": str(Path.home()),
+        "WINEDEBUG": os.environ.get("WINEDEBUG", "-all"),
+        "WINEDLLOVERRIDES": os.environ.get("WINEDLLOVERRIDES", "winemenubuilder.exe=d"),
+        "XDG_RUNTIME_DIR": "/tmp",
+    })
+    if display:
+        env["DISPLAY"] = display
+    src_root = str(Path(__file__).resolve().parents[2])
+    env["PYTHONPATH"] = src_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
+def _stop_wineserver(prefix: Path) -> None:
+    exe = shutil.which("wineserver")
+    if not exe or not prefix.exists():
+        return
+    try:
+        subprocess.run([exe, "-k"], env={**os.environ, "WINEPREFIX": str(prefix)}, capture_output=True, timeout=20)
+        subprocess.run([exe, "-w"], env={**os.environ, "WINEPREFIX": str(prefix)}, capture_output=True, timeout=20)
+    except Exception:
+        pass
+
+
+def _plain_failure(rc: int, out: str) -> str:
+    text = (out or "").strip().splitlines()
+    tail = text[-1][:120] if text else ""
+    if rc == 124:
+        return "it did not finish in time"
+    if rc in (137, 139, 134, -9, -11, -6) or "out of memory" in (out or "").lower() or "oom" in (out or "").lower():
+        return "it crashed or was stopped by the memory limit"
+    if rc == 127:
+        return "the compatibility tool it needs is not installed"
+    return f"it stopped with an error (exit {rc}{': ' + tail if tail else ''})"
+
+
+def _limits_applied(cmd: list[str]) -> bool:
+    return any(tok in cmd for tok in ("systemd-run", "sios.opener.cgroup_exec"))
+
+
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (name or "app").lower()).strip("-") or "app"
 
@@ -170,7 +214,7 @@ def _share_recipe_to_ants_if_opted_in(target: Target, recipe: dict[str, Any]) ->
 def _save_learned_recipe(target: Target, strategy: str, settings: dict[str, str], *, allow_ants: bool = True) -> tuple[bool, bool]:
     recipe = {"strategy": strategy, "how": strategy, "settings": settings}
     try:
-        recipes.save_recipe(target.key, recipe)
+        recipes.save_recipe({"target": target.key, **recipe})
         shared = _share_recipe_to_ants_if_opted_in(target, recipe) if allow_ants else False
         return True, shared
     except Exception:
@@ -250,10 +294,12 @@ def undo_hardened_open(undo_id: str) -> tuple[bool, str]:
     if undo_id.startswith("prefix:"):
         slug = undo_id.split(":", 1)[1]
         prefix_str = str(_wine_prefix_path(slug))
-    elif hasattr(journal, "get"):
-        entry = journal.get(undo_id)
-        if isinstance(entry, dict):
-            prefix_str = str(entry.get("details", {}).get("wine_prefix") or "")
+    else:
+        for entry in journal.read_entries():
+            if str(entry.get("id")) == undo_id:
+                undo = entry.get("undo") or {}
+                prefix_str = str(undo.get("path") or "")
+                break
     if prefix_str:
         p = Path(prefix_str)
         if p.exists() and "wine-prefixes" in str(p):
@@ -309,8 +355,12 @@ def hardened_open(
     allow_network: bool = False,
     dry_run: bool = False,
     runner: RunnerFn | None = None,
-    timeout_s: float = 45.0,
+    timeout_s: float = 180.0,
     dxvk_override: bool | None = None,
+    program_args: list[str] | None = None,
+    display: str | None = None,
+    memory_max_mb: int = 2048,
+    allowed_dir: Path | None = None,
     use_bwrap: bool | None = None,
     use_cgroups: bool | None = None,
 ) -> HardenedOpenResult:
@@ -479,6 +529,10 @@ def hardened_open(
             dxvk_override=dxvk_override,
             use_bwrap=use_bwrap,
             use_cgroups=use_cgroups,
+            program_args=program_args,
+            display=display,
+            memory_max_mb=memory_max_mb,
+            allowed_dir=allowed_dir,
         )
 
     # --- Safe archives (already passed zip-bomb + path traversal checks!) ---
@@ -520,6 +574,10 @@ def _run_program_ladder(
     dxvk_override: bool | None,
     use_bwrap: bool | None,
     use_cgroups: bool | None,
+    program_args: list[str] | None = None,
+    display: str | None = None,
+    memory_max_mb: int = 2048,
+    allowed_dir: Path | None = None,
 ) -> HardenedOpenResult:
     """Walk the full program decision ladder with automatic fallback on crash/timeout."""
     app_key = normalize_app(target.app or (target.path.stem if target.path else ""))
@@ -576,6 +634,17 @@ def _run_program_ladder(
     # Rung 3: Wine (or Proton for games) — sandboxed per-app prefix + auto winetricks + DXVK + cgroups!
     app_slug = _slug(app_key or target.name)
     prefix = _wine_prefix_path(app_slug)
+    # An executable that lives inside an existing SiOS Wine prefix (e.g. a program
+    # installed there by its installer) runs in that same prefix.
+    if target.path is not None:
+        parts = target.path.resolve().parts
+        if "wine-prefixes" in parts:
+            i = parts.index("wine-prefixes")
+            if i + 1 < len(parts) - 1:
+                owner = Path(*parts[: i + 2])
+                if owner.is_dir():
+                    prefix = owner
+                    app_slug = owner.name
     known = KNOWN_GOOD_WINE_RECIPES.get(app_key, {})
     deps = list(dict.fromkeys(
         list(known.get("winetricks", []))  # type: ignore[arg-type]
@@ -606,31 +675,39 @@ def _run_program_ladder(
     )
     undo_id = ""
     try:
-        undo_id = str(journal.record(
+        entry = journal.record(
             "opener_wine_prefix",
             f"Created Wine prefix for {app_slug}",
-            details={"wine_prefix": str(prefix), "app": app_slug},
-        ) or "")
+            {"type": "opener_wine_prefix", "path": str(prefix), "app": app_slug},
+        )
+        undo_id = str(entry.get("id") or f"prefix:{app_slug}")
     except Exception:
         undo_id = f"prefix:{app_slug}"
 
     primary_rung = "proton_game" if _is_game_target(target) else "wine_sandboxed"
+    extra = list(program_args or [])
+    wine_bin = shutil.which("wine") or shutil.which("wine64") or "wine"
     base_cmd = (
-        ["msiexec", "/i", str(target.path)]
+        [wine_bin, "msiexec", "/i", str(target.path), *extra]
         if target.kind == "windows_msi"
-        else ["proton", "run", str(target.path)] if primary_rung == "proton_game"
-        else ["wine", str(target.path)]
+        else ["proton", "run", str(target.path), *extra] if primary_rung == "proton_game" and shutil.which("proton")
+        else [wine_bin, str(target.path), *extra]
     )
-    allowed_dir = target.path.parent if target.path else Path.cwd()
+    if allowed_dir is None:
+        allowed_dir = target.path.parent if target.path else Path.cwd()
+    allowed_dir = Path(allowed_dir).resolve()
+    disp = display if display is not None else (os.environ.get("DISPLAY", "") if target.detail.get("subsystem") == "gui" else "")
     sandbox_cmd = build_sandbox_command(
         base_cmd,
         allowed_dir=allowed_dir,
         prefix_dir=prefix,
         allow_network=net_ok,
+        memory_max_mb=memory_max_mb,
         use_bwrap=True if use_bwrap is None else use_bwrap,
         use_cgroups=True if use_cgroups is None else use_cgroups,
+        display=disp,
     )
-    env = {**os.environ, "WINEPREFIX": str(prefix)}
+    env = _wine_env(prefix, disp)
     if dxvk:
         env["DXVK_HUD"] = "0"
 
@@ -642,7 +719,7 @@ def _run_program_ladder(
             kind=target.kind,
             strategy=primary_rung,
             sandboxed="bwrap" in sandbox_cmd,
-            cgroups_applied="systemd-run" in sandbox_cmd,
+            cgroups_applied=_limits_applied(sandbox_cmd),
             network_allowed=net_ok,
             tried=tried,
             fallback_chain=chain,
@@ -670,7 +747,7 @@ def _run_program_ladder(
             kind=target.kind,
             strategy=primary_rung,
             sandboxed="bwrap" in sandbox_cmd,
-            cgroups_applied="systemd-run" in sandbox_cmd,
+            cgroups_applied=_limits_applied(sandbox_cmd),
             network_allowed=net_ok,
             tried=tried,
             fallback_chain=chain,
@@ -687,24 +764,41 @@ def _run_program_ladder(
         )
 
     # Crash / timeout detected! Automatically try Rung 4: Bottles-like isolated prefix
-    tried.append("bottles_isolated")
+    tried.append("bottles_isolated" if shutil.which("bottles-cli") else "wine_fresh_prefix")
+    alt_prefix = prefix.parent / f"{prefix.name}-alt"
+    use_bottles = shutil.which("bottles-cli") is not None
+    if use_bottles:
+        fallback_argv = ["bottles-cli", "run", "-b", app_slug, "-e", str(target.path), *extra]
+        fallback_prefix = prefix
+        fallback_name = "bottles_isolated"
+    else:
+        # Bottles is not installed: retry in a fresh isolated Wine prefix with safe defaults.
+        _stop_wineserver(prefix)
+        if alt_prefix.exists():
+            shutil.rmtree(alt_prefix, ignore_errors=True)
+        alt_prefix.mkdir(parents=True, exist_ok=True)
+        fallback_argv = [wine_bin, str(target.path), *extra]
+        fallback_prefix = alt_prefix
+        fallback_name = "wine_fresh_prefix"
     bottles_cmd = build_sandbox_command(
-        ["bottles-cli", "run", "-b", app_slug, "-e", str(target.path)],
+        fallback_argv,
         allowed_dir=allowed_dir,
-        prefix_dir=prefix,
+        prefix_dir=fallback_prefix,
         allow_network=net_ok,
+        memory_max_mb=memory_max_mb,
         use_bwrap=True if use_bwrap is None else use_bwrap,
         use_cgroups=True if use_cgroups is None else use_cgroups,
+        display=disp,
     )
-    rc2, out2 = run(bottles_cmd, env, timeout_s)
+    rc2, out2 = run(bottles_cmd, _wine_env(fallback_prefix, disp), timeout_s)
     if rc2 == 0:
         saved, shared = _save_learned_recipe(target, "bottles_isolated", {"bottle": app_slug})
         return HardenedOpenResult(
             ok=True,
             kind=target.kind,
-            strategy="bottles_isolated",
+            strategy=fallback_name,
             sandboxed="bwrap" in bottles_cmd,
-            cgroups_applied="systemd-run" in bottles_cmd,
+            cgroups_applied=_limits_applied(bottles_cmd),
             network_allowed=net_ok,
             tried=tried,
             fallback_chain=chain,
@@ -716,8 +810,9 @@ def _run_program_ladder(
             shared_to_ants=shared,
             manual_hint=f"WINEPREFIX={prefix} wine '{target.path}'",
             reply=(
-                f"{primary_rung} failed ({out[:80] or f'exit {rc}'}), so SiOS automatically fell back to an "
-                f"isolated Bottles-style prefix and ran '{target.name}' cleanly."
+                f"{primary_rung} failed ({_plain_failure(rc, out)}), so SiOS automatically tried "
+                + ("an isolated Bottles prefix" if use_bottles else "a fresh isolated Wine prefix with safe defaults")
+                + f" and ran '{target.name}' cleanly."
             ),
             safety=verdict.to_dict(),
             details={"first_error": out[:200], "output": out2[:400]},
@@ -730,7 +825,7 @@ def _run_program_ladder(
         kind=target.kind,
         strategy="vm_fallback",
         sandboxed=True,
-        cgroups_applied="systemd-run" in sandbox_cmd,
+        cgroups_applied=_limits_applied(sandbox_cmd),
         network_allowed=net_ok,
         tried=tried,
         fallback_chain=chain,
@@ -741,8 +836,9 @@ def _run_program_ladder(
         alternatives=["Run in a Windows VM (GNOME Boxes / QEMU-KVM)", f"Manual power-user override: WINEPREFIX={prefix} wine '{target.path}'"],
         manual_hint=f"WINEPREFIX={prefix} wine '{target.path}'",
         reply=(
-            f"I tried {primary_rung} ({out[:80] or f'exit {rc}'}) and an isolated Bottles prefix "
-            f"({out2[:80] or f'exit {rc2}'}), and '{target.name}' still could not start. "
+            f"I tried {primary_rung} ({_plain_failure(rc, out)}) and then "
+            + ("an isolated Bottles prefix" if shutil.which("bottles-cli") else "a fresh isolated Wine prefix")
+            + f" ({_plain_failure(rc2, out2)}), and '{target.name}' still could not start. "
             "Your best next step is running it in a Windows VM (GNOME Boxes / QEMU-KVM), or tweaking its Wine prefix manually."
         ),
         safety=verdict.to_dict(),

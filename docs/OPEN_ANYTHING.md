@@ -109,3 +109,7 @@ folder was writable, and `/etc` was read-only.
 - **Magic-byte & PE/archive inspection:** `src/sios/opener/detect.py` inspects magic bytes (plus optional `libmagic`), PE 32/64/.NET/installer/Authenticode signatures, nested archives, macOS `.dmg`/`.app` `Info.plist`, odd formats (fonts, eBooks, CAD/3D, RAW, HEIC, PSD/XCF, ISO/IMG, torrents, ICS/VCF, subtitles), and unknown binary hexdumps.
 - **Safety Gate & Sandboxing:** `src/sios/opener/security.py` blocks zip bombs, ZipSlip path traversal, polyglots, mislabeled executables, and malicious `.lnk`/`.bat`/`.ps1` droppers; untrusted Windows programs run in `bwrap` (hidden `$HOME`, network on-ask) with `systemd-run` cgroups v2 memory/CPU limits.
 - **Program Decision Ladder:** `src/sios/opener/ladder.py` walks native Linux/Flatpak -> web app -> sandboxed Wine (auto `winetricks` + Hardware Autopilot DXVK) -> Proton for games -> isolated Bottles prefix -> honest VM fallback, with crash/timeout auto-fallback, local recipe learning (opt-in Ants sharing only), manual `open_with()`, power-user `inspect_wine_prefix()`, and journal prefix undo.
+
+## Real Wine proof (ADR 0044)
+
+`tests/e2e/wine_real.sh` runs real Windows binaries through `hardened_open`. The sandbox recreates usr-merge symlinks, keeps IPC for X11, binds the X11 socket only for GUI programs, and applies cgroup v2 limits even when `systemd-run --user` has no user bus. If Bottles is not installed, a crash falls back to a fresh Wine prefix and says so.
