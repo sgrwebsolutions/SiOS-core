@@ -44,6 +44,16 @@ def explain_entry(entry: dict[str, Any]) -> str:
     return f"Feature '{feat}' sent {sent} bytes ({enc}) to {dest} because: {entry.get('reason', 'user-triggered action')}."
 
 
+
+def _camera_mic_section() -> dict:
+    try:
+        from sios.hw_autopilot.peripherals import camera_mic_receipt_section
+
+        return camera_mic_receipt_section()
+    except Exception:
+        return {"camera_mic_events": 0, "currently_in_use": {}}
+
+
 def build_weekly_receipt(
     base_dir: Path | None = None,
     *,
@@ -108,6 +118,7 @@ def build_weekly_receipt(
             "verified_zero_egress": voice_bytes_egress == 0,
         },
         "stayed_local": list(LOCAL_ONLY_GUARANTEES),
+        "camera_mic": _camera_mic_section(),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),

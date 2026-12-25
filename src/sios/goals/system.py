@@ -1663,8 +1663,10 @@ class RealGoalSystem:
             doc = str(params.get("document") or "")
             if not doc or not Path(doc).is_file():
                 return False, f"Document not found: {doc}", None
-            rc, out = self._run(["lp", doc], timeout=15.0)
-            return rc == 0, out.strip() or f"Sent {doc} to printer.", None
+            from sios.hw_autopilot.peripherals import print_document
+
+            result = print_document(doc)
+            return result.ok, result.message, None
 
         if action == "open_docx":
             doc = Path(str(params.get("file") or ""))
