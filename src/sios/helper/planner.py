@@ -202,7 +202,9 @@ def guess_intent(
     candidates: list[IntentGuess] = []
 
     # 1. Display scaling
-    if any(k in blob for k in ("display", "scale", "scaling", "dpi", "hidpi", "resolution", "too small", "zoom", "écran", "масштаб")):
+    if any(k in blob for k in ("display", "scale", "scaling", "dpi", "hidpi", "resolution", "too small", "zoom", "écran", "масштаб",
+         "text bigger", "bigger text", "text larger", "larger text", "text size", "font size", "bigger font", "larger font",
+         "texte plus grand", "agrandir le texte", "police plus", "крупнее", "увеличить текст", "текст больше", "шрифт")):
         scale_match = re.search(r"(125|150|175|200)\s*%", blob)
         scale_val = float(scale_match.group(1)) / 100.0 if scale_match else 1.25
         pct = int(round(scale_val * 100))

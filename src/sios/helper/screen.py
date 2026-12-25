@@ -107,6 +107,8 @@ def read_focused_window_x11() -> FocusedWindow | None:
         return None
     rc, wid = _run_quick(["xdotool", "getactivewindow"])
     if rc != 0 or not wid:
+        rc, wid = _run_quick(["xdotool", "getwindowfocus"])
+    if rc != 0 or not wid:
         return None
     _, title = _run_quick(["xdotool", "getwindowname", wid])
     _, wm_class = _run_quick(["xprop", "-id", wid, "WM_CLASS"])
@@ -122,12 +124,11 @@ def read_focused_window_x11() -> FocusedWindow | None:
     )
 
 
-def read_atspi_labels(max_labels: int = 15) -> list[str]:
-    """Read short non-sensitive labels from the focused window via AT-SPI when pyatspi is available."""
+def _read_atspi_labels_pyatspi(max_labels: int) -> list[str] | None:
     try:
         import pyatspi  # type: ignore
     except ImportError:
-        return []
+        return None
     labels: list[str] = []
     try:
         desktop = pyatspi.Registry.getDesktop(0)
@@ -164,6 +165,85 @@ def read_atspi_labels(max_labels: int = 15) -> list[str]:
     except Exception:
         return []
     return labels
+
+
+def _read_atspi_labels_gi(max_labels: int) -> list[str]:
+    """Read labels of the active window through the GObject AT-SPI bindings (gir1.2-atspi-2.0)."""
+    try:
+        import gi  # type: ignore
+
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi  # type: ignore
+    except Exception:
+        return []
+    labels: list[str] = []
+    try:
+        Atspi.init()
+        desktop = Atspi.get_desktop(0)
+        windows: list[Any] = []
+        for i in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(i)
+            if app is None:
+                continue
+            for j in range(app.get_child_count()):
+                win = app.get_child_at_index(j)
+                if win is not None:
+                    windows.append(win)
+        active = []
+        for win in windows:
+            try:
+                if win.get_state_set().contains(Atspi.StateType.ACTIVE):
+                    active.append(win)
+            except Exception:
+                continue
+        # Without a window manager nothing is marked ACTIVE: fall back to the
+        # window that currently holds keyboard focus, else a single visible window.
+        if not active:
+            for win in windows:
+                try:
+                    if win.get_state_set().contains(Atspi.StateType.FOCUSED):
+                        active.append(win)
+                except Exception:
+                    continue
+        if not active and len(windows) == 1:
+            active = windows
+        for win in active:
+            stack = [win]
+            visited = 0
+            while stack and len(labels) < max_labels and visited < 400:
+                node = stack.pop()
+                visited += 1
+                try:
+                    role = node.get_role_name() or ""
+                    if "password" in role.lower():
+                        continue
+                    name = _scrub_text(node.get_name() or "")
+                    if name and name != "[redacted]" and name not in labels:
+                        labels.append(name)
+                    count = node.get_child_count()
+                    for k in range(min(count, 40) - 1, -1, -1):
+                        child = node.get_child_at_index(k)
+                        if child is not None:
+                            stack.append(child)
+                except Exception:
+                    continue
+            if labels:
+                return labels
+    except Exception:
+        return []
+    return labels
+
+
+def read_atspi_labels(max_labels: int = 15) -> list[str]:
+    """Read short non-sensitive labels from the focused window via AT-SPI.
+
+    Uses pyatspi when installed, otherwise the GObject introspection bindings
+    (gi.repository.Atspi). Returns [] when neither is available.
+    """
+    labels = _read_atspi_labels_pyatspi(max_labels)
+    if labels is None:
+        labels = _read_atspi_labels_gi(max_labels)
+    return labels[:max_labels]
 
 
 def read_ocr_labels(
