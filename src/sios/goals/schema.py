@@ -184,6 +184,7 @@ class GoalExecutionResult:
     suppress_helper: bool = False
     goal_run_id: str = ""
     awaiting_reboot: bool = False
+    awaiting_signin: bool = False
     cancelled: bool = False
     alternatives: list[str] = field(default_factory=list)
 
