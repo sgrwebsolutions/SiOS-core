@@ -452,7 +452,15 @@ def build_sandbox_command(
         if not allow_network:
             bwrap_cmd.append("--unshare-net")
         bwrap_cmd += ["--chdir", str(allowed_dir), "--", *cmd]
-        cmd = bwrap_cmd
+        try:
+            from sios.security.seccomp_bpf import ensure_cached_bpf_file
+            bpf_file = ensure_cached_bpf_file(wine_compat=True)
+        except Exception:
+            bpf_file = None
+        if bpf_file is not None:
+            cmd = [sys.executable, "-m", "sios.security.seccomp_exec", "--bpf", str(bpf_file), "--", *bwrap_cmd]
+        else:
+            cmd = bwrap_cmd
 
     want_limits = True if use_cgroups is None else use_cgroups
     if want_limits:

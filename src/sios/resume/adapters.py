@@ -135,8 +135,10 @@ def collect_libreoffice_docs(lo_user_dir: Path, *, watch_dirs: list[Path] | None
     xcu = lo_user_dir / "registrymodifications.xcu"
     if xcu.is_file():
         try:
-            tree = ET.parse(xcu)
-            root = tree.getroot()
+            raw_xml = xcu.read_bytes()[: 4 * 1024 * 1024]
+            if b"<!ENTITY" in raw_xml or b"<!DOCTYPE" in raw_xml:
+                raise ValueError("Refused XML with DTD/ENTITY declaration")
+            root = ET.fromstring(raw_xml)  # nosec B314: bounded <=4MB & DTD/ENTITY rejected above
             for item in root.iter():
                 if item.tag.endswith("item"):
                     path_attr = item.attrib.get("{http://openoffice.org/2001/registry}path") or item.attrib.get("oor:path") or ""
