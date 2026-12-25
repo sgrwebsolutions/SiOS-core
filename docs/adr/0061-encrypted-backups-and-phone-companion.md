@@ -27,3 +27,10 @@ SiOS users need backups that happen automatically without cloud lock-in, and a w
 
 ## Consequences
 - Full backup/restore, tamper rejection, SIGKILL resume, Ants 3-of-5 recovery, and headless Chrome PWA pairing over loopback and over Linux netns + kernel nftables NAT + Ants relay are proven for real on the box.
+
+## Follow-up: LAN secure context, relay push, backup speed, real crypto in images
+
+- **Real phones on LAN:** A phone opening `http://<lan-ip>` is not a secure context, so `crypto.subtle` and service workers are unavailable. Local HTTPS would show a certificate warning on first visit, and a relay-served HTTPS origin would require a public certificate and a server outside the Ants design. SiOS therefore vendors a small pure-JS implementation (`src/sios/phone/pure_crypto.js`) of X25519, HKDF-SHA256, HMAC-SHA256 and AES-256-GCM. It is used only when the page is not a secure context; loopback and HTTPS keep WebCrypto. The service worker is registered only in a secure context. No certificate warning, no extra server, no telemetry. The pure-JS path is checked against Python `cryptography` and driven by headless Chrome on `http://192.168.10.1` without `--unsafely-treat-insecure-origin-as-secure`.
+- **Relay push:** The PC holds an SSE subscription (`/relay/subscribe/<pc>`) instead of polling every 50 ms. Polling remains a fallback.
+- **Backup speed:** The gear-hash chunker was the bottleneck (~9 MB/s in Python). A C implementation (`src/sios/backup/_cdc.c`, prebuilt `_cdc_x86_64.so`) produces the same boundaries. New chunks are compressed and encrypted in parallel according to the perf tier (weak 1 worker, balanced 2, strong 4). Weak-tier bandwidth throttling is unchanged. zstd is not installed, so zlib stays.
+- **Images:** `python3-cryptography` is added to `scripts/build_iso.sh` and the E2E chroot package list, and installed into the existing E2E base rootfs. The ISO was not rebuilt.

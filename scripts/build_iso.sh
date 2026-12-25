@@ -65,7 +65,7 @@ mount -t sysfs sys "$ROOTFS/sys"
 chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   python3 python3-minimal curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps \
+apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   python3 python3-minimal python3-cryptography curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps \
   labwc gir1.2-gtk-4.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot alsa-utils libdrm2
 
 # Ensure btrfs is in initramfs for booting installed Btrfs @ subvolume

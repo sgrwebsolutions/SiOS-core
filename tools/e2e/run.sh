@@ -36,7 +36,7 @@ if [ ! -f "$BASE_ROOTFS/etc/debian_version" ]; then
   echo "[E2E] Bootstrapping clean Debian 13 (trixie) base rootfs..."
   mkdir -p "$E2E_DIR"
   $SUDO rm -rf "$BASE_ROOTFS"
-  $SUDO mmdebstrap --variant=minbase --include=python3,ca-certificates,bubblewrap,debconf-utils,procps,iproute2 trixie "$BASE_ROOTFS" http://deb.debian.org/debian
+  $SUDO mmdebstrap --variant=minbase --include=python3,python3-cryptography,ca-certificates,bubblewrap,debconf-utils,procps,iproute2 trixie "$BASE_ROOTFS" http://deb.debian.org/debian
 fi
 
 cleanup() {

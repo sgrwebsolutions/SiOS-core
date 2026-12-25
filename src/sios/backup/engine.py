@@ -70,8 +70,68 @@ def backup_root(base_dir: Path | None = None) -> Path:
     return d
 
 
+
+_CDC_LIB = None
+_CDC_TRIED = False
+
+
+def _load_cdc_lib():
+    global _CDC_LIB, _CDC_TRIED
+    if _CDC_TRIED:
+        return _CDC_LIB
+    _CDC_TRIED = True
+    import ctypes
+    import platform
+    here = Path(__file__).resolve().parent
+    machine = platform.machine().lower()
+    candidates = []
+    if machine in {"x86_64", "amd64"}:
+        candidates.append(here / "_cdc_x86_64.so")
+    candidates.append(here / "_cdc.so")
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                lib = ctypes.CDLL(str(cand))
+                lib.sios_cdc_cuts.restype = ctypes.c_size_t
+                lib.sios_cdc_cuts.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_size_t,
+                    ctypes.c_void_p,
+                    ctypes.c_uint64,
+                    ctypes.c_size_t,
+                    ctypes.c_size_t,
+                    ctypes.c_void_p,
+                    ctypes.c_size_t,
+                ]
+                _CDC_LIB = lib
+                return lib
+            except OSError:
+                continue
+    return None
+
+
+def cdc_backend() -> str:
+    return "c-gear" if _load_cdc_lib() is not None else "python-gear"
+
+
 def iter_cdc_chunks(data: bytes) -> list[bytes]:
     """Split bytes into content-defined chunks using a fast gear rolling hash."""
+    lib = _load_cdc_lib()
+    if lib is not None and data:
+        import ctypes
+        n = len(data)
+        table = (ctypes.c_uint64 * 256)(*_GEAR_TABLE)
+        cap = n // CDC_MIN + 4
+        cuts = (ctypes.c_size_t * cap)()
+        buf = (ctypes.c_char * n).from_buffer_copy(data)
+        count = int(lib.sios_cdc_cuts(buf, n, table, CDC_AVG_MASK, CDC_MIN, CDC_MAX, cuts, cap))
+        chunks = []
+        start = 0
+        for i in range(count):
+            end = int(cuts[i])
+            chunks.append(data[start:end])
+            start = end
+        return chunks or [data]
     n = len(data)
     if n == 0:
         return [b""]
@@ -445,6 +505,7 @@ class BackupEngine:
             raw = fpath.read_bytes()
             file_sha = hashlib.sha256(raw).hexdigest()
             chunk_ids: list[str] = []
+            pending: list[tuple[str, bytes, Path]] = []
             for chunk in iter_cdc_chunks(raw):
                 cid = self._chunk_id(chunk)
                 chunk_ids.append(cid)
@@ -452,16 +513,28 @@ class BackupEngine:
                 if cpath.is_file():
                     bytes_deduped += len(chunk)
                 else:
-                    blob = self._encrypt_chunk(cid, chunk, zlib_level)
+                    pending.append((cid, chunk, cpath))
+                bytes_in += len(chunk)
+            workers = int(prof.get("workers", 1))
+            if pending:
+                if workers > 1 and len(pending) > 1:
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        blobs = list(pool.map(lambda item: self._encrypt_chunk(item[0], item[1], zlib_level), pending))
+                else:
+                    blobs = [self._encrypt_chunk(cid, chunk, zlib_level) for cid, chunk, _ in pending]
+                for (cid, _chunk, cpath), blob in zip(pending, blobs):
+                    if cpath.is_file():
+                        bytes_deduped += len(_chunk)
+                        continue
                     _atomic_write_bytes(cpath, blob)
                     bytes_new += len(blob)
                     shards_sent += self._store_ants_shards(cid, blob, cfg)
-                bytes_in += len(chunk)
-                if max_bps > 0 and bytes_new > 0:
-                    elapsed = max(1e-6, time.monotonic() - t0)
-                    expected = bytes_new / max_bps
-                    if expected > elapsed:
-                        time.sleep(min(0.05, expected - elapsed))
+                    if max_bps > 0 and bytes_new > 0:
+                        elapsed = max(1e-6, time.monotonic() - t0)
+                        expected = bytes_new / max_bps
+                        if expected > elapsed:
+                            time.sleep(min(0.05, expected - elapsed))
 
             st = fpath.stat()
             entry = {

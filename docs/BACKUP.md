@@ -17,3 +17,7 @@ SiOS uses a native Python Content-Defined Chunker (16–256 KB gear hash) + ChaC
 - `"show my recovery phrase"` or `sios backup phrase` — prints your 33-word recovery card.
 
 > **Warning:** SiOS never uploads your backup key. If you lose your recovery phrase and lose this PC, your backups cannot be recovered by anyone—not even SiOS.
+
+## Speed
+
+The content-defined chunker runs in C when the prebuilt x86-64 library loads, with the Python gear hash as fallback. On the strong tier, new chunks are compressed and encrypted by 4 workers. Weak PCs stay single-threaded and bandwidth-throttled.
