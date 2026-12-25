@@ -50,6 +50,14 @@ def build_seccomp_bpf_bytes(*, wine_compat: bool = False) -> bytes | None:
     if not HAVE_SECCOMP or _seccomp is None:
         return None
     flt = _seccomp.SyscallFilter(defaction=_seccomp.ALLOW)
+    if wine_compat:
+        for arch_name in ('X86', 'X32'):
+            arch = getattr(_seccomp.Arch, arch_name, None)
+            if arch is not None:
+                try:
+                    flt.add_arch(arch)
+                except Exception:
+                    pass
     syscalls = list(DENIED_SYSCALLS)
     if not wine_compat:
         syscalls.append("personality")
