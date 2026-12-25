@@ -268,6 +268,9 @@ class KnowledgeInventory:
     improvement_journal_count: int
     index_embedding_model: str
     index_entries_count: int
+    skills_count: int = 0
+    week_one_learning_count: int = 0
+    rewind_snapshots_count: int = 0
     store_digests: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -289,12 +292,48 @@ def collect_knowledge_inventory() -> KnowledgeInventory:
     imp = _read_improvement_journal(limit=200)
     idx = load_memory_index()
 
+    home = sios_home()
+    skills_dir = home / "skills"
+    skills_map: dict[str, str] = {}
+    if skills_dir.is_dir():
+        for p in sorted(skills_dir.rglob("*")):
+            if p.is_file():
+                try:
+                    skills_map[str(p.relative_to(skills_dir))] = hashlib.sha256(p.read_bytes()).hexdigest()
+                except OSError:
+                    pass
+
+    personal_dir = home / "personal"
+    personal_map: dict[str, str] = {}
+    if personal_dir.is_dir():
+        for p in sorted(personal_dir.rglob("*")):
+            if p.is_file():
+                try:
+                    personal_map[str(p.relative_to(personal_dir))] = hashlib.sha256(p.read_bytes()).hexdigest()
+                except OSError:
+                    pass
+
+    rewind_idx_path = home / "rewind" / "index.json"
+    rewind_entries: list[Any] = []
+    if rewind_idx_path.is_file():
+        try:
+            raw_rw = json.loads(rewind_idx_path.read_text(encoding="utf-8"))
+            if isinstance(raw_rw, list):
+                rewind_entries = raw_rw
+            elif isinstance(raw_rw, dict) and isinstance(raw_rw.get("snapshots"), list):
+                rewind_entries = raw_rw["snapshots"]
+        except (OSError, json.JSONDecodeError):
+            pass
+
     digests = {
         "facts": _stable_sha256(facts),
         "preferences": _stable_sha256(prefs),
         "history": _stable_sha256(hist),
         "learned_recipes": _stable_sha256({k: getattr(v, "to_dict", lambda: str(v))() for k, v in recipes.items()}),
         "improvement_journal": _stable_sha256(imp),
+        "skills": _stable_sha256(skills_map),
+        "week_one_learning": _stable_sha256(personal_map),
+        "rewind_links": _stable_sha256(rewind_entries),
     }
     return KnowledgeInventory(
         facts_count=len(facts),
@@ -304,6 +343,9 @@ def collect_knowledge_inventory() -> KnowledgeInventory:
         improvement_journal_count=len(imp),
         index_embedding_model=str(idx.get("embedding_model") or ""),
         index_entries_count=len(idx.get("entries") or []),
+        skills_count=len(skills_map),
+        week_one_learning_count=len(personal_map),
+        rewind_snapshots_count=len(rewind_entries),
         store_digests=digests,
     )
 

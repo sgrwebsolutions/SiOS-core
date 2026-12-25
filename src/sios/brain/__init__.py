@@ -8,7 +8,12 @@ from sios.brain.adapters import (
     get_prompt_adapter,
 )
 from sios.brain.ants import ModelFitReport, pull_peer_fit_scores, share_model_fit_score
+from sios.brain.downloader import DownloadResult, check_download_pacing, download_candidate_resumable
+from sios.brain.tiers import STT_TIERS, TTS_TIERS, ModelStackRecommendation, recommend_model_stack
 from sios.brain.catalog import (
+    refresh_online_catalog,
+    sign_catalog,
+    verify_signed_catalog,
     TRUSTED_PUBLISHERS,
     DiscoveryResult,
     ModelCandidate,
@@ -36,7 +41,10 @@ from sios.brain.knowledge import (
     verify_knowledge_transfer,
 )
 from sios.brain.manager import (
+    brain_privacy_receipt_section,
     brain_status,
+    rollback_stt_model,
+    switch_stt_model,
     check_post_switch_regression,
     garbage_collect_models,
     pin_model,

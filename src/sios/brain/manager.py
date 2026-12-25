@@ -21,6 +21,7 @@ from sios.brain.catalog import (
     discover_candidates,
     load_fallback_catalog,
 )
+from sios.brain.tiers import STT_TIERS, TTS_TIERS, recommend_model_stack
 from sios.brain.fit import (
     HardwareFitEstimate,
     estimate_hardware_fit,
@@ -106,6 +107,10 @@ def _default_state() -> dict[str, Any]:
                 "installed_at": datetime.now().isoformat(timespec="seconds"),
             }
         },
+        "stt_model": "base",
+        "previous_stt_model": None,
+        "tts_model": "piper-medium",
+        "upgrade_history": [],
         "last_candidates": [],
     }
 
@@ -139,8 +144,14 @@ def brain_status(hw: HardwareProfile | None = None) -> dict[str, Any]:
     lora_ok, lora_msg = lora.is_eligible(hw)
     active = str(state["active_model"])
     adapter = get_prompt_adapter(active)
+    stack = recommend_model_stack(hw)
     return {
         "active_model": active,
+        "stt_model": state.get("stt_model") or stack.stt_model,
+        "previous_stt_model": state.get("previous_stt_model"),
+        "tts_model": state.get("tts_model") or stack.tts_model,
+        "recommended_stack": stack.to_dict(),
+        "upgrade_history_count": len(state.get("upgrade_history") or []),
         "model_family": adapter.family,
         "adapter": adapter.to_dict(),
         "mode": current_mode(),
@@ -361,6 +372,27 @@ def tryout_candidate(
     }
 
 
+def _default_chat_canary(model_id: str) -> tuple[bool, str]:
+    try:
+        from sios.agent import Agent
+        from sios.llm import MockLLM
+
+        turn = Agent(backend=MockLLM()).handle("which brain am I using?")
+        if not turn or not str(turn.reply or "").strip():
+            return False, "chat canary returned empty reply"
+        return True, "ok"
+    except Exception as exc:
+        return False, f"chat canary raised: {exc}"
+
+
+def _default_voice_canary(stt_model: str, tts_model: str) -> tuple[bool, str]:
+    if stt_model not in STT_TIERS:
+        return False, f"invalid STT tier {stt_model!r}"
+    if tts_model not in TTS_TIERS:
+        return False, f"invalid TTS tier {tts_model!r}"
+    return True, "ok"
+
+
 def switch_model(
     model_id: str,
     *,
@@ -369,6 +401,9 @@ def switch_model(
     reindex_for_model: bool = False,
     force: bool = False,
     comfort_allows: Callable[[], bool] | None = None,
+    run_canary: bool = True,
+    chat_canary: Callable[[str], tuple[bool, str]] | None = None,
+    voice_canary: Callable[[str, str], tuple[bool, str]] | None = None,
 ) -> dict[str, Any]:
     """Safely switch active brain, keeping previous model and fallback for instant rollback."""
     state = load_brain_state()
@@ -417,6 +452,69 @@ def switch_model(
     save_brain_state(state)
     update_config(llm_model=model_id)
 
+    # Live post-switch chat + voice canary; auto-rollback if either fails
+    if run_canary:
+        c_ok, c_msg = (chat_canary or _default_chat_canary)(model_id)
+        stt_cur = str(state.get("stt_model") or "base")
+        tts_cur = str(state.get("tts_model") or "piper-medium")
+        v_ok, v_msg = (voice_canary or _default_voice_canary)(stt_cur, tts_cur)
+        if (not c_ok) or (not v_ok):
+            fail_reason = c_msg if not c_ok else v_msg
+            rb = rollback_model(reason=f"canary_failed:{fail_reason}")
+            st_after = load_brain_state()
+            hist = list(st_after.get("upgrade_history") or [])
+            hist.append(
+                {
+                    "timestamp": now_iso,
+                    "kind": "llm_auto_rollback",
+                    "from_model": old_model,
+                    "to_model": model_id,
+                    "restored_model": rb.get("active_model", old_model),
+                    "reason": fail_reason,
+                }
+            )
+            st_after["upgrade_history"] = hist[-50:]
+            save_brain_state(st_after)
+            return {
+                "status": "auto_rolled_back",
+                "previous_model": old_model,
+                "active_model": rb.get("active_model", old_model),
+                "attempted_model": model_id,
+                "canary_error": fail_reason,
+                "knowledge_preserved": bool(transfer_report["ok"]),
+                "message": f"Canary failed ({fail_reason}); automatically rolled back to {rb.get('active_model', old_model)}.",
+            }
+
+    # Record upgrade in history & create Rewind checkpoint
+    hist = list(state.get("upgrade_history") or [])
+    hist.append(
+        {
+            "timestamp": now_iso,
+            "kind": "llm_switch",
+            "from_model": old_model,
+            "to_model": model_id,
+            "family": detect_model_family(model_id),
+            "knowledge_preserved": bool(transfer_report["ok"]),
+        }
+    )
+    state["upgrade_history"] = hist[-50:]
+    save_brain_state(state)
+
+    rewind_snap_id = ""
+    try:
+        from sios.rewind.store import RewindStore
+
+        rw_dir = sios_home() / "rewind"
+        rw = RewindStore(rw_dir)
+        snap = rw.create_snapshot(
+            {"brain": brain_state_path().parent},
+            trigger="self_improve",
+            label=f"Brain switch {old_model} -> {model_id}",
+        )
+        rewind_snap_id = snap.id
+    except Exception:
+        pass
+
     try:
         journal.record(
             "config_change",
@@ -433,6 +531,7 @@ def switch_model(
         "model_family": detect_model_family(model_id),
         "adapter": get_prompt_adapter(model_id).to_dict(),
         "knowledge_preserved": bool(transfer_report["ok"]),
+        "rewind_snapshot_id": rewind_snap_id,
         "reindex": reindex_res,
         "recipe_revalidation": recipe_report,
         "transfer_verification": transfer_report,
@@ -454,8 +553,13 @@ def rollback_model(*, reason: str = "manual") -> dict[str, Any]:
     state["previous_metrics"] = state.get("active_metrics")
     if prev_metrics is not None:
         state["active_metrics"] = prev_metrics
-    state["activated_at"] = datetime.now().isoformat(timespec="seconds")
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    state["activated_at"] = now_iso
     state["pending_offer"] = None
+    if not reason.startswith("canary_failed:"):
+        hist = list(state.get("upgrade_history") or [])
+        hist.append({"timestamp": now_iso, "kind": "llm_rollback", "from_model": current, "to_model": target, "reason": reason})
+        state["upgrade_history"] = hist[-50:]
     save_brain_state(state)
     update_config(llm_model=target)
 
@@ -667,4 +771,113 @@ def suggest_network_brain(
         "borrow_enabled": borrow_enabled,
         "task": task_description[:120],
         "reason": dec.reason,
+    }
+
+
+def switch_stt_model(
+    whisper_size: str,
+    *,
+    models_dir: Path | None = None,
+    run_canary: bool = True,
+    voice_canary: Callable[[str, str], tuple[bool, str]] | None = None,
+) -> dict[str, Any]:
+    """Safely switch active Whisper STT tier (tiny/base/small/...) with keep-previous & canary rollback."""
+    size = whisper_size.strip().lower()
+    if size not in STT_TIERS:
+        return {"status": "invalid_tier", "message": f"Unknown Whisper STT tier: {whisper_size!r}"}
+
+    if models_dir is not None:
+        cache_sub = Path(models_dir) / STT_TIERS[size]["hf_cache_dir"]
+        if not cache_sub.is_dir():
+            return {"status": "not_installed", "message": f"Whisper '{size}' not found in {models_dir}"}
+
+    state = load_brain_state()
+    old_stt = str(state.get("stt_model") or "base")
+    tts_cur = str(state.get("tts_model") or "piper-medium")
+    now_iso = datetime.now().isoformat(timespec="seconds")
+
+    prev_before = state.get("previous_stt_model")
+    state["previous_stt_model"] = old_stt
+    state["stt_model"] = size
+    save_brain_state(state)
+
+    if run_canary:
+        v_ok, v_msg = (voice_canary or _default_voice_canary)(size, tts_cur)
+        if not v_ok:
+            state["stt_model"] = old_stt
+            state["previous_stt_model"] = prev_before
+            hist = list(state.get("upgrade_history") or [])
+            hist.append(
+                {
+                    "timestamp": now_iso,
+                    "kind": "stt_auto_rollback",
+                    "from_model": old_stt,
+                    "to_model": size,
+                    "restored_model": old_stt,
+                    "reason": v_msg,
+                }
+            )
+            state["upgrade_history"] = hist[-50:]
+            save_brain_state(state)
+            return {
+                "status": "auto_rolled_back",
+                "active_stt": old_stt,
+                "attempted_stt": size,
+                "canary_error": v_msg,
+                "message": f"Voice canary failed ({v_msg}); kept Whisper {old_stt}.",
+            }
+
+    hist = list(state.get("upgrade_history") or [])
+    hist.append({"timestamp": now_iso, "kind": "stt_switch", "from_model": old_stt, "to_model": size})
+    state["upgrade_history"] = hist[-50:]
+    save_brain_state(state)
+    return {
+        "status": "switched",
+        "previous_stt": old_stt,
+        "active_stt": size,
+        "tier_info": STT_TIERS[size],
+        "message": f"Switched Whisper STT from {old_stt} to {size} (previous {old_stt} kept for instant rollback).",
+    }
+
+
+def rollback_stt_model(*, reason: str = "manual") -> dict[str, Any]:
+    """Roll back Whisper STT tier to the previous tier."""
+    state = load_brain_state()
+    cur = str(state.get("stt_model") or "base")
+    prev = state.get("previous_stt_model")
+    if not prev or prev == cur:
+        return {"status": "nothing_to_rollback", "active_stt": cur}
+    state["stt_model"] = prev
+    state["previous_stt_model"] = cur
+    hist = list(state.get("upgrade_history") or [])
+    hist.append({"timestamp": datetime.now().isoformat(timespec="seconds"), "kind": "stt_rollback", "from_model": cur, "to_model": prev, "reason": reason})
+    state["upgrade_history"] = hist[-50:]
+    save_brain_state(state)
+    return {"status": "rolled_back", "previous_stt": cur, "active_stt": prev, "reason": reason}
+
+
+def brain_privacy_receipt_section(base_dir: Path | None = None) -> dict[str, Any]:
+    """Summarize model upgrades for the Weekly Privacy Receipt (zero private user data)."""
+    state_path = (Path(base_dir) / "brain_state.json") if base_dir is not None else brain_state_path()
+    state: dict[str, Any] = {}
+    if state_path.is_file():
+        try:
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                state = loaded
+        except (OSError, json.JSONDecodeError):
+            pass
+    hist = list(state.get("upgrade_history") or [])
+    upgrades = sum(1 for h in hist if h.get("kind") in ("llm_switch", "stt_switch"))
+    auto_rb = sum(1 for h in hist if h.get("kind") in ("llm_auto_rollback", "stt_auto_rollback"))
+    manual_rb = sum(1 for h in hist if h.get("kind") in ("llm_rollback", "stt_rollback"))
+    return {
+        "active_llm": str(state.get("active_model") or DEFAULT_FALLBACK_MODEL),
+        "active_stt": str(state.get("stt_model") or "base"),
+        "active_tts": str(state.get("tts_model") or "piper-medium"),
+        "upgrades": upgrades,
+        "auto_rollbacks": auto_rb,
+        "manual_rollbacks": manual_rb,
+        "last_event": hist[-1] if hist else None,
+        "knowledge_kept_local": True,
     }

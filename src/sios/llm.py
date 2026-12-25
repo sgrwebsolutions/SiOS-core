@@ -289,7 +289,7 @@ class MockLLM:
             return call("brain_control", action="rollback")
 
         if re.search(
-            r"(upgrade (?:your |the )?(?:brain|ai|model)|better model|scout models|check for new models|"
+            r"(upgrade (?:my |your |the )?(?:brain|ai|model)|better model|scout models|check for new models|"
             r"mets [àa] jour ton cerveau|am[ée]liore ton (?:ia|mod[èe]le)|cherche un meilleur mod[èe]le|"
             r"обнови (?:свой )?(?:мозг|ии|модель)|найди лучшую модель)",
             lower,

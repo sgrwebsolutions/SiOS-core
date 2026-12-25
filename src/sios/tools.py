@@ -457,7 +457,10 @@ def tool_brain_control(args: dict[str, Any]) -> str:
     st = brain_status()
     pin = f", pinned={st['pinned_model']}" if st.get("pinned_model") else ""
     prev = f", rollback={st['previous_model']}" if st.get("previous_model") else ""
-    return f"Active brain: {st['active_model']} ({st['hardware_class']} / {st['hardware_bucket']}{pin}{prev})."
+    stt = st.get("stt_model") or "base"
+    tts = st.get("tts_model") or "piper-medium"
+    tier = (st.get("recommended_stack") or {}).get("tier") or st["hardware_class"]
+    return f"Active brain: {st['active_model']} | STT: whisper-{stt} | TTS: {tts} (tier={tier}, {st['hardware_class']} / {st['hardware_bucket']}{pin}{prev})."
 
 TOOLS: dict[str, ToolSpec] = {
     spec.name: spec

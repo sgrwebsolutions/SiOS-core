@@ -55,6 +55,15 @@ def _camera_mic_section() -> dict:
 
 
 
+def _model_upgrades_section(base_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        from sios.brain.manager import brain_privacy_receipt_section
+
+        return brain_privacy_receipt_section(base_dir)
+    except Exception:
+        return {"upgrades": 0, "rollbacks": 0, "knowledge_kept_local": True}
+
+
 def _self_improvement_section(base_dir: Path | None = None) -> dict:
     try:
         from sios.self_improve.journal import self_improvement_privacy_receipt_section
@@ -140,6 +149,7 @@ def build_weekly_receipt(
         "camera_mic": _camera_mic_section(),
         "backup": _backup_section(),
         "self_improvement": _self_improvement_section(base_dir),
+        "model_upgrades": _model_upgrades_section(base_dir),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),
