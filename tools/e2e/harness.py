@@ -2610,6 +2610,106 @@ def scenario_ak_breath_shell_integration(sys_real: Path) -> dict[str, Any]:
             os.environ["SIOS_HOME"] = old_home
 
 
+
+def scenario_al_chaos_and_resilience(sys_real: Path) -> dict[str, Any]:
+    """Scenario AL: Chaos, Power-Loss, Disk-Full (ENOSPC) & 30-Day Offline Resilience (ADR 0069)."""
+    t0 = time.monotonic()
+    import errno
+    import tempfile
+    from unittest.mock import patch
+    from sios.brain.manager import brain_state_path, load_brain_state, save_brain_state
+    from sios.core.atomic import (
+        DiskFullError,
+        cleanup_stale_locks_and_parts,
+        read_json_with_recovery,
+        recover_jsonl_tail,
+        write_atomic_json,
+    )
+    from sios.family.profiles import FamilyStore
+    from sios.offline import classify_connection, prepare_offline_plan, run_catchup
+    from sios.rewind.store import RewindStore
+    from sios.self_improve.journal import ImproveSettings, load_improve_settings, save_improve_settings, settings_path
+
+    work = Path(tempfile.mkdtemp(prefix="sios_e2e_al_"))
+    old_home = os.environ.get("SIOS_HOME")
+    os.environ["SIOS_HOME"] = str(work)
+    try:
+        # 1. Corrupt primary JSON recovery across self_improve, brain, rewind, family + JSONL tail
+        save_improve_settings(ImproveSettings(paused=True, max_cycles_per_hour=2))
+        save_improve_settings(ImproveSettings(paused=True, max_cycles_per_hour=3))
+        settings_path().write_text("{truncated", encoding="utf-8")
+        save_brain_state({"active_model": "qwen2.5-7b"})
+        save_brain_state({"active_model": "qwen2.5-14b"})
+        brain_state_path().write_text("{truncated", encoding="utf-8")
+        rw = RewindStore(work / "rewind")
+        (work / "doc.txt").write_text("ok", encoding="utf-8")
+        s1 = rw.create_snapshot({"home": work}, trigger="manual", label="s1")
+        rw.create_snapshot({"home": work}, trigger="manual", label="s2")
+        rw.index_path.write_text("[{broken", encoding="utf-8")
+        ps = FamilyStore(work / "family", create_unix_users=False)
+        ps.add_profile("Owner", role="owner", pin="1234")
+        ps.add_profile("Guest", role="guest", pin="0000")
+        ps.path.write_text("{broken", encoding="utf-8")
+        jl = work / "log.jsonl"
+        jl.write_text('{"seq":1}\n{"seq":2}\n{"trun', encoding="utf-8")
+        jl_rep = recover_jsonl_tail(jl)
+        recovery_ok = (
+            load_improve_settings().paused is True
+            and load_brain_state().get("active_model") == "qwen2.5-7b"
+            and any(s.id == s1.id for s in rw.load_index())
+            and ps.get("Owner") is not None
+            and jl_rep["kept"] == 2
+            and jl_rep["dropped"] == 1
+        )
+
+        # 2. Stale locks & orphan .part cleanup
+        dead = work / "dead.lock"
+        dead.write_text("99999999", encoding="utf-8")
+        live = work / "live.lock"
+        live.write_text(str(os.getpid()), encoding="utf-8")
+        part = work / "dl.part"
+        part.write_bytes(b"half")
+        cleanup_stale_locks_and_parts(work)
+        locks_ok = (not dead.exists()) and live.exists() and (not part.exists())
+
+        # 3. ENOSPC disk-full resilience
+        ep = work / "enospc.json"
+        write_atomic_json(ep, {"v": 1})
+        enospc_caught = False
+        with patch("os.fsync", side_effect=OSError(errno.ENOSPC, "No space")):
+            try:
+                write_atomic_json(ep, {"v": 2}, lang="en")
+            except DiskFullError:
+                enospc_caught = True
+        still_v1, _ = read_json_with_recovery(ep)
+        enospc_ok = enospc_caught and still_v1 == {"v": 1} and len(list(work.glob(".enospc.json.*.tmp"))) == 0
+
+        # 4. 30-day offline catch-up
+        prepare_offline_plan(30)
+        cu = run_catchup(classify_connection(online=True, metered=True, bandwidth_kbps=4000.0))
+        offline_ok = bool(cu.ok)
+
+        passed = recovery_ok and locks_ok and enospc_ok and offline_ok
+        return {
+            "id": "AL",
+            "title": "Scenario AL: Chaos, Power-Loss, Disk-Full & 30-Day Offline Resilience",
+            "passed": passed,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "verification": "Corrupt primary recovery across stateful stores + JSONL tail, dead-PID lock/.part cleanup, ENOSPC zero-partial preservation, 30-day metered offline catch-up",
+            "checks": {
+                "corrupt_store_recovery": recovery_ok,
+                "stale_lock_part_cleanup": locks_ok,
+                "enospc_zero_corruption": enospc_ok,
+                "offline_30d_catchup": offline_ok,
+            },
+        }
+    finally:
+        if old_home is None:
+            os.environ.pop("SIOS_HOME", None)
+        else:
+            os.environ["SIOS_HOME"] = old_home
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -2808,6 +2908,11 @@ def main() -> int:
     res_ak = scenario_ak_breath_shell_integration(sys_real)
     scenarios.append(res_ak)
     print(f"[E2E] Scenario AK: {'PASS' if res_ak['passed'] else 'FAIL'} ({res_ak['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AL: Chaos, Power-Loss, Disk-Full & 30-Day Offline Resilience...", flush=True)
+    res_al = scenario_al_chaos_and_resilience(sys_real)
+    scenarios.append(res_al)
+    print(f"[E2E] Scenario AL: {'PASS' if res_al['passed'] else 'FAIL'} ({res_al['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

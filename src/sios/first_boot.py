@@ -238,19 +238,15 @@ def save_progress(flow: "FirstBootFlow") -> None:
         "old_os_label": flow.old_os_label,
         "language_detected": getattr(flow, "language_detected", "en"),
     }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    from sios.core.atomic import write_atomic_json
+
+    write_atomic_json(path, payload, keep_backup=True)
 
 
 def load_progress() -> dict[str, Any] | None:
-    path = _progress_path()
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+    from sios.core.atomic import read_json_with_recovery
+
+    data, _ = read_json_with_recovery(_progress_path(), default=None)
     return data if isinstance(data, dict) else None
 
 

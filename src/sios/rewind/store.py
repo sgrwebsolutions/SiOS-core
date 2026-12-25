@@ -200,23 +200,17 @@ class RewindStore:
         return "cas_ext4"
 
     def load_index(self) -> list[SnapshotMeta]:
-        if not self.index_path.is_file():
-            return []
-        try:
-            raw = json.loads(self.index_path.read_text(encoding="utf-8"))
-            if isinstance(raw, list):
-                return [SnapshotMeta.from_dict(x) for x in raw if isinstance(x, dict) and x.get("id")]
-        except Exception:
-            pass
+        from sios.core.atomic import read_json_with_recovery
+
+        raw, _ = read_json_with_recovery(self.index_path, default=[])
+        if isinstance(raw, list):
+            return [SnapshotMeta.from_dict(x) for x in raw if isinstance(x, dict) and x.get("id")]
         return []
 
     def save_index(self, snaps: list[SnapshotMeta]) -> None:
-        tmp = self.index_path.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps([s.to_dict() for s in snaps], indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(tmp, self.index_path)
+        from sios.core.atomic import write_atomic_json
+
+        write_atomic_json(self.index_path, [s.to_dict() for s in snaps], keep_backup=True)
 
     def get_snapshot(self, snap_id: str) -> SnapshotMeta | None:
         for s in self.load_index():
