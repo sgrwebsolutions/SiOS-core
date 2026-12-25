@@ -121,6 +121,10 @@ def borrow_deterministic_job(
     """Run a deterministic job across 2+ peers with redundant SHA-256 verification,
     automatic failover if a peer vanishes or pauses, and cheater detection + ban."""
     t0 = time.monotonic()
+    from sios.privacy.ledger import check_egress_allowed
+    allowed, why_blk = check_egress_allowed("power", peers[0].peer_id if peers else "ants")
+    if not allowed:
+        return BorrowJobResult(ok=False, error=why_blk)
     led = ledger or FairShareLedger(base_dir)
     if not led.can_borrow(credit_cost):
         return BorrowJobResult(ok=False, error="Insufficient fair-share credits.")

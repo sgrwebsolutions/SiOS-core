@@ -179,6 +179,14 @@ def record_power_privacy_event(
         )
     except Exception:
         pass
+    try:
+        from sios.privacy.ledger import record_egress
+        record_egress(
+            "power", peer_id, bytes_sent, bytes_received=bytes_received,
+            encrypted=encrypted, reason=f"{direction} {job_kind}",
+        )
+    except Exception:
+        pass
     return entry
 
 

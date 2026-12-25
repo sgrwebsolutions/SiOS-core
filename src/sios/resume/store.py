@@ -457,7 +457,18 @@ def export_encrypted_handoff(snap: SessionSnapshot, secret_key: bytes, *, includ
         pos += n
         ctr += 1
     tag = hmac.new(mac_key, b"SRM1" + nonce + bytes(ct), hashlib.sha256).digest()[:16]
-    return base64.urlsafe_b64encode(b"SRM1" + nonce + bytes(ct) + tag).decode("ascii")
+    out_b64 = base64.urlsafe_b64encode(b"SRM1" + nonce + bytes(ct) + tag).decode("ascii")
+    try:
+        from sios.privacy.ledger import check_egress_allowed, record_egress
+        allowed, why = check_egress_allowed("resume_handoff", "ants_paired_pc")
+        if not allowed:
+            raise PermissionError(why)
+        record_egress("resume_handoff", "ants_paired_pc", len(out_b64), encrypted=True, reason=f"Encrypted session handoff ({snap.topic})")
+    except PermissionError:
+        raise
+    except Exception:
+        pass
+    return out_b64
 
 
 def import_encrypted_handoff(blob: str, secret_key: bytes) -> SessionSnapshot:
