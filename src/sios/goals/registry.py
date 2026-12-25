@@ -898,6 +898,22 @@ def probe_and_select(
         )
         return ProbeResult("video_converter", False, "ffmpeg not installed"), step, [], None
 
+    if capability == "offline_catchup_ready":
+        mode = str(intent.params.get("mode") or "prepare")
+        days = int(intent.params.get("days", 42))
+        budget_mb = float(intent.params.get("budget_mb", 2048.0))
+        title = f"Offline & smart catch-up ({mode})"
+        step = PlanStep(
+            id="offline.manage",
+            capability="offline_catchup_ready",
+            recipe_id="offline.manage",
+            title=title,
+            working_text="Preparing offline caches / catch-up plan…",
+            action="offline_catchup_execute",
+            params={"mode": mode, "days": days, "budget_mb": budget_mb},
+            undoable=True,
+        )
+        return ProbeResult("offline_catchup_ready", False, title), step, [], None
     if capability == "resume_session_ready":
         mode = str(intent.params.get("mode") or "restore")
         query = str(intent.params.get("query") or intent.raw_text)
