@@ -993,6 +993,83 @@ def scenario_t_resume_session(sys_real: RealGoalSystem) -> dict[str, Any]:
         "error": "" if ok else summary,
     }
 
+def scenario_u_weeks_offline(sys_real: RealGoalSystem) -> dict[str, Any]:
+    """Scenario U: Weeks Offline, Then Catch Up (delta + Ship LAN + budget + 6-week TUF + Goal Engine)."""
+    t0 = time.monotonic()
+    import hashlib, tempfile
+    from datetime import datetime, timedelta, timezone
+    from sios.offline import (
+        CatchupUpdateItem, LanCachePeerServer, OfflineGoalQueue, ResumableTransferServer,
+        apply_chunked_delta, classify_connection, compute_chunked_delta, load_offline_settings,
+        run_catchup, save_offline_settings, verify_catchup_tuf,
+    )
+    from sios.updates.tuf import (
+        TUFVerifier, UpdateUnit, generate_maintainer_key, make_root_metadata,
+        make_snapshot_metadata, make_targets_metadata, make_timestamp_metadata, sign_metadata,
+    )
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        old_b = b"SiOS-block-0123456789ABCDEF" * 4000
+        new_b = old_b[:50000] + (b"SEC_FIX_2026" * 80) + old_b[50960:]
+        delta = compute_chunked_delta(old_b, new_b)
+        delta_ok = (len(delta) < len(new_b) // 5) and (apply_chunked_delta(old_b, delta) == new_b)
+
+        st = load_offline_settings(base)
+        st.weekly_budget_mb = 0.05
+        st.metered = True
+        save_offline_settings(st, base)
+        OfflineGoalQueue(base).enqueue("fetch weather", priority="user_goal", estimated_mb=0.01)
+
+        lan_blob = b"LAN_SHARED_CACHE_" * 3000
+        lan_srv = LanCachePeerServer("e2e-ship-peer", base / "lan")
+        lan_sha = lan_srv.put("lan-pkg", lan_blob)
+        lan_srv.start()
+        mir = ResumableTransferServer({"sec-d": delta})
+        mh, mp = mir.start()
+        try:
+            rep = run_catchup(
+                classify_connection(online=True, metered=True, bandwidth_kbps=256.0),
+                updates=[
+                    CatchupUpdateItem("sec-d", "Sec delta", "security", len(new_b), len(delta), hashlib.sha256(delta).hexdigest()),
+                    CatchupUpdateItem("lan-pkg", "LAN pkg", "delta", len(lan_blob), len(lan_blob), lan_sha),
+                ],
+                lan_peers=[lan_srv.peer()], mirror_host=mh, mirror_port=mp, base_dir=base,
+            )
+        finally:
+            lan_srv.stop(); mir.stop()
+
+        # 6-week TUF recovery + freeze rejection
+        s_r, p_r = generate_maintainer_key("r"); s_m, p_m = generate_maintainer_key("m")
+        keys = {p_r["keyid"]: p_r, p_m["keyid"]: p_m}
+        roles = {k: {"keyids": [p_r["keyid"] if k == "root" else p_m["keyid"]], "threshold": 1} for k in ("root", "targets", "snapshot", "timestamp")}
+        d0 = datetime(2026, 11, 1, 12, 0, 0, tzinfo=timezone.utc); d42 = d0 + timedelta(days=42)
+        rm = sign_metadata(make_root_metadata(version=1, keys=keys, roles=roles, expires_days=365, now=d0), [s_r])
+        u1 = UpdateUnit(name="s", kind="recipe", version="1", files={"a": "1"})
+        t1 = sign_metadata(make_targets_metadata(version=1, units=[u1], expires_days=30, now=d0), [s_m])
+        sn1 = sign_metadata(make_snapshot_metadata(version=1, targets_meta=t1, expires_days=7, now=d0), [s_m])
+        ts1 = sign_metadata(make_timestamp_metadata(version=1, snapshot_meta=sn1, expires_hours=24, now=d0), [s_m])
+        ver = TUFVerifier(rm)
+        ver.verify_bundle(timestamp_meta=ts1, snapshot_meta=sn1, targets_meta=t1, unit=u1, now=d0)
+        ok_frz, _, _ = verify_catchup_tuf(ver, cached_timestamp_meta=ts1, fresh_timestamp_meta=ts1, fresh_snapshot_meta=sn1, fresh_targets_meta=t1, unit=u1, now=d42)
+        u2 = UpdateUnit(name="s", kind="recipe", version="2", files={"a": "2"})
+        t2 = sign_metadata(make_targets_metadata(version=2, units=[u2], expires_days=30, now=d42), [s_m])
+        sn2 = sign_metadata(make_snapshot_metadata(version=2, targets_meta=t2, expires_days=7, now=d42), [s_m])
+        ts2 = sign_metadata(make_timestamp_metadata(version=2, snapshot_meta=sn2, expires_hours=24, now=d42), [s_m])
+        ok_rec, _, _ = verify_catchup_tuf(ver, cached_timestamp_meta=ts1, fresh_timestamp_meta=ts2, fresh_snapshot_meta=sn2, fresh_targets_meta=t2, unit=u2, now=d42)
+
+        eng = GoalEngine(system=sys_real)
+        g = eng.execute(eng.resolve("I'm going to sea for 6 weeks"), confirm=lambda _m: True)
+        ok = bool(delta_ok and rep.ok and rep.updates_applied == 2 and rep.lan_hits == 1 and (not ok_frz) and ok_rec and g.ok)
+        summary = f"delta_ok={delta_ok}, applied={rep.updates_applied}, lan_hits={rep.lan_hits}, freeze_rej={not ok_frz}, tuf_6w_ok={ok_rec}, goal={g.ok}"
+    return {
+        "id": "scenario_u_weeks_offline",
+        "title": "Weeks Offline, Then Catch Up (delta + Ship LAN + 6-week TUF + freeze rejection)",
+        "passed": ok,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": summary,
+        "error": "" if ok else summary,
+    }
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -1106,6 +1183,11 @@ def main() -> int:
     res_t = scenario_t_resume_session(sys_real)
     scenarios.append(res_t)
     print(f"[E2E] Scenario T: {'PASS' if res_t['passed'] else 'FAIL'} ({res_t['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario U: Weeks Offline, Then Catch Up...", flush=True)
+    res_u = scenario_u_weeks_offline(sys_real)
+    scenarios.append(res_u)
+    print(f"[E2E] Scenario U: {'PASS' if res_u['passed'] else 'FAIL'} ({res_u['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

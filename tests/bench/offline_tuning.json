@@ -1,0 +1,62 @@
+{
+  "suite": "offline_tuning_v1",
+  "note": "Tuning-only benchmark for Weeks Offline, Then Catch Up (never sealed held-out).",
+  "cases": [
+    {
+      "id": "of-01",
+      "lang": "en",
+      "prompt": "I'm going to sea for 6 weeks",
+      "expected_goal": "offline_catchup",
+      "expected_mode": "prepare"
+    },
+    {
+      "id": "of-02",
+      "lang": "en",
+      "prompt": "prepare for offline",
+      "expected_goal": "offline_catchup",
+      "expected_mode": "prepare"
+    },
+    {
+      "id": "of-03",
+      "lang": "en",
+      "prompt": "I have 2 GB this week",
+      "expected_goal": "offline_catchup",
+      "expected_mode": "budget"
+    },
+    {
+      "id": "of-04",
+      "lang": "en",
+      "prompt": "catch up updates",
+      "expected_goal": "offline_catchup",
+      "expected_mode": "catchup"
+    },
+    {
+      "id": "of-05",
+      "lang": "fr",
+      "prompt": "je pars en mer pour 6 semaines",
+      "expected_goal": "offline_catchup",
+      "expected_mode": "prepare"
+    },
+    {
+      "id": "of-06",
+      "lang": "fr",
+      "prompt": "j'ai 2 Go cette semaine",
+      "expected_goal": "offline_catchup",
+      "expected_mode": "budget"
+    },
+    {
+      "id": "of-07",
+      "lang": "ru",
+      "prompt": "ухожу в рейс на 6 недель",
+      "expected_goal": "offline_catchup",
+      "expected_mode": "prepare"
+    },
+    {
+      "id": "of-08",
+      "lang": "ru",
+      "prompt": "догнать обновления",
+      "expected_goal": "offline_catchup",
+      "expected_mode": "catchup"
+    }
+  ]
+}
