@@ -172,12 +172,18 @@ _CUSTOM_TEMPLATE_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
-def detect_template(prompt: str) -> str:
+def detect_template_with_confidence(prompt: str) -> tuple[str, bool]:
+    """Return (template, is_confident). When confident, acts as a guard over small LLMs."""
     low = (prompt or "").lower()
     for tmpl, cues in _CUSTOM_TEMPLATE_RULES:
         if any(c in low for c in cues):
-            return tmpl
-    return "tracker"
+            return tmpl, True
+    return "tracker", False
+
+
+def detect_template(prompt: str) -> str:
+    tmpl, _conf = detect_template_with_confidence(prompt)
+    return tmpl
 
 
 def discover_apps(prompt: str, *, max_results: int = 2) -> AppDiscoveryResult:

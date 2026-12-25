@@ -21,7 +21,7 @@ from typing import Any
 from sios import journal as sios_journal
 from sios.goals.sandbox import check_script_safety, run_script_in_sandbox
 from sios.paths import ensure_home, sios_home
-from sios.apps.finder import AppDiscoveryResult, discover_apps, detect_template
+from sios.apps.finder import AppDiscoveryResult, discover_apps, detect_template, detect_template_with_confidence
 from sios.apps.templates import ACCENT_COLORS, SUPPORTED_TEMPLATES, render_app_files
 
 
@@ -261,8 +261,15 @@ def propose_spec(prompt: str, *, use_llm: bool = True, llm_model: str = "qwen2.5
     llm_data = _try_llm_spec(prompt, model=llm_model)
     if not llm_data:
         return base
-    tmpl = str(llm_data.get("template") or base.template).lower().strip()
-    if tmpl not in SUPPORTED_TEMPLATES:
+    det_tmpl, det_confident = detect_template_with_confidence(prompt)
+    llm_tmpl = str(llm_data.get("template") or base.template).lower().strip()
+    if det_confident:
+        # Deterministic guard: veto small-model misclassification on clear cues
+        # (e.g. "read PDFs aloud" -> viewer, "convert HEIC to JPG" -> converter)
+        tmpl = det_tmpl
+    elif llm_tmpl in SUPPORTED_TEMPLATES:
+        tmpl = llm_tmpl
+    else:
         tmpl = base.template
     name = str(llm_data.get("name") or base.name).strip()[:48] or base.name
     desc = str(llm_data.get("description") or base.description).strip()[:160] or base.description
