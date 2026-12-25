@@ -175,5 +175,41 @@ class AppMakerTests(unittest.TestCase):
             self.assertEqual(cmd_apps(parser.parse_args(argv)), 0, argv)
 
 
+
+    def test_08_deterministic_classifier_guard_vetoes_small_model(self) -> None:
+        from unittest.mock import patch
+        from sios.apps.maker import propose_spec
+
+        # Small model misclassifies "an app to read PDFs aloud" as "recorder" -> guard vetoes to "viewer"
+        with patch("sios.apps.maker._try_llm_spec", return_value={
+            "template": "recorder",
+            "name": "PDFReader",
+            "description": "Reads PDFs aloud.",
+            "accent_color": "purple",
+            "params": {"read_aloud": True},
+        }):
+            spec = propose_spec("an app to read PDFs aloud", use_llm=True)
+            self.assertEqual(spec.template, "viewer")
+            self.assertEqual(spec.name, "PDFReader")
+
+        # Small model misclassifies "convert HEIC photos to JPG" as "tracker" -> guard vetoes to "converter"
+        with patch("sios.apps.maker._try_llm_spec", return_value={
+            "template": "tracker",
+            "name": "PhotoConv",
+            "description": "Converts HEIC to JPG.",
+        }):
+            spec2 = propose_spec("convert these HEIC photos to JPG", use_llm=True)
+            self.assertEqual(spec2.template, "converter")
+
+        # Ambiguous prompt (no strong deterministic cue) -> LLM's valid template choice is respected
+        with patch("sios.apps.maker._try_llm_spec", return_value={
+            "template": "dashboard",
+            "name": "DailyPulse",
+            "description": "Shows daily summary cards.",
+        }):
+            spec3 = propose_spec("something nice for my morning routine", use_llm=True)
+            self.assertEqual(spec3.template, "dashboard")
+
+
 if __name__ == "__main__":
     unittest.main()
