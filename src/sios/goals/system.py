@@ -642,6 +642,24 @@ class SimulatedGoalSystem:
             self.save()
             return True, f"Ran safe command {' '.join(map(str, cmd))} (simulated).", None
 
+        if action == "personal_me_execute":
+            from sios.personal import PersonalLearningEngine
+            mode = str(params.get("mode") or "show")
+            phrase = str(params.get("phrase") or "")
+            eng = PersonalLearningEngine()
+            if mode == "reset":
+                eng.reset()
+                return True, "Reset your local personal model completely.", None
+            if mode == "forget":
+                eng.reset()
+                return True, "Forgot what I learned locally.", None
+            if mode == "shortcut":
+                res = eng.resolve_personal_phrase(phrase)
+                if res:
+                    return True, f"Resolved '{res['matched_phrase']}' -> {res['label']} (apps={res.get('apps', [])}, files={res.get('files', [])}).", None
+                return True, "I haven't learned a routine for that phrase yet — I'll learn it quietly over the week.", None
+            info = eng.what_do_you_know()
+            return True, f"Local-only profile: language={info['preferred_language']}, {len(info['routines'])} routine(s), {len(info['shortcuts'])} shortcut(s). Nothing leaves your PC.", None
         if action == "privacy_receipt_execute":
             from sios.privacy import build_weekly_receipt, load_privacy_policy, save_privacy_policy, verify_receipt
             mode = str(params.get("mode") or "receipt")
@@ -1507,6 +1525,24 @@ class RealGoalSystem:
             appid = str(params.get("appid") or "")
             return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
 
+        if action == "personal_me_execute":
+            from sios.personal import PersonalLearningEngine
+            mode = str(params.get("mode") or "show")
+            phrase = str(params.get("phrase") or "")
+            eng = PersonalLearningEngine()
+            if mode == "reset":
+                eng.reset()
+                return True, "Reset your local personal model completely.", None
+            if mode == "forget":
+                eng.reset()
+                return True, "Forgot what I learned locally.", None
+            if mode == "shortcut":
+                res = eng.resolve_personal_phrase(phrase)
+                if res:
+                    return True, f"Resolved '{res['matched_phrase']}' -> {res['label']} (apps={res.get('apps', [])}, files={res.get('files', [])}).", None
+                return True, "I haven't learned a routine for that phrase yet — I'll learn it quietly over the week.", None
+            info = eng.what_do_you_know()
+            return True, f"Local-only profile: language={info['preferred_language']}, {len(info['routines'])} routine(s), {len(info['shortcuts'])} shortcut(s). Nothing leaves your PC.", None
         if action == "privacy_receipt_execute":
             from sios.privacy import build_weekly_receipt, load_privacy_policy, save_privacy_policy, verify_receipt
             mode = str(params.get("mode") or "receipt")

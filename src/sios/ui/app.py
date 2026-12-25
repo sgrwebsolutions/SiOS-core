@@ -2093,6 +2093,14 @@ def launch_breath_ui(
                     if self.stack.get_child_by_name("privacy") is None:
                         self.stack.add_named(card, "privacy")
                     self.stack.set_visible_child_name("privacy")
+            elif token == "me":
+                ctrl.dismiss_helper()
+                from sios.ui.me_card import build_me_card
+                card = build_me_card(Gtk)
+                if hasattr(self, "stack") and self.stack is not None:
+                    if self.stack.get_child_by_name("me") is None:
+                        self.stack.add_named(card, "me")
+                    self.stack.set_visible_child_name("me")
             elif token == "manual-apps":
                 ctrl.dismiss_helper()
                 ctrl.enter_manual()

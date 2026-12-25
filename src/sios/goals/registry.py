@@ -898,6 +898,21 @@ def probe_and_select(
         )
         return ProbeResult("video_converter", False, "ffmpeg not installed"), step, [], None
 
+    if capability == "personal_me_ready":
+        mode = str(intent.params.get("mode") or "show")
+        phrase = str(intent.params.get("phrase") or intent.raw_text)
+        title = f"Personal learning ({mode})"
+        step = PlanStep(
+            id="personal.me",
+            capability="personal_me_ready",
+            recipe_id="personal.me",
+            title=title,
+            working_text="Checking your local personal model…",
+            action="personal_me_execute",
+            params={"mode": mode, "phrase": phrase},
+            undoable=True,
+        )
+        return ProbeResult("personal_me_ready", False, title), step, [], None
     if capability == "privacy_receipt_ready":
         mode = str(intent.params.get("mode") or "receipt")
         title = f"Weekly Privacy Receipt ({mode})"

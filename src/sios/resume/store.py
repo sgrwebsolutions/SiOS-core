@@ -267,6 +267,16 @@ class SessionStore:
         sessions = self.load_all()
         sessions.append(snap)
         self._save_all(sessions)
+        try:
+            from sios.personal import PersonalLearningEngine
+            PersonalLearningEngine().observe_event(
+                routine_key=f"resume:{snap.topic.lower().replace(' ', '_')[:24]}",
+                label=snap.topic,
+                apps=[w.app_id for w in snap.windows[:3]],
+                files=[d.path for d in snap.documents[:3]],
+            )
+        except Exception:
+            pass
         return snap
 
     def latest(self) -> SessionSnapshot | None:
