@@ -16,5 +16,7 @@ Unit tests with simulated executors and mocked audio/network/UI backends achieve
 
 ## Consequences
 
-- 6 real integration bugs across Voice STT, Games hardware-fit, Opener GPU probing, Hardware Autopilot PulseAudio execution, X11 focused-window detection, and Helper GoalEngine delegation were caught and fixed.
+- 12 real bugs were caught and fixed: Voice STT, Games hardware-fit, Opener GPU probing, Hardware Autopilot PulseAudio execution, X11 focused-window detection, Helper GoalEngine delegation, an accidental truncation of `opener/ladder.py` in commit 38b14e7, AT-SPI labels never read without pyatspi, "make text bigger" not mapped to display scaling, `sios undo` unable to undo quick settings, display scale not applied to the shell, and failed clicks not observed in the real shell.
+- Area 8 drives the real GTK4 SiOS shell with xdotool and reads the real AT-SPI tree.
+- Area 9 runs the SiOS alongside installer on a real NTFS disk image on the host (smart shrink, file integrity) and the full QEMU UEFI first-boot proof. The host kernel lacks btrfs/vfat, so the host install stops after the shrink; the full install and GRUB menu are proven in QEMU.
 - All 9 major subsystems now have reproducible, zero-mock real-world proofs runnable with a single shell command per area.
