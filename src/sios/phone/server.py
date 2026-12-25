@@ -271,7 +271,7 @@ async function refreshAll() {
     for (const item of ap.items) {
       const div = document.createElement('div');
       div.style.marginBottom = '8px';
-      div.innerHTML = '<b>' + item.title + '</b> (' + item.status + ') ';
+      const b = document.createElement('b'); b.textContent = item.title; div.appendChild(b); div.appendChild(document.createTextNode(' (' + item.status + ') '));
       if (item.status === 'pending') {
         const b1 = document.createElement('button');
         b1.textContent = 'Approve';
@@ -469,13 +469,14 @@ class PhoneCompanionServer:
             result = {"ok": False, "error": f"unknown_action:{action}"}
         return self.pairing.encrypt_envelope(dev.device_id, result)
 
-    def attach_relay(self, relay_url: str) -> PhoneRelayBridgeClient:
+    def attach_relay(self, relay_url: str, access_token: str = "") -> PhoneRelayBridgeClient:
         if self._relay_client is not None:
             self._relay_client.stop()
         self._relay_client = PhoneRelayBridgeClient(
             relay_url=relay_url,
             pc_node_id=self.pairing.pc_node_id,
             handler=self.dispatch_e2ee_envelope,
+            access_token=access_token,
         )
         self._relay_client.start()
         return self._relay_client

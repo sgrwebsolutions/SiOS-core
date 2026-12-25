@@ -353,7 +353,7 @@ class PhoneCompanionSecurityTests(unittest.TestCase):
         relay = PhoneAntsRelay(host="127.0.0.1", port=0)
         relay_url = relay.start()
         try:
-            self.srv.attach_relay(relay_url)
+            self.srv.attach_relay(relay_url, relay.access_token)
             ch = self.srv.pairing.create_pairing_challenge(self.srv.url, relay_url=relay_url)
             paired = _pair_client(self.srv, ch, name="RemotePhone")
 

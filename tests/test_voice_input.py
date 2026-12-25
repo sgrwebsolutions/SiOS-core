@@ -246,7 +246,7 @@ class TestVADBargeInSuppressionConfirmPrivacy(unittest.TestCase):
         self.assertFalse(out.confirmed)
         self.assertEqual(len(spoken), 1)
 
-        gate_fr = VoiceConfirmationGate(speak_fn=spoken.append, listen_fn=lambda: "oui, confirme")
+        gate_fr = VoiceConfirmationGate(speak_fn=spoken.append, listen_fn=lambda: "oui, confirme " + spoken[-1].rsplit(" ", 1)[-1].rstrip("."))
         out_fr = gate_fr.ask("supprimer les logs", lang="fr")
         self.assertTrue(out_fr.confirmed)
 

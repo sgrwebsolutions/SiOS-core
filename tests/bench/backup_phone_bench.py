@@ -43,7 +43,7 @@ def run_bench() -> dict:
         rurl = relay.start()
         srv = PhoneCompanionServer(host="127.0.0.1", port=0, backup_engine=eng)
         srv.start()
-        srv.attach_relay(rurl)
+        srv.attach_relay(rurl, relay.access_token)
         try:
             t_p0 = time.monotonic()
             ch = srv.pairing.create_pairing_challenge(srv.url, relay_url=rurl)

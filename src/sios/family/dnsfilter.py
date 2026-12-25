@@ -22,8 +22,10 @@ def _read_name(data: bytes, offset: int) -> tuple[str, int]:
     labels = []
     jumped = False
     end = offset
+    hops = 0
     while True:
-        if offset >= len(data):
+        hops += 1
+        if hops > 128 or offset >= len(data):
             break
         length = data[offset]
         if length == 0:
@@ -32,6 +34,8 @@ def _read_name(data: bytes, offset: int) -> tuple[str, int]:
                 end = offset
             break
         if length & 0xC0 == 0xC0:
+            if offset + 1 >= len(data):
+                break
             pointer = ((length & 0x3F) << 8) | data[offset + 1]
             if not jumped:
                 end = offset + 2

@@ -405,10 +405,16 @@ def scenario_g_voice_input_pipeline() -> dict[str, Any]:
         pipe.close()
 
     # 3. Game/call suppression
+    spoken_prompts: list[str] = []
+
+    def _capture_speak(text: str) -> bool:
+        spoken_prompts.append(text)
+        return True
+
     pipe_sup = VoicePipeline(
         VoiceSettings(enabled=True, wake_word_enabled=True, suppress_in_games_calls=True),
         stt_fn=lambda _b: STTResult(True, "mock-local", "small", "Hey SiOS, play this song", "en", 0.01),
-        speak_fn=lambda _s: True,
+        speak_fn=_capture_speak,
         list_devices_fn=lambda: [],
     )
     sup_res = pipe_sup.process_pcm_stream(pcm, mode="wake", suppression=SuppressionContext(game_running=True))
@@ -426,7 +432,7 @@ def scenario_g_voice_input_pipeline() -> dict[str, Any]:
         "play this song",
         language="en",
         force_risky_confirm="modify system audio",
-        confirm_listen_fn=lambda: "yes go ahead",
+        confirm_listen_fn=lambda: "yes go ahead " + spoken_prompts[-1].rsplit(" ", 1)[-1].rstrip("."),
         speak_reply=True,
     )
     confirm_ok = (cancel_res.route == "cancelled") and (confirm_res.route == "goal")
@@ -1381,7 +1387,7 @@ def scenario_ad_backup_and_phone_companion(_sys_real) -> dict:
         srv = PhoneCompanionServer(host="127.0.0.1", port=0, backup_engine=eng)
         srv.start()
         try:
-            srv.attach_relay(relay_url)
+            srv.attach_relay(relay_url, relay.access_token)
             c_unauth, _ = _req(srv.url + "/api/status")
             checks["unauth_blocked"] = c_unauth == 401
             ch = srv.pairing.create_pairing_challenge(srv.url, relay_url=relay_url)

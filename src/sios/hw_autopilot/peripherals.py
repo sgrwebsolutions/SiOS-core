@@ -634,8 +634,16 @@ def copy_phone_photos(destination: str | None = None, *, runner: Runner | None =
         dest.mkdir(parents=True, exist_ok=True)
         copied = 0
         for item in src.rglob("*"):
+            if item.is_symlink():
+                continue
             if item.is_file() and item.suffix.lower() in {".jpg", ".jpeg", ".png", ".heic", ".mp4"}:
-                (dest / item.name).write_bytes(item.read_bytes())
+                safe_name = Path(item.name).name
+                if safe_name in {"", ".", ".."} or "/" in safe_name or "\\" in safe_name:
+                    continue
+                target = dest / safe_name
+                if target.is_symlink():
+                    continue
+                target.write_bytes(item.read_bytes())
                 copied += 1
         ok = copied > 0 and all((dest / p.name).is_file() for p in src.rglob("*") if p.is_file() and p.suffix.lower() in {".jpg", ".jpeg", ".png"})
         return PeripheralResult(copied > 0, f"Copied {copied} photo(s) from the phone to {dest}.", verified=ok, backend="mtp-mock", details={"copied": copied})

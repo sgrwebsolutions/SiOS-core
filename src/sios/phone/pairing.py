@@ -206,18 +206,18 @@ class PhonePairingManager:
             if time.time() > float(ch["expires_at"]):
                 del self._challenges[nonce]
                 raise PermissionError("Pairing code expired")
-            # Consume immediately (single-use)
-            ch["used"] = True
 
-        try:
-            phone_pub_raw = b64u_decode(phone_x25519_pub_b64)
-            shared = x25519_exchange(self._pc_priv, phone_pub_raw)
-        except Exception as exc:
-            raise ValueError("Invalid phone X25519 public key") from exc
-        e2ee_key, auth_key = _derive_pair_keys(shared, b64u_decode(nonce))
-        expected_proof = compute_pair_proof(auth_key, nonce, phone_pub_raw, self._pc_pub_raw)
-        if not hmac.compare_digest(expected_proof, proof_mac_b64):
-            raise PermissionError("X25519 pairing proof verification failed")
+            try:
+                phone_pub_raw = b64u_decode(phone_x25519_pub_b64)
+                shared = x25519_exchange(self._pc_priv, phone_pub_raw)
+            except Exception as exc:
+                raise ValueError("Invalid phone X25519 public key") from exc
+            e2ee_key, auth_key = _derive_pair_keys(shared, b64u_decode(nonce))
+            expected_proof = compute_pair_proof(auth_key, nonce, phone_pub_raw, self._pc_pub_raw)
+            if not hmac.compare_digest(expected_proof, proof_mac_b64):
+                raise PermissionError("X25519 pairing proof verification failed")
+            # Consume only after a valid proof, so a bad attempt cannot burn the QR.
+            ch["used"] = True
 
         device_id = "phone-" + hashlib.sha256(phone_pub_raw).hexdigest()[:12]
         dev = PairedDevice(

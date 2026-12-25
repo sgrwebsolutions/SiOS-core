@@ -32,7 +32,7 @@ def cmd_phone(args: argparse.Namespace) -> int:
         srv = PhoneCompanionServer(host=args.host, port=args.port)
         url = srv.start()
         if args.relay:
-            srv.attach_relay(args.relay)
+            srv.attach_relay(args.relay, __import__("os").environ.get("SIOS_RELAY_TOKEN", ""))
         ch = srv.pairing.create_pairing_challenge(url, relay_url=args.relay or "")
         print(json.dumps({"url": url, "pair_url": ch["pair_url"]}, indent=2), flush=True)
         try:

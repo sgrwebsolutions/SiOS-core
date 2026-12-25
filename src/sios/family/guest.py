@@ -55,6 +55,12 @@ class GuestSession:
         unix_user = str(info["unix_user"])
         if self.create_unix_users and unix_user == "sios-guest":
             subprocess.run(["sudo", "-n", "pkill", "-u", unix_user], capture_output=True, check=False)
+            for folder in ("/tmp", "/var/tmp", "/dev/shm"):
+                subprocess.run(
+                    ["sudo", "-n", "find", folder, "-xdev", "-user", unix_user, "-delete"],
+                    capture_output=True,
+                    check=False,
+                )
             subprocess.run(["sudo", "-n", "userdel", "-r", unix_user], capture_output=True, check=False)
             if home.exists():
                 subprocess.run(["sudo", "-n", "rm", "-rf", str(home)], check=False, capture_output=True)
@@ -62,17 +68,28 @@ class GuestSession:
             shutil.rmtree(home)
         self.state.unlink(missing_ok=True)
         survives = home.exists()
+        leftovers = []
+        if self.create_unix_users and unix_user == "sios-guest":
+            for folder in ("/tmp", "/var/tmp", "/dev/shm"):
+                found = subprocess.run(
+                    ["sudo", "-n", "find", folder, "-xdev", "-user", unix_user],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                leftovers.extend([line for line in found.stdout.splitlines() if line.strip()])
         user_left = False
         try:
             pwd.getpwnam(unix_user)
             user_left = unix_user == "sios-guest"
         except KeyError:
             user_left = False
-        wiped = not survives and not user_left
+        wiped = not survives and not user_left and not leftovers
         return {
             "ok": wiped,
             "wiped": wiped,
             "home_exists": survives,
             "user_exists": user_left,
+            "leftovers": leftovers,
             "message": "Guest session wiped. Nothing from it remains." if wiped else "Guest cleanup did not finish.",
         }

@@ -372,7 +372,10 @@ class BackupEngine:
             compressed = aead_decrypt(km.chunk_key, nonce, ct, chunk_id.encode("ascii"), alg="chacha20")
         except InvalidTag as exc:
             raise ValueError(f"AEAD authentication failed for chunk {chunk_id} (tampered or wrong key)") from exc
-        plaintext = zlib.decompress(compressed)
+        decompressor = zlib.decompressobj()
+        plaintext = decompressor.decompress(compressed, 8 * 1024 * 1024)
+        if decompressor.unconsumed_tail or not decompressor.eof:
+            raise ValueError(f"Decompressed chunk {chunk_id} exceeds the 8 MiB limit")
         if not hmac.compare_digest(self._chunk_id(plaintext), chunk_id):
             raise ValueError(f"Chunk ID mismatch for {chunk_id}")
         return plaintext
@@ -684,6 +687,12 @@ class BackupEngine:
         if not snaps:
             return RestoreReport(False, "", 0, 0, 0.0, 0.0, str(dest_dir), message="No backups found.")
         sid = snapshot_id or snaps[-1]["snapshot_id"]
+        if snapshot_id is None:
+            trusted = str(cfg.get("last_snapshot_id") or "")
+            if trusted and sid != trusted and any(s.get("snapshot_id") == trusted for s in snaps):
+                sid = trusted
+            elif trusted and sid != trusted and not any(s.get("snapshot_id") == trusted for s in snaps):
+                return RestoreReport(False, sid, 0, 0, round(time.monotonic() - t0, 4), 0.0, str(dest_dir), corrupted=["Latest snapshot was removed or rolled back"], message="Restore refused: the latest known snapshot is missing.")
         try:
             manifest = self._load_and_verify_manifest(repo, sid)
         except Exception as exc:
@@ -701,8 +710,27 @@ class BackupEngine:
             if needle and needle not in rel.lower():
                 continue
             # Path traversal guard
-            out_path = (dest / rel).resolve()
-            if not str(out_path).startswith(str(dest.resolve())):
+            rel_path = Path(rel)
+            if rel_path.is_absolute() or ".." in rel_path.parts:
+                corrupted.append(f"Unsafe path rejected: {rel}")
+                continue
+            out_path = dest / rel_path
+            dest_root = dest.resolve()
+            probe = out_path
+            unsafe = False
+            while True:
+                if probe.is_symlink():
+                    unsafe = True
+                    break
+                if probe == dest or probe.parent == probe:
+                    break
+                probe = probe.parent
+            try:
+                resolved = out_path.resolve()
+                resolved.relative_to(dest_root)
+            except (ValueError, OSError):
+                unsafe = True
+            if unsafe:
                 corrupted.append(f"Unsafe path rejected: {rel}")
                 continue
             buf = bytearray()

@@ -62,3 +62,49 @@ An adversarial static audit (`bandit 1.7.10`, `go vet`, `shellcheck`, targeted c
   - `FuzzSelectReleaseAssets`: **4,368,808** execs, **479** new interesting coverage inputs, **0 crashes**
   - **Go Subtotal:** **13,222,235** coverage-guided executions in 90.4 s (**766** new interesting inputs), **0 crashes**; **Combined Python + Go Total: 17,287,271 executions, 0 crashes**.
 - Full 10-minute-per-target `atheris`/LibFuzzer runs are left as an optional overnight CI workflow; 4.06M mutational executions ran cleanly on-box with 0 crashes.
+
+## Round 3 — Voice, Onboarding, Peripherals, Backups, Phone, Family (2026-12-25)
+
+Scope: changes since round 2 (ADR 0057/0058, 0059, 0060, 0061, 0062).
+
+| ID | Severity | Surface | Finding | Status |
+| --- | --- | --- | --- | --- |
+| SEC-08 | **HIGH** | Phone relay SSE/poll/respond | Anyone who knew the PC node id could subscribe to or poll the relay and drain queued envelopes, or race a response. Payloads stayed encrypted, but delivery could be dropped or replaced. | **FIXED**: PC subscribe, poll, and respond require `X-SiOS-Relay-Token`. |
+| SEC-09 | **MEDIUM** | Pairing | A bad pairing proof consumed the single-use QR challenge before the proof was checked, so an attacker who learned the nonce could burn pairing. | **FIXED**: challenge is consumed only after a valid proof, under the pairing lock. |
+| SEC-10 | **MEDIUM** | Phone PWA approvals | Approval titles were inserted with `innerHTML`, so a crafted title could run script in the paired PWA. | **FIXED**: titles are set with `textContent`. |
+| SEC-11 | **MEDIUM** | DNS filter | `query_name` raised `IndexError` on a truncated compression pointer. Found by atheris. | **FIXED**: bounds check and pointer-loop limit. |
+| SEC-12 | **MEDIUM** | Backup restore | Path check used string prefix, so `/restore-evil` could pass for destination `/restore`. Symlink parents were not rejected explicitly. | **FIXED**: reject `..` and absolute paths, reject symlink components, use `relative_to`. |
+| SEC-13 | **MEDIUM** | Backup rollback | Snapshot epoch is outside the signed ciphertext, so a storage attacker could reorder snapshots. | **FIXED**: latest restore prefers the locally recorded `last_snapshot_id` and refuses if that snapshot is missing. |
+| SEC-14 | **LOW** | Backup chunks | `zlib.decompress` had no output limit. A valid encrypted bomb would need the chunk key. | **FIXED**: decompression capped at 8 MiB. |
+| SEC-15 | **MEDIUM** | Guest wipe | Guest files in `/tmp`, `/var/tmp`, and `/dev/shm` survived `userdel -r`. | **FIXED**: those paths owned by the guest UID are deleted and checked. |
+| SEC-16 | **MEDIUM** | Kid DNS | Per-UID redirect covered IPv4 only, so IPv6 DNS could bypass the filter. | **FIXED**: IPv6 UDP/TCP port 53 from kid UIDs is redirected too. DoQ (UDP 853) was already dropped. |
+| SEC-17 | **MEDIUM** | Voice confirmation | A plain "yes" from nearby playback could confirm a risky action. | **FIXED**: confirmation requires a one-time challenge word, and echoing the prompt is rejected. |
+| SEC-18 | **LOW** | Captions | `captions.txt` was written with the process umask. | **FIXED**: mode 0600. |
+| SEC-19 | **LOW** | MTP mock copy | Symlinks were followed, and a destination symlink could be overwritten. | **FIXED**: skip source and destination symlinks. |
+
+Not findings after review:
+- Pure-JS X25519 matched RFC 7748 vector 1. AES-GCM empty-message tag matched the known all-zero AES-256 vector.
+- Chunk IDs are HMAC-SHA256 under the index key, not plaintext hashes.
+- Recovery phrase encodes a 32-byte `os.urandom` master key.
+- Session sockets are mode 0600. The 01777 socket directory is sticky, same pattern as `/tmp`.
+- Kid and guest are not in sudoers.
+
+### Fuzzing
+atheris 3.1.0, coverage-guided, 180 seconds per target.
+
+| Target | Executions | New units | Crashes after fix |
+| --- | ---: | ---: | ---: |
+| dns_query | 11,852,947 | 324 | 0 |
+| safe_filename | 25,699,052 | 1 | 0 |
+| backup_manifest_json | 45,752,342 | 0 | 0 |
+| ants_shards | 44,375,037 | 1 | 0 |
+| **Total** | **127,679,378** | **326** | **0** |
+
+bandit medium/high on the new modules: B108/B103 on the sticky session socket directory (intentional), B310 on relay urllib calls to the configured relay URL.
+shellcheck -S warning on `tools/e2e/run.sh` and `scripts/test.sh`: 0 warnings.
+
+### Caveats
+- DoH blocking is a list of known resolver addresses. A browser that connects to a site by hardcoded IP bypasses DNS filtering.
+- Guest keyrings and browser profiles inside the guest home are removed with the home; a browser profile written outside the home, `/tmp`, `/var/tmp`, or `/dev/shm` is not searched.
+- Relay token must be configured on the PC (`SIOS_RELAY_TOKEN`) when the relay is remote.
+- QR pairing still trusts whoever completes a valid proof first if they can see the QR.
