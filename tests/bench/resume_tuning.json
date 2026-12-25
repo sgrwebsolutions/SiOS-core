@@ -1,0 +1,62 @@
+{
+  "suite": "resume_tuning_v1",
+  "note": "Tuning-only benchmark for Pick Up Where I Left Off (never sealed held-out).",
+  "cases": [
+    {
+      "id": "rs-01",
+      "lang": "en",
+      "prompt": "pick up where I left off",
+      "expected_goal": "resume_session",
+      "expected_mode": "restore"
+    },
+    {
+      "id": "rs-02",
+      "lang": "en",
+      "prompt": "what was I doing Tuesday afternoon?",
+      "expected_goal": "resume_session",
+      "expected_mode": "query"
+    },
+    {
+      "id": "rs-03",
+      "lang": "en",
+      "prompt": "reopen the stuff from my thesis session",
+      "expected_goal": "resume_session",
+      "expected_mode": "restore"
+    },
+    {
+      "id": "rs-04",
+      "lang": "en",
+      "prompt": "pause session recording",
+      "expected_goal": "resume_session",
+      "expected_mode": "pause"
+    },
+    {
+      "id": "rs-05",
+      "lang": "fr",
+      "prompt": "reprendre là où j'en étais",
+      "expected_goal": "resume_session",
+      "expected_mode": "restore"
+    },
+    {
+      "id": "rs-06",
+      "lang": "fr",
+      "prompt": "qu'est-ce que je faisais mardi après-midi",
+      "expected_goal": "resume_session",
+      "expected_mode": "query"
+    },
+    {
+      "id": "rs-07",
+      "lang": "ru",
+      "prompt": "продолжить с того места где остановился",
+      "expected_goal": "resume_session",
+      "expected_mode": "restore"
+    },
+    {
+      "id": "rs-08",
+      "lang": "ru",
+      "prompt": "что я делал во вторник днём",
+      "expected_goal": "resume_session",
+      "expected_mode": "query"
+    }
+  ]
+}

@@ -49,3 +49,4 @@
 | 0046 | [Rewind Anything — Whole-PC Time Machine](0046-rewind-anything.md) | Accepted |
 | 0047 | [Ask for an App, Get an App](0047-ask-for-an-app.md) | Accepted |
 - [ADR 0048 — Borrow Power from the Network](0048-borrow-power-from-the-network.md)
+- [ADR 0049 — Pick Up Where I Left Off](0049-pick-up-where-i-left-off.md)
