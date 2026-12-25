@@ -183,6 +183,11 @@ class UpdateEngine:
         health_check_fn: HealthCheckFn | None = None,
         now: datetime | None = None,
     ) -> ApplyResult:
+        try:
+            from sios.rewind.engine import auto_snapshot_hook
+            auto_snapshot_hook("pre_update", label=f"Before update: {unit.unit_id}")
+        except Exception:
+            pass
         mode = self.governance.mode
 
         # 1. Local mode: zero pulls unless explicitly requested by the user
