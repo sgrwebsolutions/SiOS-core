@@ -19,6 +19,10 @@ def validate_download_url(url: str, *, allow_local_http: bool = False) -> tuple[
         return False, f"Blocked disallowed URL scheme: {scheme}"
     if not host:
         return False, "Missing host in download URL"
+    from sios.security.guard import validate_safe_url
+    ok_u, why_u = validate_safe_url(url, allow_private=allow_local_http)
+    if not ok_u:
+        return False, why_u
     if host in ("169.254.169.254", "metadata.google.internal"):
         return False, "Blocked cloud metadata SSRF host"
     if scheme == "http" and not (allow_local_http and host in ("127.0.0.1", "localhost")):

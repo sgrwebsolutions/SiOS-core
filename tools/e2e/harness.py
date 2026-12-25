@@ -1440,7 +1440,12 @@ def scenario_s_borrow_power(sys_real: RealGoalSystem) -> dict[str, Any]:
         sf.write_text(json.dumps({"owner_busy": False, "plugged_in": True, "cpu_pct": 5, "temp_c": 42, "hour": 2}), encoding="utf-8")
         w1 = PowerWorkerServer("e2e-good-1", activity_state_file=sf, use_ollama=False, base_dir=base)
         w2 = PowerWorkerServer("e2e-good-2", activity_state_file=sf, use_ollama=False, base_dir=base)
-        wc = PowerWorkerServer("e2e-cheat", activity_state_file=sf, cheat_mode=True, use_ollama=False, base_dir=base)
+        class _E2ECheater(PowerWorkerServer):
+            def _compute_job(self, job_kind, payload):
+                import hashlib
+                fake = b"FORGED_E2E_OUTPUT"
+                return True, {"output_b64": base64.b64encode(fake).decode("ascii"), "output_sha256": hashlib.sha256(fake).hexdigest(), "backend": "bwrap"}, ""
+        wc = _E2ECheater("e2e-cheat", activity_state_file=sf, use_ollama=False, base_dir=base)
         for w in (wc, w1, w2): w.start()
         try:
             led = FairShareLedger(base)

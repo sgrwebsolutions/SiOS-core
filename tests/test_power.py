@@ -130,7 +130,12 @@ class TestBorrowPower(unittest.TestCase):
 
             w_busy = PowerWorkerServer("peer-busy", activity_state_file=sf_busy, base_dir=base)
             w_vanish = PowerWorkerServer("peer-vanish", activity_state_file=sf_idle, vanish_mid_job=True, base_dir=base)
-            w_cheat = PowerWorkerServer("peer-cheat", activity_state_file=sf_idle, cheat_mode=True, base_dir=base)
+            class _CheatingTestWorker(PowerWorkerServer):
+                def _compute_job(self, job_kind, payload):
+                    import hashlib
+                    fake = b"FORGED_TEST_OUTPUT"
+                    return True, {"output_b64": base64.b64encode(fake).decode("ascii"), "output_sha256": hashlib.sha256(fake).hexdigest(), "backend": "bwrap"}, ""
+            w_cheat = _CheatingTestWorker("peer-cheat", activity_state_file=sf_idle, base_dir=base)
             w_good1 = PowerWorkerServer("peer-good-1", activity_state_file=sf_idle, base_dir=base)
             w_good2 = PowerWorkerServer("peer-good-2", activity_state_file=sf_idle, base_dir=base)
             workers = [w_busy, w_vanish, w_cheat, w_good1, w_good2]

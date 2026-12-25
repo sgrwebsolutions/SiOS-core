@@ -206,24 +206,10 @@ def _probe_bwrap() -> bool:
 
 
 def detect_sandbox_backend() -> str:
-    """Detect the strongest working isolation backend on this machine."""
+    """Require working Bubblewrap (bwrap) isolation; fail closed if unavailable."""
     if _probe_bwrap():
         return "bwrap"
-    if shutil.which("firejail"):
-        return "firejail"
-    if shutil.which("unshare"):
-        try:
-            proc = subprocess.run(
-                ["unshare", "--user", "--net", "--", "/bin/true"],
-                capture_output=True,
-                timeout=3.0,
-                check=False,
-            )
-            if proc.returncode == 0:
-                return "unshare"
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    return "restricted_tempdir"
+    return "unavailable"
 
 
 def _snapshot_tree(root: Path) -> dict[str, tuple[int, int]]:
@@ -302,12 +288,40 @@ def run_script_in_sandbox(
     bpf_tf = None
     pass_fds: tuple[int, ...] = ()
     seccomp_enabled = False
+    if chosen != "bwrap" or not shutil.which("bwrap"):
+        shutil.rmtree(tmp_root, ignore_errors=True)
+        return SandboxResult(
+            ok=False,
+            exit_code=-1,
+            stdout="",
+            stderr="bwrap_unavailable_fail_closed: Refused to run untrusted script without Bubblewrap (bwrap) isolation.",
+            timed_out=False,
+            sandbox_backend="unavailable",
+            allow_network=allow_network,
+            duration_s=0.0,
+        )
     if chosen == "bwrap":
         cmd = [
             "bwrap",
-            "--ro-bind", "/", "/",
+            "--clearenv",
+            "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
+            "--setenv", "HOME", str(home),
+            "--setenv", "TMPDIR", str(workdir),
+            "--setenv", "LANG", "C.UTF-8",
+            "--setenv", "SIOS_SANDBOX", "1",
+            "--ro-bind", "/usr", "/usr",
+            "--ro-bind", "/lib", "/lib",
+        ]
+        if Path("/lib64").exists():
+            cmd.extend(["--ro-bind", "/lib64", "/lib64"])
+        if Path("/bin").exists():
+            cmd.extend(["--ro-bind", "/bin", "/bin"])
+        if Path("/etc").exists():
+            cmd.extend(["--ro-bind", "/etc", "/etc"])
+        cmd.extend([
             "--dev", "/dev",
             "--proc", "/proc",
+            "--tmpfs", "/tmp",
             "--bind", str(tmp_root), str(tmp_root),
             "--chdir", str(workdir),
             "--die-with-parent",
@@ -316,7 +330,7 @@ def run_script_in_sandbox(
             "--unshare-ipc",
             "--unshare-uts",
             "--cap-drop", "ALL",
-        ]
+        ])
         try:
             from sios.security.seccomp_bpf import open_seccomp_bpf_temp
 

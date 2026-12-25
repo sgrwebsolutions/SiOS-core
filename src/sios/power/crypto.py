@@ -59,46 +59,15 @@ def _derive_session_key(shared: bytes, pub_a: bytes, pub_b: bytes) -> bytes:
     return hashlib.sha256(b"sios-power-v1:" + shared + lo + hi).digest()
 
 
-def _stdlib_xor_stream(key: bytes, nonce: bytes, data: bytes) -> bytes:
-    out = bytearray(len(data))
-    ctr = 0
-    pos = 0
-    while pos < len(data):
-        block = hashlib.sha256(key + nonce + struct.pack(">I", ctr)).digest()
-        n = min(len(block), len(data) - pos)
-        for i in range(n):
-            out[pos + i] = data[pos + i] ^ block[i]
-        pos += n
-        ctr += 1
-    return bytes(out)
-
-
-class _StdlibAEAD:
-    def __init__(self, key: bytes) -> None:
-        self._enc_key = hashlib.sha256(key + b":enc").digest()
-        self._mac_key = hashlib.sha256(key + b":mac").digest()
-
-    def encrypt(self, nonce: bytes, data: bytes, aad: bytes) -> bytes:
-        ct = _stdlib_xor_stream(self._enc_key, nonce, data)
-        tag = hmac.new(self._mac_key, aad + nonce + ct, hashlib.sha256).digest()[:16]
-        return ct + tag
-
-    def decrypt(self, nonce: bytes, data: bytes, aad: bytes) -> bytes:
-        if len(data) < 16:
-            raise ValueError("Truncated ciphertext")
-        ct, tag = data[:-16], data[-16:]
-        exp = hmac.new(self._mac_key, aad + nonce + ct, hashlib.sha256).digest()[:16]
-        if not hmac.compare_digest(tag, exp):
-            raise ValueError("Invalid authentication tag")
-        return _stdlib_xor_stream(self._enc_key, nonce, ct)
-
 
 class EncryptedPowerChannel:
     """Authenticated encrypted JSON/bytes channel over a TCP socket."""
 
     def __init__(self, sock: socket.socket, session_key: bytes, role: str) -> None:
         self.sock = sock
-        self._aead = ChaCha20Poly1305(session_key) if _HAS_CRYPTOGRAPHY else _StdlibAEAD(session_key)
+        if not _HAS_CRYPTOGRAPHY:
+            raise RuntimeError("cryptography library required for ChaCha20-Poly1305 AEAD (fail-closed)")
+        self._aead = ChaCha20Poly1305(session_key)
         self._send_prefix = b"C2S" if role == "client" else b"S2C"
         self._recv_prefix = b"S2C" if role == "client" else b"C2S"
         self._send_seq = 0

@@ -41,7 +41,7 @@ fi
 
 cleanup() {
   set +e
-  for mp in "$RUN_ROOTFS/e2e-out" "$RUN_ROOTFS/sios" "$RUN_ROOTFS/dev/pts" "$RUN_ROOTFS/dev" "$RUN_ROOTFS/sys" "$RUN_ROOTFS/proc"; do
+  for mp in "$RUN_ROOTFS/e2e-out" "$RUN_ROOTFS/sios" "$RUN_ROOTFS/dev/pts" "$RUN_ROOTFS/dev" "$RUN_ROOTFS/sys" "$RUN_ROOTFS/proc" "$RUN_ROOTFS"; do
     if mountpoint -q "$mp" 2>/dev/null; then
       $SUDO umount -lf "$mp" 2>/dev/null || true
     fi
@@ -58,6 +58,8 @@ $SUDO rsync -a --delete "$BASE_ROOTFS/" "$RUN_ROOTFS/"
 # Copy DNS resolver and mount virtual filesystems + repo read-only
 $SUDO cp /etc/resolv.conf "$RUN_ROOTFS/etc/resolv.conf"
 $SUDO mkdir -p "$RUN_ROOTFS/sios" "$RUN_ROOTFS/e2e-out"
+# Make $RUN_ROOTFS a mountpoint so Bubblewrap (bwrap) can MS_SLAVE / cleanly inside chroot
+$SUDO mount --bind "$RUN_ROOTFS" "$RUN_ROOTFS"
 $SUDO mount -t proc proc "$RUN_ROOTFS/proc"
 $SUDO mount -t sysfs sys "$RUN_ROOTFS/sys"
 $SUDO mount --bind /dev "$RUN_ROOTFS/dev"

@@ -631,17 +631,16 @@ def tool_change_setting(args: dict[str, Any]) -> str:
 
     name = str(args.get("name") or args.get("setting") or "").strip().lower().replace(" ", "_")
     value = args.get("value")
+    if name in {"confirmations", "confirm_risky", "ask_before_risky_actions", "permission_prompts", "safety_gate"}:
+        return "Blocked: confirmation and safety settings cannot be changed by the AI."
     aliases = {
-        "confirmations": "confirm_risky",
-        "ask_before_risky_actions": "confirm_risky",
-        "confirm_risky": "confirm_risky",
         "language_backend": "llm_backend",
         "model": "llm_backend",
         "llm_backend": "llm_backend",
     }
     key = aliases.get(name)
     if not key:
-        return "I can change these settings: confirmations (on/off), model (auto/mock/ollama/openai)."
+        return "I can change this setting: model (auto/mock/ollama/openai)."
     cfg = load_config()
     previous = cfg.get(key)
     if key == "confirm_risky":
