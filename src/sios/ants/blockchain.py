@@ -95,9 +95,19 @@ def merkle_inclusion_proof(leaves: list[str], index: int) -> list[dict[str, str]
     return proof
 
 
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+MAX_HTTP_BODY_BYTES = 1_048_576
+
+
 def verify_merkle_inclusion(leaf_hash: str, proof: list[dict[str, str]], expected_root: str) -> bool:
+    if not _HEX64_RE.match(str(leaf_hash or "")) or not _HEX64_RE.match(str(expected_root or "")):
+        return False
+    if not isinstance(proof, list) or len(proof) > 64:
+        return False
     cur = leaf_hash
     for step in proof:
+        if not isinstance(step, dict) or not _HEX64_RE.match(str(step.get("hash", ""))):
+            return False
         sib = step.get("hash", "")
         pos = step.get("position", "")
         if pos == "right":
@@ -129,6 +139,9 @@ def validate_tx_sandbox(tx: dict[str, Any]) -> tuple[bool, str, bool]:
     unsigned = {k: v for k, v in tx.items() if k not in ("signature", "tx_id")}
     if not author_pub or not sig or not verify_signature(author_pub, canonical_json(unsigned), sig, alg):
         return False, "invalid transaction signature", True
+    expected_tx_id = sha256_hex(canonical_json({k: v for k, v in tx.items() if k != "tx_id"}))
+    if tx.get("tx_id") and tx.get("tx_id") != expected_tx_id:
+        return False, "tx_id integrity mismatch", True
 
     # Scan code / payload for injection, exfil, or PII
     raw_blob = json.dumps(payload, sort_keys=True)
@@ -308,10 +321,19 @@ class HiveChainNode:
             def log_message(self, fmt: str, *args: Any) -> None:
                 return
 
-            def _read_json(self) -> dict[str, Any]:
-                n = int(self.headers.get("Content-Length", "0"))
+            def _read_json(self) -> dict[str, Any] | None:
+                try:
+                    n = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    return None
+                if n < 0 or n > MAX_HTTP_BODY_BYTES:
+                    return None
                 raw = self.rfile.read(n) if n > 0 else b"{}"
-                return json.loads(raw.decode("utf-8"))
+                try:
+                    parsed = json.loads(raw.decode("utf-8"))
+                    return parsed if isinstance(parsed, dict) else None
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    return None
 
             def _send_json(self, code: int, obj: Any) -> None:
                 body = json.dumps(obj).encode("utf-8")
@@ -335,6 +357,9 @@ class HiveChainNode:
 
             def do_POST(self) -> None:
                 data = self._read_json()
+                if data is None:
+                    self._send_json(413, {"ok": False, "reason": "invalid_or_oversized_body"})
+                    return
                 sender = str(data.get("sender_id", ""))
                 if not node._can_reach(sender):
                     self._send_json(503, {"ok": False, "reason": "partitioned"})

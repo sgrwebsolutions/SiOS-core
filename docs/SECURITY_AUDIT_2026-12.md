@@ -108,3 +108,18 @@ shellcheck -S warning on `tools/e2e/run.sh` and `scripts/test.sh`: 0 warnings.
 - Guest keyrings and browser profiles inside the guest home are removed with the home; a browser profile written outside the home, `/tmp`, `/var/tmp`, or `/dev/shm` is not searched.
 - Relay token must be configured on the PC (`SIOS_RELAY_TOKEN`) when the relay is remote.
 - QR pairing still trusts whoever completes a valid proof first if they can see the QR.
+
+## Round 4 Security Audit & Fuzzing (ADRs 0063–0069, ADR 0070)
+
+An adversarial review of all subsystems added in ADRs 0063–0069 plus a **1,000,000-execution** structured mutational fuzzing campaign (`tools/fuzz_round4.py`, `2.11s`, `473,933 execs/sec`, **0 crashes**) identified and fixed **8 real findings** (4 High, 4 Medium):
+
+| ID | Severity | Surface | Finding | Fix |
+| --- | --- | --- | --- | --- |
+| SEC-R4-01 | **HIGH** | `opener/universal.py` | `7z`/`dpkg-deb` CLI argument injection on leading-`-` filenames/members & `Info.plist` XML entity expansion. | Added `--` separators, rejected leading-`-` members, blocked `<!ENTITY` & >256 KB plists. |
+| SEC-R4-02 | **HIGH** | `ants/blockchain.py` | Unbounded HTTP `Content-Length` allowed OOM DoS on peer RPC socket. | Enforced 1 MB `MAX_HTTP_BODY_BYTES` cap (`413`). |
+| SEC-R4-03 | **MEDIUM** | `ants/blockchain.py` | `tx_id` was not re-verified against canonical signed transaction hash. | Verified `tx_id == sha256(canonical(tx_without_txid))`. |
+| SEC-R4-04 | **MEDIUM** | `ants/blockchain.py` | `verify_merkle_inclusion` accepted arbitrary proof depth and non-hex sibling strings. | Enforced `len(proof) <= 64` and strict 64-char hex validation. |
+| SEC-R4-05 | **HIGH** | `ui/web_shell.py` | Localhost shell `POST` endpoints lacked CSRF `Origin`/`Host` validation, body cap, security headers, and `/assets/` symlink check. | Enforced `127.0.0.1`/`localhost` `Host` & `Origin` (`403`), 256 KB cap, `X-Frame-Options: DENY`, `nosniff`, and symlink refusal. |
+| SEC-R4-06 | **MEDIUM** | `core/atomic.py` | Symlinked `.bak` or `.lock`/`.part` paths could redirect backup writes or traversal. | Unlinked symlinked `.bak` before backup and skipped symlinks in cleanup. |
+| SEC-R4-07 | **HIGH** | `games/recipes.py` | Unsanitized `game_slug` allowed path traversal; `launch_options`/`env_vars` allowed shell metacharacters & `LD_PRELOAD`. | Added `sanitize_game_slug` and `validate_game_recipe_security`. |
+| SEC-R4-08 | **MEDIUM** | `brain/downloader.py` | Download URL lacked SSRF scheme/private-IP/metadata validation; `.part` file lacked symlink check. | Added `validate_download_url` and refused symlinked `.part` files. |

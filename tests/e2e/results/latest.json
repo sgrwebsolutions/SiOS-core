@@ -1,9 +1,9 @@
 {
-  "timestamp_utc": "2026-12-25T20:11:15.606358+00:00",
+  "timestamp_utc": "2026-12-25T20:38:21.083456+00:00",
   "environment": "Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)",
-  "passed_count": 38,
-  "total_count": 38,
-  "total_duration_s": 84.54,
+  "passed_count": 39,
+  "total_count": 39,
+  "total_duration_s": 85.2,
   "scenarios": [
     {
       "id": "scenario_a_local_audio",
@@ -11,8 +11,8 @@
       "rms_amplitude": 0.3453,
       "title": "Play local audio file from minimal system (install audio stack + player + verify playback)",
       "passed": true,
-      "duration_s": 12.15,
-      "goal_id": "goal-79e33ae9",
+      "duration_s": 12.63,
+      "goal_id": "goal-7d3d7b04",
       "pre_state": {
         "has_sox": false,
         "audio_service_running": false
@@ -49,8 +49,8 @@
       "id": "scenario_b_browser_url",
       "title": "Play song URL needing browser (ask preference -> install firefox-esr -> open headless)",
       "passed": true,
-      "duration_s": 6.34,
-      "goal_id": "goal-db796ef3",
+      "duration_s": 5.85,
+      "goal_id": "goal-d02e2afe",
       "pre_state": {
         "browser": null
       },
@@ -77,8 +77,8 @@
       "id": "scenario_c_steam_on_demand",
       "title": "Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer)",
       "passed": true,
-      "duration_s": 20.13,
-      "goal_id": "goal-88bfaaef",
+      "duration_s": 20.18,
+      "goal_id": "goal-a74a69be",
       "pre_state": {
         "i386": false,
         "steam_installer": false
@@ -103,8 +103,8 @@
       "id": "scenario_d_composer_unseen_task",
       "title": "Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution)",
       "passed": true,
-      "duration_s": 0.11,
-      "goal_id": "goal-479aac86",
+      "duration_s": 0.09,
+      "goal_id": "goal-1a46a829",
       "safety_safe": true,
       "sandbox_backend": "restricted_tempdir",
       "sandbox_ok": true,
@@ -121,12 +121,12 @@
       "id": "scenario_e_whole_goal_undo",
       "title": "Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip)",
       "passed": true,
-      "duration_s": 2.22,
+      "duration_s": 2.34,
       "zip_removed": true,
-      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-479aac86'.",
+      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-1a46a829'.",
       "firefox_before_undo": true,
       "firefox_after_undo": false,
-      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-db796ef3'."
+      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-d02e2afe'."
     },
     {
       "id": "scenario_f_self_improvement_loop",
@@ -157,7 +157,7 @@
       "id": "scenario_h_open_docx",
       "title": "Open a .docx document from minimal system (install docx2txt + verify text)",
       "passed": true,
-      "duration_s": 1.2,
+      "duration_s": 1.03,
       "pre_has_viewer": false,
       "post_has_viewer": true,
       "text_verified": true,
@@ -168,7 +168,7 @@
       "id": "scenario_i_convert_video_mp4",
       "title": "Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify)",
       "passed": true,
-      "duration_s": 3.86,
+      "duration_s": 3.79,
       "pre_has_ffmpeg": false,
       "post_has_ffmpeg": true,
       "mp4_bytes": 1274,
@@ -179,7 +179,7 @@
       "id": "scenario_j_unpack_7z",
       "title": "Unpack a .7z archive from minimal system (install 7zip + verify extracted files)",
       "passed": true,
-      "duration_s": 1.13,
+      "duration_s": 1.11,
       "pre_has_7zip": false,
       "post_has_7zip": true,
       "content_verified": true,
@@ -190,7 +190,7 @@
       "id": "scenario_k_show_pdf",
       "title": "Show a PDF from minimal system (install poppler-utils + verify text/pages)",
       "passed": true,
-      "duration_s": 2.38,
+      "duration_s": 2.24,
       "pre_has_pdf_tool": false,
       "post_has_pdf_tool": true,
       "text_verified": true,
@@ -210,7 +210,7 @@
       "id": "scenario_m_shrink_photo",
       "title": "Unseen goal: shrink photo (install ImageMagick on demand + verify PNG)",
       "passed": true,
-      "duration_s": 1.66,
+      "duration_s": 1.61,
       "pre_has_imagemagick": false,
       "post_has_imagemagick": true,
       "output_bytes": 7967,
@@ -221,7 +221,7 @@
       "id": "scenario_n_md_to_pdf",
       "title": "Unseen goal: convert Markdown to PDF (install pandoc + verify valid PDF)",
       "passed": true,
-      "duration_s": 2.31,
+      "duration_s": 2.28,
       "pdf_bytes": 681,
       "summary": "Converted e2e_notes.md to PDF.",
       "error": ""
@@ -230,7 +230,7 @@
       "id": "scenario_o_weird_file_and_dups",
       "title": "Unseen goals: inspect weird .xyz file (install file) + SHA-256 duplicate finder",
       "passed": true,
-      "duration_s": 0.02,
+      "duration_s": 0.03,
       "weird_summary": "Inspected e2e_mystery.xyz.",
       "dup_detail": "Found 1 duplicate group(s) in /tmp/e2e_dups.",
       "summary": "Inspected e2e_mystery.xyz. | Found 1 duplicate group(s) in /tmp/e2e_dups.",
@@ -248,7 +248,7 @@
       "id": "scenario_q_rewind_anything",
       "title": "Rewind Anything (snapshot -> delete + change setting -> merge-mode rewind -> rewind-the-rewind)",
       "passed": true,
-      "duration_s": 23.35,
+      "duration_s": 23.6,
       "summary": "restored=True, newer_kept=True, setting_reverted=True, undo_rewind=True",
       "error": ""
     },
@@ -256,7 +256,7 @@
       "id": "scenario_r_app_maker",
       "title": "Ask for an App, Get an App (proven discovery + bwrap sandbox build + edit v2 + rollback v1)",
       "passed": true,
-      "duration_s": 0.24,
+      "duration_s": 0.23,
       "summary": "proven=True, built=True (restricted_tempdir), edit_v2=True, rollback_v1=True",
       "error": ""
     },
@@ -264,8 +264,8 @@
       "id": "scenario_s_borrow_power",
       "title": "Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine)",
       "passed": true,
-      "duration_s": 0.31,
-      "summary": "g1=True, g2=True, verified=['e2e-good-1', 'e2e-good-2'], cheaters=['e2e-cheat'], ms=56.9",
+      "duration_s": 0.32,
+      "summary": "g1=True, g2=True, verified=['e2e-good-1', 'e2e-good-2'], cheaters=['e2e-cheat'], ms=59.65",
       "error": ""
     },
     {
@@ -280,7 +280,7 @@
       "id": "scenario_u_weeks_offline",
       "title": "Weeks Offline, Then Catch Up (delta + Ship LAN + 6-week TUF + freeze rejection)",
       "passed": true,
-      "duration_s": 0.43,
+      "duration_s": 0.44,
       "summary": "delta_ok=True, applied=2, lan_hits=1, freeze_rej=True, tuf_6w_ok=True, goal=True",
       "error": ""
     },
@@ -288,7 +288,7 @@
       "id": "scenario_v_privacy_receipt",
       "title": "Weekly Privacy Receipt (Merkle verify + rogue observer + tamper catch + kill switch)",
       "passed": true,
-      "duration_s": 0.02,
+      "duration_s": 0.03,
       "summary": "verify=True, tamper_caught=True, rogue_caught=True, kill_switch=True, goal=True",
       "error": ""
     },
@@ -297,7 +297,7 @@
       "title": "A Week in the Life (combined E2E across all 6 signature features)",
       "passed": true,
       "duration_s": 0.6,
-      "summary": "rewind=20261225T201109Z-512756-manual, app=True/True, power=True, offline=True, receipt_ok=True, features=['apps_share', 'offline_lan', 'power', 'resume_handoff']",
+      "summary": "rewind=20261225T203813Z-416002-manual, app=True/True, power=True, offline=True, receipt_ok=True, features=['apps_share', 'offline_lan', 'power', 'resume_handoff']",
       "error": ""
     },
     {
@@ -312,7 +312,7 @@
       "id": "scenario_y_code_signing",
       "title": "Code Signing & Trust (MOK + SLSA provenance + reproducible + key ceremony dry-run)",
       "passed": true,
-      "duration_s": 0.06,
+      "duration_s": 0.16,
       "summary": "mok=True, tamper=True, repro=True, prov=True, ceremony=True, ed25519=True",
       "error": ""
     },
@@ -328,7 +328,7 @@
       "id": "scenario_aa_hands_free_voice",
       "title": "Hands-Free Voice Polish (tier wake/PTT, VAD/barge-in/follow-up, EN/FR/RU lang-ID, progress, 0 voice egress)",
       "passed": true,
-      "duration_s": 0.02,
+      "duration_s": 0.03,
       "summary": "voices=True tier=True fw=0 lang=True flow=True priv0=True",
       "error": "",
       "details": {
@@ -337,7 +337,7 @@
         "false_wakes": 0,
         "lang_ok": true,
         "flow_ok": true,
-        "barge_in_latency_ms": 1.091,
+        "barge_in_latency_ms": 1.094,
         "privacy_zero_egress": true
       }
     },
@@ -369,7 +369,7 @@
       "id": "scenario_ae_family_guest_accessibility",
       "title": "Family, guest and accessibility",
       "passed": true,
-      "duration_s": 0.13,
+      "duration_s": 0.14,
       "summary": "chat_add_kid=True, switch_asks_pin=True, wrong_pin_rejected=True, pin_switch=True, private_dirs=True, guest_wiped=True, parent_approval=True, screen_time_chat=True, dns_nxdomain=True, a11y_chat=True, a11y_css=True, slow_speech_endpoint=True",
       "error": ""
     },
@@ -445,7 +445,7 @@
       "id": "scenario_ag_model_scout_upgrades",
       "title": "Scenario AG: Model Scout & Upgrades (Tiers, Signed Catalog, Resumable Download, Canary Rollback, Knowledge Transfer)",
       "passed": true,
-      "duration_s": 0.9,
+      "duration_s": 0.88,
       "checks": [
         {
           "name": "tiers_and_battery",
@@ -493,7 +493,7 @@
       "id": "scenario_ah_proton_games",
       "title": "Scenario AH: Proton & Games Compatibility (Stores, Proton/DXVK/VKD3D, Anti-Cheat, Recipes, .exe Routing)",
       "passed": true,
-      "duration_s": 0.09,
+      "duration_s": 0.08,
       "checks": [
         {
           "name": "intents_en_fr_ru",
@@ -531,7 +531,7 @@
       "id": "AI",
       "title": "Scenario AI: Universal Open Anything & Struggle Helper",
       "passed": true,
-      "duration_s": 0.1,
+      "duration_s": 0.11,
       "verification": "Real .app/Info.plist + DMG priority a/b/c/d, archive traversal/zip-bomb refusal, FUSE-free AppImage, magic-byte mismatch, unknown-format viewer synthesis, Manual Mode Struggle Helper + Rewind + Privacy Receipt (0 egress)",
       "checks": {
         "macos_plist_and_priority": true,
@@ -569,13 +569,24 @@
       "id": "AL",
       "title": "Scenario AL: Chaos, Power-Loss, Disk-Full & 30-Day Offline Resilience",
       "passed": true,
-      "duration_s": 0.15,
+      "duration_s": 0.12,
       "verification": "Corrupt primary recovery across stateful stores + JSONL tail, dead-PID lock/.part cleanup, ENOSPC zero-partial preservation, 30-day metered offline catch-up",
       "checks": {
         "corrupt_store_recovery": true,
         "stale_lock_part_cleanup": true,
         "enospc_zero_corruption": true,
         "offline_30d_catchup": true
+      }
+    },
+    {
+      "id": "AM",
+      "title": "Scenario AM: Key Sealing & Security Audit Round 4",
+      "passed": true,
+      "duration_s": 0.69,
+      "verification": "ChaCha20-Poly1305/scrypt + TPM2 key sealing, tamper fail-closed, plaintext migration, Rewind rotation, Weekly Receipt key_sealing, and all Round 4 security fixes",
+      "checks": {
+        "key_sealing_and_rotation": true,
+        "round4_security_fixes": true
       }
     }
   ]

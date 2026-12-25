@@ -34,9 +34,36 @@ class GameFixRecipe:
         return cls(**data)
 
 
+import re as _re
+
+_SAFE_SLUG_RE = _re.compile(r"^[a-z0-9_-]{1,64}$")
+_DANGEROUS_LAUNCH_RE = _re.compile(r"[;&|\x60$\n\r]")
+_FORBIDDEN_ENV_KEYS = frozenset({"LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "PATH", "BASH_ENV", "ENV", "PYTHONSTARTUP"})
+
+
+def sanitize_game_slug(game_slug: str) -> str:
+    slug = _re.sub(r"[^a-z0-9_-]+", "_", (game_slug or "").strip().lower()).strip("_")[:64]
+    if not slug or not _SAFE_SLUG_RE.match(slug):
+        raise ValueError(f"Invalid game slug: {game_slug!r}")
+    return slug
+
+
+def validate_game_recipe_security(recipe: "GameFixRecipe") -> tuple[bool, str]:
+    sanitize_game_slug(recipe.game_slug)
+    if _DANGEROUS_LAUNCH_RE.search(recipe.launch_options or ""):
+        return False, "Unsafe shell metacharacter in launch_options"
+    for k, v in (recipe.env_vars or {}).items():
+        if str(k).upper() in _FORBIDDEN_ENV_KEYS:
+            return False, f"Forbidden env var in game recipe: {k}"
+        if _DANGEROUS_LAUNCH_RE.search(str(v)):
+            return False, f"Unsafe value in env var {k}"
+    return True, "ok"
+
+
 def game_recipe_path(game_slug: str, home: Path | None = None) -> Path:
     base = Path(home) if home is not None else sios_home()
-    return base / "recipes" / "learned" / f"game_{game_slug}.json"
+    safe = sanitize_game_slug(game_slug)
+    return base / "recipes" / "learned" / f"game_{safe}.json"
 
 
 def load_game_fix_recipe(game_slug: str, home: Path | None = None) -> GameFixRecipe | None:

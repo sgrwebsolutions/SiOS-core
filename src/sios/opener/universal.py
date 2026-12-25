@@ -55,6 +55,8 @@ class MacOSBundleMetadata:
 def _is_unsafe_member_path(member: str) -> bool:
     """Reject path traversal ('..'), absolute paths, or drive-letter escapes."""
     norm = member.replace("\\", "/")
+    if norm.startswith("-"):
+        return True
     if norm.startswith("/") or re.match(r"^[A-Za-z]:", norm):
         return True
     parts = [p for p in norm.split("/") if p]
@@ -183,7 +185,7 @@ def inspect_macos_dmg_or_pkg(
     # Case 2: Try 7z safe listing & selective Info.plist extraction in a sandboxed 0700 tempdir
     if p.is_file() and shutil.which("7z"):
         try:
-            ls = subprocess.run(["7z", "l", "-slt", str(p)], capture_output=True, text=True, timeout=8, check=False)
+            ls = subprocess.run(["7z", "l", "-slt", "--", str(p)], capture_output=True, text=True, timeout=8, check=False)
             if ls.returncode == 0:
                 member_section = ls.stdout.split("----------", 1)[1] if "----------" in ls.stdout else ""
                 paths_in_img = re.findall(r"^Path = (.+)$", member_section, re.M)
@@ -206,7 +208,7 @@ def inspect_macos_dmg_or_pkg(
                         except OSError:
                             pass
                         ex = subprocess.run(
-                            ["7z", "e", "-y", f"-o{td}", str(p), plist_members[0]],
+                            ["7z", "e", "-y", f"-o{td}", "--", str(p), plist_members[0]],
                             capture_output=True,
                             text=True,
                             timeout=8,
@@ -280,7 +282,7 @@ def inspect_linux_package_or_portable(path: str | Path, *, has_fuse: bool | None
     if ext == ".deb":
         pkg_name = p.stem
         if p.is_file() and shutil.which("dpkg-deb"):
-            pr = subprocess.run(["dpkg-deb", "-f", str(p), "Package"], capture_output=True, text=True, timeout=5, check=False)
+            pr = subprocess.run(["dpkg-deb", "-f", "--", str(p), "Package"], capture_output=True, text=True, timeout=5, check=False)
             if pr.returncode == 0 and pr.stdout.strip():
                 pkg_name = pr.stdout.strip()
         return {
