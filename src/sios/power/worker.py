@@ -113,7 +113,18 @@ def _run_ephemeral_compute(
                 "--setenv", "HOME", "/tmp",
                 "python3", "task.py",
             ])
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, check=False)
+            from sios.security.seccomp_bpf import open_seccomp_bpf_temp
+            bpf_tf = open_seccomp_bpf_temp(wine_compat=False)
+            pass_fds = ()
+            if bpf_tf is not None:
+                cmd.insert(1, "--seccomp")
+                cmd.insert(2, str(bpf_tf.fileno()))
+                pass_fds = (bpf_tf.fileno(),)
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, check=False, pass_fds=pass_fds)
+            finally:
+                if bpf_tf is not None:
+                    bpf_tf.close()
             if proc.returncode == 0:
                 backend = "bwrap"
             elif "bwrap:" in (proc.stderr or ""):

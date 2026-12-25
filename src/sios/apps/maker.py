@@ -351,8 +351,19 @@ def verify_app_in_sandbox(app_py: str, test_py: str, permissions: AppPermissions
             ])
             if not permissions.network:
                 cmd.append("--unshare-net")
+            from sios.security.seccomp_bpf import open_seccomp_bpf_temp
+            bpf_tf = open_seccomp_bpf_temp(wine_compat=False)
+            pass_fds = ()
+            if bpf_tf is not None:
+                cmd.insert(1, "--seccomp")
+                cmd.insert(2, str(bpf_tf.fileno()))
+                pass_fds = (bpf_tf.fileno(),)
             cmd.extend(["/bin/sh", "-c", runner_cmd])
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, check=False)
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, check=False, pass_fds=pass_fds)
+            finally:
+                if bpf_tf is not None:
+                    bpf_tf.close()
             backend = "bwrap"
             if proc.returncode != 0 and "bwrap:" in (proc.stderr or ""):
                 # Container/kernel may forbid userns; fall back to restricted tempdir sandbox
