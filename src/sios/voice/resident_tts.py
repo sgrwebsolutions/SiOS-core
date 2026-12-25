@@ -224,6 +224,27 @@ class ResidentTTSPool:
 
 
 POOL = ResidentTTSPool()
+# Shared by every VoicePipeline: reply-cache prewarm must not synthesize while
+# any pipeline is transcribing (concurrent TTS starves STT and corrupts text).
+VOICE_TURN_GATE = threading.RLock()
+ACTIVE_VOICE_TURNS = 0
+_ACTIVE_LOCK = threading.Lock()
+
+
+def voice_turn_started() -> None:
+    global ACTIVE_VOICE_TURNS
+    with _ACTIVE_LOCK:
+        ACTIVE_VOICE_TURNS += 1
+
+
+def voice_turn_finished() -> None:
+    global ACTIVE_VOICE_TURNS
+    with _ACTIVE_LOCK:
+        ACTIVE_VOICE_TURNS = max(0, ACTIVE_VOICE_TURNS - 1)
+
+
+def voice_turn_active() -> bool:
+    return ACTIVE_VOICE_TURNS > 0
 _UNLOADER_STARTED = False
 
 

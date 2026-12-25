@@ -80,3 +80,17 @@ Notes:
 - The previous ADR 0057 figure (3.1–3.5 s) did not include the 660 ms hangover; the "before" column here does.
 - FR clips synthesized by the English Supertonic voice are transcribed as "Salut SiOS due to music" by `small` in both before and after; this is a synthetic-pronunciation limitation, not a latency-path regression.
 - All audio is synthetic. Real microphone latency, echo and room noise are not measured.
+
+### Gap closure (earcon, prewarm, streaming, follow-up)
+
+| Tier | Novel short reply (ms) | Cached/prewarmed reply (ms) | Earcon (ms) | Long novel, full synthesis (ms) | Long novel, streamed first chunk (ms) | Target |
+|---|---|---|---|---|---|---|
+| weak | 1828 | 1726 | 1727 | 1849 | 1764 | <= 2500 |
+| mid | 1935 | 1294 | 1295 | 2566 | 1854 | <= 1500 |
+| strong | 2003 | 1281 | 1281 | 2596 | 1885 | <= 1500 |
+
+- Earcon: 140 ms breath chime at goal acceptance, `earcon_enabled` (default on), skipped when the reply is cached.
+- Prewarm: common acknowledgements and progress phrases for the locked voice, at idle, skipped below 900 MB available memory, and paused while a voice turn runs.
+- Streaming: first few words synthesized first for replies of 40+ characters. Short bench replies are not split.
+- Follow-up after a short pause, paced clip "Hey SiOS, play your music." then "Make it louder.", speculative STT on: pauses of 350, 500 and 700 ms now deliver the second phrase as a follow-up turn. A 250 ms pause stays one utterance and both phrases are transcribed together. "Make it louder" is not a goal intent, so that follow-up is answered by chat.
+- `voice_bench`: language-ID 45/45, false wakes 0, weak-PC budget within limits. Strong-tier wake recall is flaky on this box (8 STT threads in that bench) both before and after this change.

@@ -41,7 +41,8 @@ import threading
 from sios.voice.stt import STTWorker, select_stt_plan  # noqa: E402
 from sios.voice.pipeline import latency_stt_plan  # noqa: E402
 from sios.voice import resident_tts  # noqa: E402
-from sios.voice.tts import VoiceSynthesizer  # noqa: E402
+from sios.voice.tts import VoiceSynthesizer, split_first_clause  # noqa: E402
+from sios.voice.earcon import earcon_wav_bytes  # noqa: E402
 from sios.voice.vad import EndpointingStateMachine, VoiceActivityDetector  # noqa: E402
 from sios.voice.wake import match_wake_phrase  # noqa: E402
 import math
@@ -165,8 +166,21 @@ def main() -> None:
                         wf.setnchannels(1)
                         wf.setsampwidth(2)
                         wf.setframerate(16000)
-                        wf.writeframes(EARCON)
+                        wf.writeframes(earcon_wav_bytes())
                     earcon_ms = (time.perf_counter() - t0) * 1000.0
+                # Long novel reply: full synthesis vs streamed first few words.
+                long_reply = "The update is ready to install. Please save your work before restarting."
+                resident_tts.POOL._cache.clear()
+                resident_tts.POOL._cache_order.clear()
+                t0 = time.perf_counter()
+                synth.synthesize_to_wav(long_reply, work / f"long_{tier}.wav")
+                long_full_ms = (time.perf_counter() - t0) * 1000.0
+                parts = split_first_clause(long_reply)
+                resident_tts.POOL._cache.clear()
+                resident_tts.POOL._cache_order.clear()
+                t0 = time.perf_counter()
+                synth.synthesize_to_wav(parts[0] if parts else long_reply, work / f"long_first_{tier}.wav")
+                long_first_ms = (time.perf_counter() - t0) * 1000.0
                 total = hangover + stt_exposed + goal_ms + tts_ms
                 runs.append({
                     "lang": lang, "transcript": stt.text, "goal": plan_g.intent.goal_id if plan_g.intent else None,
@@ -178,12 +192,17 @@ def main() -> None:
                     "tts_engine": tr.engine, "end_of_speech_to_first_audio_ms": round(total, 1),
                     "end_of_speech_to_first_audio_cached_reply_ms": round(total - tts_ms + tts_cached_ms, 1),
                     "earcon_ms": round(earcon_ms, 2),
+                    "long_novel_tts_full_ms": round(long_full_ms, 1),
+                    "long_novel_tts_streamed_first_ms": round(long_first_ms, 1),
+                    "long_novel_first_chunk_text": parts[0] if parts else long_reply,
+                    "end_of_speech_to_first_audio_long_novel_ms": round(total - tts_ms + long_full_ms, 1),
+                    "end_of_speech_to_first_audio_long_novel_streamed_ms": round(total - tts_ms + long_first_ms, 1),
                     "end_of_speech_to_first_audio_with_earcon_ms": round(hangover + stt_exposed + goal_ms + (earcon_ms if MODE != "before" else tts_ms), 1),
                 })
         med = lambda k: round(statistics.median([r[k] for r in runs]), 1)  # noqa: E731
         out["tiers"][tier] = {
             "stt_model": plan.model, "stt_threads": plan.threads,
-            "median": {k: med(k) for k in ("endpoint_wait_ms", "stt_ms", "stt_hidden_by_hangover_ms", "goal_ms", "tts_first_chunk_ms", "tts_cached_ms", "end_of_speech_to_first_audio_ms", "end_of_speech_to_first_audio_cached_reply_ms", "end_of_speech_to_first_audio_with_earcon_ms")},
+            "median": {k: med(k) for k in ("endpoint_wait_ms", "stt_ms", "stt_hidden_by_hangover_ms", "goal_ms", "tts_first_chunk_ms", "tts_cached_ms", "end_of_speech_to_first_audio_ms", "end_of_speech_to_first_audio_cached_reply_ms", "end_of_speech_to_first_audio_with_earcon_ms", "long_novel_tts_full_ms", "long_novel_tts_streamed_first_ms", "end_of_speech_to_first_audio_long_novel_ms", "end_of_speech_to_first_audio_long_novel_streamed_ms")},
             "median_en": round(statistics.median([r["end_of_speech_to_first_audio_ms"] for r in runs if r["lang"] == "en"]), 1),
             "runs": runs,
         }
