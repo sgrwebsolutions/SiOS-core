@@ -1,0 +1,58 @@
+# SiOS Hands-Free Voice Stack (ADR 0057)
+
+SiOS is **chat- and voice-first**, designed so talking to your PC feels natural, calm, fast, and 100% private.
+
+## 1. Locked Voice Presets
+| Preset | Primary Engine (Supertonic 3) | Speed | Fallback Engine (Piper, clean-licensed) |
+|---|---|---|---|
+| **Male (default)** | Style `M5` | `0.95` | `en_US-joe-medium` (CC0) |
+| **Female** | Blend `2x F3 + 1x F5` | `0.88` | `en_US-kristin-medium` (Public Domain) |
+
+## 2. Tier-Aware Wake Word & Fallback
+Wake word (`"Hey SiOS"` / `"Salut SiOS"` / `"Привет СиОС"`) is **off by default** (explicit opt-in) and adapts to hardware tier (ADR 0055):
+
+| Hardware Tier | Wake Mode | Follow-Up Window | CI Budget (Idle VAD CPU / RSS) |
+|---|---|---|---|
+| **Weak** (<= 2.5 GB RAM or 2-core < 4 GB) | **Push-to-Talk hotkey** (`Space`, configurable) | `0.0 s` (disabled) | <= `2.0%` CPU / <= `180 MB` RSS |
+| **Mid** (4 GB RAM, 2–4 cores) | VAD-gated offline KWS (or `openWakeWord` ONNX) | `5.0 s` | <= `3.5%` CPU / <= `260 MB` RSS |
+| **Strong** (>= 8 GB RAM, >= 4 cores) | `openWakeWord` ONNX or VAD-gated offline KWS | `6.0 s` | <= `5.0%` CPU / <= `420 MB` RSS |
+
+## 3. VAD, Endpointing, Barge-In & Follow-Up Window
+- **VAD & Endpointing (`src/sios/voice/vad.py`):** Supports Silero VAD ONNX (`faster_whisper.vad`), `webrtcvad`, and adaptive RMS+ZCR energy VAD with a 300 ms pre-roll buffer — CPU-only and strictly in RAM.
+- **Barge-In:** Speaking over active TTS immediately terminates playback (`VoiceSynthesizer.stop_speaking()`), recording exact `barge_in_latency_ms`.
+- **Follow-Up Listening Window:** After a hands-free reply, SiOS enters `ListeningState.FOLLOW_UP` for `follow_up_window_s` (default 6 s on strong tier) so you can say `"make it louder"` without repeating `"Hey SiOS"`. Saying `"thanks"` / `"merci"` / `"спасибо"` / `"done"` closes the window immediately.
+
+## 4. EN / FR / RU Short-Utterance Language Detection
+Small multilingual Whisper models often misclassify short English commands containing `"SiOS"` (e.g. `"Hey SiOS, play your music"`) as Spanish or French.
+`src/sios/voice/lang.py` (`detect_spoken_language`) strips the wake prefix, checks Cyrillic script, French diacritics/clitics, and curated EN/FR command lexicons before fusing with Whisper's language probability.
+- **Text & Goal Replies:** Follow the detected language (`en`, `fr`, `ru`).
+- **Deferred FR/RU TTS Voices:** Native French and Russian TTS voices are intentionally deferred. When a reply is in `fr` or `ru`, text stays in the detected language and TTS falls back gracefully to the English voice with `tts_language_fallback=True` and an explicit `tts_language_note`.
+
+## 5. Spoken Confirmations & Long-Task Progress
+- **Risky Actions (`src/sios/voice/confirm.py`):** Fail-closed spoken gate in EN/FR/RU before destructive or privileged actions.
+- **Long Tasks (`src/sios/voice/progress.py`):** Short tasks (< 15 s ETA) stay silent. Long tasks emit brief, rate-limited (>= 20 s) cues: `"Installing, about 2 minutes."`, `"Almost done."`, `"Done."`.
+
+## 6. Privacy & Weekly Privacy Receipt
+- Audio stays strictly in RAM ring buffers; **zero audio files** are written and **zero transcripts** are logged unless explicitly opted in (`store_audio_opt_in=False`, `log_transcripts_opt_in=False`).
+- The device-signed **Weekly Privacy Receipt** (`src/sios/privacy/receipt.py`) includes a `voice_privacy` proof verifying `voice_bytes_egress == 0` and `verified_zero_egress == True`.
+
+## 7. Measured Tuning Bench Results (`tests/bench/voice_bench.py`)
+Measured on this CPU-only Linux box using **real synthesized TTS audio** fed into **real `faster-whisper` STT** (cached `small` int8 model):
+
+| Metric | Measured Result |
+|---|---|
+| Short-utterance EN/FR/RU language-ID (45 phrases, adversarial Whisper tags) | **45/45 (100.0%)** |
+| False-wake rate — 60-phrase EN/FR/RU text corpus (incl. BIOS / iOS / chaos / silos) | **0/60 (0.0%)** |
+| False-wake rate — 8 synthesized non-wake audio clips via `faster-whisper` | **0/8 (0.0%)** |
+| True-wake recall — synthesized `"Hey SiOS, play your music."` | **2/2 (100.0%)** |
+| Barge-in stop latency (5 real playback-process trials) | **1.081 ms mean** |
+| Weak-PC idle VAD CPU (10 s silence + 50/120 Hz hum) | **0.153%** (budget <= 2.0%, 0 false triggers) |
+| Weak-PC voice process RSS | **36.86 MB** (budget <= 180 MB) |
+| E2E latency — `weak` tier (PTT, `small` 2T, Piper joe) | **3,531.1 ms** |
+| E2E latency — `mid` tier (VAD-KWS, `small` 4T, Supertonic M5) | **3,131.2 ms** |
+| E2E latency — `strong` tier (VAD-KWS, `small` 8T, Supertonic M5) | **3,265.0 ms** |
+
+## 8. Honest Hardware Caveats
+- **No physical microphone exists on this CI/build box.** All acoustic measurements above used **synthetic TTS loopback audio** (Supertonic 3 / Piper WAVs converted to 16 kHz mono PCM and streamed through VAD -> Wake -> `faster-whisper` -> Goal Engine -> TTS).
+- Real-world room acoustics, far-field reverberation, speaker-to-mic acoustic echo cancellation (AEC during barge-in), background TV/music false-wake testing, and real PipeWire/ALSA mic latency must be validated on a physical test PC with a real microphone and speakers.
+- E2E latencies on this box reflect the locally cached `faster-whisper small` CPU int8 model; weak/mid PCs with `tiny` cached will achieve lower STT latency.

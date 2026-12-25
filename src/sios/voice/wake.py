@@ -25,6 +25,7 @@ class ListeningState(str, Enum):
     IDLE_PTT = "idle_ptt"
     WAKE_ARMED = "wake_armed"
     LISTENING = "listening"
+    FOLLOW_UP = "follow_up"
     PROCESSING = "processing"
     SPEAKING = "speaking"
     SUPPRESSED = "suppressed"
@@ -37,6 +38,7 @@ class ListeningState(str, Enum):
             ListeningState.IDLE_PTT: "Push-to-talk ready",
             ListeningState.WAKE_ARMED: 'Listening for "Hey SiOS" (local)',
             ListeningState.LISTENING: "Listening…",
+            ListeningState.FOLLOW_UP: "Listening for follow-up… (no wake word needed)",
             ListeningState.PROCESSING: "Understanding…",
             ListeningState.SPEAKING: "Speaking… (tap or speak to interrupt)",
             ListeningState.SUPPRESSED: "Voice paused (game/call)",
@@ -59,8 +61,6 @@ WAKE_PHRASE_VARIANTS: tuple[str, ...] = (
     "hey si os",
     "hey seos",
     "hey say os",
-    "hey chaos",
-    "hey ios",
     "hey silos",
     "salut sios",
     "bonjour sios",
@@ -148,9 +148,9 @@ def match_wake_phrase(text: str, custom_phrase: str = "hey sios") -> tuple[bool,
         candidates.insert(0, cp)
 
     for cand in candidates:
-        idx = norm.find(cand)
-        if idx != -1:
-            trailing = norm[idx + len(cand) :].strip()
+        m_exact = re.search(rf"(?:^|\s){re.escape(cand)}(?:$|\s)(.*)", norm)
+        if m_exact:
+            trailing = (m_exact.group(1) or "").strip()
             return True, trailing
 
     # Fuzzy fallback: greeting + phonetic "sios" token
@@ -262,3 +262,103 @@ class WakeWordEngine:
             return False, ""
         transcript = self._spotter_fn(utterance_pcm)
         return self.feed_transcript(transcript)
+
+
+@dataclass(frozen=True)
+class WakeTierPolicy:
+    """Tier-aware wake-word & hands-free policy aligned with ADR 0055 / ADR 0057."""
+
+    tier: str  # "weak" | "mid" | "strong"
+    wake_mode: str  # "ptt_hotkey" | "vad_kws" | "openwakeword"
+    wake_word_default: bool
+    follow_up_window_s: float
+    hotkey: str
+    max_voice_rss_mb: float
+    max_idle_cpu_pct: float
+    reason: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def select_wake_policy(
+    *,
+    tier: str | None = None,
+    ram_gb: float = 8.0,
+    cores: int = 4,
+    hotkey: str = "Space",
+    openwakeword_available: bool = False,
+) -> WakeTierPolicy:
+    """Choose wake-word vs push-to-talk fallback according to hardware tier.
+
+    - weak (<= 2.5 GB RAM or < 4 GB & <= 2 cores): push-to-talk hotkey fallback
+      to stay within weak-PC memory/CPU budget.
+    - mid (4 GB, 2-4 cores): VAD-gated offline keyword spotting (0% idle CPU
+      during silence) + 5 s follow-up window.
+    - strong (>= 8 GB, >= 4 cores): openWakeWord ONNX (when installed) or
+      VAD-gated local KWS + 6 s follow-up window.
+    """
+    resolved = (tier or "").strip().lower()
+    if resolved not in ("weak", "mid", "strong"):
+        if ram_gb <= 2.5 or (ram_gb < 4.0 and cores <= 2):
+            resolved = "weak"
+        elif ram_gb < 8.0 or cores < 4:
+            resolved = "mid"
+        else:
+            resolved = "strong"
+
+    if resolved == "weak":
+        return WakeTierPolicy(
+            tier="weak",
+            wake_mode="ptt_hotkey",
+            wake_word_default=False,
+            follow_up_window_s=0.0,
+            hotkey=hotkey or "Space",
+            max_voice_rss_mb=180.0,
+            max_idle_cpu_pct=2.0,
+            reason="Weak-PC tier: push-to-talk hotkey preserves RAM and keeps idle CPU near 0%.",
+        )
+    if resolved == "mid":
+        mode = "openwakeword" if openwakeword_available else "vad_kws"
+        return WakeTierPolicy(
+            tier="mid",
+            wake_mode=mode,
+            wake_word_default=False,
+            follow_up_window_s=5.0,
+            hotkey=hotkey or "Space",
+            max_voice_rss_mb=260.0,
+            max_idle_cpu_pct=3.5,
+            reason="Mid-tier PC: VAD-gated offline keyword spotting runs only on speech frames.",
+        )
+    mode = "openwakeword" if openwakeword_available else "vad_kws"
+    return WakeTierPolicy(
+        tier="strong",
+        wake_mode=mode,
+        wake_word_default=False,
+        follow_up_window_s=6.0,
+        hotkey=hotkey or "Space",
+        max_voice_rss_mb=420.0,
+        max_idle_cpu_pct=5.0,
+        reason="Strong PC: full hands-free wake + follow-up listening window.",
+    )
+
+
+def measure_false_wake_rate(
+    non_wake_phrases: list[str],
+    *,
+    custom_phrase: str = "hey sios",
+) -> dict[str, Any]:
+    """Measure false-wake triggers across a corpus of non-wake utterances."""
+    false_hits: list[str] = []
+    for phrase in non_wake_phrases:
+        matched, _ = match_wake_phrase(phrase, custom_phrase=custom_phrase)
+        if matched:
+            false_hits.append(phrase)
+    total = len(non_wake_phrases)
+    rate = (len(false_hits) / total) if total > 0 else 0.0
+    return {
+        "total": total,
+        "false_wakes": len(false_hits),
+        "false_wake_rate": round(rate, 5),
+        "false_hits": false_hits,
+    }

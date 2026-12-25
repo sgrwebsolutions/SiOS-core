@@ -1324,6 +1324,105 @@ def scenario_z_ants_bootstrap_nat(_sys_real) -> dict:
             "error": "" if ok else summary,
         }
 
+
+def scenario_aa_hands_free_voice(_sys_real) -> dict:
+    """Scenario AA: Hands-Free Voice Polish (tier wake policy, VAD/barge-in/follow-up, EN/FR/RU lang-ID, spoken confirm/progress, privacy 0 egress)."""
+    t0 = time.monotonic()
+    import math, struct, subprocess, sys, tempfile
+    from sios.privacy.receipt import build_weekly_receipt, verify_receipt
+    from sios.voice.config import FEMALE_PRESET, MALE_PRESET, VoiceSettings
+    from sios.voice.lang import detect_spoken_language, tts_language_support
+    from sios.voice.pipeline import VoicePipeline
+    from sios.voice.progress import SpokenProgressReporter
+    from sios.voice.stt import STTResult
+    from sios.voice.tts import AudioPlaybackHandle, VoiceSynthesizer
+    from sios.voice.wake import ListeningState, measure_false_wake_rate, select_wake_policy
+
+    def _tone(dur_s: float, amp: int = 9000) -> bytes:
+        n = int(16000 * dur_s)
+        return struct.pack(f"<{n}h", *[int(amp * math.sin(2.0 * math.pi * 440.0 * i / 16000)) for i in range(n)])
+
+    sil = b"\x00\x00" * 3200
+    pcm = sil + _tone(0.45, amp=11000) + (b"\x00\x00" * 12000)
+
+    # 1. Chosen voices & tier-aware wake policy
+    voices_ok = (
+        MALE_PRESET.supertonic_weights == {"M5": 1.0}
+        and abs(MALE_PRESET.supertonic_speed - 0.95) < 1e-6
+        and FEMALE_PRESET.supertonic_weights == {"F3": 2.0, "F5": 1.0}
+        and abs(FEMALE_PRESET.supertonic_speed - 0.88) < 1e-6
+        and MALE_PRESET.piper_voice == "en_US-joe-medium"
+        and FEMALE_PRESET.piper_voice == "en_US-kristin-medium"
+    )
+    weak_pol = select_wake_policy(ram_gb=2.0, cores=2)
+    strong_pol = select_wake_policy(ram_gb=16.0, cores=8)
+    tier_ok = (weak_pol.wake_mode == "ptt_hotkey" and weak_pol.follow_up_window_s == 0.0 and strong_pol.follow_up_window_s >= 6.0)
+
+    # 2. False-wake rate & EN/FR/RU short-utterance language ID (incl. "Hey SiOS, play your music")
+    fw = measure_false_wake_rate(["check the bios", "my ios phone", "chaos theory", "bonjour tout le monde", "привет всем"])
+    lang_ok = (
+        detect_spoken_language("Hey SiOS, play your music", stt_lang="es", stt_prob=0.68).language == "en"
+        and detect_spoken_language("Salut SiOS, mets de la musique", stt_lang="en", stt_prob=0.65).language == "fr"
+        and detect_spoken_language("Привет СиОС, включи музыку", stt_lang="en", stt_prob=0.70).language == "ru"
+        and tts_language_support("fr")[1] is True
+        and tts_language_support("ru")[1] is True
+    )
+
+    # 3. Barge-in + Wake + Follow-up window without re-saying wake word + spoken progress
+    now = [50.0]
+    turns = iter([
+        STTResult(ok=True, engine="e2e", model="small", text="Hey SiOS, play your music", language="es", language_probability=0.62, latency_s=0.02),
+        STTResult(ok=True, engine="e2e", model="small", text="make it louder", language="en", language_probability=0.9, latency_s=0.02),
+    ])
+    synth = VoiceSynthesizer(VoiceSettings(enabled=True))
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+    synth.attach_playback(AudioPlaybackHandle(proc=proc))
+    pipe = VoicePipeline(
+        VoiceSettings(enabled=True, wake_word_enabled=True, follow_up_window_s=6.0, barge_in_enabled=True),
+        synthesizer=synth,
+        stt_fn=lambda _p: next(turns),
+        speak_fn=lambda _t: True,
+        agent_fn=lambda t: f"OK: {t}",
+        clock=lambda: now[0],
+        tier="strong",
+    )
+    t1 = pipe.process_pcm_stream(pcm, mode="wake", speak_reply=True)
+    now[0] += 2.0
+    t2 = pipe.process_pcm_stream(pcm, mode="wake", speak_reply=True)
+    ev_prog = pipe.report_task_progress("Installing", eta_seconds=120.0, lang="en")
+    flow_ok = (
+        t1.ok and t1.wake_triggered and t1.barge_in_triggered and t1.language == "en"
+        and t2.ok and t2.used_follow_up and not t2.wake_triggered
+        and ev_prog.spoken and "about 2 minutes" in ev_prog.text
+    )
+
+    # 4. Privacy receipt proves 0 voice bytes egress
+    with tempfile.TemporaryDirectory() as td:
+        rec = build_weekly_receipt(Path(td))
+        rec_ok, _ = verify_receipt(rec, base_dir=Path(td))
+        vp = rec["payload"]["voice_privacy"]
+        priv_ok = rec_ok and vp["voice_bytes_egress"] == 0 and vp["verified_zero_egress"]
+
+    passed = voices_ok and tier_ok and (fw["false_wakes"] == 0) and lang_ok and flow_ok and priv_ok
+    return {
+        "id": "scenario_aa_hands_free_voice",
+        "title": "Hands-Free Voice Polish (tier wake/PTT, VAD/barge-in/follow-up, EN/FR/RU lang-ID, progress, 0 voice egress)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": f"voices={voices_ok} tier={tier_ok} fw={fw['false_wakes']} lang={lang_ok} flow={flow_ok} priv0={priv_ok}",
+        "error": "" if passed else "Scenario AA check failed",
+        "details": {
+            "voices_ok": voices_ok,
+            "tier_ok": tier_ok,
+            "false_wakes": fw["false_wakes"],
+            "lang_ok": lang_ok,
+            "flow_ok": flow_ok,
+            "barge_in_latency_ms": t1.barge_in_latency_ms,
+            "privacy_zero_egress": priv_ok,
+        },
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -1467,6 +1566,11 @@ def main() -> int:
     res_z = scenario_z_ants_bootstrap_nat(sys_real)
     scenarios.append(res_z)
     print(f"[E2E] Scenario Z: {'PASS' if res_z['passed'] else 'FAIL'} ({res_z['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AA: Hands-Free Voice Polish...", flush=True)
+    res_aa = scenario_aa_hands_free_voice(sys_real)
+    scenarios.append(res_aa)
+    print(f"[E2E] Scenario AA: {'PASS' if res_aa['passed'] else 'FAIL'} ({res_aa['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

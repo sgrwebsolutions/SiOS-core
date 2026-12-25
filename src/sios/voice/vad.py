@@ -59,23 +59,40 @@ class VoiceActivityDetector:
         barge_in_threshold: float = 0.045,
         noise_adapt_alpha: float = 0.05,
         aggressiveness: int = 2,
+        use_silero: bool = True,
     ) -> None:
         self.sample_rate = sample_rate
         self.energy_threshold = float(energy_threshold)
         self.barge_in_threshold = float(barge_in_threshold)
         self.noise_adapt_alpha = float(noise_adapt_alpha)
         self._noise_floor = energy_threshold * 0.5
+        self._silero_vad = None
         self._webrtc_vad = None
-        try:
-            import webrtcvad  # type: ignore[import-not-found]
+        self._backend = "adaptive-energy"
+        if use_silero:
+            try:
+                from faster_whisper.vad import get_vad_model  # type: ignore[import-not-found]
 
-            self._webrtc_vad = webrtcvad.Vad(max(0, min(3, int(aggressiveness))))
-        except Exception:
-            self._webrtc_vad = None
+                self._silero_vad = get_vad_model()
+                self._backend = "silero-onnx"
+            except Exception:
+                self._silero_vad = None
+        if self._silero_vad is None:
+            try:
+                import webrtcvad  # type: ignore[import-not-found]
+
+                self._webrtc_vad = webrtcvad.Vad(max(0, min(3, int(aggressiveness))))
+                self._backend = "webrtcvad"
+            except Exception:
+                self._webrtc_vad = None
 
     @property
     def noise_floor(self) -> float:
         return self._noise_floor
+
+    @property
+    def vad_backend(self) -> str:
+        return self._backend
 
     def process_frame(self, pcm_frame: bytes) -> VADFrameResult:
         rms, zcr = frame_rms_and_zcr(pcm_frame)
