@@ -75,8 +75,10 @@ def write_atomic_bytes(
             os.fsync(fh.fileno())
         if mode is not None:
             os.chmod(tmp, mode)
-        if keep_backup and dst.is_file() and dst.stat().st_size > 0:
+        if keep_backup and dst.is_file() and not dst.is_symlink() and dst.stat().st_size > 0:
             bak = backup_path_for(dst)
+            if bak.is_symlink():
+                bak.unlink(missing_ok=True)
             bak_tmp = dst.parent / f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.bak.tmp"
             try:
                 shutil.copyfile(dst, bak_tmp)
@@ -203,7 +205,7 @@ def cleanup_stale_locks_and_parts(
     removed_tmps: list[str] = []
 
     for p in root.rglob("*"):
-        if not p.is_file():
+        if p.is_symlink() or not p.is_file():
             continue
         name = p.name
         try:

@@ -6,7 +6,30 @@ import hashlib
 import os
 import re
 import shutil
+import ipaddress
+import urllib.parse
 import urllib.request
+
+
+def validate_download_url(url: str, *, allow_local_http: bool = False) -> tuple[bool, str]:
+    parsed = urllib.parse.urlparse(url or "")
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme not in ("https", "http"):
+        return False, f"Blocked disallowed URL scheme: {scheme}"
+    if not host:
+        return False, "Missing host in download URL"
+    if host in ("169.254.169.254", "metadata.google.internal"):
+        return False, "Blocked cloud metadata SSRF host"
+    if scheme == "http" and not (allow_local_http and host in ("127.0.0.1", "localhost")):
+        return False, "Plain HTTP blocked (HTTPS required)"
+    try:
+        ip = ipaddress.ip_address(host)
+        if (ip.is_private or ip.is_link_local or ip.is_loopback) and not (allow_local_http and ip.is_loopback):
+            return False, f"Blocked private/loopback SSRF IP: {host}"
+    except ValueError:
+        pass
+    return True, "ok"
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -147,6 +170,8 @@ def download_candidate_resumable(
     except OSError:
         pass
     part_path = staging / f"{safe_name}.part"
+    if part_path.is_symlink():
+        raise ValueError(f"Refused symlinked staging file: {part_path}")
     resumed_from = part_path.stat().st_size if part_path.is_file() else 0
 
     fetcher = fetch_range or (lambda u, off: _http_fetch_range(u, off))

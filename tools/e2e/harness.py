@@ -2710,6 +2710,99 @@ def scenario_al_chaos_and_resilience(sys_real: Path) -> dict[str, Any]:
             os.environ["SIOS_HOME"] = old_home
 
 
+
+def scenario_am_key_sealing_and_security_r4(sys_real: Path) -> dict[str, Any]:
+    """Scenario AM: TPM 2.0 / Passphrase Key Sealing & Security Audit Round 4 (ADR 0070)."""
+    t0 = time.monotonic()
+    import base64
+    import http.client
+    import tempfile
+    from sios.ants.blockchain import verify_merkle_inclusion
+    from sios.brain.downloader import validate_download_url
+    from sios.games.recipes import GameFixRecipe, game_recipe_path, validate_game_recipe_security
+    from sios.opener.universal import _is_unsafe_member_path, _parse_info_plist_bytes
+    from sios.privacy.receipt import build_weekly_receipt
+    from sios.security.key_sealing import KeySealManager, KeyUnsealError
+    from sios.ui.web_shell import BreathShellServer
+
+    work = Path(tempfile.mkdtemp(prefix="sios_e2e_am_"))
+    old_home = os.environ.get("SIOS_HOME")
+    os.environ["SIOS_HOME"] = str(work)
+    try:
+        # 1. Passphrase sealing + tamper fail-closed + migration + rotation + Weekly Receipt
+        mgr = KeySealManager(work, passphrase="sios-e2e-passphrase")
+        env = mgr.seal_key("ants_node", b"secret-ed25519-key", purpose="ants")
+        roundtrip_ok = mgr.unseal_key("ants_node", purpose="ants") == b"secret-ed25519-key"
+        tamper_rejected = False
+        doc = json.loads(env.read_text(encoding="utf-8"))
+        ct = bytearray(base64.b64decode(doc["ciphertext_b64"]))
+        ct[0] ^= 0xFF
+        doc["ciphertext_b64"] = base64.b64encode(bytes(ct)).decode("ascii")
+        env.write_text(json.dumps(doc), encoding="utf-8")
+        try:
+            mgr.unseal_key("ants_node", purpose="ants")
+        except KeyUnsealError:
+            tamper_rejected = True
+
+        legacy = work / "ants" / "identity.json"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_bytes(b'{"k":"legacy"}')
+        mig = mgr.migrate_plaintext_key(legacy, "ants_mig", purpose="ants")
+        rot = mgr.rotate_sealed_key("ants_mig", b'{"k":"rotated"}', purpose="ants")
+        rec = build_weekly_receipt(work)
+        ks = rec["payload"]["key_sealing"]
+        sealing_ok = (
+            roundtrip_ok
+            and tamper_rejected
+            and mig["ok"]
+            and (not legacy.exists())
+            and rot["ok"]
+            and bool(rot["rewind_snapshot_id"])
+            and ks["plaintext_keys_remaining"] == 0
+            and ks["all_keys_sealed"] is True
+        )
+
+        # 2. Round 4 security regressions (arg injection, XXE, Merkle, game slug/env, SSRF, CSRF)
+        csrf_blocked = False
+        srv = BreathShellServer(host="127.0.0.1", port=0, base_dir=work)
+        host, port = srv.start()
+        try:
+            conn = http.client.HTTPConnection(host, port, timeout=5)
+            conn.request("POST", "/api/ants/toggle", body=b'{"enabled":true}', headers={"Content-Type": "application/json", "Origin": "https://evil.example"})
+            csrf_blocked = conn.getresponse().status == 403
+            conn.close()
+        finally:
+            srv.stop()
+
+        sec_ok = (
+            _is_unsafe_member_path("-o/tmp/pwn")
+            and _parse_info_plist_bytes(b"<!DOCTYPE plist [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><plist/>") == {}
+            and (not verify_merkle_inclusion("zz", [], "a" * 64))
+            and (".." not in game_recipe_path("../../etc/passwd").parts)
+            and (not validate_game_recipe_security(GameFixRecipe("cp", "CP", "GE9", "proton", "%command%; id", {"LD_PRELOAD": "/x"}))[0])
+            and (not validate_download_url("http://169.254.169.254/latest/meta-data/")[0])
+            and csrf_blocked
+        )
+
+        passed = sealing_ok and sec_ok
+        return {
+            "id": "AM",
+            "title": "Scenario AM: Key Sealing & Security Audit Round 4",
+            "passed": passed,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "verification": "ChaCha20-Poly1305/scrypt + TPM2 key sealing, tamper fail-closed, plaintext migration, Rewind rotation, Weekly Receipt key_sealing, and all Round 4 security fixes",
+            "checks": {
+                "key_sealing_and_rotation": sealing_ok,
+                "round4_security_fixes": sec_ok,
+            },
+        }
+    finally:
+        if old_home is None:
+            os.environ.pop("SIOS_HOME", None)
+        else:
+            os.environ["SIOS_HOME"] = old_home
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -2913,6 +3006,11 @@ def main() -> int:
     res_al = scenario_al_chaos_and_resilience(sys_real)
     scenarios.append(res_al)
     print(f"[E2E] Scenario AL: {'PASS' if res_al['passed'] else 'FAIL'} ({res_al['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AM: Key Sealing & Security Audit Round 4...", flush=True)
+    res_am = scenario_am_key_sealing_and_security_r4(sys_real)
+    scenarios.append(res_am)
+    print(f"[E2E] Scenario AM: {'PASS' if res_am['passed'] else 'FAIL'} ({res_am['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

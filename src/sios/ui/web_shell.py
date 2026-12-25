@@ -338,18 +338,42 @@ class BreathShellServer:
             def log_message(self, fmt: str, *args: Any) -> None:
                 return
 
+            def _check_origin_and_host(self) -> bool:
+                host_hdr = (self.headers.get("Host") or "").split(":", 1)[0].lower()
+                if host_hdr and host_hdr not in ("127.0.0.1", "localhost"):
+                    return False
+                origin = (self.headers.get("Origin") or "").strip().lower()
+                if origin and not (origin.startswith("http://127.0.0.1:") or origin.startswith("http://localhost:") or origin in ("http://127.0.0.1", "http://localhost")):
+                    return False
+                return True
+
+            def _add_sec_headers(self) -> None:
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
+
             def _send_json(self, code: int, obj: Any) -> None:
                 body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
+                self._add_sec_headers()
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
-            def _read_json(self) -> dict[str, Any]:
-                n = int(self.headers.get("Content-Length", "0"))
+            def _read_json(self) -> dict[str, Any] | None:
+                try:
+                    n = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    return None
+                if n < 0 or n > 262_144:
+                    return None
                 raw = self.rfile.read(n) if n > 0 else b"{}"
-                return json.loads(raw.decode("utf-8"))
+                try:
+                    parsed = json.loads(raw.decode("utf-8"))
+                    return parsed if isinstance(parsed, dict) else None
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    return None
 
             def do_GET(self) -> None:
                 parsed = urlparse(self.path)
@@ -375,7 +399,8 @@ class BreathShellServer:
                 if path.startswith("/assets/"):
                     rel = path[len("/assets/"):].lstrip("/")
                     target = (ASSETS_DIR / rel).resolve()
-                    if not str(target).startswith(str(ASSETS_DIR.resolve())) or not target.is_file():
+                    raw_cand = ASSETS_DIR / rel
+                    if raw_cand.is_symlink() or not str(target).startswith(str(ASSETS_DIR.resolve())) or not target.is_file():
                         self.send_error(404)
                         return
                     ctype, _ = mimetypes.guess_type(str(target))
@@ -418,8 +443,14 @@ class BreathShellServer:
                 self._send_json(404, {"error": "not_found"})
 
             def do_POST(self) -> None:
+                if not self._check_origin_and_host():
+                    self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+                    return
                 path = urlparse(self.path).path
                 data = self._read_json()
+                if data is None:
+                    self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
+                    return
                 if path == "/api/chat":
                     self._send_json(200, bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
                 elif path == "/api/self-improve/rollback":
