@@ -1050,6 +1050,154 @@ def scenario_af_self_improvement_e2e(_sys_real) -> dict:
     }
 
 
+
+
+def scenario_ag_model_scout_upgrades(_sys_real) -> dict:
+    """Scenario AG: Model Scout & Upgrades — tiers, signed catalog, resumable download, canary rollback, 8-store knowledge transfer, chat & receipt (ADR 0064)."""
+    t0 = time.monotonic()
+    checks: list[dict] = []
+
+    def chk(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    import hashlib
+    import tempfile
+    from sios.agent import Agent
+    from sios.ants.signing import Signer
+    from sios.brain import (
+        ModelCandidate,
+        download_candidate_resumable,
+        recommend_model_stack,
+        refresh_online_catalog,
+        rollback_stt_model,
+        sign_catalog,
+        switch_model,
+        switch_stt_model,
+        verify_fallback_catalog,
+    )
+    from sios.hardware import GpuInfo, HardwareProfile
+    from sios.llm import MockLLM
+    from sios.memory import remember
+    from sios.modes import set_mode
+    from sios.privacy.receipt import build_weekly_receipt, verify_receipt
+    from sios.rewind.store import RewindStore
+
+    def _hw(ram_gb: int, cores: int, vram_gb: int = 0, disk_gb: float = 80.0) -> HardwareProfile:
+        gpus = [GpuInfo(name="MockGPU", vendor="nvidia", memory_mb=vram_gb * 1024)] if vram_gb > 0 else []
+        return HardwareProfile(
+            hostname="e2e-pc", os_name="Debian", os_version="13", kernel="6.12", arch="x86_64",
+            cpu_model="MockCPU", cpu_cores=cores, cpu_threads=cores,
+            ram_mb=ram_gb * 1024, ram_available_mb=int(ram_gb * 1024 * 0.7),
+            gpus=gpus, storage_total_gb=disk_gb * 2, storage_free_gb=disk_gb,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="sios-e2e-ag-") as td:
+        root = Path(td)
+        home = root / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        old_home = os.environ.get("SIOS_HOME")
+        os.environ["SIOS_HOME"] = str(home)
+        try:
+            # 1. Hardware tiers + battery throttling
+            nano = recommend_model_stack(_hw(2, 2, 0, 2.5))
+            ws = recommend_model_stack(_hw(32, 16, 16, 500.0))
+            bat = recommend_model_stack(_hw(16, 8, 8, 120.0), on_ac=False, battery_pct=15)
+            chk(
+                "tiers_and_battery",
+                nano.tier == "nano" and ws.tier == "workstation" and ws.stt_model == "large-v3-turbo" and bat.battery_throttled,
+                f"nano={nano.llm_model} ws={ws.llm_model} bat={bat.llm_model}",
+            )
+
+            # 2. Signed offline catalog + Connected Ed25519 refresh
+            ok_off, _ = verify_fallback_catalog()
+            signer = Signer.generate()
+            trusted = {signer.node_id: signer.public}
+            env = sign_catalog({"schema_version": 2, "models": []}, signer)
+            bad = json.loads(json.dumps(env))
+            bad["catalog"]["schema_version"] = 999
+            set_mode("local")
+            r_loc = refresh_online_catalog("https://example.invalid/cat.json", trusted_public_keys=trusted, http_get=lambda _u: env)
+            set_mode("connected")
+            r_bad = refresh_online_catalog("https://example.invalid/cat.json", trusted_public_keys=trusted, http_get=lambda _u: bad)
+            r_ok = refresh_online_catalog("https://example.invalid/cat.json", trusted_public_keys=trusted, http_get=lambda _u: env)
+            chk("signed_catalog_refresh", ok_off and (not r_loc["ok"]) and (not r_bad["ok"]) and r_ok["ok"], "offline+local+tamper+signed")
+
+            # 3. Resumable downloader + checksum + pacing + disk budget
+            blob = b"SiOS-E2E-MODEL-" * 256
+            cand = ModelCandidate(
+                id="demo:1b", name="Demo 1B", publisher="Qwen", repo="Qwen/Demo", source="fallback_catalog",
+                filename="demo-1b.gguf", quant="Q4_K_M", params_b=1.0, size_bytes=len(blob),
+                sha256=hashlib.sha256(blob).hexdigest(), url="https://example.invalid/demo.gguf",
+                license="apache-2.0", license_status="permissive",
+            )
+            dl_dir = root / "models"
+            d_met = download_candidate_resumable(cand, dl_dir, background=True, metered=True)
+            d_bat = download_candidate_resumable(cand, dl_dir, background=True, metered=False, on_ac=False, battery_pct=15)
+            d_dsk = download_candidate_resumable(cand, dl_dir, background=False, free_disk_gb=0.5)
+            d_sha = download_candidate_resumable(cand, dl_dir, background=False, free_disk_gb=10.0, fetch_range=lambda _u, _o: (b"bad", False))
+            stg = dl_dir / ".staging"
+            stg.mkdir(parents=True, exist_ok=True)
+            half = len(blob) // 2
+            (stg / "demo-1b.gguf.part").write_bytes(blob[:half])
+            d_res = download_candidate_resumable(cand, dl_dir, background=False, free_disk_gb=10.0, fetch_range=lambda _u, off: (blob[off:], off > 0))
+            chk(
+                "resumable_download_and_pacing",
+                d_met.status == "deferred_pacing" and d_bat.status == "deferred_pacing"
+                and d_dsk.status == "disk_budget_exceeded" and d_sha.status == "checksum_mismatch"
+                and d_res.ok and d_res.status == "resumed" and d_res.resumed_from_bytes == half,
+                d_res.status,
+            )
+
+            # 4. Knowledge transfer + LLM switch + canary rollback + STT switch/rollback
+            remember("Prefers dark theme")
+            remember("dark", key="theme")
+            (home / "skills").mkdir(parents=True, exist_ok=True)
+            (home / "skills" / "s1.json").write_text('{"ok":true}', encoding="utf-8")
+            (home / "personal").mkdir(parents=True, exist_ok=True)
+            (home / "personal" / "w1.json").write_text('{"habit":"brief"}', encoding="utf-8")
+            RewindStore(home / "rewind").create_snapshot({"home": home}, trigger="manual", label="pre")
+
+            switch_model("qwen2.5:1.5b", force=True)
+            sw = switch_model("qwen2.5:3b", reindex_for_model=True, comfort_allows=lambda: True)
+            pres = sw.get("transfer_verification", {}).get("preserved_stores", {})
+            chk("knowledge_transfer_8_stores", sw["status"] == "switched" and sw["knowledge_preserved"] and bool(sw["rewind_snapshot_id"]) and all(pres.values()), f"stores={len(pres)}")
+
+            bad_sw = switch_model("qwen2.5:0.5b", chat_canary=lambda _m: (False, "broken"))
+            chk("llm_canary_auto_rollback", bad_sw["status"] == "auto_rolled_back" and bad_sw["active_model"] == "qwen2.5:3b", bad_sw["status"])
+
+            switch_stt_model("tiny")
+            switch_stt_model("base")
+            switch_stt_model("small")
+            bad_stt = switch_stt_model("tiny", voice_canary=lambda _s, _t: (False, "mic fail"))
+            rb_stt = rollback_stt_model(reason="e2e")
+            chk("stt_switch_and_rollbacks", bad_stt["status"] == "auto_rolled_back" and bad_stt["active_stt"] == "small" and rb_stt["active_stt"] == "base", rb_stt["active_stt"])
+
+            # 5. Chat + Privacy Receipt
+            agent = Agent(backend=MockLLM())
+            r_which = agent.handle("which brain am I using?")
+            r_upg = agent.handle("upgrade my AI")
+            chk("chat_brain_and_upgrade", "qwen2.5:3b" in r_which.reply and "whisper-base" in r_which.reply and bool(r_upg.reply.strip()), r_which.reply[:90])
+
+            receipt = build_weekly_receipt(home)
+            ok_r, _ = verify_receipt(receipt, home)
+            mu = receipt["payload"].get("model_upgrades") or {}
+            chk("privacy_receipt_model_upgrades", ok_r and mu.get("upgrades", 0) >= 4 and mu.get("auto_rollbacks", 0) >= 2, str(mu.get("upgrades")))
+        finally:
+            if old_home is None:
+                os.environ.pop("SIOS_HOME", None)
+            else:
+                os.environ["SIOS_HOME"] = old_home
+
+    passed = all(c["ok"] for c in checks)
+    return {
+        "id": "scenario_ag_model_scout_upgrades",
+        "title": "Scenario AG: Model Scout & Upgrades (Tiers, Signed Catalog, Resumable Download, Canary Rollback, Knowledge Transfer)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "checks": checks,
+    }
+
+
 def write_markdown(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# SiOS Stage 7 — Real End-to-End Proof Results",
@@ -2163,6 +2311,11 @@ def main() -> int:
     res_af = scenario_af_self_improvement_e2e(sys_real)
     scenarios.append(res_af)
     print(f"[E2E] Scenario AF: {'PASS' if res_af['passed'] else 'FAIL'} ({res_af['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AG: Model Scout & Upgrades...", flush=True)
+    res_ag = scenario_ag_model_scout_upgrades(sys_real)
+    scenarios.append(res_ag)
+    print(f"[E2E] Scenario AG: {'PASS' if res_ag['passed'] else 'FAIL'} ({res_ag['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

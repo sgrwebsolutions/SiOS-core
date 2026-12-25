@@ -498,3 +498,97 @@ def discover_candidates(
         rejected_count=total_rejected,
         notes=notes,
     )
+
+
+def sign_catalog(catalog: dict[str, Any], signer: Any) -> dict[str, Any]:
+    """Create an Ed25519-signed catalog envelope for Connected-mode online refresh (ADR 0064)."""
+    body = json.dumps(catalog, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    sig = signer.sign(body)
+    return {
+        "catalog": catalog,
+        "signature": {
+            "alg": getattr(signer, "alg", "ed25519"),
+            "keyid": getattr(signer, "node_id", ""),
+            "public": getattr(signer, "public", ""),
+            "sig": sig,
+        },
+    }
+
+
+def verify_signed_catalog(
+    envelope: dict[str, Any],
+    trusted_public_keys: dict[str, str],
+) -> tuple[bool, str]:
+    """Verify an Ed25519-signed online catalog envelope against trusted public keys."""
+    if not isinstance(envelope, dict) or "catalog" not in envelope or "signature" not in envelope:
+        return False, "missing catalog or signature envelope"
+    sig_info = envelope.get("signature")
+    if not isinstance(sig_info, dict):
+        return False, "invalid signature block"
+    keyid = str(sig_info.get("keyid") or "")
+    pub = trusted_public_keys.get(keyid)
+    if not pub:
+        return False, f"untrusted catalog signer keyid={keyid!r}"
+    sig = str(sig_info.get("sig") or "")
+    if not sig:
+        return False, "empty signature"
+    from sios.ants.signing import verify_signature
+
+    body = json.dumps(envelope["catalog"], sort_keys=True, separators=(",", ":")).encode("utf-8")
+    alg = str(sig_info.get("alg") or "ed25519")
+    if not verify_signature(pub, body, sig, alg):
+        return False, "catalog signature verification failed (tampered or invalid key)"
+    return True, "ok"
+
+
+def refresh_online_catalog(
+    url: str,
+    *,
+    trusted_public_keys: dict[str, str],
+    http_get: Callable[[str], Any] | None = None,
+    cache_path: Path | None = None,
+) -> dict[str, Any]:
+    """Optionally refresh the model catalog in Connected mode with Ed25519 signature verification."""
+    if current_mode() != "connected":
+        return {
+            "ok": False,
+            "verified": False,
+            "reason": "local_mode",
+            "message": "Local mode is active; online catalog refresh is disabled.",
+        }
+    getter = http_get or _default_http_get
+    try:
+        envelope = getter(url)
+    except Exception as exc:
+        return {"ok": False, "verified": False, "reason": "fetch_failed", "message": f"Fetch failed: {exc}"}
+
+    ok_sig, why = verify_signed_catalog(envelope, trusted_public_keys)
+    if not ok_sig:
+        return {
+            "ok": False,
+            "verified": False,
+            "reason": "invalid_signature",
+            "message": f"Rejected online catalog: {why}",
+        }
+
+    catalog = envelope["catalog"]
+    models_raw = catalog.get("models") if isinstance(catalog, dict) else []
+    parsed: list[ModelCandidate] = []
+    for item in models_raw or []:
+        if isinstance(item, dict) and item.get("id") and len(str(item.get("sha256") or "")) == 64:
+            parsed.append(ModelCandidate.from_dict(item))
+
+    if cache_path is None:
+        from sios.paths import sios_home
+
+        cache_path = sios_home() / "brain_catalog_cache.json"
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(envelope, indent=2) + "\n", encoding="utf-8")
+    return {
+        "ok": True,
+        "verified": True,
+        "models_count": len(parsed),
+        "cache_path": str(cache_path),
+        "candidates": [c.to_dict() for c in parsed],
+        "message": f"Verified and cached {len(parsed)} signed catalog model(s).",
+    }
