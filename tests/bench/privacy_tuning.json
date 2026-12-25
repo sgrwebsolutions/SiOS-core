@@ -1,0 +1,62 @@
+{
+  "suite": "privacy_tuning_v1",
+  "note": "Tuning-only benchmark for Weekly Privacy Receipt (never sealed held-out).",
+  "cases": [
+    {
+      "id": "pr-01",
+      "lang": "en",
+      "prompt": "what did my PC share this week?",
+      "expected_goal": "privacy_receipt",
+      "expected_mode": "receipt"
+    },
+    {
+      "id": "pr-02",
+      "lang": "en",
+      "prompt": "show my privacy receipt",
+      "expected_goal": "privacy_receipt",
+      "expected_mode": "receipt"
+    },
+    {
+      "id": "pr-03",
+      "lang": "en",
+      "prompt": "verify my privacy receipt",
+      "expected_goal": "privacy_receipt",
+      "expected_mode": "verify"
+    },
+    {
+      "id": "pr-04",
+      "lang": "en",
+      "prompt": "turn on the Ants kill switch",
+      "expected_goal": "privacy_receipt",
+      "expected_mode": "kill_switch"
+    },
+    {
+      "id": "pr-05",
+      "lang": "fr",
+      "prompt": "qu'est-ce que mon PC a partagé cette semaine ?",
+      "expected_goal": "privacy_receipt",
+      "expected_mode": "receipt"
+    },
+    {
+      "id": "pr-06",
+      "lang": "fr",
+      "prompt": "activer le coupe-circuit Ants",
+      "expected_goal": "privacy_receipt",
+      "expected_mode": "kill_switch"
+    },
+    {
+      "id": "pr-07",
+      "lang": "ru",
+      "prompt": "что мой ПК отправил за неделю?",
+      "expected_goal": "privacy_receipt",
+      "expected_mode": "receipt"
+    },
+    {
+      "id": "pr-08",
+      "lang": "ru",
+      "prompt": "проверить приватность",
+      "expected_goal": "privacy_receipt",
+      "expected_mode": "verify"
+    }
+  ]
+}
