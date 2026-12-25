@@ -166,6 +166,8 @@ def verify_threshold(
     threshold: int,
 ) -> tuple[bool, list[str], str]:
     """Verify k-of-n Ed25519 signatures over meta['signed']. Returns (ok, valid_keyids, reason)."""
+    if not isinstance(meta, dict):
+        return False, [], "malformed metadata envelope"
     signed_body = meta.get("signed")
     sigs = meta.get("signatures")
     if not isinstance(signed_body, dict) or not isinstance(sigs, list):

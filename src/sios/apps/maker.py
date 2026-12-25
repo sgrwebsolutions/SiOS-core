@@ -334,7 +334,7 @@ def verify_app_in_sandbox(app_py: str, test_py: str, permissions: AppPermissions
             "python3 app.py --smoke"
         )
         if bwrap:
-            cmd = [bwrap, "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib"]
+            cmd = [bwrap, "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--cap-drop", "ALL", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib"]
             if Path("/lib64").exists():
                 cmd.extend(["--ro-bind", "/lib64", "/lib64"])
             if Path("/bin").exists():

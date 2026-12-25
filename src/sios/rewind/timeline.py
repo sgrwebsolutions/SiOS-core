@@ -305,16 +305,16 @@ def parse_rewind_request(text: str, *, now: datetime | None = None) -> ParsedRew
         or re.search(r"\b(\d+)\s*(минут|минуту|минуты|час|часа|часов|день|дня|дней|неделю|недели|недель)\s+назад\b", low)
     )
     if m_rel:
-        n = int(m_rel.group(1))
+        n = min(int(m_rel.group(1)), 3650 * 24 * 60)
         unit = m_rel.group(2)
         if unit.startswith(("min", "мин")):
             dt = cur - timedelta(minutes=n)
         elif unit.startswith(("h", "ч")):
-            dt = cur - timedelta(hours=n)
+            dt = cur - timedelta(hours=min(n, 3650 * 24))
         elif unit.startswith(("d", "j", "д")):
-            dt = cur - timedelta(days=n)
+            dt = cur - timedelta(days=min(n, 3650))
         else:
-            dt = cur - timedelta(weeks=n)
+            dt = cur - timedelta(weeks=min(n, 520))
         req.target_epoch = dt.timestamp()
         req.human_when = f"{n} {unit} ago"
         return req
