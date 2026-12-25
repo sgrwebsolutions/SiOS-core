@@ -1126,7 +1126,7 @@ def scenario_w_week_in_the_life(sys_real: RealGoalSystem) -> dict[str, Any]:
     from sios.power import FairShareLedger, PowerWorkerServer, borrow_deterministic_job
     from sios.privacy import build_weekly_receipt, load_privacy_policy, save_privacy_policy, verify_receipt
     from sios.resume import BrowserTab, DocumentEntry, SessionStore, export_encrypted_handoff
-    from sios.rewind import RewindEngine
+    from sios.rewind import RewindEngine, RewindStore
     old_home = os.environ.get("SIOS_HOME")
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
@@ -1135,8 +1135,9 @@ def scenario_w_week_in_the_life(sys_real: RealGoalSystem) -> dict[str, Any]:
             # 1. Rewind: create a snapshot of user workspace
             user_dir = base / "home"; user_dir.mkdir()
             (user_dir / "thesis.docx").write_text("Chapter 1: Cache Eviction", encoding="utf-8")
-            rw = RewindEngine(RewindStore(root=base / "rewind", source_dirs={"home": user_dir}))
-            snap_rw = rw.snapshot("before-voyage")
+            from sios.rewind import RewindStore
+            rw = RewindEngine(store=RewindStore(base / "rewind"), roots={"home": user_dir})
+            snap_rw = rw.snapshot(trigger="manual", label="before-voyage")
             # 2. App Maker: build + edit + opt-in share (logged to PrivacyLedger!)
             maker = AppMaker(root=base / "apps")
             ok_a, spec, _ = maker.build_app("a timer that beeps every 25 min", use_llm=False)
