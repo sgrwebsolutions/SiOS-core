@@ -832,6 +832,224 @@ def scenario_p_unsafe_refusal(sys_real: RealGoalSystem) -> dict[str, Any]:
         "error": "",
     }
 
+
+
+def scenario_af_self_improvement_e2e(_sys_real) -> dict:
+    """Scenario AF: Self-improvement loop E2E — observe, propose, adapt, sandbox, reject, canary rollback, chat, receipt, Rewind, TUF (ADR 0063)."""
+    t0 = time.monotonic()
+    checks: list[dict] = []
+
+    def chk(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    import tempfile
+    from sios.agent import Agent
+    from sios.config import update_config
+    from sios.goals.sandbox import run_script_in_sandbox
+    from sios.llm import MockLLM
+    from sios.modes import contribute_improvements, pull_improvements, set_contribute, set_mode, set_mother_remote
+    from sios.privacy.receipt import build_weekly_receipt, verify_receipt
+    from sios.rewind.store import RewindStore
+    from sios.self_improve.apply import rollback_last_improvement
+    from sios.self_improve.llm_propose import propose_and_learn_recipe
+    from sios.self_improve.loop import SelfImprovementLoop
+    from sios.self_improve.propose import ImprovementCandidate
+    from sios.updates.tuf import (
+        TUFVerifier,
+        UpdateUnit,
+        generate_maintainer_key,
+        make_root_metadata,
+        make_snapshot_metadata,
+        make_targets_metadata,
+        make_timestamp_metadata,
+        sign_metadata,
+    )
+
+    with tempfile.TemporaryDirectory(prefix="sios-e2e-af-") as td:
+        root = Path(td)
+        home = root / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        old_home = os.environ.get("SIOS_HOME")
+        os.environ["SIOS_HOME"] = str(home)
+        try:
+            # 1. Sandbox execution (with seccomp when bwrap is available)
+            sb = run_script_in_sandbox(
+                "import ctypes\nlibc=ctypes.CDLL('libc.so.6', use_errno=True)\n"
+                "print(libc.ptrace(0,0,0,0), ctypes.get_errno())\n",
+                language="python",
+                allow_network=False,
+            )
+            chk("sandbox_exec", sb.ok, f"backend={sb.sandbox_backend} seccomp={sb.seccomp_enabled} out={sb.stdout.strip()}")
+
+            # 2. Propose -> fail -> adapt -> measure -> apply + Rewind
+            calls = {"n": 0}
+
+            def _mock_llm(_prompt: str) -> tuple[str, float]:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    return "```python\nprint('bad')\n```", 0.01
+                return "```python\nimport json\nprint(json.dumps({'ok': True, 'items': 3}))\n```", 0.01
+
+            def _verify(out: str) -> tuple[bool, str]:
+                try:
+                    d = json.loads(out.strip())
+                    return (d.get("ok") is True and d.get("items") == 3), "ok"
+                except Exception as exc:
+                    return False, str(exc)
+
+            learned = propose_and_learn_recipe(
+                slug="e2e_af_summary",
+                goal_text="Produce structured summary JSON",
+                task_prompt="Print JSON with ok=True and items=3",
+                verify_stdout=_verify,
+                llm_call=_mock_llm,
+                model="e2e-mock",
+                max_attempts=3,
+                trials=3,
+                home=home,
+            )
+            chk("propose_adapt_apply", learned["ok"] and len(learned["attempts"]) == 2, str(learned.get("status")))
+
+            # 3. Regression rejection + protected-core guard + canary auto-rollback + manual rollback
+            loop = SelfImprovementLoop(home=home, trials=3)
+            tuning = home / "tuning.json"
+            tuning.write_text(json.dumps({"cache_ttl_s": 60}) + "\n", encoding="utf-8")
+
+            reg = loop.evaluate_and_apply(
+                ImprovementCandidate(
+                    id="af-reg",
+                    kind="config_tweak",
+                    title="Regressing tweak",
+                    why="e2e",
+                    fingerprint="af:reg",
+                    tuning_patch={"cache_ttl_s": 999},
+                    baseline_probe=lambda _p: 0.9,
+                    candidate_probe=lambda _p: 0.4,
+                )
+            )
+            chk("regression_rejected", reg.status == "rejected", reg.reason)
+
+            blk_boot = loop.evaluate_and_apply(
+                ImprovementCandidate(
+                    id="af-boot",
+                    kind="lab_patch",
+                    title="Touch boot",
+                    why="e2e",
+                    fingerprint="af:boot",
+                    files={"/boot/grub/grub.cfg": "x"},
+                    baseline_probe=lambda _p: 0.1,
+                    candidate_probe=lambda _p: 1.0,
+                )
+            )
+            blk_chat = loop.evaluate_and_apply(
+                ImprovementCandidate(
+                    id="af-chat",
+                    kind="lab_patch",
+                    title="Touch chat",
+                    why="e2e",
+                    fingerprint="af:chat",
+                    files={"src/sios/agent.py": "x"},
+                    baseline_probe=lambda _p: 0.1,
+                    candidate_probe=lambda _p: 1.0,
+                )
+            )
+            chk("boot_and_chat_protected", blk_boot.status == "rejected" and blk_chat.status == "rejected", "core blocked")
+
+            canary = loop.evaluate_and_apply(
+                ImprovementCandidate(
+                    id="af-canary",
+                    kind="config_tweak",
+                    title="Fails canary",
+                    why="e2e",
+                    fingerprint="af:canary",
+                    tuning_patch={"cache_ttl_s": 888},
+                    baseline_probe=lambda _p: 0.5,
+                    candidate_probe=lambda _p: 0.9,
+                ),
+                extra_health_check=lambda: (False, "canary failed"),
+            )
+            chk(
+                "canary_auto_rollback",
+                canary.status == "auto_rolled_back" and json.loads(tuning.read_text(encoding="utf-8"))["cache_ttl_s"] == 60,
+                canary.status,
+            )
+
+            applied = loop.evaluate_and_apply(
+                ImprovementCandidate(
+                    id="af-rb",
+                    kind="config_tweak",
+                    title="Applied then manually undone",
+                    why="e2e",
+                    fingerprint="af:rb",
+                    tuning_patch={"cache_ttl_s": 240},
+                    baseline_probe=lambda _p: 0.5,
+                    candidate_probe=lambda _p: 0.9,
+                )
+            )
+            rb_ok, _ = rollback_last_improvement()
+            chk(
+                "manual_rollback",
+                applied.status == "applied" and rb_ok and json.loads(tuning.read_text(encoding="utf-8"))["cache_ttl_s"] == 60,
+                f"applied={applied.status} rb_ok={rb_ok}",
+            )
+
+            # 4. Chat journal + Privacy Receipt + Rewind
+            turn = Agent(backend=MockLLM()).handle("what did you improve this week?")
+            chk("chat_journal", "Applied" in turn.reply and "Rejected" in turn.reply and "Undone" in turn.reply, turn.reply[:120])
+
+            receipt = build_weekly_receipt(home)
+            rec_ok, _ = verify_receipt(receipt, home)
+            si_sec = receipt["payload"].get("self_improvement") or {}
+            chk("privacy_receipt_section", rec_ok and si_sec.get("total_events", 0) >= 4, str(si_sec.get("counts")))
+
+            rw_snaps = [s for s in RewindStore(home / "rewind").load_index() if s.trigger == "self_improve"]
+            chk("rewind_checkpoints", len(rw_snaps) >= 2, f"count={len(rw_snaps)}")
+
+            # 5. Local refusal + Connected TUF signed check + opt-in contribute
+            set_mode("local")
+            chk("local_pull_refused", not pull_improvements(root=root)["ok"], "refused in local mode")
+
+            s1, k1 = generate_maintainer_key("m1")
+            s2, k2 = generate_maintainer_key("m2")
+            keys = {s1.node_id: k1, s2.node_id: k2}
+            roles = {r: {"keyids": [s1.node_id, s2.node_id], "threshold": 2} for r in ("root", "targets", "snapshot", "timestamp")}
+            root_meta = sign_metadata(make_root_metadata(version=1, keys=keys, roles=roles), [s1, s2])
+            unit = UpdateUnit(name="pack", kind="recipe", version="1.0.0", files={"recipes/learned/demo.json": "{}"})
+            targets = sign_metadata(make_targets_metadata(version=1, units=[unit]), [s1, s2])
+            snap = sign_metadata(make_snapshot_metadata(version=1, targets_meta=targets), [s1, s2])
+            ts = sign_metadata(make_timestamp_metadata(version=1, snapshot_meta=snap), [s1, s2])
+            verifier = TUFVerifier(root_meta)
+
+            bad_ts = json.loads(json.dumps(ts))
+            bad_ts["signed"]["version"] = 999
+            ok_bad, _, _ = verifier.verify_bundle(timestamp_meta=bad_ts, snapshot_meta=snap, targets_meta=targets, unit=unit)
+            ok_good, _, _ = verifier.verify_bundle(timestamp_meta=ts, snapshot_meta=snap, targets_meta=targets, unit=unit)
+            chk("tuf_signed_update_check", (not ok_bad) and ok_good, f"bad={ok_bad} good={ok_good}")
+
+            set_mode("connected")
+            set_mother_remote("https://example.invalid/mother.git")
+            (root / ".git").mkdir(exist_ok=True)
+            set_contribute(False)
+            c_off = contribute_improvements(root=root)
+            set_contribute(True)
+            c_on = contribute_improvements(root=root)
+            chk("opt_in_contribute", (not c_off["ok"]) and c_on["ok"] and Path(c_on["bundle_path"]).exists(), str(c_on.get("ok")))
+        finally:
+            if old_home is None:
+                os.environ.pop("SIOS_HOME", None)
+            else:
+                os.environ["SIOS_HOME"] = old_home
+
+    passed = all(c["ok"] for c in checks)
+    return {
+        "id": "scenario_af_self_improvement_e2e",
+        "title": "Scenario AF: Self-Improvement Loop E2E (Observe -> Propose -> Sandbox -> Measure -> Apply/Reject/Rollback)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "checks": checks,
+    }
+
+
 def write_markdown(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# SiOS Stage 7 — Real End-to-End Proof Results",
@@ -1940,6 +2158,11 @@ def main() -> int:
     res_ae = scenario_ae_family_guest_accessibility(sys_real)
     scenarios.append(res_ae)
     print(f"[E2E] Scenario AE: {'PASS' if res_ae['passed'] else 'FAIL'} ({res_ae['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AF: Self-improvement loop E2E...", flush=True)
+    res_af = scenario_af_self_improvement_e2e(sys_real)
+    scenarios.append(res_af)
+    print(f"[E2E] Scenario AF: {'PASS' if res_af['passed'] else 'FAIL'} ({res_af['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

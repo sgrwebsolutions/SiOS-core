@@ -52,28 +52,32 @@ def _run_invariant_tests(sandbox_root: Path) -> tuple[bool, str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(sandbox_root / "src") + os.pathsep + env.get("PYTHONPATH", "")
     env["SIOS_ROOT"] = str(sandbox_root)
-    env["SIOS_HOME"] = str(Path(tempfile.mkdtemp(prefix="sios-si-test-home-")))
+    tmp_test_home = Path(tempfile.mkdtemp(prefix="sios-si-test-home-"))
+    env["SIOS_HOME"] = str(tmp_test_home)
     env["SIOS_SANDBOX"] = "1"
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "unittest",
-            "tests.test_lab",
-            "tests.test_hardware",
-            "tests.test_protected",
-            "tests.test_recovery",
-            "-q",
-        ],
-        cwd=str(sandbox_root),
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=90,
-    )
-    out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-    return proc.returncode == 0, out
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "tests.test_lab",
+                "tests.test_hardware",
+                "tests.test_protected",
+                "tests.test_recovery",
+                "-q",
+            ],
+            cwd=str(sandbox_root),
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        return proc.returncode == 0, out
+    finally:
+        shutil.rmtree(tmp_test_home, ignore_errors=True)
 
 
 def test_candidate_in_isolation(

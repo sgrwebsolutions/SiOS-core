@@ -139,6 +139,27 @@ def watchdog_health_check(
         except Exception as exc:
             return False, f"Core health check failed importing {mod}: {exc}"
 
+    # Boot + chat canary: verify protected boot/chat guards intact and chat responds
+    try:
+        from sios.protected import is_core_path, is_system_protected
+
+        if not is_system_protected("/boot/grub/grub.cfg"):
+            return False, "Boot canary failed: /boot/grub/grub.cfg is not protected"
+        if not is_core_path(project_root() / "src/sios/agent.py", root=project_root()):
+            return False, "Chat canary failed: src/sios/agent.py is not protected"
+    except Exception as exc:
+        return False, f"Boot canary raised: {exc}"
+
+    try:
+        from sios.agent import Agent
+        from sios.llm import MockLLM
+
+        canary_turn = Agent(backend=MockLLM()).handle("what did you improve this week?")
+        if not (canary_turn and isinstance(canary_turn.reply, str) and canary_turn.reply.strip()):
+            return False, "Chat canary failed: empty reply"
+    except Exception as exc:
+        return False, f"Chat canary raised: {exc}"
+
     if candidate.post_apply_probe is not None:
         try:
             ok, msg = candidate.post_apply_probe()
@@ -283,6 +304,26 @@ def apply_candidate_with_watchdog(
             details={"rollback_ok": rb_ok, "health_msg": health_msg},
         )
 
+    # Record a lightweight Rewind checkpoint so the improvement appears in Rewind
+    rewind_snap_id = ""
+    try:
+        from sios.rewind.store import RewindStore
+
+        rw_roots: dict[str, Path] = {}
+        for scope_name, rel_dir in (("improve", "improve"), ("recipes", "recipes/learned")):
+            d = home_p / rel_dir
+            d.mkdir(parents=True, exist_ok=True)
+            rw_roots[scope_name] = d
+        rw_meta = RewindStore(home_p / "rewind").create_snapshot(
+            rw_roots,
+            trigger="self_improve",
+            label=f"Self-improve: {candidate.title[:60]}",
+            extra={"candidate_id": candidate.id, "snapshot_id": snap_id},
+        )
+        rewind_snap_id = rw_meta.id
+    except Exception:
+        rewind_snap_id = ""
+
     # Optional opt-in Ants sharing
     shared, share_msg = share_improvement_via_ants(candidate, report)
 
@@ -293,7 +334,7 @@ def apply_candidate_with_watchdog(
         reason=health_msg,
         shared_via_ants=shared,
         what_changed=", ".join(changed_desc),
-        details={"ants_share": share_msg},
+        details={"ants_share": share_msg, "rewind_snapshot_id": rewind_snap_id},
     )
 
 
@@ -301,7 +342,7 @@ def rollback_last_improvement(*, lang: str = "en") -> tuple[bool, str]:
     """One-command rollback of the most recently applied self-improvement."""
     try:
         from sios.rewind.engine import auto_snapshot_hook
-        auto_snapshot_hook("pre_self_improve", label=f"Before self-improve: {candidate.id}")
+        auto_snapshot_hook("pre_self_improve_rollback", label="Before self-improve rollback")
     except Exception:
         pass
     entries = read_journal(limit=100)
