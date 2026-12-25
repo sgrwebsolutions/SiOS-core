@@ -55,6 +55,15 @@ def _camera_mic_section() -> dict:
 
 
 
+def _games_section(base_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        from sios.games.readiness import games_privacy_receipt_section
+
+        return games_privacy_receipt_section(base_dir)
+    except Exception:
+        return {"stores_preinstalled": False, "telemetry_shared": False}
+
+
 def _model_upgrades_section(base_dir: Path | None = None) -> dict[str, Any]:
     try:
         from sios.brain.manager import brain_privacy_receipt_section
@@ -150,6 +159,7 @@ def build_weekly_receipt(
         "backup": _backup_section(),
         "self_improvement": _self_improvement_section(base_dir),
         "model_upgrades": _model_upgrades_section(base_dir),
+        "games": _games_section(base_dir),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),

@@ -546,9 +546,9 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
     )
 
     m_play = re.search(
-        r"(?:i\s+(?:wanna|want\s+to)\s+play|let'?s\s+play|play|launch\s+game|"
-        r"listen\s+to|je\s+veux\s+jouer\s+à|jou(?:es?|tes?)|écouter|"
-        r"хочу\s+поиграть\s+в|поиграть\s+в|играть\s+в)\s+(.+)",
+        r"(?:i\s+(?:wanna|want\s+to)\s+(?:play|run)|let'?s\s+play|play|launch\s+game|"
+        r"listen\s+to|je\s+veux\s+(?:jouer\s+à|lancer)|jou(?:es?|tes?)|écouter|"
+        r"хочу\s+(?:поиграть\s+в|запустить)|поиграть\s+в|играть\s+в)\s+(.+)",
         raw,
         re.I,
     )
@@ -592,7 +592,7 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
                     "gamemode",
                     "game_installed",
                 ],
-                ready_title="Everything is ready. You wanna play now?",
+                ready_title=("Tout est prêt. Tu veux jouer maintenant ?" if lang == "fr" else ("Всё готово. Хочешь поиграть сейчас?" if lang == "ru" else "Everything is ready. You wanna play now?")),
                 ready_primary_label="Play now",
                 ready_secondary_label="Later",
                 suppress_helper_while_active=True,
