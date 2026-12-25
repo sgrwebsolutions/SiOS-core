@@ -2518,6 +2518,98 @@ def scenario_aj_ants_hive_blockchain(sys_real: Path) -> dict[str, Any]:
             os.environ["SIOS_HOME"] = old_home
 
 
+
+def scenario_ak_breath_shell_integration(sys_real: Path) -> dict[str, Any]:
+    """Scenario AK: Breath Evolved Live Shell Integration & UX/A11y Bridge (ADR 0068)."""
+    t0 = time.monotonic()
+    import http.client
+    import tempfile
+    from sios.ui.web_shell import BreathShellServer
+
+    work = Path(tempfile.mkdtemp(prefix="sios_e2e_ak_"))
+    old_home = os.environ.get("SIOS_HOME")
+    os.environ["SIOS_HOME"] = str(work)
+    srv = BreathShellServer(host="127.0.0.1", port=0, base_dir=work)
+    host, port = srv.start()
+    try:
+        def _req(method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
+            conn = http.client.HTTPConnection(host, port, timeout=5)
+            try:
+                if body is not None:
+                    conn.request(method, path, body=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"})
+                else:
+                    conn.request(method, path)
+                resp = conn.getresponse()
+                return resp.status, resp.read()
+            finally:
+                conn.close()
+
+        sc_idx, html = _req("GET", "/")
+        sc_orb, orb_b = _req("GET", "/assets/glass/home.png")
+        sc_fld, fld_b = _req("GET", "/assets/icons/folder-home.svg")
+        sc_fav, _ = _req("GET", "/favicon.ico")
+        assets_ok = (
+            sc_idx == 200
+            and b"What do you want to do today?" in html
+            and sc_orb == 200
+            and len(orb_b) > 1000
+            and sc_fld == 200
+            and len(fld_b) > 100
+            and sc_fav == 200
+        )
+
+        # Localization EN/FR/RU + Ants strictly OFF by default
+        ov_en = json.loads(_req("GET", "/api/overview?lang=en")[1])
+        ov_fr = json.loads(_req("GET", "/api/overview?lang=fr")[1])
+        ov_ru = json.loads(_req("GET", "/api/overview?lang=ru")[1])
+        l10n_ok = (
+            ov_en["copy"]["prompt"] == "What do you want to do today?"
+            and "aujourd'hui" in ov_fr["copy"]["prompt"]
+            and "сегодня" in ov_ru["copy"]["prompt"]
+            and ov_en["ants"]["enabled"] is False
+            and ov_en["ants"]["default_off"] is True
+        )
+
+        # Wired intents + Manual Mode + Struggle Helper + Verify My Privacy
+        c_man = json.loads(_req("POST", "/api/chat", {"text": "I wanna use the pc manually"})[1])
+        c_game = json.loads(_req("POST", "/api/chat", {"text": "I wanna run Cyberpunk"})[1])
+        c_dmg = json.loads(_req("POST", "/api/chat", {"text": "open VLC.dmg"})[1])
+        c_priv = json.loads(_req("POST", "/api/chat", {"text": "prove my privacy on Ants"})[1])
+        h1 = json.loads(_req("POST", "/api/helper/trigger", {"target": "report.docx", "lang": "en"})[1])
+        h2 = json.loads(_req("POST", "/api/helper/respond", {"reply": "yes"})[1])
+        h3 = json.loads(_req("POST", "/api/helper/respond", {"reply": "yes"})[1])
+        wiring_ok = (
+            c_man["action"] == "switch_manual"
+            and c_game["card"] == "games"
+            and c_dmg["card"] == "open_anything"
+            and c_priv["card"] == "ants_privacy"
+            and h1["prompt"] == "Do you want some help?"
+            and "wanted to do" in h2["prompt"].lower()
+            and h3["state"] == "done"
+            and bool(h3.get("rewind_snapshot_id"))
+        )
+
+        passed = assets_ok and l10n_ok and wiring_ok
+        return {
+            "id": "AK",
+            "title": "Scenario AK: Breath Evolved Live Shell Integration & UX",
+            "passed": passed,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "verification": "Original glossy glass orb + SVG folder icons served, EN/FR/RU prompts, Ants default-OFF + Verify My Privacy, Proton Games, Open Anything, Manual Mode + Struggle Helper Rewind",
+            "checks": {
+                "assets_and_icons": assets_ok,
+                "localization_and_default_off": l10n_ok,
+                "wired_features_and_helper": wiring_ok,
+            },
+        }
+    finally:
+        srv.stop()
+        if old_home is None:
+            os.environ.pop("SIOS_HOME", None)
+        else:
+            os.environ["SIOS_HOME"] = old_home
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -2711,6 +2803,11 @@ def main() -> int:
     res_aj = scenario_aj_ants_hive_blockchain(sys_real)
     scenarios.append(res_aj)
     print(f"[E2E] Scenario AJ: {'PASS' if res_aj['passed'] else 'FAIL'} ({res_aj['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AK: Breath Evolved Live Shell Integration & UX...", flush=True)
+    res_ak = scenario_ak_breath_shell_integration(sys_real)
+    scenarios.append(res_ak)
+    print(f"[E2E] Scenario AK: {'PASS' if res_ak['passed'] else 'FAIL'} ({res_ak['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

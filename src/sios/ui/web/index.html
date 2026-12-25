@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SiOS — Breath Evolved</title>
+<link rel="icon" type="image/png" href="/assets/glass/home.png">
+<style>
+:root {
+  --bg-start: #f8f5f0;
+  --bg-mid: #f3eff7;
+  --bg-end: #eef4fa;
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.9);
+  --text-primary: #181a24;
+  --text-secondary: #52586b;
+  --accent: #5e6ad2;
+  --accent-warm: #e67e66;
+  --blur: 18px;
+  --font-scale: 1;
+}
+body.high-contrast {
+  --bg-start: #ffffff; --bg-mid: #ffffff; --bg-end: #ffffff;
+  --glass-bg: #ffffff; --glass-border: #111111;
+  --text-primary: #000000; --text-secondary: #1a1a1a; --accent: #0033cc;
+}
+body.large-text { --font-scale: 1.22; }
+body.glass-lite { --blur: 0px; --glass-bg: rgba(255, 255, 255, 0.94); }
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; min-height: 100vh; overflow-x: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: calc(15px * var(--font-scale));
+  color: var(--text-primary);
+  background: linear-gradient(135deg, var(--bg-start) 0%, var(--bg-mid) 52%, var(--bg-end) 100%);
+}
+button:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+.topbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 18px; flex-wrap: wrap;
+}
+.brand { font-weight: 700; letter-spacing: -0.02em; font-size: 1.05em; display: flex; align-items: center; gap: 8px; }
+.pill-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pill-btn {
+  background: var(--glass-bg); border: 1px solid var(--glass-border);
+  backdrop-filter: blur(var(--blur)); border-radius: 999px;
+  padding: 6px 13px; color: var(--text-primary); cursor: pointer;
+  font-size: 0.88em; font-weight: 500; box-shadow: 0 2px 10px rgba(24,26,36,0.06);
+}
+.pill-btn:hover { background: rgba(255,255,255,0.92); }
+.pill-btn.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.breath-stage {
+  max-width: 980px; margin: 0 auto; padding: 8px 18px 28px;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+}
+.glass-orb-wrap {
+  width: clamp(140px, 22vh, 230px); height: clamp(140px, 22vh, 230px);
+  display: flex; align-items: center; justify-content: center; position: relative;
+}
+.glass-orb-img {
+  width: 100%; height: 100%; object-fit: contain;
+  filter: drop-shadow(0 14px 28px rgba(94, 106, 210, 0.22));
+  animation: gentleBreath 5.2s ease-in-out infinite;
+}
+body.reduced-motion .glass-orb-img { animation: none; }
+@keyframes gentleBreath {
+  0%, 100% { transform: scale(1) translateY(0px); }
+  50% { transform: scale(1.035) translateY(-4px); }
+}
+.glass-bar-form {
+  width: 100%; max-width: 680px; display: flex; align-items: center; gap: 8px;
+  background: var(--glass-bg); border: 1.5px solid var(--glass-border);
+  backdrop-filter: blur(var(--blur)); border-radius: 26px; padding: 8px 10px 8px 18px;
+  box-shadow: 0 12px 34px rgba(24, 26, 36, 0.09);
+}
+.glass-bar-input {
+  flex: 1; min-width: 0; border: none; background: transparent; color: var(--text-primary);
+  font-size: 1.05em; outline: none;
+}
+.glass-bar-submit {
+  background: var(--accent); color: #fff; border: none; border-radius: 18px;
+  padding: 8px 16px; font-weight: 600; cursor: pointer;
+}
+.reply-banner {
+  width: 100%; max-width: 680px; background: var(--glass-bg); border: 1px solid var(--glass-border);
+  border-radius: 16px; padding: 10px 16px; font-size: 0.94em; color: var(--text-primary);
+  display: none;
+}
+.reply-banner.visible { display: block; }
+.quick-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 780px; }
+.cards-grid {
+  width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px; margin-top: 6px;
+}
+.card {
+  background: var(--glass-bg); border: 1px solid var(--glass-border);
+  backdrop-filter: blur(var(--blur)); border-radius: 18px; padding: 14px 16px;
+  box-shadow: 0 6px 20px rgba(24, 26, 36, 0.05);
+}
+.card h2 { margin: 0 0 6px; font-size: 0.96em; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card p { margin: 4px 0; font-size: 0.86em; color: var(--text-secondary); line-height: 1.4; }
+.badge {
+  display: inline-block; font-size: 0.75em; padding: 2px 8px; border-radius: 999px;
+  background: rgba(94, 106, 210, 0.14); color: var(--accent); font-weight: 600;
+}
+.badge.off { background: rgba(82, 88, 107, 0.14); color: var(--text-secondary); }
+.card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mini-btn {
+  font-size: 0.8em; padding: 5px 10px; border-radius: 10px;
+  border: 1px solid rgba(24,26,36,0.14); background: rgba(255,255,255,0.85);
+  color: var(--text-primary); cursor: pointer;
+}
+/* Manual Mode Desktop */
+.manual-desktop { display: none; max-width: 1120px; margin: 0 auto; padding: 10px 18px 28px; }
+.manual-desktop.active { display: block; }
+.breath-stage.hidden { display: none; }
+.manual-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  background: var(--glass-bg); border: 1px solid var(--glass-border); border-radius: 16px;
+  padding: 10px 14px; margin-bottom: 14px;
+}
+.folder-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 12px;
+}
+.desktop-item {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  background: var(--glass-bg); border: 1px solid var(--glass-border); border-radius: 14px;
+  padding: 12px 8px; cursor: pointer; text-align: center;
+}
+.desktop-item img { width: 44px; height: 44px; display: block; }
+.desktop-item span { font-size: 0.84em; font-weight: 500; word-break: break-word; }
+/* Struggle Helper Toast */
+.helper-toast {
+  position: fixed; right: 18px; bottom: 18px; max-width: 360px; z-index: 40;
+  background: rgba(255, 255, 255, 0.96); border: 1.5px solid var(--accent);
+  border-radius: 18px; padding: 14px 16px; box-shadow: 0 14px 36px rgba(24,26,36,0.16);
+  display: none;
+}
+.helper-toast.visible { display: block; }
+.helper-toast p { margin: 0 0 10px; font-weight: 600; font-size: 0.92em; }
+</style>
+</head>
+<body>
+<header class="topbar" role="banner">
+  <div class="brand" aria-label="SiOS Breath Evolved"><span>SiOS</span><span class="badge" id="tier-badge">mid</span></div>
+  <nav class="pill-row" aria-label="Shell controls">
+    <select id="lang-select" class="pill-btn" aria-label="Language">
+      <option value="en">EN</option>
+      <option value="fr">FR</option>
+      <option value="ru">RU</option>
+    </select>
+    <select id="family-select" class="pill-btn" aria-label="User profile">
+      <option value="owner">Owner</option>
+      <option value="family_member">Family</option>
+      <option value="guest">Guest</option>
+    </select>
+    <button type="button" id="btn-large-text" class="pill-btn" aria-pressed="false">A+</button>
+    <button type="button" id="btn-high-contrast" class="pill-btn" aria-pressed="false">Contrast</button>
+    <button type="button" id="btn-reduced-motion" class="pill-btn" aria-pressed="false">Still</button>
+    <button type="button" id="btn-mode-toggle" class="pill-btn">Use PC manually</button>
+  </nav>
+</header>
+
+<main id="breath-stage" class="breath-stage" role="main" aria-label="Breath Evolved Shell">
+  <div class="glass-orb-wrap" aria-label="Iridescent Breath glass form">
+    <img id="glass-orb" class="glass-orb-img" src="/assets/glass/home.png" alt="SiOS iridescent multi-lobed glass form">
+  </div>
+
+  <form id="chat-form" class="glass-bar-form" role="search" aria-label="Ask SiOS">
+    <input id="chat-input" class="glass-bar-input" type="text" placeholder="What do you want to do today?" aria-label="What do you want to do today?" autocomplete="off">
+    <button id="chat-submit" class="glass-bar-submit" type="submit">Go</button>
+  </form>
+
+  <div id="reply-banner" class="reply-banner" role="status" aria-live="polite"></div>
+
+  <div class="quick-chips" role="group" aria-label="Quick intents">
+    <button type="button" class="pill-btn" data-prompt="what did you improve this week?">Self-Improvements</button>
+    <button type="button" class="pill-btn" data-prompt="which brain am I using?">Brain &amp; Model Scout</button>
+    <button type="button" class="pill-btn" data-prompt="I wanna run Cyberpunk">Games (Proton)</button>
+    <button type="button" class="pill-btn" data-prompt="open VLC.dmg">Open Anything</button>
+    <button type="button" class="pill-btn" data-prompt="prove my privacy on Ants">Verify My Privacy</button>
+    <button type="button" class="pill-btn" data-prompt="I wanna use the pc manually">Manual Mode</button>
+  </div>
+
+  <section class="cards-grid" aria-label="Wired SiOS capabilities">
+    <article class="card" id="card-brain">
+      <h2>Brain &amp; Model Scout <span class="badge" id="brain-tier">mid</span></h2>
+      <p id="brain-text">Loading active local model...</p>
+      <div class="card-actions"><button type="button" class="mini-btn" id="btn-brain-upgrade">Check upgrades</button></div>
+    </article>
+    <article class="card" id="card-self-improve">
+      <h2>Self-Improvement Log <span class="badge" id="si-count">0</span></h2>
+      <p id="si-text">Checking recent improvements...</p>
+      <div class="card-actions"><button type="button" class="mini-btn" id="btn-si-rollback">Rollback last</button></div>
+    </article>
+    <article class="card" id="card-games">
+      <h2>Proton Games &amp; Readiness</h2>
+      <p id="games-text">Steam, Epic/Heroic, GOG, or local .exe with anti-cheat check.</p>
+      <div class="card-actions"><button type="button" class="mini-btn" id="btn-games-check">Check Cyberpunk 2077</button></div>
+    </article>
+    <article class="card" id="card-open">
+      <h2>Universal Open Anything</h2>
+      <p id="open-text">.dmg, .exe, .msi, .AppImage, .deb, .rpm, .flatpakref, archives &amp; magic bytes.</p>
+      <div class="card-actions"><button type="button" class="mini-btn" id="btn-open-dmg">Test VLC.dmg</button></div>
+    </article>
+    <article class="card" id="card-ants">
+      <h2>Ants Hive &amp; Privacy Proof <span class="badge off" id="ants-badge">OFF</span></h2>
+      <p id="ants-text">Strictly OFF by default (opt-in only).</p>
+      <div class="card-actions">
+        <button type="button" class="mini-btn" id="btn-ants-toggle">Turn Ants ON (opt-in)</button>
+        <button type="button" class="mini-btn" id="btn-verify-privacy">Verify My Privacy</button>
+      </div>
+    </article>
+    <article class="card" id="card-signature">
+      <h2>Signature Features &amp; System</h2>
+      <p id="sig-text">Rewind • Pick up where I left off • Borrow Power • App Maker • Offline Catch-Up • Privacy Receipt • Peripherals • Encrypted Backup &amp; Phone QR.</p>
+      <div class="card-actions"><button type="button" class="mini-btn" id="btn-privacy-receipt">Weekly Receipt</button></div>
+    </article>
+  </section>
+</main>
+
+<section id="manual-desktop" class="manual-desktop" aria-label="Manual Mode Desktop">
+  <div class="manual-bar">
+    <div class="pill-row">
+      <img src="/assets/icons/icon-apps.svg" alt="Apps" width="22" height="22">
+      <strong>Manual Mode</strong>
+      <img src="/assets/icons/icon-wifi.svg" alt="Wi-Fi" width="18" height="18">
+      <img src="/assets/icons/icon-sound.svg" alt="Sound" width="18" height="18">
+      <img src="/assets/icons/icon-bluetooth.svg" alt="Bluetooth" width="18" height="18">
+    </div>
+    <div class="pill-row">
+      <button type="button" id="btn-sim-struggle" class="mini-btn">Test Struggle Helper</button>
+      <button type="button" id="btn-back-breath" class="pill-btn active">Back to Breath</button>
+    </div>
+  </div>
+  <div class="folder-grid" role="list" aria-label="Desktop folders and apps">
+    <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/folder-home.svg" alt="Home folder"><span>Home</span></button>
+    <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/folder-generic.svg" alt="Documents folder"><span>Documents</span></button>
+    <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/folder-generic.svg" alt="Downloads folder"><span>Downloads</span></button>
+    <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/file-doc.svg" alt="Report document"><span>report.docx</span></button>
+    <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/file-code.svg" alt="Code files"><span>Projects</span></button>
+    <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/file-video.svg" alt="Media folder"><span>Videos</span></button>
+    <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/icon-terminal.svg" alt="Terminal"><span>Terminal</span></button>
+    <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/icon-settings.svg" alt="Settings"><span>Settings</span></button>
+  </div>
+</section>
+
+<aside id="helper-toast" class="helper-toast" role="dialog" aria-label="Manual Mode Struggle Helper">
+  <p id="helper-prompt">Do you want some help?</p>
+  <div class="card-actions">
+    <button type="button" id="helper-yes" class="glass-bar-submit">Yes</button>
+    <button type="button" id="helper-no" class="mini-btn">No thanks</button>
+  </div>
+</aside>
+
+<script>
+(() => {
+  let currentLang = "en";
+  let antsEnabled = false;
+  const $ = (id) => document.getElementById(id);
+  const showReply = (msg) => {
+    const el = $("reply-banner");
+    el.textContent = msg;
+    el.classList.add("visible");
+  };
+  const setMode = (manual) => {
+    $("breath-stage").classList.toggle("hidden", manual);
+    $("manual-desktop").classList.toggle("active", manual);
+    $("btn-mode-toggle").textContent = manual ? $("btn-back-breath").textContent : (window.__copy?.manual_btn || "Use PC manually");
+  };
+  const loadOverview = async () => {
+    const res = await fetch(`/api/overview?lang=${encodeURIComponent(currentLang)}`);
+    const d = await res.json();
+    window.__copy = d.copy;
+    $("chat-input").placeholder = d.copy.prompt;
+    $("chat-input").setAttribute("aria-label", d.copy.prompt);
+    $("chat-submit").textContent = d.copy.send;
+    $("btn-back-breath").textContent = d.copy.breath_btn;
+    $("btn-mode-toggle").textContent = $("manual-desktop").classList.contains("active") ? d.copy.breath_btn : d.copy.manual_btn;
+    $("btn-verify-privacy").textContent = d.copy.verify_privacy;
+    $("tier-badge").textContent = d.brain.tier || "mid";
+    $("brain-tier").textContent = d.brain.tier || "mid";
+    $("brain-text").textContent = `${d.brain.active_model || "local"} (${d.brain.tier || "mid"} tier)`;
+    $("si-count").textContent = String(d.self_improve.count || 0);
+    $("si-text").textContent = d.self_improve.summary;
+    antsEnabled = Boolean(d.ants.enabled);
+    $("ants-badge").textContent = antsEnabled ? "ON" : "OFF";
+    $("ants-badge").classList.toggle("off", !antsEnabled);
+    $("ants-text").textContent = d.ants.status_text;
+    $("btn-ants-toggle").textContent = antsEnabled ? "Turn Ants OFF (Kill-switch)" : "Turn Ants ON (opt-in)";
+    $("sig-text").textContent = `Rewind • Resume • Borrow Power • App Maker • Offline • Privacy Receipt (${d.privacy_receipt.total_bytes_sent} B sent, ${d.privacy_receipt.encrypted_pct}% encrypted) • Peripherals • Backup & Phone QR`;
+  };
+  const sendChat = async (text) => {
+    if (!text.trim()) return;
+    $("glass-orb").src = "/assets/glass/work_shell.png";
+    const res = await fetch("/api/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, lang: currentLang })
+    });
+    const d = await res.json();
+    $("glass-orb").src = "/assets/glass/ready.png";
+    showReply(d.reply || "");
+    if (d.action === "switch_manual") setMode(true);
+    if (d.action === "switch_breath") setMode(false);
+    if (d.card === "games" && d.data) $("games-text").textContent = `${d.data.game}: ${d.data.prompt}`;
+    if (d.card === "open_anything" && d.data) $("open-text").textContent = d.data.recommended_action || d.data.message || "";
+    if (d.card === "ants_privacy" && d.data) $("ants-text").textContent = d.data.explanation;
+  };
+  $("chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = $("chat-input").value;
+    $("chat-input").value = "";
+    sendChat(val);
+  });
+  document.querySelectorAll("[data-prompt]").forEach((btn) => {
+    btn.addEventListener("click", () => sendChat(btn.getAttribute("data-prompt") || ""));
+  });
+  $("btn-mode-toggle").addEventListener("click", () => setMode(!$("manual-desktop").classList.contains("active")));
+  $("btn-back-breath").addEventListener("click", () => setMode(false));
+  $("lang-select").addEventListener("change", (e) => { currentLang = e.target.value; loadOverview(); });
+  $("family-select").addEventListener("change", async (e) => {
+    await fetch("/api/family", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile: e.target.value }) });
+    showReply(`Switched profile to ${e.target.value}.`);
+  });
+  const bindA11y = (btnId, cls, key) => {
+    $(btnId).addEventListener("click", async () => {
+      const on = document.body.classList.toggle(cls);
+      $(btnId).setAttribute("aria-pressed", String(on));
+      $(btnId).classList.toggle("active", on);
+      await fetch("/api/accessibility", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: on }) });
+    });
+  };
+  bindA11y("btn-large-text", "large-text", "large_text");
+  bindA11y("btn-high-contrast", "high-contrast", "high_contrast");
+  bindA11y("btn-reduced-motion", "reduced-motion", "reduced_motion");
+  $("btn-brain-upgrade").addEventListener("click", async () => {
+    const r = await (await fetch("/api/brain/upgrade", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json();
+    $("brain-text").textContent = r.message;
+  });
+  $("btn-si-rollback").addEventListener("click", async () => {
+    const r = await (await fetch("/api/self-improve/rollback", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json();
+    showReply("Rollback checked: " + JSON.stringify(r.result || r.message || "ok"));
+  });
+  $("btn-games-check").addEventListener("click", () => sendChat("I wanna run Cyberpunk"));
+  $("btn-open-dmg").addEventListener("click", () => sendChat("open VLC.dmg"));
+  $("btn-ants-toggle").addEventListener("click", async () => {
+    const r = await (await fetch("/api/ants/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: !antsEnabled }) })).json();
+    antsEnabled = Boolean(r.enabled);
+    $("ants-badge").textContent = antsEnabled ? "ON" : "OFF";
+    $("ants-badge").classList.toggle("off", !antsEnabled);
+    $("ants-text").textContent = r.status_text;
+    $("btn-ants-toggle").textContent = antsEnabled ? "Turn Ants OFF (Kill-switch)" : "Turn Ants ON (opt-in)";
+  });
+  $("btn-verify-privacy").addEventListener("click", () => sendChat("prove my privacy on Ants"));
+  $("btn-privacy-receipt").addEventListener("click", async () => {
+    const r = await (await fetch("/api/privacy-receipt")).json();
+    showReply(`Weekly Privacy Receipt signed: ${r.payload.total_bytes_sent} B sent, ${r.payload.encrypted_pct}% encrypted, Merkle root ${r.payload.merkle_root.slice(0,16)}...`);
+  });
+  $("btn-sim-struggle").addEventListener("click", async () => {
+    const r = await (await fetch("/api/helper/trigger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target: "report.docx", lang: currentLang }) })).json();
+    $("helper-prompt").textContent = r.prompt;
+    $("helper-toast").classList.add("visible");
+  });
+  $("helper-yes").addEventListener("click", async () => {
+    const r = await (await fetch("/api/helper/respond", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reply: "yes" }) })).json();
+    $("helper-prompt").textContent = r.prompt;
+    if (r.state === "done") {
+      showReply(r.prompt + (r.rewind_snapshot_id ? ` (Rewind: ${r.rewind_snapshot_id})` : ""));
+      $("helper-toast").classList.remove("visible");
+    }
+  });
+  $("helper-no").addEventListener("click", async () => {
+    await fetch("/api/helper/respond", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reply: "no" }) });
+    $("helper-toast").classList.remove("visible");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") $("helper-toast").classList.remove("visible");
+    if (e.code === "Space" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "BUTTON") {
+      e.preventDefault();
+      showReply("Push-to-talk listening (local Whisper)...");
+    }
+  });
+  loadOverview();
+})();
+</script>
+</body>
+</html>
