@@ -14,7 +14,9 @@ def build_agent(*args, **kwargs):
     return _build_agent(*args, **kwargs)
 from sios.config import load_config, run_first_boot
 from sios.core.recovery import recover
-from sios.demo import run_demo
+def run_demo(*args, **kwargs):
+    from sios.demo import run_demo as _run_demo
+    return _run_demo(*args, **kwargs)
 from sios.hardware import adapt, detect_hardware, dump_profile, format_hardware_report
 from sios.improve import read_log, rollback_last, run_improvement_cycle
 from sios.installer import (
@@ -39,7 +41,9 @@ def add_hive_parser(*args, **kwargs):
 def add_updates_parsers(*args, **kwargs):
     from sios.updates.cli import add_updates_parsers as _add_updates_parsers
     return _add_updates_parsers(*args, **kwargs)
-from sios.games.cli import add_games_parser
+def add_games_parser(*args, **kwargs):
+    from sios.games.cli import add_games_parser as _add_games_parser
+    return _add_games_parser(*args, **kwargs)
 from sios.paths import ensure_home
 
 

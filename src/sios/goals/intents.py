@@ -250,13 +250,15 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
         )
     # 0a6. Weekly Privacy Receipt & Kill Switch (EN / FR / RU)
     if re.search(
-        r"(?:what did my pc share|privacy receipt|verify (?:my )?privacy|ants kill switch|" 
-        r"qu'est-ce que mon pc a partag[ée]|re[çc]u de confidentialit[ée]|coupe-circuit ants|" 
-        r"что мой пк отправил|квитанция приватности|проверить приватность|рубильник ants)",
+        r"(?:what did my pc share|privacy receipt|verify (?:my )?privacy|prove my privacy on ants|ants privacy proof|ants kill switch|" 
+        r"qu'est-ce que mon pc a partag[ée]|re[çc]u de confidentialit[ée]|prouve ma vie priv[ée]e sur ants|coupe-circuit ants|" 
+        r"что мой пк отправил|квитанция приватности|проверить приватность|докажи мою приватность в ants|рубильник ants)",
         lower,
     ):
         if re.search(r"kill switch|coupe-circuit|рубильник", lower):
             action_mode = "kill_switch"
+        elif re.search(r"prove my privacy|ants privacy proof|prouve ma vie priv|докажи мою приватность", lower):
+            action_mode = "ants_proof"
         elif re.search(r"verify|v[ée]rifier|проверить", lower):
             action_mode = "verify"
         else:

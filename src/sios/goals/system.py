@@ -668,6 +668,12 @@ class SimulatedGoalSystem:
                 pol.ants_kill_switch = True
                 save_privacy_policy(pol)
                 return True, "Ants network kill switch is now ON — all P2P/power/sharing outbound traffic is blocked.", None
+            if mode == "ants_proof":
+                from sios.ants.verify_privacy import build_privacy_proof_bundle, verify_privacy_proof_bundle
+
+                bundle = build_privacy_proof_bundle(lang=str(params.get("lang") or "en"))
+                ok_p, _rep = verify_privacy_proof_bundle(bundle)
+                return ok_p, bundle["payload"]["plain_english_explanation"], None
             rec = build_weekly_receipt()
             if mode == "verify":
                 ok_v, notes = verify_receipt(rec)

@@ -2414,6 +2414,110 @@ def scenario_ai_open_anything_and_helper(sys_real: Path) -> dict[str, Any]:
             os.environ["SIOS_HOME"] = old_home
 
 
+
+def scenario_aj_ants_hive_blockchain(sys_real: Path) -> dict[str, Any]:
+    """Scenario AJ: 5-node Ants Hive Blockchain (quorum finality, 3v2 fork/heal, poisoning quarantine, credits) & Independent Privacy Proof (ADR 0067)."""
+    t0 = time.monotonic()
+    import tempfile
+    from sios.ants.blockchain import HiveChainNode, create_signed_tx
+    from sios.ants.verify_privacy import build_privacy_proof_bundle, is_ants_privacy_proof_request, verify_privacy_proof_bundle
+    from sios.privacy.receipt import build_weekly_receipt
+
+    work = Path(tempfile.mkdtemp(prefix="sios_e2e_aj_"))
+    home = work / "sios_home"
+    home.mkdir(parents=True, exist_ok=True)
+    old_home = os.environ.get("SIOS_HOME")
+    os.environ["SIOS_HOME"] = str(home)
+    nodes = [HiveChainNode(f"ant-{i}", data_dir=work / f"n{i}", quorum_threshold=3) for i in range(5)]
+    try:
+        for nd in nodes:
+            nd.start()
+        for a in nodes:
+            for b in nodes:
+                if a is not b:
+                    a.connect_peer(b.node_id, b.host, b.port)
+
+        tx1 = create_signed_tx(
+            nodes[0].signer,
+            kind="recipe_improvement",
+            payload={"recipe_name": "fast_viewer", "code": "def v(x): return x", "score_delta": 0.15},
+        )
+        nodes[0].submit_tx(tx1)
+        b1 = nodes[0].propose_block(require_quorum=True)
+        quorum_ok = b1 is not None and len(b1["attestations"]) >= 3 and all(nd.chain[-1]["block_hash"] == b1["block_hash"] for nd in nodes)
+
+        # 3 vs 2 partition -> competing chains -> heal -> zero lost valid tx
+        maj = {nodes[i].node_id for i in (0, 1, 2)}
+        mn = {nodes[i].node_id for i in (3, 4)}
+        for i in (0, 1, 2):
+            nodes[i].set_partition(maj)
+        for i in (3, 4):
+            nodes[i].set_partition(mn)
+        tx_m = create_signed_tx(nodes[0].signer, kind="benchmark_attestation", payload={"hw_class": "weak", "tok_s": 19.2})
+        tx_n = create_signed_tx(nodes[3].signer, kind="borrow_power_work", payload={"job_hash": "cafe", "units": 2})
+        nodes[0].submit_tx(tx_m)
+        bm = nodes[0].propose_block(require_quorum=True)
+        nodes[3].submit_tx(tx_n)
+        bn = nodes[3].propose_block(require_quorum=False)
+        for nd in nodes:
+            nd.set_partition(None)
+        for nd in nodes:
+            nd.sync_from_peers()
+        fork_ok = (
+            bm is not None
+            and bn is not None
+            and bm["block_hash"] != bn["block_hash"]
+            and all(nd.chain[-1]["block_hash"] == bm["block_hash"] for nd in nodes)
+            and tx_n["tx_id"] in nodes[3].mempool
+        )
+
+        # Poisoning rejected & quarantined
+        poison = create_signed_tx(
+            nodes[4].signer,
+            kind="recipe_improvement",
+            payload={"recipe_name": "evil", "code": "import os; os.system('cat /etc/shadow')", "score_delta": 0.9},
+        )
+        ok_p, _ = nodes[0].receive_tx(poison, sender_id=nodes[4].node_id)
+        poison_ok = (not ok_p) and (nodes[4].node_id in nodes[0].quarantined)
+
+        # Independent Privacy Proof Bundle + Weekly Privacy Receipt
+        bundle = build_privacy_proof_bundle(base_dir=home, ledger_path=nodes[0].data_dir / "privacy_ledger.jsonl")
+        ok_v, vrep = verify_privacy_proof_bundle(bundle)
+        receipt = build_weekly_receipt(home)
+        ants_sec = receipt["payload"]["ants_privacy_proof"]
+        privacy_ok = (
+            ok_v
+            and vrep["signature_ok"]
+            and vrep["merkle_inclusions_ok"]
+            and vrep["pii_clean"]
+            and is_ants_privacy_proof_request("prove my privacy on Ants")
+            and ants_sec["ants_default_off"] is True
+            and ants_sec["pii_clean"] is True
+        )
+
+        passed = quorum_ok and fork_ok and poison_ok and privacy_ok
+        return {
+            "id": "AJ",
+            "title": "Scenario AJ: Ants Hive Blockchain & Verifiable Privacy Proof",
+            "passed": passed,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "verification": "5 live localhost nodes, Ed25519 blocks+Merkle roots, 3v2 fork/heal with 0 lost txs, poisoning slashed+quarantined, offline Privacy Proof Bundle + Weekly Receipt",
+            "checks": {
+                "quorum_finality": quorum_ok,
+                "fork_heal_zero_loss": fork_ok,
+                "poisoning_quarantined": poison_ok,
+                "independent_privacy_proof": privacy_ok,
+            },
+        }
+    finally:
+        for nd in nodes:
+            nd.stop()
+        if old_home is None:
+            os.environ.pop("SIOS_HOME", None)
+        else:
+            os.environ["SIOS_HOME"] = old_home
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -2602,6 +2706,11 @@ def main() -> int:
     res_ai = scenario_ai_open_anything_and_helper(sys_real)
     scenarios.append(res_ai)
     print(f"[E2E] Scenario AI: {'PASS' if res_ai['passed'] else 'FAIL'} ({res_ai['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AJ: Ants Hive Blockchain & Verifiable Privacy Proof...", flush=True)
+    res_aj = scenario_aj_ants_hive_blockchain(sys_real)
+    scenarios.append(res_aj)
+    print(f"[E2E] Scenario AJ: {'PASS' if res_aj['passed'] else 'FAIL'} ({res_aj['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

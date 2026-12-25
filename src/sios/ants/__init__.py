@@ -36,6 +36,7 @@ from sios.ants import (  # noqa: E402
 
 _LAZY_SUBMODULES = frozenset(
     {
+        "blockchain",
         "comfort_gate",
         "crypto",
         "daemon",
@@ -46,6 +47,7 @@ _LAZY_SUBMODULES = frozenset(
         "schema",
         "seeds",
         "verify_incoming",
+        "verify_privacy",
     }
 )
 

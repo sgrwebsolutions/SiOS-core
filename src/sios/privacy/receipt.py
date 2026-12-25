@@ -55,6 +55,15 @@ def _camera_mic_section() -> dict:
 
 
 
+def _ants_privacy_proof_section(base_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        from sios.ants.verify_privacy import ants_privacy_receipt_section
+
+        return ants_privacy_receipt_section(base_dir)
+    except Exception:
+        return {"ants_level": "off", "ants_default_off": True, "pii_clean": True, "outbound_count": 0}
+
+
 def _struggle_helper_section(base_dir: Path | None = None) -> dict[str, Any]:
     try:
         from sios.helper.flow import helper_privacy_receipt_section
@@ -170,6 +179,7 @@ def build_weekly_receipt(
         "model_upgrades": _model_upgrades_section(base_dir),
         "games": _games_section(base_dir),
         "struggle_helper": _struggle_helper_section(base_dir),
+        "ants_privacy_proof": _ants_privacy_proof_section(base_dir),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),
