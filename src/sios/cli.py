@@ -1280,6 +1280,9 @@ def build_parser() -> argparse.ArgumentParser:
     from sios.power.cli import register_power_cli
     register_power_cli(sub)
 
+    from sios.resume.cli import register_resume_cli
+    register_resume_cli(sub)
+
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)
 

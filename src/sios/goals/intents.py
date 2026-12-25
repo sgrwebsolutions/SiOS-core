@@ -191,6 +191,35 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_primary_label="Done",
             ready_secondary_label="Limits",
         )
+    # 0a4. Pick Up Where I Left Off / Session Resume (EN / FR / RU)
+    if re.search(
+        r"(?:pick up where i left off|what was i doing|reopen (?:the )?(?:stuff|tabs|files|session) from|" 
+        r"resume (?:my )?(?:last |previous )?session|pause session recording|forget (?:my )?sessions?|" 
+        r"reprendre l[àa] o[ùu] j'en [ée]tais|qu'est-ce que je faisais|rouvrir (?:ma |la )?session|" 
+        r"mettre en pause l'enregistrement de session|" 
+        r"продолжить с того места|что я делал|открой (?:мою )?сессию|приостановить запись сессий)",
+        lower,
+    ):
+        if re.search(r"pause|mettre en pause|приостановить", lower):
+            action_mode = "pause"
+        elif re.search(r"forget|oublie|забудь", lower):
+            action_mode = "forget"
+        elif re.search(r"what was i doing|qu'est-ce que je faisais|что я делал", lower):
+            action_mode = "query"
+        else:
+            action_mode = "restore"
+        return GoalIntent(
+            goal_id="resume_session",
+            raw_text=raw,
+            target=action_mode,
+            language=lang,
+            params={"mode": action_mode, "query": raw},
+            end_state=f"Session resume ({action_mode}) completed safely",
+            required_capabilities=["resume_session_ready"],
+            ready_title="Session context ready.",
+            ready_primary_label="Done",
+            ready_secondary_label="Sessions",
+        )
     # 0b. Convert video to mp4 / mkv / webm (EN / FR / RU)
     m_conv = re.search(
         r"\b(?:convert|convertis|convertir|конвертируй|перекодируй)\b.*?\b(?:to|en|в)\s+(mp4|mkv|webm)\b",

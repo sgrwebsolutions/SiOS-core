@@ -2069,6 +2069,14 @@ def launch_breath_ui(
                     if self.stack.get_child_by_name("power") is None:
                         self.stack.add_named(card, "power")
                     self.stack.set_visible_child_name("power")
+            elif token == "resume":
+                ctrl.dismiss_helper()
+                from sios.ui.resume_card import build_resume_card
+                card = build_resume_card(Gtk)
+                if hasattr(self, "stack") and self.stack is not None:
+                    if self.stack.get_child_by_name("resume") is None:
+                        self.stack.add_named(card, "resume")
+                    self.stack.set_visible_child_name("resume")
             elif token == "manual-apps":
                 ctrl.dismiss_helper()
                 ctrl.enter_manual()

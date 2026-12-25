@@ -898,6 +898,21 @@ def probe_and_select(
         )
         return ProbeResult("video_converter", False, "ffmpeg not installed"), step, [], None
 
+    if capability == "resume_session_ready":
+        mode = str(intent.params.get("mode") or "restore")
+        query = str(intent.params.get("query") or intent.raw_text)
+        title = f"Pick up where you left off ({mode})"
+        step = PlanStep(
+            id="resume.session",
+            capability="resume_session_ready",
+            recipe_id="resume.session",
+            title=title,
+            working_text="Checking saved local session context…",
+            action="resume_session_execute",
+            params={"mode": mode, "query": query},
+            undoable=True,
+        )
+        return ProbeResult("resume_session_ready", False, title), step, [], None
     if capability == "power_sharing_ready":
         mode = str(intent.params.get("mode") or "borrow")
         enable = bool(intent.params.get("enable", True))
