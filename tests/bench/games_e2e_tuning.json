@@ -1,0 +1,46 @@
+{
+  "name": "games_e2e_tuning",
+  "note": "TUNING ONLY — never run against or modify tests/bench/heldout_sealed.json.",
+  "goals": [
+    {
+      "id": "game-cyberpunk-nvidia-steam",
+      "prompt": "I wanna run Cyberpunk",
+      "expected_status": "ready"
+    },
+    {
+      "id": "game-witcher3-fr-gog",
+      "prompt": "je veux jouer à le Witcher 3",
+      "expected_status": "ready"
+    },
+    {
+      "id": "game-native-cs2",
+      "prompt": "play CS2",
+      "expected_status": "ready"
+    },
+    {
+      "id": "game-free-0ad",
+      "prompt": "install 0 A.D.",
+      "expected_status": "ready"
+    },
+    {
+      "id": "game-valorant-anticheat",
+      "prompt": "I wanna run Valorant",
+      "expected_status": "refused_anticheat"
+    },
+    {
+      "id": "game-weak-pc-cloud",
+      "prompt": "play Cyberpunk on 4GB laptop",
+      "expected_status": "too_weak_options"
+    },
+    {
+      "id": "game-out-of-disk",
+      "prompt": "install Cyberpunk with 20GB free",
+      "expected_status": "out_of_disk"
+    },
+    {
+      "id": "game-offline-queue",
+      "prompt": "install Cyberpunk offline",
+      "expected_status": "queued_offline"
+    }
+  ]
+}

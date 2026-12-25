@@ -43,3 +43,4 @@
 | 0040 | [Stage A: Mother-Repo Signed Updates (TUF + Transparency Log)](0040-signed-updates-tuf-tlog.md) | Accepted |
 | 0041 | [Stage B: Ants Chain (Peer-Attested Update Blockchain)](0041-ants-chain-consensus.md) | Accepted |
 | 0042 | [Automatic Update Governance Transition (MOTHER_ONLY -> HYBRID -> ANTS_PRIMARY)](0042-update-governance-transition.md) | Accepted |
+| 0043 | [Games End-to-End ("I wanna run Cyberpunk")](0043-games-end-to-end.md) | Accepted |
