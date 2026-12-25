@@ -220,6 +220,36 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_primary_label="Done",
             ready_secondary_label="Sessions",
         )
+    # 0a5. Weeks Offline, Then Catch Up (EN / FR / RU)
+    if re.search(
+        r"(?:going to sea|prepare for offline|offline readiness|catch up (?:now|updates)|"
+        r"i have \d+\s*(?:gb|mb) this week|data budget|ship lan|" 
+        r"pars en mer|pr[ée]parer le mode hors ligne|rattraper les mises [àa] jour|j'ai \d+\s*(?:go|gb|mo) cette semaine|" 
+        r"ухожу в (?:рейс|море)|подготовиться к офлайну|догнать обновления|у меня \d+\s*(?:гб|gb|мб) на неделю)",
+        lower,
+    ):
+        if re.search(r"catch up|rattraper|догнать", lower):
+            action_mode = "catchup"
+        elif re.search(r"budget|\d+\s*(?:gb|go|mb|mo|гб|мб)", lower):
+            action_mode = "budget"
+        else:
+            action_mode = "prepare"
+        m_wk = re.search(r"(\d+)\s*(?:weeks?|semaines?|недел)", lower)
+        days = int(m_wk.group(1)) * 7 if m_wk else 42
+        m_gb = re.search(r"(\d+)\s*(?:gb|go|гб)", lower)
+        budget_mb = float(m_gb.group(1)) * 1024.0 if m_gb else 2048.0
+        return GoalIntent(
+            goal_id="offline_catchup",
+            raw_text=raw,
+            target=action_mode,
+            language=lang,
+            params={"mode": action_mode, "days": days, "budget_mb": budget_mb},
+            end_state=f"Offline readiness / catch-up ({action_mode}) configured safely",
+            required_capabilities=["offline_catchup_ready"],
+            ready_title="Offline & catch-up plan ready.",
+            ready_primary_label="Done",
+            ready_secondary_label="Queue",
+        )
     # 0b. Convert video to mp4 / mkv / webm (EN / FR / RU)
     m_conv = re.search(
         r"\b(?:convert|convertis|convertir|конвертируй|перекодируй)\b.*?\b(?:to|en|в)\s+(mp4|mkv|webm)\b",

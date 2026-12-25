@@ -311,6 +311,22 @@ def guess_intent(
             )
         )
 
+    # 6d. Offline / metered satellite link -> offer Offline readiness or Catch-up
+    if any(k in blob for k in ("no internet", "offline", "vsat", "starlink", "metered", "going to sea", "data cap", "catch up")):
+        candidates.append(
+            IntentGuess(
+                intent_phrase="Prepare for offline or queue tasks for smart catch-up",
+                goal_prompt="prepare for offline",
+                action_kind="goal",
+                target="offline_catchup",
+                steps=[
+                    "Check offline readiness and queue internet tasks safely",
+                    "Use deltas, ship LAN cache, and your data budget when back online",
+                ],
+                confidence=0.91,
+                params={"mode": "prepare"},
+            )
+        )
     # 6c. Crash recovery / pick up where I left off
     if any(k in blob for k in ("crashed", "power cut", "reopen my", "where i left off", "lost my tabs", "previous session", "rebooted")):
         candidates.append(

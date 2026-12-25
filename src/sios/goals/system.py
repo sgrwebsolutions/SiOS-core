@@ -642,6 +642,24 @@ class SimulatedGoalSystem:
             self.save()
             return True, f"Ran safe command {' '.join(map(str, cmd))} (simulated).", None
 
+        if action == "offline_catchup_execute":
+            from sios.offline import classify_connection, load_offline_settings, prepare_offline_plan, run_catchup, save_offline_settings
+            mode = str(params.get("mode") or "prepare")
+            days = int(params.get("days", 42))
+            budget_mb = float(params.get("budget_mb", 2048.0))
+            st = load_offline_settings()
+            if mode == "budget":
+                st.weekly_budget_mb = budget_mb
+                st.spent_this_week_mb = 0.0
+                st.metered = True
+                save_offline_settings(st)
+                return True, f"Weekly data budget set to {budget_mb:.0f} MB (metered mode enabled).", None
+            if mode == "catchup":
+                conn = classify_connection(online=True, metered=st.metered, bandwidth_kbps=st.max_bandwidth_kbps or 5000.0)
+                rep = run_catchup(conn)
+                return rep.ok, rep.summary, None
+            plan = prepare_offline_plan(days, settings=st)
+            return True, plan.summary, None
         if action == "resume_session_execute":
             from sios.resume.store import SessionStore
             mode = str(params.get("mode") or "restore")
@@ -1475,6 +1493,24 @@ class RealGoalSystem:
             appid = str(params.get("appid") or "")
             return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
 
+        if action == "offline_catchup_execute":
+            from sios.offline import classify_connection, load_offline_settings, prepare_offline_plan, run_catchup, save_offline_settings
+            mode = str(params.get("mode") or "prepare")
+            days = int(params.get("days", 42))
+            budget_mb = float(params.get("budget_mb", 2048.0))
+            st = load_offline_settings()
+            if mode == "budget":
+                st.weekly_budget_mb = budget_mb
+                st.spent_this_week_mb = 0.0
+                st.metered = True
+                save_offline_settings(st)
+                return True, f"Weekly data budget set to {budget_mb:.0f} MB (metered mode enabled).", None
+            if mode == "catchup":
+                conn = classify_connection(online=True, metered=st.metered, bandwidth_kbps=st.max_bandwidth_kbps or 5000.0)
+                rep = run_catchup(conn)
+                return rep.ok, rep.summary, None
+            plan = prepare_offline_plan(days, settings=st)
+            return True, plan.summary, None
         if action == "resume_session_execute":
             from sios.resume.store import SessionStore
             mode = str(params.get("mode") or "restore")

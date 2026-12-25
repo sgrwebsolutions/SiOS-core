@@ -2077,6 +2077,14 @@ def launch_breath_ui(
                     if self.stack.get_child_by_name("resume") is None:
                         self.stack.add_named(card, "resume")
                     self.stack.set_visible_child_name("resume")
+            elif token == "offline":
+                ctrl.dismiss_helper()
+                from sios.ui.offline_card import build_offline_card
+                card = build_offline_card(Gtk)
+                if hasattr(self, "stack") and self.stack is not None:
+                    if self.stack.get_child_by_name("offline") is None:
+                        self.stack.add_named(card, "offline")
+                    self.stack.set_visible_child_name("offline")
             elif token == "manual-apps":
                 ctrl.dismiss_helper()
                 ctrl.enter_manual()
