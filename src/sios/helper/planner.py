@@ -311,6 +311,22 @@ def guess_intent(
             )
         )
 
+    # 6c. Crash recovery / pick up where I left off
+    if any(k in blob for k in ("crashed", "power cut", "reopen my", "where i left off", "lost my tabs", "previous session", "rebooted")):
+        candidates.append(
+            IntentGuess(
+                intent_phrase="Pick up where you left off (restore previous session)",
+                goal_prompt="pick up where I left off",
+                action_kind="goal",
+                target="resume_session",
+                steps=[
+                    "Inspect last crash-safe session snapshot (metadata only)",
+                    "Reopen your documents, tabs, terminals, or chosen subset",
+                ],
+                confidence=0.92,
+                params={"mode": "restore"},
+            )
+        )
     # 6b. Heavy / slow task on weak PC -> offer Borrow Power
     if any(k in blob for k in ("too slow", "out of memory", "borrow power", "heavy transcode", "render slow", "weak pc", "smarter brain", "lend gpu")):
         candidates.append(

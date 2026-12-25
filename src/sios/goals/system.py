@@ -642,6 +642,27 @@ class SimulatedGoalSystem:
             self.save()
             return True, f"Ran safe command {' '.join(map(str, cmd))} (simulated).", None
 
+        if action == "resume_session_execute":
+            from sios.resume.store import SessionStore
+            mode = str(params.get("mode") or "restore")
+            query = str(params.get("query") or "")
+            store = SessionStore()
+            if mode == "pause":
+                st = store.settings()
+                st.paused = True
+                store.save_settings(st)
+                return True, "Session recording is now paused. Resume anytime with `sios resume pause off`.", None
+            if mode == "forget":
+                n = store.forget()
+                return True, f"Forgot {n} recorded session(s).", None
+            matches = store.find_sessions(query)
+            snap = matches[0] if matches else store.latest()
+            if snap is None:
+                return True, "No saved sessions match yet — SiOS will remember your next working session (metadata only).", None
+            if mode == "query":
+                return True, f"{snap.topic} ({snap.timestamp}): {snap.summary_prompt}", None
+            rep = store.restore_session(snap, dry_run=True)
+            return rep.ok, rep.message, None
         if action == "power_sharing_execute":
             from sios.power.config import CONSENT_COPY_EN, load_power_settings, save_power_settings
             mode = str(params.get("mode") or "borrow")
@@ -1454,6 +1475,27 @@ class RealGoalSystem:
             appid = str(params.get("appid") or "")
             return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
 
+        if action == "resume_session_execute":
+            from sios.resume.store import SessionStore
+            mode = str(params.get("mode") or "restore")
+            query = str(params.get("query") or "")
+            store = SessionStore()
+            if mode == "pause":
+                st = store.settings()
+                st.paused = True
+                store.save_settings(st)
+                return True, "Session recording is now paused. Resume anytime with `sios resume pause off`.", None
+            if mode == "forget":
+                n = store.forget()
+                return True, f"Forgot {n} recorded session(s).", None
+            matches = store.find_sessions(query)
+            snap = matches[0] if matches else store.latest()
+            if snap is None:
+                return True, "No saved sessions match yet — SiOS will remember your next working session (metadata only).", None
+            if mode == "query":
+                return True, f"{snap.topic} ({snap.timestamp}): {snap.summary_prompt}", None
+            rep = store.restore_session(snap, dry_run=True)
+            return rep.ok, rep.message, None
         if action == "power_sharing_execute":
             from sios.power.config import CONSENT_COPY_EN, load_power_settings, save_power_settings
             mode = str(params.get("mode") or "borrow")
