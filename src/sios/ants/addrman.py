@@ -217,8 +217,14 @@ def parse_signed_dns_txt(records: list[str], trusted_pubkeys_hex: set[str]) -> l
         if pub not in trusted_pubkeys_hex:
             continue
         body = f"v1|{host}|{port_s}|{pub}".encode("utf-8")
+        try:
+            port_num = int(port_s)
+        except ValueError:
+            continue
+        if not (1 <= port_num <= 65535):
+            continue
         if verify_signature(pub, body, sig, "ed25519"):
-            valid.append((host, int(port_s)))
+            valid.append((host, port_num))
     return valid
 
 

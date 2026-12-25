@@ -184,8 +184,9 @@ def tool_run_command(args: dict[str, Any]) -> str:
     command = str(args.get("command") or "").strip()
     if not command:
         return "No command was given."
-    if DANGEROUS_COMMAND.search(command):
-        return "I will not run that command because it can damage the machine."
+    from sios.security.guard import EXTENDED_DANGEROUS_SHELL
+    if DANGEROUS_COMMAND.search(command) or EXTENDED_DANGEROUS_SHELL.search(command):
+        return "I will not run that command because it can damage the machine or expose private secrets."
     try:
         proc = subprocess.run(
             command,
@@ -206,8 +207,10 @@ def tool_run_command(args: dict[str, Any]) -> str:
 
 def tool_browse(args: dict[str, Any]) -> str:
     url = str(args.get("url") or "").strip()
-    if not url.startswith(("http://", "https://")):
-        return "Please give a web address that starts with http:// or https://."
+    from sios.security.guard import validate_safe_url
+    ok_url, why_url = validate_safe_url(url)
+    if not ok_url:
+        return f"I will not open that address: {why_url}"
     req = urllib.request.Request(url, headers={"User-Agent": "SiOS/0.1"})
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:

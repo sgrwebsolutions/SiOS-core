@@ -100,7 +100,7 @@ def _run_ephemeral_compute(
         bwrap = shutil.which("bwrap")
         backend = "restricted_tempdir"
         if bwrap:
-            cmd = [bwrap, "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib"]
+            cmd = [bwrap, "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--cap-drop", "ALL", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib"]
             if Path("/lib64").exists(): cmd.extend(["--ro-bind", "/lib64", "/lib64"])
             if Path("/bin").exists(): cmd.extend(["--ro-bind", "/bin", "/bin"])
             if Path("/etc").exists(): cmd.extend(["--ro-bind", "/etc", "/etc"])
