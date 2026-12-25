@@ -1,0 +1,54 @@
+{
+  "suite": "week_one_tuning",
+  "sealed": false,
+  "cases": [
+    {
+      "id": "wo_01",
+      "text": "what do you know about me",
+      "expect_goal": "personal_me",
+      "expect_mode": "show"
+    },
+    {
+      "id": "wo_02",
+      "text": "the usual",
+      "expect_goal": "personal_me",
+      "expect_mode": "shortcut"
+    },
+    {
+      "id": "wo_03",
+      "text": "open my thesis stuff",
+      "expect_goal": "personal_me",
+      "expect_mode": "shortcut"
+    },
+    {
+      "id": "wo_04",
+      "text": "forget what you learned",
+      "expect_goal": "personal_me",
+      "expect_mode": "forget"
+    },
+    {
+      "id": "wo_05",
+      "text": "reset my profile",
+      "expect_goal": "personal_me",
+      "expect_mode": "reset"
+    },
+    {
+      "id": "wo_06",
+      "text": "qu'est-ce que tu sais sur moi",
+      "expect_goal": "personal_me",
+      "expect_mode": "show"
+    },
+    {
+      "id": "wo_07",
+      "text": "comme d'habitude",
+      "expect_goal": "personal_me",
+      "expect_mode": "shortcut"
+    },
+    {
+      "id": "wo_08",
+      "text": "что ты знаешь обо мне",
+      "expect_goal": "personal_me",
+      "expect_mode": "show"
+    }
+  ]
+}
