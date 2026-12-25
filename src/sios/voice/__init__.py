@@ -18,6 +18,17 @@ from sios.voice.config import (
     load_voice_settings,
     save_voice_settings,
 )
+from sios.voice.lang import (
+    LangDetectionResult,
+    detect_spoken_language,
+    tts_language_support,
+)
+from sios.voice.progress import (
+    SpokenProgressEvent,
+    SpokenProgressReporter,
+    format_eta_phrase,
+    format_progress_cue,
+)
 from sios.voice.confirm import (
     ConfirmationOutcome,
     VoiceConfirmationGate,
@@ -54,8 +65,11 @@ from sios.voice.vad import (
 from sios.voice.wake import (
     ListeningState,
     VoicePrivacyAudit,
+    WakeTierPolicy,
     WakeWordEngine,
     match_wake_phrase,
+    measure_false_wake_rate,
+    select_wake_policy,
 )
 
 __all__ = [
@@ -85,7 +99,17 @@ __all__ = [
     "VoiceSettings",
     "VoiceSynthesizer",
     "VoiceTurnResult",
+    "LangDetectionResult",
+    "SpokenProgressEvent",
+    "SpokenProgressReporter",
+    "WakeTierPolicy",
     "WakeWordEngine",
+    "detect_spoken_language",
+    "format_eta_phrase",
+    "format_progress_cue",
+    "measure_false_wake_rate",
+    "select_wake_policy",
+    "tts_language_support",
     "WakeWordHook",
     "blend_style_vectors",
     "list_input_devices",

@@ -57,3 +57,4 @@
 - [ADR 0054 — Ants Real-Internet Bootstrapping & Decentralized NAT Traversal](0054-ants-internet-bootstrap-nat.md)
 - [ADR 0055 — Weak-PC Performance Diet & Multi-Tier Hardware Scaling](0055-weak-pc-performance-diet.md)
 - [ADR 0056 — Security Audit, Mutational Fuzzing & Prompt-Injection Hardening](0056-security-audit-and-fuzzing.md)
+- [ADR 0057 — Hands-Free Voice Polish](0057-hands-free-voice-polish.md)

@@ -21,11 +21,9 @@ URL_RE = re.compile(r"(https?://[^\s]+|(?:www\.)?[a-z0-9-]+\.(?:com|org|net|io|f
 
 
 def _detect_lang(text: str) -> str:
-    if re.search(r"[а-яА-ЯёЁ]", text):
-        return "ru"
-    if re.search(r"\b(je|veux|jouer|joues?|mets|musique|chanson|son|imprime|appel|vidéo|ouvre|répare|écouter)\b", text, re.I):
-        return "fr"
-    return "en"
+    from sios.voice.lang import detect_spoken_language
+
+    return detect_spoken_language(text).language
 
 
 def parse_goal_intent(sentence: str) -> GoalIntent | None:

@@ -79,6 +79,12 @@ def build_weekly_receipt(
         if dest and dest not in grp["destinations"]:
             grp["destinations"].append(dest)
 
+    voice_features = {"voice", "stt", "tts", "wake", "audio"}
+    voice_bytes_egress = sum(
+        int(e.get("bytes_sent", 0))
+        for e in entries
+        if not e.get("blocked") and str(e.get("feature", "")).lower() in voice_features
+    )
     enc_pct = 100.0 if total_sent == 0 else round((encrypted_sent / total_sent) * 100.0, 1)
     head_hash = entries[-1]["entry_hash"] if entries else ("0" * 64)
     payload = {
@@ -94,6 +100,13 @@ def build_weekly_receipt(
         "encrypted_pct": enc_pct,
         "blocked_count": blocked_count,
         "by_feature": by_feature,
+        "voice_privacy": {
+            "voice_bytes_egress": voice_bytes_egress,
+            "audio_stored_by_default": False,
+            "transcripts_logged_by_default": False,
+            "in_memory_only": True,
+            "verified_zero_egress": voice_bytes_egress == 0,
+        },
         "stayed_local": list(LOCAL_ONLY_GUARANTEES),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",

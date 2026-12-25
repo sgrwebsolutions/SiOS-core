@@ -88,6 +88,9 @@ class VoiceSettings:
     barge_in_enabled: bool = True  # User speech or PTT interrupts TTS playback
     suppress_in_games_calls: bool = True  # Suppress wake word / ambient listening during games & calls
     voice_confirm_risky: bool = True  # Ask spoken confirmation before risky actions
+    follow_up_window_s: float = 6.0  # Hands-free follow-up window after reply (0 disables)
+    spoken_progress_enabled: bool = True  # Short spoken ETAs for long tasks
+    log_transcripts_opt_in: bool = False  # Privacy default: never log voice transcripts
 
     def normalized(self) -> "VoiceSettings":
         gender = self.gender if self.gender in PRESETS else "male"
@@ -113,6 +116,9 @@ class VoiceSettings:
             barge_in_enabled=bool(self.barge_in_enabled),
             suppress_in_games_calls=bool(self.suppress_in_games_calls),
             voice_confirm_risky=bool(self.voice_confirm_risky),
+            follow_up_window_s=round(max(0.0, min(30.0, float(self.follow_up_window_s))), 2),
+            spoken_progress_enabled=bool(self.spoken_progress_enabled),
+            log_transcripts_opt_in=bool(self.log_transcripts_opt_in),
         )
 
     def preset(self) -> VoicePreset:

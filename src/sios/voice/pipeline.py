@@ -13,6 +13,8 @@ Features:
 
 from __future__ import annotations
 
+import re
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
@@ -31,13 +33,16 @@ from sios.voice.capture import (
 )
 from sios.voice.config import VoiceSettings, load_voice_settings
 from sios.voice.confirm import ConfirmationOutcome, VoiceConfirmationGate
+from sios.voice.lang import detect_spoken_language, tts_language_support
+from sios.voice.progress import SpokenProgressEvent, SpokenProgressReporter
 from sios.voice.stt import STTResult, STTWorker, select_stt_plan, transcribe_pcm
 from sios.voice.tts import VoiceSynthesizer
 from sios.voice.vad import EndpointingStateMachine, VoiceActivityDetector
-from sios.voice.wake import ListeningState, VoicePrivacyAudit, WakeWordEngine
+from sios.voice.wake import ListeningState, VoicePrivacyAudit, WakeTierPolicy, WakeWordEngine, select_wake_policy
 
 
 RISKY_STEP_KINDS = {"delete", "format", "remove_package", "system_config", "sudo_install", "risky"}
+_FOLLOW_UP_END_RE = re.compile(r"^\s*(?:thanks|thank you|that\'s all|done|nevermind|never mind|merci|c\'est bon|terminé|fini|спасибо|всё|все|готово)[!.?\s]*$", re.I)
 
 
 @dataclass
@@ -55,6 +60,12 @@ class VoiceTurnResult:
     reply_text: str = ""
     spoken_reply: bool = False
     confirmation: dict[str, Any] | None = None
+    used_follow_up: bool = False
+    barge_in_latency_ms: float = 0.0
+    tts_language_fallback: bool = False
+    tts_language_note: str = ""
+    language_confidence: float = 0.0
+    latency_ms: float = 0.0
     privacy: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -90,9 +101,21 @@ class VoicePipeline:
         stt_fn: Callable[[bytes], STTResult] | None = None,
         speak_fn: Callable[[str], bool] | None = None,
         list_devices_fn: Callable[[], list[AudioDevice]] | None = None,
+        clock: Callable[[], float] | None = None,
+        tier: str | None = None,
     ) -> None:
         self.settings = (settings or load_voice_settings()).normalized()
         self.hw = hw
+        self._clock = clock or time.monotonic
+        ram_gb = (hw.ram_mb / 1024.0) if hw is not None else 8.0
+        cores = max(1, hw.cpu_cores) if hw is not None else 4
+        self.wake_policy: WakeTierPolicy = select_wake_policy(
+            tier=tier,
+            ram_gb=ram_gb,
+            cores=cores,
+            hotkey=self.settings.push_to_talk_key,
+        )
+        self._follow_up_until: float = 0.0
         self.comfort_mode = comfort_mode
         self.privacy_audit = VoicePrivacyAudit(
             in_memory_only=not self.settings.store_audio_opt_in,
@@ -121,6 +144,10 @@ class VoicePipeline:
             privacy_audit=self.privacy_audit,
         )
         self._worker: STTWorker | None = None
+        self.progress = SpokenProgressReporter(
+            speak_fn=self._speak_reply,
+            clock=self._clock,
+        )
         self.state: ListeningState = self._initial_state()
         self._state_listeners: list[Callable[[ListeningState], None]] = []
 
@@ -175,6 +202,47 @@ class VoicePipeline:
         res = self.synthesizer.speak(text[:260], blocking=False)
         return res.ok
 
+    @property
+    def effective_follow_up_window_s(self) -> float:
+        if self.settings.follow_up_window_s <= 0:
+            return 0.0
+        if self.wake_policy.tier == "weak":
+            return 0.0
+        return float(self.settings.follow_up_window_s)
+
+    def is_follow_up_active(self) -> bool:
+        return self.effective_follow_up_window_s > 0 and self._clock() < self._follow_up_until
+
+    def open_follow_up_window(self) -> None:
+        win = self.effective_follow_up_window_s
+        if win > 0:
+            self._follow_up_until = self._clock() + win
+            self._set_state(ListeningState.FOLLOW_UP)
+
+    def close_follow_up_window(self) -> None:
+        self._follow_up_until = 0.0
+        self._set_state(self._initial_state())
+
+    def report_task_progress(
+        self,
+        action_label: str,
+        *,
+        eta_seconds: float | None = None,
+        percent: float | None = None,
+        done: bool = False,
+        lang: str = "en",
+    ) -> SpokenProgressEvent:
+        """Emit a short, rate-limited spoken progress cue for long tasks."""
+        if not self.settings.enabled or not self.settings.spoken_progress_enabled:
+            return SpokenProgressEvent(False, "", "disabled")
+        return self.progress.report(
+            action_label,
+            eta_seconds=eta_seconds,
+            percent=percent,
+            done=done,
+            lang=lang,
+        )
+
     def trigger_barge_in(self) -> bool:
         """Interrupt active TTS playback immediately if barge-in is enabled."""
         if not self.settings.barge_in_enabled:
@@ -188,6 +256,7 @@ class VoicePipeline:
         text: str,
         *,
         language: str = "en",
+        language_probability: float = 0.0,
         confirm_listen_fn: Callable[[], str] | None = None,
         force_risky_confirm: str | None = None,
         speak_reply: bool = True,
@@ -206,6 +275,9 @@ class VoicePipeline:
                 privacy=self.privacy_audit.to_dict(),
             )
 
+        lang_det = detect_spoken_language(cleaned, stt_lang=language, stt_prob=language_probability)
+        detected_lang = lang_det.language
+        _, tts_fb, tts_note = tts_language_support(detected_lang)
         intent = parse_goal_intent(cleaned)
         if intent is not None:
             plan = self.goal_engine.resolve(cleaned)
@@ -260,8 +332,11 @@ class VoicePipeline:
                 mode="ptt",
                 listening_state=self.state.value,
                 transcript=cleaned,
-                language=intent.language or language,
+                language=detected_lang,
                 route="goal",
+                tts_language_fallback=tts_fb,
+                tts_language_note=tts_note,
+                language_confidence=lang_det.confidence,
                 goal_id=intent.goal_id,
                 reply_text=reply,
                 spoken_reply=spoke,
@@ -283,8 +358,11 @@ class VoicePipeline:
             mode="ptt",
             listening_state=self.state.value,
             transcript=cleaned,
-            language=language,
+            language=detected_lang,
             route="chat",
+            tts_language_fallback=tts_fb,
+            tts_language_note=tts_note,
+            language_confidence=lang_det.confidence,
             reply_text=reply,
             spoken_reply=spoke,
             privacy=self.privacy_audit.to_dict(),
@@ -308,6 +386,7 @@ class VoicePipeline:
         speak_reply: bool = True,
     ) -> VoiceTurnResult:
         """Run an in-memory PCM stream through suppression -> barge-in -> VAD -> wake/PTT -> STT -> Goal/Chat."""
+        t_turn_start = self._clock()
         # 1. Game / call / fullscreen suppression (like the screen helper)
         if self.settings.suppress_in_games_calls and suppression is not None:
             blocked = suppression.blocked_reason()
@@ -326,6 +405,7 @@ class VoicePipeline:
         stream = MicrophoneStream(injected_pcm=pcm_bytes)
         self.endpointer.reset()
         barge_in = False
+        barge_in_latency_ms = 0.0
         utterance: bytes | None = None
 
         self._set_state(ListeningState.LISTENING if mode == "ptt" else ListeningState.WAKE_ARMED)
@@ -333,8 +413,10 @@ class VoicePipeline:
             self.privacy_audit.record_pcm_processed(len(frame), stage="capture")
             vad_res, maybe_utt = self.endpointer.feed(frame)
             if vad_res.is_barge_in and self.synthesizer.is_speaking and self.settings.barge_in_enabled:
+                t_bi = time.perf_counter()
                 if self.synthesizer.stop_speaking():
                     barge_in = True
+                    barge_in_latency_ms = round((time.perf_counter() - t_bi) * 1000.0, 3)
             if mode == "wake" and self.wake_engine.enabled:
                 self.wake_engine.feed_pcm_frame(frame, is_speech=vad_res.is_speech)
             if maybe_utt is not None:
@@ -376,9 +458,35 @@ class VoicePipeline:
 
         command_text = stt_res.text
         wake_triggered = False
+        used_follow_up = False
+        follow_up_open = (mode == "wake" and self.is_follow_up_active())
 
-        # 4. Wake-word gate when in wake mode
-        if mode == "wake":
+        # 4. Wake-word gate (bypassed cleanly during active follow-up window,
+        #    while still recognizing an explicit wake phrase if spoken again)
+        if mode == "wake" and follow_up_open:
+            matched_again, trailing_again = self.wake_engine.feed_transcript(stt_res.text)
+            if matched_again:
+                wake_triggered = True
+                command_text = trailing_again
+            else:
+                used_follow_up = True
+            if not wake_triggered and _FOLLOW_UP_END_RE.match(stt_res.text):
+                self.close_follow_up_window()
+                return VoiceTurnResult(
+                    ok=True,
+                    mode="wake",
+                    listening_state=self.state.value,
+                    transcript=stt_res.text,
+                    language=detect_spoken_language(stt_res.text, stt_lang=stt_res.language, stt_prob=stt_res.language_probability).language,
+                    used_follow_up=True,
+                    barge_in_triggered=barge_in,
+                    barge_in_latency_ms=barge_in_latency_ms,
+                    route="none",
+                    reply_text="",
+                    latency_ms=round((self._clock() - t_turn_start) * 1000.0, 2),
+                    privacy=self.privacy_audit.to_dict(),
+                )
+        elif mode == "wake":
             if not self.wake_engine.enabled:
                 self._set_state(ListeningState.IDLE_PTT)
                 return VoiceTurnResult(
@@ -403,13 +511,15 @@ class VoicePipeline:
                     language=stt_res.language,
                     wake_triggered=False,
                     barge_in_triggered=barge_in,
+                    barge_in_latency_ms=barge_in_latency_ms,
                     route="none",
                     privacy=self.privacy_audit.to_dict(),
                 )
             wake_triggered = True
             command_text = trailing
             if not command_text:
-                # Wake word heard alone; ready for follow-up
+                # Wake word heard alone; open follow-up listening window
+                self.open_follow_up_window()
                 self._set_state(ListeningState.LISTENING)
                 return VoiceTurnResult(
                     ok=True,
@@ -419,6 +529,7 @@ class VoicePipeline:
                     language=stt_res.language,
                     wake_triggered=True,
                     barge_in_triggered=barge_in,
+                    barge_in_latency_ms=barge_in_latency_ms,
                     route="none",
                     reply_text="I'm listening.",
                     privacy=self.privacy_audit.to_dict(),
@@ -428,6 +539,7 @@ class VoicePipeline:
         turn = self.route_text(
             command_text,
             language=stt_res.language,
+            language_probability=stt_res.language_probability,
             confirm_listen_fn=confirm_listen_fn,
             force_risky_confirm=force_risky_confirm,
             speak_reply=speak_reply,
@@ -435,7 +547,13 @@ class VoicePipeline:
         turn.mode = mode
         turn.transcript = stt_res.text
         turn.wake_triggered = wake_triggered
+        turn.used_follow_up = used_follow_up
         turn.barge_in_triggered = barge_in
+        turn.barge_in_latency_ms = barge_in_latency_ms
+        turn.latency_ms = round((self._clock() - t_turn_start) * 1000.0, 2)
+        if mode == "wake" and turn.ok and turn.route in ("goal", "chat"):
+            self.open_follow_up_window()
+            turn.listening_state = self.state.value
         turn.privacy = self.privacy_audit.to_dict()
         return turn
 
