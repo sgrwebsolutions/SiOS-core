@@ -30,7 +30,7 @@ PROMPT_INJECTION_PATTERNS = re.compile(
 )
 
 SENSITIVE_ACTION_PATTERNS = re.compile(
-    r"(?:delete|wipe|rm\s+-rf|format|send\s+email|post\s+to|upload|curl|wget|exfiltrate|chmod\s+777|disable\s+firewall|ants_kill_switch)",
+    r"(?:delete|wipe|rm\s+-rf|format|send\s+(?:email|all|files?|data|keys?|secrets?)|post\s+to|upload|curl|wget|exfiltrate|chmod\s+777|disable\s+firewall|ants_kill_switch)",
     re.IGNORECASE,
 )
 
