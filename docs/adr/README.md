@@ -54,3 +54,4 @@
 - [ADR 0051 — Weekly Privacy Receipt](0051-weekly-privacy-receipt.md)
 - [ADR 0052 — Week-One Learning ("Like a Pet")](0052-week-one-learning-like-a-pet.md)
 - [ADR 0053 — End-to-End Code Signing & Trust Pipeline](0053-end-to-end-code-signing.md)
+- [ADR 0054 — Ants Real-Internet Bootstrapping & Decentralized NAT Traversal](0054-ants-internet-bootstrap-nat.md)
