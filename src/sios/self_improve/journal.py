@@ -218,14 +218,14 @@ def format_improvement_journal(limit: int = 10, lang: str = "en") -> str:
 _RE_SHOW_EN = re.compile(
     r"(?i)^\s*(?:please\s+)?(?:what\s+did\s+you\s+improve|what\s+have\s+you\s+improved|"
     r"show\s+(?:me\s+)?(?:your\s+)?improvements?|improvement\s+(?:log|journal|history)|"
-    r"what\s+did\s+sios\s+change(?:\s+about\s+itself)?)\s*[?!.]*\s*$"
+    r"what\s+did\s+sios\s+change(?:\s+about\s+itself)?)(?:\s+(?:this\s+week|today|recently|lately|last\s+week))?\s*[?!.]*\s*$"
 )
 _RE_SHOW_FR = re.compile(
     r"(?i)^\s*(?:qu['’]as[- ]tu\s+am[eé]lior[eé]|qu['’]est[- ]ce\s+que\s+tu\s+as\s+am[eé]lior[eé]|"
-    r"montre(?:[- ]moi)?\s+(?:tes\s+|les\s+)?am[eé]liorations?|journal\s+des\s+am[eé]liorations?)\s*[?!.]*\s*$"
+    r"montre(?:[- ]moi)?\s+(?:tes\s+|les\s+)?am[eé]liorations?|journal\s+des\s+am[eé]liorations?)(?:\s+(?:cette\s+semaine|aujourd['’]hui|r[eé]cemment))?\s*[?!.]*\s*$"
 )
 _RE_SHOW_RU = re.compile(
-    r"(?i)^\s*(?:что\s+ты\s+улучшил|какие\s+улучшения|покажи\s+улучшения|журнал\s+улучшений)\s*[?!.]*\s*$"
+    r"(?i)^\s*(?:что\s+ты\s+улучшил|какие\s+улучшения|покажи\s+улучшения|журнал\s+улучшений)(?:\s+(?:на\s+этой\s+неделе|сегодня|недавно))?\s*[?!.]*\s*$"
 )
 
 _RE_UNDO_EN = re.compile(
@@ -270,3 +270,33 @@ def parse_improve_intent(text: str) -> tuple[str, str] | None:
         lang = "fr" if "am" in t.lower() else ("ru" if any("а" <= c <= "я" for c in t.lower()) else "en")
         return ("resume", lang)
     return None
+
+
+def self_improvement_privacy_receipt_section(base_dir: Path | None = None) -> dict[str, Any]:
+    """Summary of self-improvement activity for the Weekly Privacy Receipt."""
+    root = Path(base_dir) if base_dir is not None else sios_home()
+    jpath = root / "improve" / "journal.jsonl"
+    entries: list[dict[str, Any]] = []
+    if jpath.is_file():
+        for ln in jpath.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if ln.strip():
+                try:
+                    entries.append(json.loads(ln))
+                except json.JSONDecodeError:
+                    continue
+    counts = {"applied": 0, "rejected": 0, "auto_rolled_back": 0, "rolled_back": 0, "pending_approval": 0}
+    shared = 0
+    for e in entries:
+        dec = str(e.get("decision") or "")
+        if dec in counts:
+            counts[dec] += 1
+        if e.get("shared_via_ants"):
+            shared += 1
+    settings = load_improve_settings()
+    return {
+        "total_events": len(entries),
+        "counts": counts,
+        "shared_via_ants": shared,
+        "share_opt_in_enabled": settings.share_via_ants,
+        "telemetry_redacted_local_only": True,
+    }

@@ -55,6 +55,15 @@ def _camera_mic_section() -> dict:
 
 
 
+def _self_improvement_section(base_dir: Path | None = None) -> dict:
+    try:
+        from sios.self_improve.journal import self_improvement_privacy_receipt_section
+
+        return self_improvement_privacy_receipt_section(base_dir=base_dir)
+    except Exception:
+        return {"total_events": 0, "counts": {}, "shared_via_ants": 0, "telemetry_redacted_local_only": True}
+
+
 def _backup_section() -> dict:
     try:
         from sios.backup.engine import backup_privacy_receipt_section
@@ -130,6 +139,7 @@ def build_weekly_receipt(
         "stayed_local": list(LOCAL_ONLY_GUARANTEES),
         "camera_mic": _camera_mic_section(),
         "backup": _backup_section(),
+        "self_improvement": _self_improvement_section(base_dir),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),

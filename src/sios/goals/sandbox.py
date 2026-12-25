@@ -75,6 +75,7 @@ class SandboxResult:
     allow_network: bool
     fs_diff: dict[str, list[str]] = field(default_factory=lambda: {"created": [], "modified": [], "deleted": []})
     duration_s: float = 0.0
+    seccomp_enabled: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -298,6 +299,9 @@ def run_script_in_sandbox(
             }
         )
 
+    bpf_tf = None
+    pass_fds: tuple[int, ...] = ()
+    seccomp_enabled = False
     if chosen == "bwrap":
         cmd = [
             "bwrap",
@@ -307,7 +311,25 @@ def run_script_in_sandbox(
             "--bind", str(tmp_root), str(tmp_root),
             "--chdir", str(workdir),
             "--die-with-parent",
+            "--new-session",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--cap-drop", "ALL",
         ]
+        try:
+            from sios.security.seccomp_bpf import open_seccomp_bpf_temp
+
+            bpf_tf = open_seccomp_bpf_temp(wine_compat=False)
+            if bpf_tf is not None:
+                cmd.insert(1, "--seccomp")
+                cmd.insert(2, str(bpf_tf.fileno()))
+                pass_fds = (bpf_tf.fileno(),)
+                seccomp_enabled = True
+        except Exception:
+            bpf_tf = None
+            pass_fds = ()
+            seccomp_enabled = False
         if not allow_network:
             cmd.append("--unshare-net")
         cmd.append("--")
@@ -337,6 +359,7 @@ def run_script_in_sandbox(
             text=True,
             timeout=timeout_s,
             check=False,
+            pass_fds=pass_fds,
         )
         duration = round(time.perf_counter() - t0, 3)
         after = _snapshot_tree(workdir)
@@ -351,6 +374,7 @@ def run_script_in_sandbox(
             allow_network=allow_network,
             fs_diff=diff,
             duration_s=duration,
+            seccomp_enabled=seccomp_enabled,
         )
     except subprocess.TimeoutExpired as exc:
         duration = round(time.perf_counter() - t0, 3)
@@ -365,6 +389,12 @@ def run_script_in_sandbox(
             allow_network=allow_network,
             fs_diff=_diff_snapshots(before, after),
             duration_s=duration,
+            seccomp_enabled=seccomp_enabled,
         )
     finally:
+        if bpf_tf is not None:
+            try:
+                bpf_tf.close()
+            except Exception:
+                pass
         shutil.rmtree(tmp_root, ignore_errors=True)
