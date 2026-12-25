@@ -13,9 +13,12 @@ Features:
 
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 import threading
 import time
+from pathlib import Path
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
@@ -92,10 +95,33 @@ class VoiceTurnResult:
     tts_language_note: str = ""
     language_confidence: float = 0.0
     latency_ms: float = 0.0
+    earcon_played: bool = False
+    follow_up_turns: list[dict[str, Any]] = field(default_factory=list)
     privacy: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _has_speech(pcm: bytes, threshold: int = 500) -> bool:
+    """Cheap energy check so trailing silence is not re-processed as a turn."""
+    import array
+
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) - (len(pcm) % 2)])
+    if not samples:
+        return False
+    step = 160  # 10 ms
+    loud = 0
+    for i in range(0, len(samples) - step, step):
+        acc = 0
+        for v in samples[i : i + step]:
+            acc += v * v
+        if (acc / step) ** 0.5 > threshold:
+            loud += 1
+            if loud >= 5:
+                return True
+    return False
 
 
 def _plan_is_risky(plan: Any) -> tuple[bool, str]:
@@ -174,12 +200,44 @@ class VoicePipeline:
         self._spec_thread: threading.Thread | None = None
         self._spec_result: STTResult | None = None
         self._spec_snapshot_len = 0
+        self._prewarm_thread: threading.Thread | None = None
+        from sios.voice import resident_tts
+
+        self._voice_gate = resident_tts.VOICE_TURN_GATE
+        self._turn_active = 0
+        self.earcon_count = 0
+        self._earcon_this_turn = False
         self.progress = SpokenProgressReporter(
             speak_fn=self._speak_reply,
             clock=self._clock,
         )
         self.state: ListeningState = self._initial_state()
         self._state_listeners: list[Callable[[ListeningState], None]] = []
+        self._prewarm_timer: threading.Timer | None = None
+        self.schedule_idle_prewarm()
+
+    def schedule_idle_prewarm(self, delay_s: float = 4.0) -> None:
+        """At idle, prewarm common replies for the selected locked voice."""
+        if not self.settings.reply_prewarm_enabled or not self.settings.enabled:
+            return
+        if self.settings.engine == "off":
+            return
+        if os.environ.get("SIOS_REPLY_PREWARM", "1") == "0":
+            return
+        if self._prewarm_timer is not None:
+            self._prewarm_timer.cancel()
+        timer = threading.Timer(delay_s, self._idle_prewarm)
+        timer.daemon = True
+        timer.name = "sios-reply-prewarm-idle"
+        self._prewarm_timer = timer
+        timer.start()
+
+    def _idle_prewarm(self) -> None:
+        from sios.voice import resident_tts
+
+        if resident_tts.mem_available_mb() < 900:
+            return  # stay inside the weak-PC memory budget
+        self.prewarm_replies(background=False)
 
     def _initial_state(self) -> ListeningState:
         if not self.settings.enabled or self.settings.stt_engine == "off":
@@ -250,14 +308,111 @@ class VoicePipeline:
         res = self._transcribe_in_memory(pcm_bytes)
         return res.text if res.ok else ""
 
-    def _speak_reply(self, text: str) -> bool:
+    def reply_is_cached(self, text: str) -> bool:
+        from sios.voice import resident_tts
+
+        if not text or not resident_tts.resident_enabled():
+            return False
+        syn = self.synthesizer
+        key = "|".join(
+            [
+                syn.chosen_engine(),
+                syn.settings.gender,
+                str(syn.settings.effective_supertonic_speed()),
+                str(syn.settings.effective_piper_length_scale()),
+                text[:260],
+            ]
+        )
+        return resident_tts.POOL.cache_get(key) is not None
+
+    def play_earcon(self) -> bool:
+        """Play the subtle acknowledgement chime (<150 ms), in memory."""
+        if not self.settings.earcon_enabled or not self.settings.enabled:
+            return False
+        from sios.voice.earcon import earcon_wav_bytes
+        from sios.voice.tts import play_wav_handle
+
+        path = Path(tempfile.gettempdir()) / f"sios-earcon-{os.getpid()}.wav"
+        try:
+            path.write_bytes(earcon_wav_bytes())
+        except OSError:
+            return False
+        handle = play_wav_handle(path, blocking=False)
+        self.earcon_count += 1
+        # Reply synthesis proceeds while the chime plays; playback of the reply
+        # waits for the chime to finish so the two never overlap.
+        self.synthesizer.playback_gate = handle
+        return True
+
+    def _speak_reply(self, text: str, *, earcon: bool = False) -> bool:
         if not text or not self.settings.enabled:
             return False
         self._set_state(ListeningState.SPEAKING)
+        # Earcon when the goal is accepted, unless disabled or the reply is
+        # already cached (then the real reply starts within ~300 ms anyway).
+        if earcon and self.settings.earcon_enabled and not self.reply_is_cached(text):
+            self.play_earcon()
+            self._earcon_this_turn = True
         if self._speak_fn is not None:
             return bool(self._speak_fn(text))
         res = self.synthesizer.speak(text[:260], blocking=False)
         return res.ok
+
+    def prewarm_replies(self, *, background: bool = True) -> threading.Thread | None:
+        """Prewarm the in-memory reply cache with common acknowledgements and
+        progress phrases for the selected locked voice (idle-time work)."""
+        if not self.settings.reply_prewarm_enabled or not self.settings.enabled:
+            return None
+        from sios.voice.progress import format_progress_cue
+
+        phrases = [
+            "On it.", "Done.", "Almost done.", "Okay.", "I'm listening.",
+            "Ready to play your music.", "Okay, cancelled.",
+            format_progress_cue("Installing", eta_seconds=120),
+            format_progress_cue("Installing", eta_seconds=60),
+            format_progress_cue("Downloading", eta_seconds=30),
+        ]
+
+        def _run() -> None:
+            from sios.voice import resident_tts
+
+            tmp = Path(tempfile.gettempdir()) / f"sios-prewarm-{os.getpid()}.wav"
+            for ph in phrases:
+                # Never synthesize while a voice turn is running: concurrent TTS
+                # starves STT and corrupts transcripts. One phrase at a time.
+                while resident_tts.voice_turn_active() or self._turn_active:
+                    time.sleep(0.05)
+                with self._voice_gate:
+                    if resident_tts.voice_turn_active() or self._turn_active:
+                        continue_later = True
+                    else:
+                        continue_later = False
+                        try:
+                            if not self.reply_is_cached(ph):
+                                self.synthesizer.synthesize_to_wav(ph, tmp)
+                        except Exception:
+                            pass
+                if continue_later:
+                    while self._turn_active:
+                        time.sleep(0.05)
+                    with self._voice_gate:
+                        try:
+                            if not self.reply_is_cached(ph):
+                                self.synthesizer.synthesize_to_wav(ph, tmp)
+                        except Exception:
+                            pass
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+        if not background:
+            _run()
+            return None
+        th = threading.Thread(target=_run, name="sios-reply-prewarm", daemon=True)
+        th.start()
+        self._prewarm_thread = th
+        return th
 
     @property
     def effective_follow_up_window_s(self) -> float:
@@ -382,7 +537,7 @@ class VoicePipeline:
                 plan = self.goal_engine.resolve(cleaned, answers=answers)
             exec_res = self.goal_engine.execute(plan)
             reply = exec_res.ready_title or exec_res.message or plan.intent.ready_title
-            spoke = self._speak_reply(reply) if speak_reply else False
+            spoke = self._speak_reply(reply, earcon=bool(exec_res.ok)) if speak_reply else False
             self._set_state(self._initial_state())
             return VoiceTurnResult(
                 ok=exec_res.ok,
@@ -435,6 +590,25 @@ class VoicePipeline:
     def process_pcm_stream(
         self,
         pcm_bytes: bytes,
+        **kwargs: Any,
+    ) -> VoiceTurnResult:
+        from sios.voice import resident_tts
+
+        depth = getattr(self, "_follow_up_depth", 0)
+        if depth:
+            return self._process_pcm_stream(pcm_bytes, **kwargs)
+        with self._voice_gate:
+            self._turn_active += 1
+            resident_tts.voice_turn_started()
+            try:
+                return self._process_pcm_stream(pcm_bytes, **kwargs)
+            finally:
+                self._turn_active -= 1
+                resident_tts.voice_turn_finished()
+
+    def _process_pcm_stream(
+        self,
+        pcm_bytes: bytes,
         *,
         mode: str = "ptt",  # "ptt" | "wake"
         suppression: SuppressionContext | None = None,
@@ -444,6 +618,7 @@ class VoicePipeline:
     ) -> VoiceTurnResult:
         """Run an in-memory PCM stream through suppression -> barge-in -> VAD -> wake/PTT -> STT -> Goal/Chat."""
         t_turn_start = self._clock()
+        self._earcon_this_turn = False
         # 1. Game / call / fullscreen suppression (like the screen helper)
         if self.settings.suppress_in_games_calls and suppression is not None:
             blocked = suppression.blocked_reason()
@@ -464,9 +639,11 @@ class VoicePipeline:
         barge_in = False
         barge_in_latency_ms = 0.0
         utterance: bytes | None = None
+        consumed = 0
 
         self._set_state(ListeningState.LISTENING if mode == "ptt" else ListeningState.WAKE_ARMED)
         for frame in stream.frames():
+            consumed += len(frame)
             self.privacy_audit.record_pcm_processed(len(frame), stage="capture")
             vad_res, maybe_utt = self.endpointer.feed(frame)
             if vad_res.is_barge_in and self.synthesizer.is_speaking and self.settings.barge_in_enabled:
@@ -629,9 +806,47 @@ class VoicePipeline:
             self.open_follow_up_window()
             turn.listening_state = self.state.value
         turn.privacy = self.privacy_audit.to_dict()
+        turn.earcon_played = self._earcon_this_turn
+        # Follow-up after a short pause: the endpointer may split the stream into
+        # several utterances. Keep processing audio that follows this endpoint
+        # while the follow-up window is open, instead of dropping it.
+        remaining = pcm_bytes[consumed:] if utterance is not None else b""
+        depth = getattr(self, "_follow_up_depth", 0)
+        if (
+            mode == "wake"
+            and remaining
+            and depth < 3
+            and self.is_follow_up_active()
+            and _has_speech(remaining)
+        ):
+            self._follow_up_depth = depth + 1
+            try:
+                nxt = self.process_pcm_stream(
+                    remaining,
+                    mode="wake",
+                    suppression=suppression,
+                    confirm_listen_fn=confirm_listen_fn,
+                    force_risky_confirm=force_risky_confirm,
+                    speak_reply=speak_reply,
+                )
+            finally:
+                self._follow_up_depth = depth
+            if nxt.route != "none" or nxt.used_follow_up or nxt.wake_triggered:
+                turn.follow_up_turns.append(
+                    {
+                        "transcript": nxt.transcript,
+                        "route": nxt.route,
+                        "goal_id": nxt.goal_id,
+                        "reply_text": nxt.reply_text,
+                        "used_follow_up": nxt.used_follow_up,
+                    }
+                )
+                turn.follow_up_turns.extend(nxt.follow_up_turns)
         return turn
 
     def close(self) -> None:
+        if self._prewarm_timer is not None:
+            self._prewarm_timer.cancel()
         self.hotplug.stop()
         if self._worker is not None:
             self._worker.close()

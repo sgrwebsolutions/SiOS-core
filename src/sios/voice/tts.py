@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -460,6 +461,46 @@ with wave.open(cfg['out'], 'wb') as wf:
     )
 
 
+
+_CLAUSE_RE = re.compile(r"^(.{6,}?[,;:.!?])\s+(\S.*)$", re.S)
+
+
+def split_first_clause(text: str, *, min_total_chars: int = 40) -> tuple[str, str] | None:
+    """Split a reply into (first clause, rest) for streamed TTS (ADR 0058).
+
+    Supertonic synthesis time grows with text length, so speaking the first
+    clause first lowers time-to-first-audio for longer replies. Short replies
+    (< min_total_chars) are synthesized whole: a one-word chunk costs almost the
+    same as the full short sentence. Same voice, speed and steps are used for
+    both parts, so voice quality is unchanged apart from a clause boundary.
+    """
+    text = (text or "").strip()
+    if len(text) < min_total_chars:
+        return None
+    words = text.split()
+    m = _CLAUSE_RE.match(text)
+    if m and len(m.group(1)) >= 8 and len(m.group(2)) >= 8 and len(m.group(1).split()) <= 4:
+        return m.group(1).strip(), m.group(2).strip()
+    # First clause is long (or absent): speak the first few words so the first
+    # chunk stays short. Supertonic time grows with chunk length.
+    if len(words) >= 7:
+        return " ".join(words[:3]), " ".join(words[3:])
+    return None
+
+
+def concat_wavs(first: Path, second: Path, out: Path, gap_ms: int = 60) -> None:
+    with wave.open(str(first), "rb") as a:
+        params = a.getparams()
+        fa = a.readframes(a.getnframes())
+    with wave.open(str(second), "rb") as b:
+        fb = b.readframes(b.getnframes())
+        sr_b = b.getframerate()
+    gap = b"\x00\x00" * int(params.framerate * gap_ms / 1000) if sr_b == params.framerate else b""
+    with wave.open(str(out), "wb") as w:
+        w.setparams(params)
+        w.writeframes(fa + gap + fb)
+
+
 class AudioPlaybackHandle:
     """Controllable TTS playback handle supporting immediate barge-in interruption."""
 
@@ -697,14 +738,67 @@ class VoiceSynthesizer:
             python_bin=find_piper_python(),
         )
 
+    def _wait_playback_gate(self) -> None:
+        """Hold playback until a preceding earcon finishes (set by the pipeline)."""
+        gate = getattr(self, "playback_gate", None)
+        if gate is not None:
+            self.playback_gate = None
+            try:
+                gate.wait(timeout=1.0)
+            except Exception:
+                pass
+
     def speak(self, text: str, *, blocking: bool = False) -> TTSResult:
+        """Speak text. Long replies are streamed: the first clause is synthesized
+        and played first, and the remainder is synthesized while it plays (ADR 0058).
+        Returns when the first chunk is ready (latency_s = first-chunk time)."""
         self.stop_speaking()
-        tmp = Path(tempfile.gettempdir()) / f"sios-tts-{os.getpid()}.wav"
-        res = self.synthesize_to_wav(text, tmp)
-        if res.ok:
-            handle = play_wav_handle(tmp, blocking=False)
+        parts = split_first_clause(text) if os.environ.get("SIOS_TTS_STREAM", "1") != "0" else None
+        if parts is None:
+            tmp = Path(tempfile.gettempdir()) / f"sios-tts-{os.getpid()}.wav"
+            res = self.synthesize_to_wav(text, tmp)
+            if res.ok:
+                self._wait_playback_gate()
+                handle = play_wav_handle(tmp, blocking=False)
+                if handle is not None:
+                    self.attach_playback(handle)
+                    if blocking:
+                        handle.wait(timeout=60)
+            return res
+        first, rest = parts
+        pid = os.getpid()
+        p1 = Path(tempfile.gettempdir()) / f"sios-tts-{pid}-a.wav"
+        res = self.synthesize_to_wav(first, p1)
+        if not res.ok:
+            return res
+        self._wait_playback_gate()
+        handle = play_wav_handle(p1, blocking=False)
+        if handle is not None:
+            self.attach_playback(handle)
+        p2 = Path(tempfile.gettempdir()) / f"sios-tts-{pid}-b.wav"
+
+        def _continue() -> None:
+            res2 = self.synthesize_to_wav(rest, p2)
+            if not res2.ok:
+                return
             if handle is not None:
-                self.attach_playback(handle)
-                if blocking:
-                    handle.wait(timeout=60)
+                handle.wait(timeout=30)
+                if handle._stopped:
+                    return
+                h2 = play_wav_handle(p2, blocking=False)
+                if h2 is not None:
+                    self.attach_playback(h2)
+            full = Path(tempfile.gettempdir()) / f"sios-tts-{pid}.wav"
+            try:
+                concat_wavs(p1, p2, full)
+            except Exception:
+                pass
+
+        if blocking:
+            _continue()
+            if handle is not None:
+                handle.wait(timeout=60)
+        else:
+            threading.Thread(target=_continue, name="sios-tts-continue", daemon=True).start()
+        res.message = "Streamed first clause; remainder follows"
         return res

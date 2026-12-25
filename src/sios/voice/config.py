@@ -91,6 +91,8 @@ class VoiceSettings:
     follow_up_window_s: float = 6.0  # Hands-free follow-up window after reply (0 disables)
     spoken_progress_enabled: bool = True  # Short spoken ETAs for long tasks
     log_transcripts_opt_in: bool = False  # Privacy default: never log voice transcripts
+    earcon_enabled: bool = True  # Subtle acknowledgement chime when a spoken goal is accepted
+    reply_prewarm_enabled: bool = True  # Prewarm common reply cache at idle
 
     def normalized(self) -> "VoiceSettings":
         gender = self.gender if self.gender in PRESETS else "male"
@@ -119,6 +121,8 @@ class VoiceSettings:
             follow_up_window_s=round(max(0.0, min(30.0, float(self.follow_up_window_s))), 2),
             spoken_progress_enabled=bool(self.spoken_progress_enabled),
             log_transcripts_opt_in=bool(self.log_transcripts_opt_in),
+            earcon_enabled=bool(self.earcon_enabled),
+            reply_prewarm_enabled=bool(self.reply_prewarm_enabled),
         )
 
     def preset(self) -> VoicePreset:
