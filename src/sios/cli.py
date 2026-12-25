@@ -9,7 +9,9 @@ import sys
 from typing import Any, Sequence
 
 from sios import __version__
-from sios.agent import build_agent
+def build_agent(*args, **kwargs):
+    from sios.agent import build_agent as _build_agent
+    return _build_agent(*args, **kwargs)
 from sios.config import load_config, run_first_boot
 from sios.core.recovery import recover
 from sios.demo import run_demo
@@ -31,8 +33,12 @@ from sios.modes import (
     set_mode,
     set_mother_remote,
 )
-from sios.ants.cli import add_parser as add_hive_parser
-from sios.updates.cli import add_updates_parsers
+def add_hive_parser(*args, **kwargs):
+    from sios.ants.cli import add_parser as _add_hive_parser
+    return _add_hive_parser(*args, **kwargs)
+def add_updates_parsers(*args, **kwargs):
+    from sios.updates.cli import add_updates_parsers as _add_updates_parsers
+    return _add_updates_parsers(*args, **kwargs)
 from sios.games.cli import add_games_parser
 from sios.paths import ensure_home
 
@@ -1298,6 +1304,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     from sios.trust.cli import register_trust_cli
     register_trust_cli(sub)
+
+    from sios.perf.cli import register_perf_cli
+    register_perf_cli(sub)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)
