@@ -1229,6 +1229,47 @@ def scenario_x_week_one_learning(_sys_real) -> dict:
             "error": "" if ok else summary,
         }
 
+def scenario_y_code_signing(_sys_real) -> dict:
+    """Scenario Y: Code Signing & Trust (MOK + SLSA provenance + reproducible compare + ceremony dry-run)."""
+    t0 = time.monotonic()
+    import json, tempfile
+    from sios.ants.signing import Signer
+    from sios.hw_autopilot.mok import ensure_device_mok, sign_module_cms, verify_module_cms
+    from sios.trust import (
+        build_provenance, compare_reproducible_builds, run_key_ceremony_dry_run,
+        sign_provenance, verify_artifact,
+    )
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        mok = ensure_device_mok(base / "mok")
+        mod = base / "drv.ko"
+        mod.write_bytes(b"DKMS_E2E_MODULE")
+        sig_p, _ = sign_module_cms(mod, mok)
+        mok_ok, _ = verify_module_cms(mod, sig_p, mok)
+        mod.write_bytes(b"DKMS_TAMPERED")
+        mok_tamper_caught = not verify_module_cms(mod, sig_p, mok)[0]
+
+        a = base / "a.bin"; b = base / "b.bin"
+        a.write_bytes(b"repro-e2e"); b.write_bytes(b"repro-e2e")
+        repro_ok = compare_reproducible_builds(a, b).reproducible
+        signer = Signer.generate()
+        env = sign_provenance(build_provenance(a, source_commit="e2e"), signer)
+        (base / "a.bin.provenance.json").write_text(json.dumps(env), encoding="utf-8")
+        rep_ok = verify_artifact(a, pubkey_hex=signer.public).ok
+        a.write_bytes(b"repro-tampered")
+        rep_tamper_caught = not verify_artifact(a, pubkey_hex=signer.public).ok
+        cer = run_key_ceremony_dry_run(base / "ceremony", k=2, n=3)
+        ok = bool(mok_ok and mok_tamper_caught and repro_ok and rep_ok and rep_tamper_caught and cer.ok)
+        summary = f"mok={mok_ok}, tamper={mok_tamper_caught and rep_tamper_caught}, repro={repro_ok}, prov={rep_ok}, ceremony={cer.ok}"
+        return {
+            "id": "scenario_y_code_signing",
+            "title": "Code Signing & Trust (MOK + SLSA provenance + reproducible + key ceremony dry-run)",
+            "passed": ok,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "summary": summary,
+            "error": "" if ok else summary,
+        }
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -1362,6 +1403,11 @@ def main() -> int:
     res_x = scenario_x_week_one_learning(sys_real)
     scenarios.append(res_x)
     print(f"[E2E] Scenario X: {'PASS' if res_x['passed'] else 'FAIL'} ({res_x['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario Y: Code Signing & Trust...", flush=True)
+    res_y = scenario_y_code_signing(sys_real)
+    scenarios.append(res_y)
+    print(f"[E2E] Scenario Y: {'PASS' if res_y['passed'] else 'FAIL'} ({res_y['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
