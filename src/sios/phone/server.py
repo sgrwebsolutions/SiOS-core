@@ -60,6 +60,7 @@ PWA_HTML = r"""<!doctype html>
 <meta name="theme-color" content="#1d4ed8">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>SiOS Phone Companion</title>
+<script src="/pure_crypto.js"></script>
 <style>
   body { font-family: system-ui, sans-serif; background: #0b1020; color: #e5e7eb; margin: 0; padding: 16px; max-width: 680px; margin-inline: auto; }
   .card { background: #131b31; border: 1px solid #263252; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
@@ -137,7 +138,18 @@ let state = {
   seqOut: 0,
 };
 
+const usePureCrypto = !(window.isSecureContext && window.crypto && crypto.subtle);
+
 async function deriveKeys(sharedBits, nonceBytes) {
+  if (usePureCrypto) {
+    const P = window.SiosPureCrypto;
+    const te = new TextEncoder();
+    return {
+      pure: true,
+      e2eeKey: P.hkdfSha256(new Uint8Array(sharedBits), nonceBytes, te.encode('sios-phone-e2ee-aes256gcm-v1'), 32),
+      authKey: P.hkdfSha256(new Uint8Array(sharedBits), nonceBytes, te.encode('sios-phone-pair-auth-v1'), 32),
+    };
+  }
   const base = await crypto.subtle.importKey('raw', sharedBits, 'HKDF', false, ['deriveBits', 'deriveKey']);
   const e2eeKey = await crypto.subtle.deriveKey(
     { name: 'HKDF', hash: 'SHA-256', salt: nonceBytes, info: new TextEncoder().encode('sios-phone-e2ee-aes256gcm-v1') },
@@ -159,11 +171,18 @@ async function deriveKeys(sharedBits, nonceBytes) {
 async function pairWithCode(codeStr) {
   const t0 = performance.now();
   const payload = JSON.parse(new TextDecoder().decode(b64uDec(codeStr.trim())));
-  const kp = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
-  const phonePubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
   const pcPubRaw = b64uDec(payload.pc_x25519_pub);
-  const pcPub = await crypto.subtle.importKey('raw', pcPubRaw, { name: 'X25519' }, false, []);
-  const shared = await crypto.subtle.deriveBits({ name: 'X25519', public: pcPub }, kp.privateKey, 256);
+  let phonePubRaw, shared;
+  if (usePureCrypto) {
+    const kp = window.SiosPureCrypto.x25519Generate();
+    phonePubRaw = kp.pub;
+    shared = window.SiosPureCrypto.x25519(kp.priv, pcPubRaw);
+  } else {
+    const kp = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+    phonePubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+    const pcPub = await crypto.subtle.importKey('raw', pcPubRaw, { name: 'X25519' }, false, []);
+    shared = await crypto.subtle.deriveBits({ name: 'X25519', public: pcPub }, kp.privateKey, 256);
+  }
   const nonceBytes = b64uDec(payload.nonce);
   const { e2eeKey, authKey } = await deriveKeys(shared, nonceBytes);
 
@@ -172,7 +191,7 @@ async function pairWithCode(codeStr) {
   msg.set(prefix, 0);
   msg.set(phonePubRaw, prefix.length);
   msg.set(pcPubRaw, prefix.length + phonePubRaw.length);
-  const sigBuf = await crypto.subtle.sign('HMAC', authKey, msg);
+  const sigBuf = usePureCrypto ? window.SiosPureCrypto.hmacSha256(authKey, msg) : await crypto.subtle.sign('HMAC', authKey, msg);
   const proofB64 = b64uEnc(sigBuf);
 
   const resp = await fetch('/api/pair/complete', {
@@ -194,6 +213,8 @@ async function pairWithCode(codeStr) {
   state.pcNodeId = payload.pc_node_id;
   state.relayUrl = payload.relay_url || '';
   state.pairMs = Math.round(performance.now() - t0);
+  state.cryptoPath = usePureCrypto ? 'pure-js' : 'webcrypto';
+  state.secureContext = !!window.isSecureContext;
   window.__siosState = state;
   document.getElementById('status-banner').textContent = 'Paired as ' + state.deviceId + ' (' + state.pairMs + ' ms)';
   document.getElementById('status-banner').className = 'card ok';
@@ -218,7 +239,7 @@ async function e2eeSend(action, params, targetUrl) {
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const aad = new TextEncoder().encode(state.deviceId + ':' + seq);
   const plain = new TextEncoder().encode(JSON.stringify({ action, params }));
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, state.e2eeKey, plain);
+  const ct = usePureCrypto ? window.SiosPureCrypto.aesGcmEncrypt(state.e2eeKey, nonce, plain, aad) : await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, state.e2eeKey, plain);
   const env = { v: 1, device_id: state.deviceId, seq, nonce_b64: b64uEnc(nonce), ciphertext_b64: b64uEnc(ct) };
   const url = targetUrl || (state.relayUrl ? (state.relayUrl + '/relay/send/' + state.pcNodeId) : '/api/e2ee');
   const headers = { 'Content-Type': 'application/json' };
@@ -232,7 +253,7 @@ async function e2eeSend(action, params, targetUrl) {
   const rNonce = b64uDec(respEnv.nonce_b64);
   const rCt = b64uDec(respEnv.ciphertext_b64);
   const rAad = new TextEncoder().encode(respEnv.device_id + ':' + respEnv.seq);
-  const rPlain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rNonce, additionalData: rAad }, state.e2eeKey, rCt);
+  const rPlain = usePureCrypto ? window.SiosPureCrypto.aesGcmDecrypt(state.e2eeKey, rNonce, new Uint8Array(rCt), rAad) : await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rNonce, additionalData: rAad }, state.e2eeKey, rCt);
   return JSON.parse(new TextDecoder().decode(rPlain));
 }
 window.__siosE2eeSend = e2eeSend;
@@ -309,7 +330,7 @@ document.getElementById('btn-upload').onclick = async () => {
   document.getElementById('file-log').textContent = r.ok ? ('Saved ' + r.name) : (r.error || 'Upload failed');
 };
 
-if ('serviceWorker' in navigator) {
+if (window.isSecureContext && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 if (location.hash && location.hash.startsWith('#code=')) {
@@ -522,6 +543,10 @@ class PhoneCompanionServer:
                     return
                 if path == "/sw.js":
                     self._send(200, SW_JS.encode("utf-8"), "application/javascript")
+                    return
+                if path == "/pure_crypto.js":
+                    js_path = Path(__file__).with_name("pure_crypto.js")
+                    self._send(200, js_path.read_bytes(), "application/javascript")
                     return
 
                 # Everything below requires pairing!

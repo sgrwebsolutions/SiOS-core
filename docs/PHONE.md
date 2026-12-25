@@ -23,3 +23,9 @@ Control SiOS from your phone with no app-store dependency.
 - All state-changing requests enforce `X-SiOS-CSRF` and same-origin checks (`403`).
 - Pairing and API endpoints are rate-limited (`429`).
 - File uploads and downloads are strictly sanitized against path traversal.
+
+## LAN without HTTPS
+
+Opening the companion at `http://<lan-ip>` is not a secure context, so browsers hide WebCrypto. SiOS serves `/pure_crypto.js`, a pure-JS X25519 + HKDF + AES-256-GCM implementation used only in that case. Pairing and end-to-end encryption work with no certificate warning. The service worker is optional and is registered only when the page is a secure context (localhost or HTTPS).
+
+Outside the LAN, the PC receives relayed envelopes over Server-Sent Events instead of 50 ms polling.

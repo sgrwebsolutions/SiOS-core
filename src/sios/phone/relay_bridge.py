@@ -45,6 +45,7 @@ class PhoneAntsRelay:
         self._pending_responses: dict[str, dict[str, Any]] = {}
         self._events: dict[str, threading.Event] = {}
         self._limiter = _RateLimiter(max_per_min=300)
+        self._push: dict[str, threading.Condition] = {}
         self.observed_payloads: list[str] = []  # For zero-knowledge audit proof
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -108,6 +109,9 @@ class PhoneAntsRelay:
                     with relay._lock:
                         relay._events[req_id] = ev
                         relay._queues.setdefault(pc_id, []).append({"req_id": req_id, "envelope": data})
+                        cond = relay._push.get(pc_id)
+                        if cond is not None:
+                            cond.notify_all()
                     if not ev.wait(timeout=15.0):
                         with relay._lock:
                             relay._events.pop(req_id, None)
@@ -139,6 +143,34 @@ class PhoneAntsRelay:
                 self._json(404, {"error": "not_found"})
 
             def do_GET(self) -> None:
+                # PC push stream: GET /relay/subscribe/<pc_node_id> (SSE). Poll remains as fallback.
+                if self.path.startswith("/relay/subscribe/"):
+                    pc_id = self.path.split("/relay/subscribe/", 1)[1].strip("/")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "keep-alive")
+                    self.end_headers()
+                    with relay._lock:
+                        cond = relay._push.setdefault(pc_id, threading.Condition(relay._lock))
+                    try:
+                        while True:
+                            with cond:
+                                while not relay._queues.get(pc_id):
+                                    cond.wait(timeout=15.0)
+                                    if not relay._queues.get(pc_id):
+                                        break
+                                items = relay._queues.pop(pc_id, [])
+                            if not items:
+                                self.wfile.write(b": keepalive\n\n")
+                                self.wfile.flush()
+                                continue
+                            payload = json.dumps({"items": items}).encode("utf-8")
+                            self.wfile.write(b"data: " + payload + b"\n\n")
+                            self.wfile.flush()
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
+                    return
                 # PC polls for queued encrypted envelopes: GET /relay/poll/<pc_node_id>
                 if self.path.startswith("/relay/poll/"):
                     pc_id = self.path.split("/relay/poll/", 1)[1].strip("/")
@@ -190,8 +222,43 @@ class PhoneRelayBridgeClient:
         if self._thread is not None:
             self._thread.join(timeout=2.0)
 
+    def _handle_items(self, items: list[dict[str, Any]]) -> None:
+        for item in items:
+            req_id = item["req_id"]
+            env = item["envelope"]
+            resp_env = self.handler(env)
+            req = urllib.request.Request(
+                f"{self.relay_url}/relay/respond/{req_id}",
+                data=json.dumps(resp_env).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3.0):
+                pass
+
     def _loop(self) -> None:
         while not self._stop.is_set():
+            try:
+                req = urllib.request.Request(
+                    f"{self.relay_url}/relay/subscribe/{self.pc_node_id}",
+                    headers={"Accept": "text/event-stream"},
+                )
+                with urllib.request.urlopen(req, timeout=30.0) as resp:
+                    buf = b""
+                    while not self._stop.is_set():
+                        chunk = resp.read(1)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        if buf.endswith(b"\n\n"):
+                            for line in buf.split(b"\n"):
+                                if line.startswith(b"data: "):
+                                    data = json.loads(line[6:].decode("utf-8"))
+                                    self._handle_items(data.get("items", []))
+                            buf = b""
+                continue
+            except Exception:
+                pass
             try:
                 with urllib.request.urlopen(f"{self.relay_url}/relay/poll/{self.pc_node_id}", timeout=3.0) as resp:
                     data = json.loads(resp.read().decode("utf-8"))

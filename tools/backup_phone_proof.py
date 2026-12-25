@@ -165,6 +165,9 @@ const {{ chromium }} = require('/node_modules/playwright-core');
   await page.goto({ch["pair_url"]!r}, {{ waitUntil: 'networkidle' }});
   await page.waitForSelector('#app-area', {{ state: 'visible', timeout: 10000 }});
   const pairMs = await page.evaluate(() => window.__siosState.pairMs);
+  const cryptoPath = await page.evaluate(() => window.__siosState.cryptoPath);
+  const secureContext = await page.evaluate(() => window.__siosState.secureContext);
+  const pageUrl = page.url();
 
   // Remote chat via PWA UI
   await page.fill('#chat-input', 'backup status');
@@ -239,13 +242,15 @@ const {{{{ chromium }}}} = require('/node_modules/playwright-core');
     args: [
       '--no-sandbox',
       '--disable-gpu',
-      '--unsafely-treat-insecure-origin-as-secure={{lan_url}},{{relay_url}}'
     ]
   }}}});
   const page = await browser.newPage();
   await page.goto({{ch["pair_url"]!r}}, {{{{ waitUntil: 'networkidle' }}}});
   await page.waitForSelector('#app-area', {{{{ state: 'visible', timeout: 10000 }}}});
   const pairMs = await page.evaluate(() => window.__siosState.pairMs);
+  const cryptoPath = await page.evaluate(() => window.__siosState.cryptoPath);
+  const secureContext = await page.evaluate(() => window.__siosState.secureContext);
+  const pageUrl = page.url();
 
   // Send 5 E2EE chat requests over the WAN Ants Relay and measure latency
   const latencies = [];
@@ -256,7 +261,7 @@ const {{{{ chromium }}}} = require('/node_modules/playwright-core');
     latencies.push(Math.round((performance.now() - t0) * 10) / 10);
     lastReply = res.reply;
   }}}}
-  console.log(JSON.stringify({{{{ ok: true, pair_ms: pairMs, latencies_ms: latencies, last_reply: lastReply }}}}));
+  console.log(JSON.stringify({{{{ ok: true, pair_ms: pairMs, latencies_ms: latencies, last_reply: lastReply, crypto_path: cryptoPath, secure_context: secureContext, page_url: pageUrl }}}}));
   await browser.close();
 }}}})().catch(e => {{{{ console.error(e); process.exit(1); }}}});
 '''
