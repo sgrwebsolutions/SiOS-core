@@ -893,6 +893,32 @@ def scenario_q_rewind_anything(sys_real: RealGoalSystem) -> dict[str, Any]:
     }
 
 
+
+def scenario_r_app_maker(sys_real: RealGoalSystem) -> dict[str, Any]:
+    t0 = time.monotonic()
+    from sios.apps import AppMaker, discover_apps
+    disc = discover_apps("I need something to cut my videos")
+    proven_ok = any(a.name in ("LosslessCut", "Kdenlive") for a in disc.proven_apps)
+
+    am_dir = Path("/tmp/e2e_app_maker")
+    if am_dir.exists():
+        shutil.rmtree(am_dir)
+    maker = AppMaker(root=am_dir)
+    ok_b, spec, ver = maker.build_app("a timer that beeps every 25 min", use_llm=False)
+    ok_e, spec2, ver2, _ = maker.edit_app(spec.id, "change color to blue and 15 min", use_llm=False) if ok_b else (False, None, None, "")
+    ok_rb, _ = maker.rollback_app(spec.id, version=1) if ok_e else (False, "")
+    restored = maker.get_app(spec.id) if ok_rb else None
+    passed = bool(proven_ok and ok_b and ver.ok and ok_e and spec2 and spec2.version == 2 and ok_rb and restored and restored.version == 1)
+    return {
+        "id": "scenario_r_app_maker",
+        "title": "Ask for an App, Get an App (proven discovery + bwrap sandbox build + edit v2 + rollback v1)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": f"proven={proven_ok}, built={ok_b} ({ver.backend}), edit_v2={ok_e}, rollback_v1={ok_rb}",
+        "error": "" if passed else (ver.error if not ok_b else ""),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -991,6 +1017,11 @@ def main() -> int:
     res_q = scenario_q_rewind_anything(sys_real)
     scenarios.append(res_q)
     print(f"[E2E] Scenario Q: {'PASS' if res_q['passed'] else 'FAIL'} ({res_q['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario R: Ask for an App, Get an App...", flush=True)
+    res_r = scenario_r_app_maker(sys_real)
+    scenarios.append(res_r)
+    print(f"[E2E] Scenario R: {'PASS' if res_r['passed'] else 'FAIL'} ({res_r['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

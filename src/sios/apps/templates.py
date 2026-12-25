@@ -132,7 +132,7 @@ def render_app_files(spec: dict[str, Any]) -> tuple[str, str, str]:
         "from __future__ import annotations\n"
         "import argparse, json, os, sys, time\n"
         "from pathlib import Path\n\n"
-        f"APP_CONFIG = {cfg_json}\n"
+        f"APP_CONFIG = json.loads({json.dumps(cfg_json)})\n"
         "DATA_DIR = Path(os.environ.get('SIOS_APP_DATA_DIR', str(Path(__file__).resolve().parent / 'data')))\n"
         "DATA_DIR.mkdir(parents=True, exist_ok=True)\n"
         + _shared_gtk_shell_snippet() + "\n"
@@ -238,7 +238,7 @@ def extract_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace").strip()
 
 def split_sentences(text: str) -> list[str]:
-    return [s.strip() for s in text.replace("\n", " ").split(".") if s.strip()]
+    return [s.strip() for s in text.replace("\\n", " ").split(".") if s.strip()]
 
 def smoke_test() -> dict:
     sample = DATA_DIR / "sample.txt"
@@ -397,8 +397,9 @@ if __name__ == "__main__":
 """
 
     test_py = (
-        "import os, tempfile, unittest\n"
+        "import os, sys, tempfile, unittest\n"
         "from pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
         "os.environ['SIOS_APP_DATA_DIR'] = tempfile.mkdtemp(prefix='sios-miniapp-test-')\n"
         "import app\n\n"
         "class MiniAppTests(unittest.TestCase):\n"
