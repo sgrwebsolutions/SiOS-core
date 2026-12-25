@@ -146,13 +146,25 @@ class LiveHardwareExecutor(HardwareExecutor):
         return _run_ok(["iw", "reg", "set", code])
 
     def unmute_sink(self, sink_id: str) -> bool:
-        return _run_ok(["wpctl", "set-mute", sink_id, "0"])
+        if shutil.which("wpctl") and _run_ok(["wpctl", "set-mute", sink_id, "0"]):
+            return True
+        if shutil.which("pactl"):
+            return _run_ok(["pactl", "set-sink-mute", sink_id, "0"])
+        return False
 
     def mute_sink(self, sink_id: str) -> bool:
-        return _run_ok(["wpctl", "set-mute", sink_id, "1"])
+        if shutil.which("wpctl") and _run_ok(["wpctl", "set-mute", sink_id, "1"]):
+            return True
+        if shutil.which("pactl"):
+            return _run_ok(["pactl", "set-sink-mute", sink_id, "1"])
+        return False
 
     def set_default_sink(self, sink_id: str) -> bool:
-        return _run_ok(["wpctl", "set-default", sink_id])
+        if shutil.which("wpctl") and _run_ok(["wpctl", "set-default", sink_id]):
+            return True
+        if shutil.which("pactl"):
+            return _run_ok(["pactl", "set-default-sink", sink_id])
+        return False
 
     def restart_pipewire(self) -> bool:
         return _run_ok(["systemctl", "--user", "restart", "pipewire", "wireplumber"])
