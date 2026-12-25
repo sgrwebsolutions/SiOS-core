@@ -97,6 +97,15 @@ class Agent:
             return self._handle(user_text)
 
     def _handle(self, user_text: str) -> AgentTurn:
+        lowered = (user_text or "").strip().lower().rstrip(".!?")
+        if lowered in {"redo setup", "redo the setup", "refaire la configuration", "recommencer la configuration", "повторить настройку", "заново настроить"}:
+            from sios.first_boot import redo_setup
+
+            redo_setup()
+            self.history.append({"role": "user", "content": user_text})
+            reply = "Setup will start again the next time SiOS opens."
+            self.history.append({"role": "assistant", "content": reply})
+            return AgentTurn(user=user_text, reply=reply)
         # Self-improvement journal & rollback intents (EN / FR / RU) work with any model.
         from sios.self_improve.journal import (
             format_improvement_journal,
