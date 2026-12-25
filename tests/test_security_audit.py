@@ -122,6 +122,23 @@ class TestSecurityAuditAndFuzz(unittest.TestCase):
         self.assertEqual(res["crash_count"], 0, res["crashes"])
         self.assertGreaterEqual(res["total_execs"], 700)
 
+    def test_06_seccomp_blocks_ptrace_and_xml_dtd_rejected(self) -> None:
+        import shutil, subprocess
+        from sios.resume.adapters import collect_libreoffice_docs
+        from sios.security.seccomp_bpf import HAVE_SECCOMP, open_seccomp_bpf_temp
+        with tempfile.TemporaryDirectory() as td:
+            lo = Path(td)
+            (lo / "registrymodifications.xcu").write_bytes(b"<!DOCTYPE foo [<!ENTITY xxe SYSTEM 'file:///etc/passwd'>]><oor:items/>")
+            self.assertEqual(collect_libreoffice_docs(lo), [])
+        if HAVE_SECCOMP and shutil.which("bwrap"):
+            tf = open_seccomp_bpf_temp(wine_compat=False)
+            self.assertIsNotNone(tf)
+            try:
+                cmd = ["bwrap", "--seccomp", str(tf.fileno()), "--die-with-parent", "--new-session", "--unshare-pid", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib", "--ro-bind", "/lib64", "/lib64", "--ro-bind", "/bin", "/bin", "--proc", "/proc", "--dev", "/dev", "python3", "-c", "import ctypes, errno; libc=ctypes.CDLL(None, use_errno=True); r=libc.ptrace(0,0,0,0); assert r==-1 and ctypes.get_errno()==errno.EPERM"]
+                proc = subprocess.run(cmd, capture_output=True, text=True, pass_fds=(tf.fileno(),))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+            finally:
+                tf.close()
 
 if __name__ == "__main__":
     unittest.main()

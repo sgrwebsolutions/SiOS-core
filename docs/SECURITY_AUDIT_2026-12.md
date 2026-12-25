@@ -30,3 +30,31 @@ An adversarial static audit (`bandit 1.7.10`, `go vet`, `shellcheck`, targeted c
 - Runner: `tests/fuzz/run_fuzz.py` (corpus in `tests/fuzz/corpus/seeds.json`, CI smoke in `tests/test_security_audit.py`).
 - Campaign: **5,035 mutational executions** in 0.89s across Goal Engine (max parse **14.5 ms**, no ReDoS), Ants wire/DNS/friend/relay, TUF metadata, Privacy Ledger JSONL, Opener archive/PE/polyglot, and Perf Diet profiles -> **0 crashes** post-fix (down from 293 crashes pre-fix).
 - Adversarial Prompt-Injection Suite: **30/30** untrusted destructive/outbound attempts blocked without explicit user confirmation.
+
+## Round 2 Deep Hardening & Fuzzing Addendum (2026-12-25)
+
+### 1. Kernel Seccomp-BPF Enforced Across All `bwrap` Sandboxes (`5ce67ab`, `92bc8bb`)
+- Added `src/sios/security/seccomp_bpf.py` and `seccomp_exec.py` using `libseccomp` (`python3-seccomp 2.6.0`) to compile a real kernel BPF filter denying 23 dangerous syscalls (`ptrace`, `keyctl`, `add_key`, `request_key`, `mount`, `umount2`, `pivot_root`, `kexec_load`, `kexec_file_load`, `bpf`, `perf_event_open`, `userfaultfd`, `unshare`, `setns`, `io_uring_setup/enter/register`, `swapon/swapoff`, `reboot`, `init/finit/delete_module`) with `EPERM`.
+- Wired into all three `bwrap` sandboxes: App Maker (`apps/maker.py`), Borrow Power (`power/worker.py`), and Opener/Wine (`opener/security.py`, with `X86` + `X32` arches added for 32-bit WOW64 compatibility).
+- Verified live: calling `ptrace(0,0,0,0)` inside `bwrap --seccomp` returns `-1` with `errno=EPERM (1)`, AND `tests/e2e/wine_real.sh` passes **12/12** with seccomp active.
+
+### 2. Complete Bandit 49-Hit Triage & XML Hardening (`5ce67ab`)
+- **SEC-07 (MEDIUM — FIXED):** Bandit `B314` flagged `xml.etree.ElementTree.parse` in `src/sios/resume/adapters.py:138`. Fixed by capping XML reads to 4 MB and rejecting `<!ENTITY` / `<!DOCTYPE` declarations before parsing.
+- **False positives triaged:** `B604` (`resume/adapters.py:194` dataclass field `shell=comm`), `B608` (`updates/cli.py:99` plain print string `"Update mode set to..."`), `B103` (`install/executor.py:703` `/tmp` sticky bit `0o1777`), `B108` (24 hits on isolated `bwrap --tmpfs /tmp` paths), `B310` (20 hits; `tool_browse` guarded by `validate_safe_url()` SSRF filter).
+- `shellcheck -S warning` on all new release/proof scripts: **0 warnings**.
+
+### 3. Deep 7-Target Mutational Fuzzing (**4,065,036 executions, 0 crashes**)
+| Target | Executions | Elapsed | Max Latency | Crashes |
+| --- | ---: | ---: | ---: | ---: |
+| `goal_engine` (NL parsing / ReDoS) | 26,518 | 12.01 s | 23.28 ms | 0 |
+| `ants_wire` (DNS/friend/netgroup/relay) | 745,215 | 12.00 s | 0.39 ms | 0 |
+| `tuf_metadata` (`verify_threshold`) | 2,445,673 | 12.00 s | 10.52 ms | 0 |
+| `opener_pe_polyglot` (PE/polyglot/scan) | 204,358 | 12.00 s | 16.11 ms | 0 |
+| `app_maker_spec` (deterministic spec) | 416,632 | 12.00 s | 2.03 ms | 0 |
+| `resume_parsers` (jsonlz4/SNSS/XML) | 62,360 | 12.00 s | 24.69 ms | 0 |
+| `privacy_ledger` (JSONL chain verify) | 164,280 | 12.00 s | 40.63 ms | 0 |
+| **Total** | **4,065,036** | **84.01 s** | **40.63 ms** | **0** |
+
+### 4. Remaining Caveats
+- Writing `tools/usb-maker/fuzz_test.go` required an approval card that expired while unattended; Go unit tests (6/6) and `go vet` remain green, and native `go test -fuzz` can be added once approved.
+- Full 10-minute-per-target `atheris`/LibFuzzer runs are left as an optional overnight CI workflow; 4.06M mutational executions ran cleanly on-box with 0 crashes.
