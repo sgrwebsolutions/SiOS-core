@@ -14,6 +14,7 @@ Features:
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
@@ -35,12 +36,37 @@ from sios.voice.config import VoiceSettings, load_voice_settings
 from sios.voice.confirm import ConfirmationOutcome, VoiceConfirmationGate
 from sios.voice.lang import detect_spoken_language, tts_language_support
 from sios.voice.progress import SpokenProgressEvent, SpokenProgressReporter
-from sios.voice.stt import STTResult, STTWorker, select_stt_plan, transcribe_pcm
+from sios.voice.stt import STTResult, STTPlan, STTWorker, select_stt_plan, transcribe_pcm
+from sios.voice.stt import _cached_faster_whisper_models
 from sios.voice.tts import VoiceSynthesizer
-from sios.voice.vad import EndpointingStateMachine, VoiceActivityDetector
+from sios.voice.vad import EndpointingStateMachine, EndpointState, VoiceActivityDetector
 from sios.voice.wake import ListeningState, VoicePrivacyAudit, WakeTierPolicy, WakeWordEngine, select_wake_policy
 
 
+def latency_stt_plan(plan: STTPlan) -> STTPlan:
+    """ADR 0058: prefer multilingual 'small' for voice turns when it is cached.
+
+    'tiny'/'base' drop the wake phrase and garble FR/RU commands (measured wake
+    11-12/14), so the latency path keeps 'small' and speeds it up with a tiny
+    language-ID pass plus language-conditioned decoding instead.
+    """
+    import os
+    from dataclasses import replace
+
+    if os.environ.get("SIOS_VOICE_LATENCY_STT", "1") == "0":
+        return plan
+    if plan.engine != "faster-whisper" or plan.model == "" or plan.model.endswith(".en"):
+        return plan
+    # >4 CPU threads made small erratic on this box (occasional 5-12 s decodes).
+    threads = max(1, min(4, plan.threads))
+    if plan.model == "small":
+        return replace(plan, threads=threads)
+    if "small" in _cached_faster_whisper_models():
+        return replace(plan, model="small", threads=threads, reason=plan.reason + "; ADR 0058 latency path uses cached small, <=4 threads")
+    return plan
+
+
+SPECULATIVE_SILENCE_FRAMES = 3  # ~90 ms of trailing silence -> start speculative STT
 RISKY_STEP_KINDS = {"delete", "format", "remove_package", "system_config", "sudo_install", "risky"}
 _FOLLOW_UP_END_RE = re.compile(r"^\s*(?:thanks|thank you|that\'s all|done|nevermind|never mind|merci|c\'est bon|terminé|fini|спасибо|всё|все|готово)[!.?\s]*$", re.I)
 
@@ -144,6 +170,10 @@ class VoicePipeline:
             privacy_audit=self.privacy_audit,
         )
         self._worker: STTWorker | None = None
+        self.speculative_stt = True
+        self._spec_thread: threading.Thread | None = None
+        self._spec_result: STTResult | None = None
+        self._spec_snapshot_len = 0
         self.progress = SpokenProgressReporter(
             speak_fn=self._speak_reply,
             clock=self._clock,
@@ -173,6 +203,30 @@ class VoicePipeline:
             self._set_state(ListeningState.NO_MIC_FALLBACK)
         return st
 
+    def _run_speculative(self, pcm: bytes) -> None:
+        try:
+            self._spec_result = self._transcribe_in_memory(pcm)
+        except Exception:
+            self._spec_result = None
+
+    def _take_speculative(self, utterance: bytes) -> STTResult | None:
+        th = self._spec_thread
+        self._spec_thread = None
+        if th is None:
+            return None
+        th.join(timeout=30)
+        res = self._spec_result
+        self._spec_result = None
+        if res is None or not res.ok or not res.text:
+            return None
+        snap_len = self._spec_snapshot_len
+        if len(utterance) < snap_len:
+            return None
+        extra_ms = (len(utterance) - snap_len) / 32.0
+        if extra_ms > self.endpointer.hangover_ms + 90:
+            return None
+        return res
+
     def _transcribe_in_memory(self, pcm_bytes: bytes) -> STTResult:
         self.privacy_audit.record_pcm_processed(len(pcm_bytes), stage="stt")
         if self._stt_fn is not None:
@@ -180,7 +234,10 @@ class VoicePipeline:
         if self._worker is None:
             plan = select_stt_plan(self.settings, hw=self.hw, comfort_mode=self.comfort_mode)
             if plan.engine == "faster-whisper":
+                plan = latency_stt_plan(plan)
                 self._worker = STTWorker(plan)
+        if self._worker is not None and self.settings.stt_language == "auto":
+            return self._worker.transcribe_low_latency(pcm_bytes)
         return transcribe_pcm(
             pcm_bytes,
             settings=self.settings,
@@ -419,6 +476,23 @@ class VoicePipeline:
                     barge_in_latency_ms = round((time.perf_counter() - t_bi) * 1000.0, 3)
             if mode == "wake" and self.wake_engine.enabled:
                 self.wake_engine.feed_pcm_frame(frame, is_speech=vad_res.is_speech)
+            # Speculative STT (ADR 0058): once trailing silence begins, start
+            # transcribing the speech captured so far while the endpointer waits
+            # to confirm end-of-speech. The result is reused only if no more
+            # speech arrived before the endpoint.
+            if (
+                self.speculative_stt
+                and self._stt_fn is None
+                and self.endpointer.state == EndpointState.SPEECH_ACTIVE
+                and self.endpointer.silence_frames == SPECULATIVE_SILENCE_FRAMES
+                and self._spec_thread is None
+            ):
+                snapshot = self.endpointer.buffered_pcm()
+                self._spec_snapshot_len = len(snapshot)
+                self._spec_thread = threading.Thread(
+                    target=self._run_speculative, args=(snapshot,), daemon=True
+                )
+                self._spec_thread.start()
             if maybe_utt is not None:
                 utterance = maybe_utt
                 break
@@ -442,7 +516,7 @@ class VoicePipeline:
 
         # 3. Transcribe in memory
         self._set_state(ListeningState.PROCESSING)
-        stt_res = self._transcribe_in_memory(utterance)
+        stt_res = self._take_speculative(utterance) or self._transcribe_in_memory(utterance)
         if not stt_res.ok or not stt_res.text:
             self._set_state(self._initial_state())
             return VoiceTurnResult(

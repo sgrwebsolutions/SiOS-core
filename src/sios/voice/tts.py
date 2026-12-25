@@ -244,6 +244,36 @@ def _synthesize_supertonic(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
 
+    from sios.voice import resident_tts
+
+    if resident_tts.resident_enabled() and python_bin != sys.executable:
+        try:
+            worker = resident_tts.super_worker(python_bin, model_dir, threads)
+            worker.request(
+                {
+                    "text": text,
+                    "weights": dict(preset.supertonic_weights),
+                    "lang": preset.language,
+                    "steps": preset.supertonic_steps,
+                    "speed": speed,
+                    "out": str(output_path),
+                }
+            )
+            dt = round(time.perf_counter() - t0, 3)
+            dur, sr = _wav_duration(output_path)
+            return TTSResult(
+                ok=True,
+                engine="supertonic",
+                voice_label=preset.label,
+                output_path=str(output_path),
+                latency_s=dt,
+                audio_duration_s=dur,
+                sample_rate=sr,
+                message="Synthesized with resident Supertonic worker",
+            )
+        except Exception:
+            pass  # fall back to the legacy one-shot subprocess path
+
     if python_bin == sys.executable:
         import numpy as np
         from supertonic import TTS
@@ -348,6 +378,33 @@ def _synthesize_piper(
         raise ValueError(f"Disallowed Piper voice: {preset.piper_voice}")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
+
+    from sios.voice import resident_tts
+
+    if resident_tts.resident_enabled() and python_bin:
+        try:
+            resident_tts.piper_worker(python_bin).request(
+                {
+                    "model": str(model_path),
+                    "length_scale": length_scale,
+                    "text": text,
+                    "out": str(output_path),
+                }
+            )
+            dt = round(time.perf_counter() - t0, 3)
+            dur, sr = _wav_duration(output_path)
+            return TTSResult(
+                ok=True,
+                engine="piper",
+                voice_label=f"Piper ({preset.piper_voice})",
+                output_path=str(output_path),
+                latency_s=dt,
+                audio_duration_s=dur,
+                sample_rate=sr,
+                message="Synthesized with resident Piper worker",
+            )
+        except Exception:
+            pass  # fall back to the legacy one-shot subprocess path
 
     if python_bin:
         worker = '''
@@ -478,6 +535,10 @@ def play_wav(path: Path, *, blocking: bool = False) -> bool:
     return play_wav_handle(path, blocking=blocking) is not None
 
 
+def preset_label(settings: VoiceSettings) -> str:
+    return settings.preset().label
+
+
 class VoiceSynthesizer:
     """High-level SiOS TTS facade with comfort-budget, fallback selection, and barge-in."""
 
@@ -535,6 +596,41 @@ class VoiceSynthesizer:
         )
 
     def synthesize_to_wav(self, text: str, output_path: Path | str) -> TTSResult:
+        out = Path(output_path)
+        from sios.voice import resident_tts
+
+        cache_key = ""
+        if resident_tts.resident_enabled() and len(text) <= 160:
+            cache_key = "|".join(
+                [
+                    self.chosen_engine(),
+                    self.settings.gender,
+                    str(self.settings.effective_supertonic_speed()),
+                    str(self.settings.effective_piper_length_scale()),
+                    text,
+                ]
+            )
+            cached = resident_tts.POOL.cache_get(cache_key)
+            if cached is not None:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(cached)
+                dur, sr = _wav_duration(out)
+                return TTSResult(
+                    ok=True,
+                    engine=self.chosen_engine(),
+                    voice_label=preset_label(self.settings),
+                    output_path=str(out),
+                    latency_s=0.0,
+                    audio_duration_s=dur,
+                    sample_rate=sr,
+                    message="Served from in-memory reply cache",
+                )
+        res = self._synthesize_uncached(text, out)
+        if cache_key and res.ok and out.is_file():
+            resident_tts.POOL.cache_put(cache_key, out.read_bytes())
+        return res
+
+    def _synthesize_uncached(self, text: str, output_path: Path | str) -> TTSResult:
         out = Path(output_path)
         engine = self.chosen_engine()
         preset = self.settings.preset()

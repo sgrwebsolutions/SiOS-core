@@ -160,6 +160,23 @@ def select_stt_engine(
     return ("off", "")
 
 
+def _models_in(root: Path) -> set[str]:
+    """Return faster-whisper model names whose model.bin exists under root."""
+    found: set[str] = set()
+    if not root.is_dir():
+        return found
+    for entry in root.iterdir():
+        name = entry.name
+        model = ""
+        if name.startswith("models--Systran--faster-whisper-"):
+            model = name.split("models--Systran--faster-whisper-", 1)[1]
+        elif name.startswith("faster-whisper-"):
+            model = name.split("faster-whisper-", 1)[1]
+        if model and any(entry.glob("snapshots/*/model.bin")) or (model and (entry / "model.bin").is_file()):
+            found.add(model)
+    return found
+
+
 def _cached_faster_whisper_models() -> set[str]:
     """Return faster-whisper model names already present in local caches (no network needed)."""
     found: set[str] = set()
@@ -352,6 +369,20 @@ for line in sys.stdin:
         break
     pcm = base64.b64decode(req["pcm_b64"])
     audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    if req.get("cmd") == "detect_language":
+        lid_model = model
+        if init_cfg.get("lid_model"):
+            if "lid" not in globals():
+                try:
+                    globals()["lid"] = WhisperModel(init_cfg["lid_model"], device="cpu", compute_type="int8", cpu_threads=init_cfg["threads"], download_root=init_cfg.get("lid_root") or None, local_files_only=True)
+                except Exception:
+                    globals()["lid"] = model
+            lid_model = globals()["lid"]
+        audio_d = np.frombuffer(base64.b64decode(req["pcm_b64"]), dtype=np.int16).astype(np.float32) / 32768.0
+        lang_d, prob_d, _all = lid_model.detect_language(audio_d)
+        sys.stdout.write(json.dumps({"ok": True, "language": lang_d, "language_probability": round(float(prob_d), 4)}) + "\n")
+        sys.stdout.flush()
+        continue
     lang = req.get("language") or None
     segs, info = model.transcribe(
         audio,
@@ -401,8 +432,12 @@ class STTWorker:
         py_bin = find_asr_python()
         if not py_bin:
             raise RuntimeError("faster-whisper Python runtime not found")
-        cached = _cached_faster_whisper_models()
-        use_hf_cache = self.plan.model in cached
+        hf_cache = _models_in(Path.home() / ".cache" / "huggingface" / "hub")
+        local_cache = _models_in(stt_models_dir())
+        # Models downloaded into the SiOS model dir are not in the HF cache; load them
+        # from download_root, offline when they are already present there.
+        use_hf_cache = self.plan.model in hf_cache
+        in_local = (not use_hf_cache) and self.plan.model in local_cache
         init_payload = json.dumps(
             {
                 "model": self.plan.model,
@@ -410,7 +445,9 @@ class STTWorker:
                 "compute_type": self.plan.compute_type,
                 "threads": self.plan.threads,
                 "download_root": "" if use_hf_cache else str(stt_models_dir()),
-                "local_files_only": self.local_files_only or use_hf_cache,
+                "local_files_only": self.local_files_only or use_hf_cache or in_local,
+                "lid_model": "tiny" if (self.plan.model != "tiny" and "tiny" in (hf_cache | local_cache)) else "",
+                "lid_root": "" if "tiny" in hf_cache else str(stt_models_dir()),
             }
         )
         env = dict(os.environ)
@@ -501,6 +538,41 @@ class STTWorker:
                     device=self.plan.device,
                     in_memory=True,
                 )
+
+    def _request(self, req: dict[str, Any]) -> dict[str, Any]:
+        self._ensure_started()
+        assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+        self._proc.stdin.write(json.dumps(req) + "\n")
+        self._proc.stdin.flush()
+        line = self._proc.stdout.readline()
+        if not line:
+            self.close()
+            raise RuntimeError("STT worker exited")
+        return json.loads(line)
+
+    def detect_language_pcm(self, pcm_bytes: bytes) -> tuple[str, float]:
+        """Cheap language ID (tiny model when cached) inside the warm worker."""
+        with self._lock:
+            try:
+                data = self._request({"cmd": "detect_language", "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii")})
+                return str(data.get("language", "")), float(data.get("language_probability", 0.0))
+            except Exception:
+                return "", 0.0
+
+    def transcribe_low_latency(self, pcm_bytes: bytes) -> STTResult:
+        """Language-conditioned decode (ADR 0058): tiny LID, then decode with that language.
+
+        Skipping Whisper's internal language detection on the larger model cuts
+        ~0.6 s while keeping EN/FR/RU accuracy (measured 14/14 wake, 3/3 music goals).
+        """
+        if self.plan.language or self.plan.model in ("tiny", "") or not pcm_bytes:
+            return self.transcribe_pcm(pcm_bytes)
+        lang, prob = self.detect_language_pcm(pcm_bytes)
+        if lang in ("en", "fr", "ru") and prob >= 0.5:
+            res = self.transcribe_pcm(pcm_bytes, language=lang)
+            if res.ok and res.text:
+                return res
+        return self.transcribe_pcm(pcm_bytes)
 
     def close(self) -> None:
         proc = self._proc
