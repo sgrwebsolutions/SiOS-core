@@ -116,24 +116,20 @@ def _default_state() -> dict[str, Any]:
 
 
 def load_brain_state() -> dict[str, Any]:
+    from sios.core.atomic import read_json_with_recovery
+
     path = brain_state_path()
     state = _default_state()
-    if path.is_file():
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                state.update(loaded)
-        except (OSError, json.JSONDecodeError):
-            pass
+    loaded, _ = read_json_with_recovery(path, default=None)
+    if isinstance(loaded, dict):
+        state.update(loaded)
     return state
 
 
 def save_brain_state(state: dict[str, Any]) -> Path:
-    path = brain_state_path()
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
-    return path
+    from sios.core.atomic import write_atomic_json
+
+    return write_atomic_json(brain_state_path(), state, keep_backup=True, sort_keys=False)
 
 
 def brain_status(hw: HardwareProfile | None = None) -> dict[str, Any]:

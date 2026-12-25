@@ -44,11 +44,11 @@ def pending_path() -> Path:
 
 
 def load_improve_settings() -> ImproveSettings:
+    from sios.core.atomic import read_json_with_recovery
+
     p = settings_path()
-    if not p.is_file():
-        return ImproveSettings()
     try:
-        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw, _ = read_json_with_recovery(p, default=None)
         if isinstance(raw, dict):
             return ImproveSettings(
                 paused=bool(raw.get("paused", False)),
@@ -63,10 +63,9 @@ def load_improve_settings() -> ImproveSettings:
 
 
 def save_improve_settings(settings: ImproveSettings) -> ImproveSettings:
-    p = settings_path()
-    tmp = p.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(settings.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp, p)
+    from sios.core.atomic import write_atomic_json
+
+    write_atomic_json(settings_path(), settings.to_dict(), keep_backup=True)
     return settings
 
 

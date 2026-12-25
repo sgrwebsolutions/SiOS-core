@@ -92,15 +92,15 @@ class FamilyStore:
         self.active_path = self.root / "active.json"
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.is_file():
-            return {"profiles": {}, "pending_switch": None}
-        return json.loads(self.path.read_text(encoding="utf-8"))
+        from sios.core.atomic import read_json_with_recovery
+
+        data, _ = read_json_with_recovery(self.path, default={"profiles": {}, "pending_switch": None})
+        return data if isinstance(data, dict) else {"profiles": {}, "pending_switch": None}
 
     def _save(self, data: dict[str, Any]) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.path)
+        from sios.core.atomic import write_atomic_json
+
+        write_atomic_json(self.path, data, keep_backup=True, mode=0o600)
 
     def list_profiles(self) -> list[Profile]:
         return [Profile(**v) for v in self._load().get("profiles", {}).values()]
@@ -249,7 +249,8 @@ class FamilyStore:
         prof["failed_attempts"] = 0
         prof["locked_until"] = 0.0
         data["profiles"][key] = prof
-        self.active_path.write_text(json.dumps({"name": profile.name, "unix_user": profile.unix_user, "role": profile.role}) + "\n", encoding="utf-8")
+        from sios.core.atomic import write_atomic_json as _waj
+        _waj(self.active_path, {"name": profile.name, "unix_user": profile.unix_user, "role": profile.role}, keep_backup=True)
         data["pending_switch"] = None
         self._save(data)
         result = {"ok": True, "message": f"Switched to {profile.name}.", "profile": profile.name, "unix_user": profile.unix_user}
