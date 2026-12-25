@@ -21,3 +21,12 @@
 - **Cross-Site Request Forgery & Path Traversal (PWA):** Malicious webpage on phone tries to trigger chat/approvals or read arbitrary PC files -> **Mitigations:** All `/api/*` require paired Bearer token (`401`), all POSTs require `X-SiOS-CSRF` + same-origin `Origin` check (`403`), strict filename sanitization rejecting `..` and slashes (`400`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`.
 - **Denial of Service:** Flood of pairing attempts, API calls, or oversized uploads -> **Mitigations:** Sliding-window rate limiters on pairing, API, and relay (`429`); 10 MB upload cap (`413`); perf-tier CPU/bandwidth caps on backups.
 - **Key Loss / Local Key Theft:** Local unprivileged process reads vault or pairing keys -> **Mitigations:** `0o600` permissions on `vault.json`, `pc_x25519.json`, and `paired_devices.json`; offline 33-word recovery card with explicit plain-language warning that a lost phrase means unrecoverable backups.
+
+## 4. Round 3 additions (voice, peripherals, backups, phone, family)
+- **Relay attacker:** subscribe, poll, and respond require the PC relay token. Phone traffic remains E2EE.
+- **Pairing race / QR burn:** invalid proofs do not consume the challenge. A viewer of the QR can still race a valid pairing.
+- **PWA XSS:** approval titles are rendered as text.
+- **Backup storage attacker:** restore refuses a missing latest snapshot, rejects traversal and symlink restore paths, and caps decompression.
+- **Kid or guest UID:** homes are mode 0700, seat sockets 0600. Kid DNS redirect covers IPv4 and IPv6. Guest wipe also clears guest-owned files in `/tmp`, `/var/tmp`, and `/dev/shm`.
+- **Audio prompt injection:** risky voice actions need a spoken confirmation that includes a one-time challenge word. Replaying the prompt does not confirm.
+- **Malicious USB / MTP:** autorun files are not executed. MTP copy skips symlinks.

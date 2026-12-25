@@ -760,7 +760,9 @@ class VoiceSynthesizer:
             if caption is not None:
                 cap_root = Path(os.environ.get("SIOS_HOME") or (Path.home() / ".sios"))
                 cap_root.mkdir(parents=True, exist_ok=True)
-                (cap_root / "captions.txt").write_text(caption + "\n", encoding="utf-8")
+                cap_path = cap_root / "captions.txt"
+                cap_path.write_text(caption + "\n", encoding="utf-8")
+                os.chmod(cap_path, 0o600)
         except Exception:
             pass
         parts = split_first_clause(text) if os.environ.get("SIOS_TTS_STREAM", "1") != "0" else None

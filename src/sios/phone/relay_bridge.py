@@ -47,6 +47,7 @@ class PhoneAntsRelay:
         self._limiter = _RateLimiter(max_per_min=300)
         self._push: dict[str, threading.Condition] = {}
         self.observed_payloads: list[str] = []  # For zero-knowledge audit proof
+        self.access_token = secrets.token_urlsafe(24)
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -128,6 +129,9 @@ class PhoneAntsRelay:
 
                 # PC -> Relay: POST /relay/respond/<req_id>
                 if self.path.startswith("/relay/respond/"):
+                    if not self._pc_authorized():
+                        self._json(401, {"error": "relay_token_required"})
+                        return
                     req_id = self.path.split("/relay/respond/", 1)[1].strip("/")
                     if not isinstance(data, dict) or "ciphertext_b64" not in data:
                         self._json(400, {"error": "only_encrypted_envelopes_allowed"})
@@ -142,9 +146,17 @@ class PhoneAntsRelay:
 
                 self._json(404, {"error": "not_found"})
 
+
+            def _pc_authorized(self) -> bool:
+                got = self.headers.get("X-SiOS-Relay-Token", "")
+                return bool(got) and secrets.compare_digest(got, relay.access_token)
+
             def do_GET(self) -> None:
                 # PC push stream: GET /relay/subscribe/<pc_node_id> (SSE). Poll remains as fallback.
                 if self.path.startswith("/relay/subscribe/"):
+                    if not self._pc_authorized():
+                        self._json(401, {"error": "relay_token_required"})
+                        return
                     pc_id = self.path.split("/relay/subscribe/", 1)[1].strip("/")
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream")
@@ -173,6 +185,9 @@ class PhoneAntsRelay:
                     return
                 # PC polls for queued encrypted envelopes: GET /relay/poll/<pc_node_id>
                 if self.path.startswith("/relay/poll/"):
+                    if not self._pc_authorized():
+                        self._json(401, {"error": "relay_token_required"})
+                        return
                     pc_id = self.path.split("/relay/poll/", 1)[1].strip("/")
                     with relay._lock:
                         items = relay._queues.pop(pc_id, [])
@@ -204,9 +219,11 @@ class PhoneRelayBridgeClient:
         pc_node_id: str,
         handler: Callable[[dict[str, Any]], dict[str, Any]],
         poll_interval_s: float = 0.05,
+        access_token: str = "",
     ) -> None:
         self.relay_url = relay_url.rstrip("/")
         self.pc_node_id = pc_node_id
+        self.access_token = access_token
         self.handler = handler
         self.poll_interval_s = poll_interval_s
         self._stop = threading.Event()
@@ -230,7 +247,7 @@ class PhoneRelayBridgeClient:
             req = urllib.request.Request(
                 f"{self.relay_url}/relay/respond/{req_id}",
                 data=json.dumps(resp_env).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "X-SiOS-Relay-Token": self.access_token},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=3.0):
@@ -241,7 +258,7 @@ class PhoneRelayBridgeClient:
             try:
                 req = urllib.request.Request(
                     f"{self.relay_url}/relay/subscribe/{self.pc_node_id}",
-                    headers={"Accept": "text/event-stream"},
+                    headers={"Accept": "text/event-stream", "X-SiOS-Relay-Token": self.access_token},
                 )
                 with urllib.request.urlopen(req, timeout=30.0) as resp:
                     buf = b""
@@ -260,7 +277,11 @@ class PhoneRelayBridgeClient:
             except Exception:
                 pass
             try:
-                with urllib.request.urlopen(f"{self.relay_url}/relay/poll/{self.pc_node_id}", timeout=3.0) as resp:
+                poll_req = urllib.request.Request(
+                    f"{self.relay_url}/relay/poll/{self.pc_node_id}",
+                    headers={"X-SiOS-Relay-Token": self.access_token},
+                )
+                with urllib.request.urlopen(poll_req, timeout=3.0) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 for item in data.get("items", []):
                     req_id = item["req_id"]
@@ -269,7 +290,7 @@ class PhoneRelayBridgeClient:
                     req = urllib.request.Request(
                         f"{self.relay_url}/relay/respond/{req_id}",
                         data=json.dumps(resp_env).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
+                        headers={"Content-Type": "application/json", "X-SiOS-Relay-Token": self.access_token},
                         method="POST",
                     )
                     with urllib.request.urlopen(req, timeout=3.0):

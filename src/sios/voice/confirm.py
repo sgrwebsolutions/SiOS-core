@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 from dataclasses import dataclass
 from typing import Callable
 
@@ -73,11 +74,18 @@ class VoiceConfirmationGate:
         self._listen = listen_fn
 
     def ask(self, action_summary: str, *, lang: str = "en") -> ConfirmationOutcome:
+        challenge = secrets.choice(("amber", "cedar", "lotus", "river", "maple", "coral"))
         prompt = format_risk_prompt(action_summary, lang=lang)
+        prompt = f"{prompt} To confirm, say yes and the word {challenge}."
         if self._speak is not None:
             self._speak(prompt)
         transcript = self._listen() if self._listen is not None else ""
         verdict = parse_voice_confirmation(transcript)
+        heard = (transcript or "").lower()
+        if prompt.lower() in heard or "to confirm, say yes and the word" in heard:
+            verdict = False
+        elif verdict is True and challenge not in heard:
+            verdict = None
         if verdict is True:
             return ConfirmationOutcome(
                 confirmed=True,

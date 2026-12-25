@@ -229,7 +229,7 @@ relay = PhoneAntsRelay(host="203.0.113.1", port=0)
 relay_url = relay.start()
 srv = PhoneCompanionServer(host="192.168.10.1", port=0)
 lan_url = srv.start()
-srv.attach_relay(relay_url)
+srv.attach_relay(relay_url, relay.access_token)
 ch = srv.pairing.create_pairing_challenge(lan_url, relay_url=relay_url)
 secret_text = "NAT_RELAY_SECRET_98765"
 

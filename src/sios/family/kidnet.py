@@ -22,6 +22,7 @@ def _nft(args: list[str]) -> subprocess.CompletedProcess[str]:
 
 def clear_kid_filter() -> None:
     _nft(["delete", "table", "ip", "sios_kid"])
+    _nft(["delete", "table", "ip6", "sios_kid"])
     _nft(["delete", "table", "inet", "sios_kid"])
 
 
@@ -32,6 +33,8 @@ def apply_kid_filter(uids: Iterable[int], *, dns_port: int = 5354, doh_ips: Iter
         return {"ok": False, "message": "no kid uids"}
     _nft(["add", "table", "ip", "sios_kid"])
     _nft(["add", "chain", "ip", "sios_kid", "output", "{", "type", "nat", "hook", "output", "priority", "-100", ";", "}"])
+    _nft(["add", "table", "ip6", "sios_kid"])
+    _nft(["add", "chain", "ip6", "sios_kid", "output", "{", "type", "nat", "hook", "output", "priority", "-100", ";", "}"])
     _nft(["add", "table", "inet", "sios_kid"])
     _nft(["add", "chain", "inet", "sios_kid", "output", "{", "type", "filter", "hook", "output", "priority", "0", ";", "}"])
     errors = []
@@ -39,6 +42,13 @@ def apply_kid_filter(uids: Iterable[int], *, dns_port: int = 5354, doh_ips: Iter
         for proto in ("udp", "tcp"):
             proc = _nft([
                 "add", "rule", "ip", "sios_kid", "output",
+                "meta", "skuid", str(uid), proto, "dport", "53", "redirect", "to", f":{dns_port}",
+            ])
+            if proc.returncode != 0:
+                errors.append(proc.stderr.strip())
+        for proto in ("udp", "tcp"):
+            proc = _nft([
+                "add", "rule", "ip6", "sios_kid", "output",
                 "meta", "skuid", str(uid), proto, "dport", "53", "redirect", "to", f":{dns_port}",
             ])
             if proc.returncode != 0:
