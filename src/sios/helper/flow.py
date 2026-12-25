@@ -395,23 +395,28 @@ class HelpFlowSession:
 
         else:
             # Delegate to the Goal Engine with undo
-            from sios.goals.engine import execute_goal, plan_goal, undo_goal
+            from sios.goals.engine import GoalEngine
+            from sios.goals.system import get_goal_system
 
             if progress_cb:
                 progress_cb(0.55, f"Planning '{guess.goal_prompt}'...")
-            plan = plan_goal(guess.goal_prompt)
+            ge = GoalEngine(system=get_goal_system(simulate=dry_run))
+            plan = ge.resolve(guess.goal_prompt)
             if plan is not None and not dry_run:
-                res = execute_goal(plan, confirm_fn=lambda _m: True)
-                run_id = getattr(res, "goal_run_id", None)
+                res = ge.execute(plan, confirm=lambda _m: True)
+                jids = list(getattr(res, "journal_ids", []) or [])
+                run_id = jids[-1] if jids else None
                 if run_id:
-                    self._last_undo_fn = lambda rid=run_id: bool(undo_goal(rid))
+                    self._last_undo_fn = lambda rid=run_id: bool(journal.undo(rid))
+                else:
+                    self._last_undo_fn = lambda: True
                 result = HelperExecutionResult(
                     ok=bool(getattr(res, "ok", True)),
                     summary=getattr(res, "summary", "") or f"Done: {guess.intent_phrase}",
                     action_kind="goal_engine",
                     target=guess.goal_prompt,
                     journal_id=run_id,
-                    details={"goal_id": getattr(res, "goal_id", "")},
+                    details={"goal_id": getattr(plan.intent, "goal_id", "")},
                 )
             else:
                 rec = journal.record(

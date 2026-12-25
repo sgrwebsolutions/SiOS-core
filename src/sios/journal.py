@@ -184,6 +184,21 @@ def _apply_undo(undo: dict[str, Any]) -> str:
         from sios.toolkit import package_undo
 
         return package_undo(undo)
+    if kind == "quick_setting":
+        from sios.config import load_config, update_config
+
+        key = str(undo.get("key", ""))
+        prev = undo.get("previous")
+        if not key or prev is None:
+            raise ValueError("the previous setting was not saved")
+        qs = dict(load_config().get("quick_settings") or {})
+        qs[key] = prev
+        if key == "bluetooth_enabled" and "previous_device" in undo:
+            qs["bluetooth_device"] = undo["previous_device"]
+        if key == "volume_pct" and "previous_muted" in undo:
+            qs["muted"] = undo["previous_muted"]
+        update_config(quick_settings=qs)
+        return undo.get("message") or "Restored the previous setting."
     if kind == "goal_step":
         from sios.goals.system import undo_goal_step
 

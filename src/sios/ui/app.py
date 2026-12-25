@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from sios.helper import (
+    ScreenObserver,
     HelpFlowSession,
     HelpFlowState,
     StruggleDetector,
@@ -50,6 +51,16 @@ from sios.voice import (
     transcribe_wav,
 )
 from sios.voice.stt import PushToTalkRecorder
+
+def scale_css_px(css: str, scale: float) -> str:
+    """Return css with every px length multiplied by scale (display scaling for the SiOS shell)."""
+    import re as _re
+
+    def _mul(m: Any) -> str:
+        return f"{float(m.group(1)) * scale:.1f}px"
+
+    return _re.sub(r"(-?\d+(?:\.\d+)?)px", _mul, css)
+
 
 BREATH_CSS = """
 window.sios-window {
@@ -337,6 +348,8 @@ def launch_breath_ui(
 
         def do_activate(self) -> None:
             provider = Gtk.CssProvider()
+            self._css_provider = provider
+            self._applied_scale = 1.0
             provider.load_from_data(BREATH_CSS.encode("utf-8"))
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(),
@@ -409,6 +422,18 @@ def launch_breath_ui(
             self.notifications_box.set_margin_top(92)
             self.notifications_box.set_visible(False)
             overlay.add_overlay(self.notifications_box)
+
+            # Real display scaling: enlarge the whole SiOS shell when the stored scale changes
+            self._apply_display_scale(force=True)
+            GLib.timeout_add(1000, self._apply_display_scale)
+
+            # Local struggle signal: repeated clicks that do nothing (insensitive or non-interactive spot)
+            self._failed_clicks: list[tuple[float, float, float]] = []
+            click_watch = Gtk.GestureClick()
+            click_watch.set_button(0)
+            click_watch.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            click_watch.connect("pressed", self._on_any_pointer_press)
+            win.add_controller(click_watch)
 
             # Keyboard shortcuts for fast Manual <-> Chat & Window Switching
             key_ctrl = Gtk.EventControllerKey()
@@ -745,6 +770,72 @@ def launch_breath_ui(
                 flow.apply()
             ctrl.finish_first_boot()
             self._sync_ui()
+
+        def _apply_display_scale(self, force: bool = False) -> bool:
+            """Scale the SiOS shell to the stored Quick Settings display scale (real, visible change)."""
+            try:
+                from sios.config import load_config as _lc
+
+                scale = float((_lc().get("quick_settings") or {}).get("display_scale", 1.0) or 1.0)
+            except Exception:
+                return True
+            if not force and abs(scale - self._applied_scale) < 0.001:
+                return True
+            self._applied_scale = scale
+            css = BREATH_CSS if abs(scale - 1.0) < 0.001 else scale_css_px(BREATH_CSS, scale)
+            try:
+                self._css_provider.load_from_data(css.encode("utf-8"))
+                if os.environ.get("SIOS_UI_DEBUG"):
+                    print(f"[sios-ui] display scale applied: {scale}", file=sys.stderr, flush=True)
+            except Exception as exc:
+                print(f"[sios-ui] display scale failed: {exc}", file=sys.stderr, flush=True)
+            return True
+
+        def _on_any_pointer_press(self, gesture: Any, _n: int, x: float, y: float) -> None:
+            if ctrl.screen != UIScreen.MANUAL or self.win is None:
+                return
+            if self.helper_box is not None and self.helper_box.get_visible():
+                return
+            try:
+                picked = self.win.pick(x, y, Gtk.PickFlags.DEFAULT)
+            except Exception:
+                return
+            interactive_types = tuple(
+                t for t in (
+                    getattr(Gtk, n, None)
+                    for n in ("Button", "Entry", "Text", "Switch", "CheckButton", "ToggleButton",
+                              "Scale", "DropDown", "MenuButton", "TextView", "ListBoxRow", "FlowBoxChild")
+                ) if t is not None
+            )
+            widget = picked
+            interactive = False
+            insensitive = False
+            name = ""
+            while widget is not None and widget is not self.win:
+                if isinstance(widget, interactive_types):
+                    interactive = True
+                    if not name:
+                        try:
+                            name = widget.get_tooltip_text() or ""
+                        except Exception:
+                            name = ""
+                        if not name and isinstance(widget, Gtk.Button):
+                            name = widget.get_label() or ""
+                    if not widget.get_sensitive():
+                        insensitive = True
+                    break
+                widget = widget.get_parent()
+            if interactive and not insensitive:
+                return
+            now = time.monotonic()
+            self._failed_clicks = [c for c in self._failed_clicks if now - c[0] <= 6.0 and abs(c[1] - x) <= 24 and abs(c[2] - y) <= 24]
+            self._failed_clicks.append((now, x, y))
+            target = name or ("disabled control" if insensitive else "unresponsive spot")
+            self._on_manual_struggle_signal(
+                "failed_click",
+                target,
+                "Clicked something that did not respond" if not insensitive else "Clicked a disabled control",
+            )
 
         def _on_manual_struggle_signal(self, kind: str, target: str, detail: str) -> None:
             ctx = SuppressionContext(
@@ -1691,7 +1782,12 @@ def launch_breath_ui(
             return False
 
         def _show_helper_offer(self, offer: Any) -> bool:
-            help_flow.start_offer(offer)
+            screen_ctx = None
+            try:
+                screen_ctx = ScreenObserver().sample()
+            except Exception:
+                screen_ctx = None
+            help_flow.start_offer(offer, screen_context=screen_ctx)
             ctrl.show_helper_offer(offer)
             self._render_helper_overlay()
             return False
