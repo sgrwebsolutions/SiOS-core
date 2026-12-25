@@ -1327,6 +1327,118 @@ def scenario_z_ants_bootstrap_nat(_sys_real) -> dict:
 
 
 
+
+def scenario_ad_backup_and_phone_companion(_sys_real) -> dict:
+    """Scenario AD: Encrypted backups (dedup, tamper, phrase, Ants shards, drill) + Phone Companion PWA (pairing, CSRF, revoke, relay E2EE)."""
+    t0 = time.monotonic()
+    import json
+    import os
+    import tempfile
+    import urllib.error
+    import urllib.request
+    from sios.backup._crypto_compat import aead_decrypt, aead_encrypt, x25519_exchange, x25519_generate
+    from sios.backup.engine import BackupEngine
+    from sios.backup.keys import decode_recovery_phrase
+    from sios.phone.pairing import _derive_pair_keys, b64u_decode, b64u_encode, compute_pair_proof
+    from sios.phone.relay_bridge import PhoneAntsRelay
+    from sios.phone.server import PhoneCompanionServer
+
+    def _req(url: str, method: str = "GET", headers: dict | None = None, body: dict | None = None) -> tuple[int, dict]:
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        h = dict(headers or {})
+        if data is not None:
+            h.setdefault("Content-Type", "application/json")
+        r = urllib.request.Request(url, data=data, headers=h, method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=8.0) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8") or "{}")
+
+    old_home = os.environ.get("SIOS_HOME")
+    checks: dict[str, bool] = {}
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        os.environ["SIOS_HOME"] = str(root / "sios_home")
+        eng = BackupEngine(perf_tier="strong")
+        _, phrase = eng.init_vault()
+        src = root / "Docs"
+        src.mkdir()
+        payload = (b"SIOS_E2E_THESIS_BLOCK_" + os.urandom(32)) * 1200
+        (src / "thesis_v1.txt").write_bytes(payload)
+        (src / "thesis_v2.txt").write_bytes(payload + b"\nFinal edit")
+        peers = [root / f"peer_{i}" for i in range(5)]
+        eng.enable_ants_peers(confirm=True, peer_dirs=peers, k=3, n=5)
+        rep = eng.backup([src], label="e2e", throttle=False)
+        checks["backup_dedup"] = bool(rep.ok and rep.dedup_ratio > 1.5 and rep.ants_shards_sent > 0)
+        drill = eng.run_restore_drill(snapshot_id=rep.snapshot_id)
+        checks["drill_ok"] = bool(drill.ok and drill.signature_ok)
+        checks["phrase_ok"] = len(decode_recovery_phrase(phrase)) == 32
+
+        # Phone companion + zero-knowledge Ants relay
+        relay = PhoneAntsRelay(host="127.0.0.1", port=0)
+        relay_url = relay.start()
+        srv = PhoneCompanionServer(host="127.0.0.1", port=0, backup_engine=eng)
+        srv.start()
+        try:
+            srv.attach_relay(relay_url)
+            c_unauth, _ = _req(srv.url + "/api/status")
+            checks["unauth_blocked"] = c_unauth == 401
+            ch = srv.pairing.create_pairing_challenge(srv.url, relay_url=relay_url)
+            priv_raw, pub_raw = x25519_generate()
+            pc_pub_raw = b64u_decode(ch["payload"]["pc_x25519_pub"])
+            e2ee_key, auth_key = _derive_pair_keys(x25519_exchange(priv_raw, pc_pub_raw), b64u_decode(ch["nonce"]))
+            proof = compute_pair_proof(auth_key, ch["nonce"], pub_raw, pc_pub_raw)
+            c_pair, paired = _req(
+                srv.url + "/api/pair/complete",
+                method="POST",
+                body={"nonce": ch["nonce"], "phone_x25519_pub": b64u_encode(pub_raw), "proof_mac": proof, "phone_name": "E2EPhone"},
+            )
+            checks["paired"] = c_pair == 200
+            c_csrf, _ = _req(srv.url + "/api/chat", method="POST", headers={"Authorization": "Bearer " + paired["session_token"]}, body={"text": "hi"})
+            checks["csrf_enforced"] = c_csrf == 403
+
+            # E2EE over relay
+            secret = "E2E_RELAY_MSG_42"
+            nonce = os.urandom(12)
+            aad = f"{paired['device_id']}:1".encode("ascii")
+            ct = aead_encrypt(e2ee_key, nonce, json.dumps({"action": "chat", "params": {"text": secret}}).encode("utf-8"), aad, alg="aesgcm")
+            c_rel, resp_env = _req(
+                f"{relay_url}/relay/send/{srv.pairing.pc_node_id}",
+                method="POST",
+                body={"v": 1, "device_id": paired["device_id"], "seq": 1, "nonce_b64": b64u_encode(nonce), "ciphertext_b64": b64u_encode(ct)},
+            )
+            r_plain = json.loads(
+                aead_decrypt(
+                    e2ee_key,
+                    b64u_decode(resp_env["nonce_b64"]),
+                    b64u_decode(resp_env["ciphertext_b64"]),
+                    f"{resp_env['device_id']}:{resp_env['seq']}".encode("ascii"),
+                    alg="aesgcm",
+                ).decode("utf-8")
+            )
+            checks["relay_e2ee_zk"] = (c_rel == 200) and (secret in r_plain.get("reply", "")) and (secret not in " ".join(relay.observed_payloads))
+            srv.pairing.revoke_device(paired["device_id"])
+            c_rev, _ = _req(srv.url + "/api/status", headers={"Authorization": "Bearer " + paired["session_token"]})
+            checks["revoked"] = c_rev == 401
+        finally:
+            srv.stop()
+            relay.stop()
+
+    if old_home is None:
+        os.environ.pop("SIOS_HOME", None)
+    else:
+        os.environ["SIOS_HOME"] = old_home
+    passed = all(checks.values())
+    return {
+        "id": "scenario_ad_backup_and_phone_companion",
+        "title": "Encrypted backups + Phone Companion PWA (dedup, Ants shards, drill, X25519 QR pair, CSRF, revoke, ZK relay)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": ", ".join(f"{k}={v}" for k, v in checks.items()),
+        "error": "" if passed else "Scenario AD check failed",
+    }
+
 def scenario_ac_peripherals_autopilot(_sys_real) -> dict:
     """Scenario AC: everyday peripherals autopilot (Bluetooth, print, displays, power, USB, camera/mic)."""
     t0 = time.monotonic()
@@ -1734,6 +1846,11 @@ def main() -> int:
     res_ac = scenario_ac_peripherals_autopilot(sys_real)
     scenarios.append(res_ac)
     print(f"[E2E] Scenario AC: {'PASS' if res_ac['passed'] else 'FAIL'} ({res_ac['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AD: Encrypted backups + Phone Companion...", flush=True)
+    res_ad = scenario_ad_backup_and_phone_companion(sys_real)
+    scenarios.append(res_ad)
+    print(f"[E2E] Scenario AD: {'PASS' if res_ad['passed'] else 'FAIL'} ({res_ad['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

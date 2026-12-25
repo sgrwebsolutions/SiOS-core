@@ -1302,6 +1302,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     from sios.resume.cli import register_resume_cli
     register_resume_cli(sub)
+    from sios.backup.cli import register_backup_cli
+    from sios.phone.cli import register_phone_cli
+    register_backup_cli(sub)
+    register_phone_cli(sub)
 
     from sios.offline.cli import register_offline_cli
     register_offline_cli(sub)

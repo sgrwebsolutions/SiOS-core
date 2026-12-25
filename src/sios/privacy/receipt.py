@@ -54,6 +54,16 @@ def _camera_mic_section() -> dict:
         return {"camera_mic_events": 0, "currently_in_use": {}}
 
 
+
+def _backup_section() -> dict:
+    try:
+        from sios.backup.engine import backup_privacy_receipt_section
+
+        return backup_privacy_receipt_section()
+    except Exception:
+        return {"encrypted_client_side": True, "ants_peer_shards_enabled": False}
+
+
 def build_weekly_receipt(
     base_dir: Path | None = None,
     *,
@@ -119,6 +129,7 @@ def build_weekly_receipt(
         },
         "stayed_local": list(LOCAL_ONLY_GUARANTEES),
         "camera_mic": _camera_mic_section(),
+        "backup": _backup_section(),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),
