@@ -1296,6 +1296,9 @@ def build_parser() -> argparse.ArgumentParser:
     from sios.personal.cli import register_me_cli
     register_me_cli(sub)
 
+    from sios.trust.cli import register_trust_cli
+    register_trust_cli(sub)
+
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)
 
