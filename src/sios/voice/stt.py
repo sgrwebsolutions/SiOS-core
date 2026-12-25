@@ -361,6 +361,19 @@ for line in sys.stdin:
         initial_prompt=req.get("initial_prompt") or None,
     )
     text = " ".join(s.text.strip() for s in segs).strip()
+    if not text and audio.size > 0 and float(np.sqrt(np.mean(audio * audio))) > 0.005:
+        segs2, info2 = model.transcribe(
+            audio,
+            language=lang,
+            beam_size=int(req.get("beam_size", 3)),
+            vad_filter=True,
+            condition_on_previous_text=False,
+            initial_prompt=None,
+        )
+        text2 = " ".join(s.text.strip() for s in segs2).strip()
+        if text2:
+            text = text2
+            info = info2
     det_lang = getattr(info, "language", "") or (lang or "en")
     det_prob = float(getattr(info, "language_probability", 0.0) or 0.0)
     sys.stdout.write(json.dumps({
