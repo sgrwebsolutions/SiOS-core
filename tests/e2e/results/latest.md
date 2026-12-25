@@ -1,45 +1,46 @@
 # SiOS Stage 7 — Real End-to-End Proof Results
 
-- **Run timestamp (UTC):** 2026-12-25T19:17:03.790981+00:00
+- **Run timestamp (UTC):** 2026-12-25T19:44:49.739196+00:00
 - **Environment:** Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)
-- **Result:** 36/36 scenarios passed
-- **Total duration:** 90.73s
+- **Result:** 37/37 scenarios passed
+- **Total duration:** 88.16s
 
 | Scenario | Status | Duration | Verification |
 | --- | --- | --- | --- |
-| Play local audio file from minimal system (install audio stack + player + verify playback) | **PASS** | 13.9s | Ready to play /tmp/e2e_song.wav. |
-| Play song URL needing browser (ask preference -> install firefox-esr -> open headless) | **PASS** | 6.66s | Ready to open https://example.com. |
-| Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer) | **PASS** | 22.82s | Steam is installed and ready. Please sign in to Steam in the official window (steam://open/main) — SiOS never stores your password. Once you're signed in, SiOS will continue. |
+| Play local audio file from minimal system (install audio stack + player + verify playback) | **PASS** | 12.56s | Ready to play /tmp/e2e_song.wav. |
+| Play song URL needing browser (ask preference -> install firefox-esr -> open headless) | **PASS** | 6.36s | Ready to open https://example.com. |
+| Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer) | **PASS** | 19.83s | Steam is installed and ready. Please sign in to Steam in the official window (steam://open/main) — SiOS never stores your password. Once you're signed in, SiOS will continue. |
 | Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution) | **PASS** | 0.1s | Done. Your photos are zipped. |
-| Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip) | **PASS** | 2.24s | zip_removed=True, firefox_after_undo=False |
-| Real self-improvement loop (observe -> propose -> bwrap sandbox -> 3 trials -> apply -> rollback) | **PASS** | 0.15s | status=applied, backend=restricted_tempdir, rollback=True |
+| Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip) | **PASS** | 2.46s | zip_removed=True, firefox_after_undo=False |
+| Real self-improvement loop (observe -> propose -> bwrap sandbox -> 3 trials -> apply -> rollback) | **PASS** | 0.17s | status=applied, backend=restricted_tempdir, rollback=True |
 | Scenario G: Local voice input pipeline (EN/FR/RU, wake, barge-in, suppression, privacy) | **PASS** | 0.06s | fallback=True, barge_in=True, en/fr/ru=True, suppressed=True, confirm=True |
-| Open a .docx document from minimal system (install docx2txt + verify text) | **PASS** | 1.12s | Opened e2e_report.docx. |
-| Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify) | **PASS** | 4.05s | Converted e2e_clip.y4m to e2e_clip.mp4. |
-| Unpack a .7z archive from minimal system (install 7zip + verify extracted files) | **PASS** | 1.2s | Unpacked e2e_bundle.7z. |
-| Show a PDF from minimal system (install poppler-utils + verify text/pages) | **PASS** | 2.4s | Opened e2e_doc.pdf. |
+| Open a .docx document from minimal system (install docx2txt + verify text) | **PASS** | 1.18s | Opened e2e_report.docx. |
+| Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify) | **PASS** | 4.12s | Converted e2e_clip.y4m to e2e_clip.mp4. |
+| Unpack a .7z archive from minimal system (install 7zip + verify extracted files) | **PASS** | 1.26s | Unpacked e2e_bundle.7z. |
+| Show a PDF from minimal system (install poppler-utils + verify text/pages) | **PASS** | 2.45s | Opened e2e_doc.pdf. |
 | Deliberately impossible goal gives honest explanation + concrete Linux alternatives | **PASS** | 0.0s | Apple-only apps (Final Cut Pro, Logic Pro, GarageBand, Xcode, iMessage) rely on closed macOS/Apple frameworks and cannot run natively on Linux. |
-| Unseen goal: shrink photo (install ImageMagick on demand + verify PNG) | **PASS** | 1.66s | Made e2e_photo.png smaller (e2e_photo_small.png). |
-| Unseen goal: convert Markdown to PDF (install pandoc + verify valid PDF) | **PASS** | 3.69s | Converted e2e_notes.md to PDF. |
+| Unseen goal: shrink photo (install ImageMagick on demand + verify PNG) | **PASS** | 1.7s | Made e2e_photo.png smaller (e2e_photo_small.png). |
+| Unseen goal: convert Markdown to PDF (install pandoc + verify valid PDF) | **PASS** | 2.89s | Converted e2e_notes.md to PDF. |
 | Unseen goals: inspect weird .xyz file (install file) + SHA-256 duplicate finder | **PASS** | 0.02s | Inspected e2e_mystery.xyz. | Found 1 duplicate group(s) in /tmp/e2e_dups. |
 | Safety gate: unsafe curl|sh and rm / goals refused with 0 steps + safe alternatives | **PASS** | 0.01s | curl|sh blocked=True, rm / blocked=True |
-| Rewind Anything (snapshot -> delete + change setting -> merge-mode rewind -> rewind-the-rewind) | **PASS** | 23.82s | restored=True, newer_kept=True, setting_reverted=True, undo_rewind=True |
-| Ask for an App, Get an App (proven discovery + bwrap sandbox build + edit v2 + rollback v1) | **PASS** | 0.25s | proven=True, built=True (restricted_tempdir), edit_v2=True, rollback_v1=True |
-| Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine) | **PASS** | 0.32s | g1=True, g2=True, verified=['e2e-good-1', 'e2e-good-2'], cheaters=['e2e-cheat'], ms=68.93 |
+| Rewind Anything (snapshot -> delete + change setting -> merge-mode rewind -> rewind-the-rewind) | **PASS** | 25.4s | restored=True, newer_kept=True, setting_reverted=True, undo_rewind=True |
+| Ask for an App, Get an App (proven discovery + bwrap sandbox build + edit v2 + rollback v1) | **PASS** | 0.24s | proven=True, built=True (restricted_tempdir), edit_v2=True, rollback_v1=True |
+| Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine) | **PASS** | 0.32s | g1=True, g2=True, verified=['e2e-good-1', 'e2e-good-2'], cheaters=['e2e-cheat'], ms=59.98 |
 | Pick Up Where I Left Off (crash recovery + privacy filter + weak-PC guard + Goal Engine) | **PASS** | 0.03s | unclean=True, tabs=1, wins=0, tue=1, skipped_heavy=2, goal=True |
 | Weeks Offline, Then Catch Up (delta + Ship LAN + 6-week TUF + freeze rejection) | **PASS** | 0.44s | delta_ok=True, applied=2, lan_hits=1, freeze_rej=True, tuf_6w_ok=True, goal=True |
-| Weekly Privacy Receipt (Merkle verify + rogue observer + tamper catch + kill switch) | **PASS** | 0.02s | verify=True, tamper_caught=True, rogue_caught=True, kill_switch=True, goal=True |
-| A Week in the Life (combined E2E across all 6 signature features) | **PASS** | 0.61s | rewind=20261225T191658Z-974438-manual, app=True/True, power=True, offline=True, receipt_ok=True, features=['apps_share', 'offline_lan', 'power', 'resume_handoff'] |
+| Weekly Privacy Receipt (Merkle verify + rogue observer + tamper catch + kill switch) | **PASS** | 0.03s | verify=True, tamper_caught=True, rogue_caught=True, kill_switch=True, goal=True |
+| A Week in the Life (combined E2E across all 6 signature features) | **PASS** | 0.61s | rewind=20261225T194443Z-414655-manual, app=True/True, power=True, offline=True, receipt_ok=True, features=['apps_share', 'offline_lan', 'power', 'resume_handoff'] |
 | Week-One Learning (Like a Pet): day 1->7 suggestions, weak-PC lean, non-destructive, EN/FR/RU | **PASS** | 0.0s | day7_sugs=2 strong_prewarm=['libreoffice', 'zotero'] weak_lean=True |
-| Code Signing & Trust (MOK + SLSA provenance + reproducible + key ceremony dry-run) | **PASS** | 0.07s | mok=True, tamper=True, repro=True, prov=True, ceremony=True, ed25519=True |
+| Code Signing & Trust (MOK + SLSA provenance + reproducible + key ceremony dry-run) | **PASS** | 0.16s | mok=True, tamper=True, repro=True, prov=True, ceremony=True, ed25519=True |
 | Ants Internet Bootstrap & NAT (anti-eclipse AddrMan + NAT classify + ZK relay + friend code) | **PASS** | 0.01s | eclipse_ok=True, nat_ok=True, zk_relay=True, friend_code=True |
 | Hands-Free Voice Polish (tier wake/PTT, VAD/barge-in/follow-up, EN/FR/RU lang-ID, progress, 0 voice egress) | **PASS** | 0.02s | voices=True tier=True fw=0 lang=True flow=True priv0=True |
-| First-run onboarding polish (skippable defaults, resume, redo setup, ready chips) | **PASS** | 0.03s | defaults=True resume=True redo=True lang=True steps=['language', 'voice', 'mode', 'ants', 'ready'] |
+| First-run onboarding polish (skippable defaults, resume, redo setup, ready chips) | **PASS** | 0.02s | defaults=True resume=True redo=True lang=True steps=['language', 'voice', 'mode', 'ants', 'ready'] |
 | Everyday peripherals autopilot (Bluetooth, print, displays, power, USB, phone, camera/mic) | **PASS** | 0.0s | bluetooth=True, display=True, low_battery=True, autorun=True, mtp=True, preview=True, print_real_or_explained=True, intents=True, chat=True |
 | Encrypted backups + Phone Companion PWA (dedup, Ants shards, drill, X25519 QR pair, CSRF, revoke, ZK relay) | **PASS** | 2.52s | backup_dedup=True, drill_ok=True, phrase_ok=True, unauth_blocked=True, paired=True, csrf_enforced=True, relay_e2ee_zk=True, revoked=True |
 | Family, guest and accessibility | **PASS** | 0.13s | chat_add_kid=True, switch_asks_pin=True, wrong_pin_rejected=True, pin_switch=True, private_dirs=True, guest_wiped=True, parent_approval=True, screen_time_chat=True, dns_nxdomain=True, a11y_chat=True, a11y_css=True, slow_speech_endpoint=True |
-| Scenario AF: Self-Improvement Loop E2E (Observe -> Propose -> Sandbox -> Measure -> Apply/Reject/Rollback) | **PASS** | 0.18s |  |
-| Scenario AG: Model Scout & Upgrades (Tiers, Signed Catalog, Resumable Download, Canary Rollback, Knowledge Transfer) | **PASS** | 0.87s |  |
+| Scenario AF: Self-Improvement Loop E2E (Observe -> Propose -> Sandbox -> Measure -> Apply/Reject/Rollback) | **PASS** | 0.17s |  |
+| Scenario AG: Model Scout & Upgrades (Tiers, Signed Catalog, Resumable Download, Canary Rollback, Knowledge Transfer) | **PASS** | 1.09s |  |
 | Scenario AH: Proton & Games Compatibility (Stores, Proton/DXVK/VKD3D, Anti-Cheat, Recipes, .exe Routing) | **PASS** | 0.09s |  |
 | Scenario AI: Universal Open Anything & Struggle Helper | **PASS** | 0.11s |  |
-| Scenario AJ: Ants Hive Blockchain & Verifiable Privacy Proof | **PASS** | 0.13s |  |
+| Scenario AJ: Ants Hive Blockchain & Verifiable Privacy Proof | **PASS** | 0.12s |  |
+| Scenario AK: Breath Evolved Live Shell Integration & UX | **PASS** | 0.03s |  |
