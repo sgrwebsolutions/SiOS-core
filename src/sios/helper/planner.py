@@ -369,6 +369,26 @@ def guess_intent(
         if rw_guess is not None:
             candidates.append(rw_guess)
 
+    # 10. Ask-for-an-App helper offer when searching for a missing tool/mini-app
+    if offer.event_kind in ("failed_search", "help_query_in_search") and any(
+        k in blob for k in ("timer", "tracker", "converter", "checklist", "expense", "app for", "minuteur", "таймер", "трекер")
+    ):
+        q = (offer.target or "that tool").strip()
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Find or build a sandboxed mini-app for '{q}'",
+                goal_prompt=f"make me an app for {q}",
+                action_kind="goal_engine",
+                target="app_maker_helper",
+                steps=[
+                    f"Check proven Linux/Flatpak apps for '{q}'",
+                    "Or generate, sandbox-test, and install a custom Breath mini-app",
+                ],
+                confidence=0.87,
+                params={"query": q},
+            )
+        )
+
     # Optional local LLM refinement if enabled and no high-confidence match
     if use_llm and (not candidates or candidates[0].confidence < 0.9):
         llm_guess = _try_llm_intent_guess(blob, llm_client=llm_client)

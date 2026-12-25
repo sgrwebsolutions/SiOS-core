@@ -898,6 +898,34 @@ def probe_and_select(
         )
         return ProbeResult("video_converter", False, "ffmpeg not installed"), step, [], None
 
+    if capability == "app_maker_ready":
+        prompt = str(intent.params.get("prompt") or intent.raw_text)
+        tmpl = str(intent.params.get("template") or "tracker")
+        rec_custom = bool(intent.params.get("recommend_custom", True))
+        proven = list(intent.params.get("proven_apps") or [])
+        if rec_custom:
+            title = f"Build & sandbox-test custom '{tmpl}' mini-app"
+            working = f"Building and testing your '{tmpl}' mini-app in sandbox…"
+        else:
+            top = proven[0]["name"] if proven else "recommended app"
+            title = f"Propose proven app ({top}) or build custom mini-app"
+            working = f"Checking proven apps for '{prompt[:40]}'…"
+        step = PlanStep(
+            id="apps.make-or-find",
+            capability="app_maker_ready",
+            recipe_id="apps.make-or-find",
+            title=title,
+            working_text=working,
+            action="app_maker_execute",
+            params={
+                "prompt": prompt,
+                "recommend_custom": rec_custom,
+                "proven_apps": proven,
+            },
+            undoable=True,
+        )
+        return ProbeResult("app_maker_ready", False, title), step, [], None
+
     if capability == "rewind_state":
         raw_req = str(intent.params.get("raw_request") or intent.raw_text)
         scope = str(intent.params.get("scope") or "whole_system")

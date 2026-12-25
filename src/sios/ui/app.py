@@ -1105,12 +1105,55 @@ def launch_breath_ui(
 
             cats = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             cats.set_halign(Gtk.Align.CENTER)
-            for cat in ("All", "System", "Internet", "Media", "Games", "Tools"):
+            for cat in ("All", "Your apps", "System", "Internet", "Media", "Games", "Tools"):
                 b = Gtk.Button(label=cat)
                 b.add_css_class("sios-nav-active" if cat == category else "sios-subtle-pill")
                 b.connect("clicked", lambda _b, c=cat: self._show_manual_apps(c))
                 cats.append(b)
             self.manual_body.append(cats)
+
+            if category in ("All", "Your apps"):
+                try:
+                    from sios.apps.maker import AppMaker
+                    custom_apps = AppMaker().list_apps()
+                except Exception:
+                    custom_apps = []
+                if custom_apps or category == "Your apps":
+                    ya_hdr = Gtk.Label(label="Your apps (built by SiOS)")
+                    ya_hdr.add_css_class("sios-helper-title")
+                    ya_hdr.set_halign(Gtk.Align.CENTER)
+                    self.manual_body.append(ya_hdr)
+                    if not custom_apps:
+                        empty_lbl = Gtk.Label(label="Ask SiOS in chat for any mini-app (timer, tracker, converter…) and it will appear here.")
+                        empty_lbl.add_css_class("sios-badge-hint")
+                        self.manual_body.append(empty_lbl)
+                    else:
+                        ya_grid = Gtk.Grid()
+                        ya_grid.set_row_spacing(14)
+                        ya_grid.set_column_spacing(16)
+                        ya_grid.set_halign(Gtk.Align.CENTER)
+                        maker = AppMaker()
+                        for idx_c, cspec in enumerate(custom_apps[:9]):
+                            tile = Gtk.Button()
+                            tile.add_css_class("sios-tile")
+                            box_c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+                            box_c.set_halign(Gtk.Align.CENTER)
+                            box_c.set_valign(Gtk.Align.CENTER)
+                            ico_p = maker.app_dir(cspec.id) / "icon.svg"
+                            if ico_p.is_file():
+                                box_c.append(self._make_svg_picture(ico_p, 42))
+                            n_lbl = Gtk.Label(label=cspec.name[:20])
+                            n_lbl.add_css_class("sios-tile-label")
+                            box_c.append(n_lbl)
+                            v_lbl = Gtk.Label(label=f"v{cspec.version} · {cspec.template}")
+                            v_lbl.add_css_class("sios-badge-hint")
+                            box_c.append(v_lbl)
+                            tile.set_child(box_c)
+                            tile.connect("clicked", lambda _b, aid=cspec.id: maker.run_app(aid, smoke=True))
+                            ya_grid.attach(tile, idx_c % 3, idx_c // 3, 1, 1)
+                        self.manual_body.append(ya_grid)
+                if category == "Your apps":
+                    return
 
             grid = Gtk.Grid()
             grid.set_row_spacing(18)
@@ -2014,6 +2057,10 @@ def launch_breath_ui(
                 )
                 if dec.offer:
                     ctrl.show_helper_offer(dec.offer)
+            elif token == "your-apps":
+                ctrl.dismiss_helper()
+                ctrl.enter_manual()
+                self._show_manual_apps("Your apps")
             elif token == "manual-apps":
                 ctrl.dismiss_helper()
                 ctrl.enter_manual()
