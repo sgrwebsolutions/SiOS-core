@@ -20,6 +20,7 @@ LOCAL_ONLY_GUARANTEES = [
     "Rewind system snapshots & file history",
     "Resume session metadata (no screenshots, no keystrokes, private windows ignored)",
     "Voice audio & local transcription",
+    "Week-one personal model (local-only routines, shortcuts & preferences)",
 ]
 
 

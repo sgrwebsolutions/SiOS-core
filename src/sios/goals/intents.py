@@ -275,6 +275,33 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_primary_label="Done",
             ready_secondary_label="Export HTML",
         )
+    # 0a7. Week-One Learning / Personal Shortcuts (EN / FR / RU)
+    if re.search(
+        r"(?:what do you know about me|forget what you learned|reset my profile|\bthe usual\b|my thesis stuff|" 
+        r"qu'est-ce que tu sais sur moi|oublie ce que tu as appris|comme d'habitude|" 
+        r"что ты знаешь обо мне|забудь что ты выучил|как обычно)",
+        lower,
+    ):
+        if re.search(r"reset|réinitialiser|сброс", lower):
+            action_mode = "reset"
+        elif re.search(r"forget|oublie|забудь", lower):
+            action_mode = "forget"
+        elif re.search(r"what do you know|qu'est-ce que tu sais|что ты знаешь", lower):
+            action_mode = "show"
+        else:
+            action_mode = "shortcut"
+        return GoalIntent(
+            goal_id="personal_me",
+            raw_text=raw,
+            target=action_mode,
+            language=lang,
+            params={"mode": action_mode, "phrase": raw},
+            end_state=f"Personal model action ({action_mode}) completed locally",
+            required_capabilities=["personal_me_ready"],
+            ready_title="Personal model updated.",
+            ready_primary_label="Done",
+            ready_secondary_label="What you know",
+        )
     # 0b. Convert video to mp4 / mkv / webm (EN / FR / RU)
     m_conv = re.search(
         r"\b(?:convert|convertis|convertir|конвертируй|перекодируй)\b.*?\b(?:to|en|в)\s+(mp4|mkv|webm)\b",
