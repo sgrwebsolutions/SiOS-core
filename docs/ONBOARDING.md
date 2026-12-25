@@ -21,3 +21,18 @@ GTK under Xvfb: home about 271 MB PSS, onboarding ready about 406 MB PSS (softwa
 
 ## Accessibility
 Keyboard: Tab moves between choices, Escape skips the current step. `SIOS_LARGE_TEXT=1` enlarges titles and buttons. Controls expose screen-reader labels.
+
+## Memory, Wi-Fi and automatic first boot
+
+| Screen | Before PSS | After PSS |
+|---|---|---|
+| Weak, onboarding ready | 402 MB | 122 MB |
+| Strong, onboarding ready | 405 MB | 292 MB |
+| Weak, home | 276 MB | 115 MB |
+| Strong, home | 276 MB | 269 MB |
+
+Weak stays under 140 MB because glass_lite keeps one still frame and uses Cairo. Strong keeps animated glass.
+
+Wi-Fi join uses NetworkManager. The password field is masked. Tests used a mocked nmcli because this box has no NetworkManager and no virtual radio.
+
+On a fresh install, the graphical session opens setup by itself. After setup is completed, later starts open the home screen.

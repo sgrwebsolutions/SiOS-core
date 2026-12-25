@@ -312,6 +312,13 @@ def launch_breath_ui(
     except Exception:
         ram_gb = 8.0
 
+    try:
+        from sios.ui.glasswidget import glass_lite_enabled
+        if glass_lite_enabled():
+            os.environ.setdefault("GSK_RENDERER", "cairo")
+            os.environ.setdefault("SIOS_GLASS_RENDERER", "frames")
+    except Exception:
+        pass
     motion = motion_for_comfort(comfort_mode=comfort_mode, ram_gb=ram_gb)
     ctrl = UIController(motion=motion)
     voice_cfg = load_voice_settings()
@@ -382,12 +389,9 @@ def launch_breath_ui(
             self.stack = stack
 
             stack.add_named(self._build_home_screen(), "home")
-            stack.add_named(self._build_working_screen(), "working")
-            stack.add_named(self._build_ready_screen(), "ready")
-            stack.add_named(self._build_manual_screen(), "manual")
             stack.add_named(self._build_first_boot_screen(), "first_boot")
-            rewind_widget, self._refresh_rewind_ui = self._build_rewind_screen()
-            stack.add_named(rewind_widget, "rewind")
+            self._lazy_pages = {"working", "ready", "manual", "rewind"}
+            self._refresh_rewind_ui = lambda: None
 
             # Floating centered Goal Engine card (preference question or step plan)
             self.goal_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -488,7 +492,10 @@ def launch_breath_ui(
             if state_watch_path is not None:
                 GLib.timeout_add(250, self._poll_state_file)
 
-            if state_watch_path is None and os.environ.get("SIOS_FIRST_BOOT", "") == "1":
+            demo_watch = state_watch_path is not None and Path(state_watch_path).is_file()
+            force_setup = os.environ.get("SIOS_FIRST_BOOT", "") == "1"
+            skip_setup = os.environ.get("SIOS_FIRST_BOOT", "") == "0"
+            if not skip_setup and (force_setup or not demo_watch):
                 from sios.first_boot import FirstBootFlow, load_progress, should_run_first_boot
 
                 if should_run_first_boot() or load_progress():
@@ -707,7 +714,7 @@ def launch_breath_ui(
             box.set_margin_start(48)
             box.set_margin_end(48)
 
-            box.append(self._make_lightform_area("first_boot", 580, 420, state_override="working"))
+            box.append(self._make_lightform_area("first_boot", 460, 300, state_override="working"))
 
             title = Gtk.Label(label="Getting to know your PC…")
             title.add_css_class("sios-ready-title")
@@ -776,6 +783,8 @@ def launch_breath_ui(
                 self._sync_ui()
 
             step = flow.step
+            if getattr(self, "fb_wifi_box", None) is not None and step != FirstBootStep.WIFI:
+                self.fb_wifi_box.set_visible(False)
             tier = perf_tier_of(flow.scan)
             if tier == "weak":
                 self.fb_title_lbl.add_css_class("sios-glass-lite")
@@ -823,7 +832,53 @@ def launch_breath_ui(
                 self.fb_title_lbl.set_label("Connect to Wi-Fi?")
                 self.fb_sub_lbl.set_label("This PC is offline. Wi-Fi is optional. You can skip and stay local.")
                 self.fb_sub_lbl.set_visible(True)
-                _add_btn("Skip Wi-Fi", lambda: (flow.choose_wifi("skip"), self._sync_ui()), primary=True)
+                from sios.wifi import join_wifi, scan_wifi
+                networks = scan_wifi()
+                if not networks:
+                    self.fb_sub_lbl.set_label("No networks found yet. You can type a hidden network name, or skip.")
+                for net in networks[:4]:
+                    def _pick(n=net) -> None:
+                        self._fb_wifi_ssid = n.ssid
+                        self._fb_wifi_security = n.security
+                        self.fb_sub_lbl.set_label(f"{n.ssid} ({n.security}). Enter the password if it has one.")
+                        if getattr(self, "fb_wifi_password", None) is not None:
+                            self.fb_wifi_password.set_visible(True)
+                            self.fb_wifi_password.grab_focus()
+                    _add_btn(net.ssid, _pick)
+                if getattr(self, "fb_wifi_box", None) is None:
+                    wifi_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+                    hidden = Gtk.Entry()
+                    hidden.set_placeholder_text("Hidden network name")
+                    hidden.set_visibility(True)
+                    pw = Gtk.PasswordEntry()
+                    pw.set_show_peek_icon(True)
+                    pw.set_property("placeholder-text", "Password")
+                    wifi_box.append(hidden)
+                    wifi_box.append(pw)
+                    self.fb_wifi_box = wifi_box
+                    self.fb_wifi_hidden = hidden
+                    self.fb_wifi_password = pw
+                    parent = self.fb_btn_row.get_parent()
+                    if parent is not None:
+                        parent.append(wifi_box)
+                self.fb_wifi_box.set_visible(True)
+                def _connect() -> None:
+                    hidden_name = self.fb_wifi_hidden.get_text().strip()
+                    ssid = hidden_name or getattr(self, "_fb_wifi_ssid", "")
+                    secret = self.fb_wifi_password.get_text()
+                    result = join_wifi(
+                        ssid,
+                        secret,
+                        hidden=bool(hidden_name),
+                        security=getattr(self, "_fb_wifi_security", ""),
+                    )
+                    self.fb_wifi_password.set_text("")
+                    self.fb_sub_lbl.set_label(result.message)
+                    if result.ok:
+                        flow.choose_wifi("connect")
+                        self._sync_ui()
+                _add_btn("Connect", _connect, primary=True)
+                _add_btn("Skip Wi-Fi", lambda: (flow.choose_wifi("skip"), self._sync_ui()))
             elif step == FirstBootStep.MODE:
                 self.fb_title_lbl.set_label("Connected or Local only?")
                 self.fb_sub_lbl.set_label(CONNECTION_EXPLAIN)
@@ -883,6 +938,7 @@ def launch_breath_ui(
             if flow is not None and not flow.applied:
                 flow.apply()
             ctrl.finish_first_boot()
+            self._drop_onboarding()
             self._sync_ui()
 
         def _fb_after_ants(self, opt_in: bool) -> None:
@@ -1027,6 +1083,7 @@ def launch_breath_ui(
             return build_rewind_screen(Gtk, on_back=_go_back)
 
         def _open_rewind_screen(self) -> None:
+            self._ensure_page("rewind")
             if hasattr(self, "_refresh_rewind_ui") and self._refresh_rewind_ui:
                 self._refresh_rewind_ui()
             if self.stack is not None:
@@ -2142,10 +2199,41 @@ def launch_breath_ui(
 
             threading.Thread(target=_run, daemon=True).start()
 
+        def _ensure_page(self, page: str) -> None:
+            if self.stack is None or page not in getattr(self, "_lazy_pages", set()):
+                return
+            if self.stack.get_child_by_name(page) is not None:
+                return
+            if page == "working":
+                self.stack.add_named(self._build_working_screen(), "working")
+            elif page == "ready":
+                self.stack.add_named(self._build_ready_screen(), "ready")
+            elif page == "manual":
+                self.stack.add_named(self._build_manual_screen(), "manual")
+            elif page == "rewind":
+                rewind_widget, self._refresh_rewind_ui = self._build_rewind_screen()
+                self.stack.add_named(rewind_widget, "rewind")
+            self._lazy_pages.discard(page)
+
+        def _drop_onboarding(self) -> None:
+            if self.stack is None:
+                return
+            child = self.stack.get_child_by_name("first_boot")
+            if child is not None:
+                self.stack.remove(child)
+            self.draw_areas.pop("first_boot", None)
+            try:
+                from sios.ui.glasswidget import release_frame_cache
+                release_frame_cache("working")
+                release_frame_cache("liquid")
+            except Exception:
+                pass
+
         def _sync_ui(self) -> None:
             if self.stack is None:
                 return
             page = "home" if ctrl.screen in (UIScreen.HOME, UIScreen.LISTENING) else ctrl.screen.value
+            self._ensure_page(page)
             self.stack.set_visible_child_name(page)
             if self.working_lbl is not None and ctrl.status_text:
                 self.working_lbl.set_label(ctrl.status_text)
