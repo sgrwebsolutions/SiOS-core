@@ -23,3 +23,18 @@ First boot already scanned hardware and asked language, voice, improvement mode,
 ## Consequences
 - Defaults flow on this box: 0.037 s, process max RSS about 35 MB, well under 90 s.
 - The GTK shell under Xvfb measured about 271 MB PSS on home and about 406 MB PSS on the ready screen. That includes software rendering and is above the 140 MB GTK PSS budget in ADR 0055.
+
+## Gap closure
+
+### GUI memory
+Before, the onboarding ready screen was about 402 MB PSS on weak and 405 MB PSS on strong under Xvfb. Most of the extra cost was decoded animation frames: one 96-frame glass loop is about 100 MB, and the onboarding form uses the working loop plus the liquid loop.
+
+After: weak ready screen 122 MB PSS, strong ready screen 292 MB PSS. Weak uses glass_lite (one still frame, Cairo) and stays under the 140 MB budget. Strong keeps the animated loops, so it stays above 140 MB. An empty GTK window with Cairo is about 93 MB PSS, which is the practical floor before SiOS draws the glass.
+
+Lazy page construction skips working, ready, manual and rewind until they are shown. The onboarding page is removed after setup.
+
+### Wi-Fi
+The setup step can scan and join through `nmcli`. The password is sent on stdin with `--ask`, is masked in the UI, and is not logged. Hidden networks can be typed. Failures are shown in plain words, with one retry. NetworkManager is not installed on this box, and there is no mac80211_hwsim radio, so join behavior was tested with a mocked `nmcli`.
+
+### First boot
+The graphical session starts setup when `first_boot_onboarding_done` is not set. `SIOS_FIRST_BOOT=1` still forces it, and `SIOS_FIRST_BOOT=0` disables the automatic start. A demo state file used for screenshots does not trigger it. Verified under Xvfb: a fresh home opens the scan step, and a completed marker opens the home glass bar. The ISO was not rebuilt, and QEMU was not used for this graphical check.

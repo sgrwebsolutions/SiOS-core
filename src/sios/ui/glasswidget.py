@@ -22,6 +22,59 @@ from sios.ui.glassform import ASSET_DIR, choose_renderer, gl_failure_marker
 
 FRAME_DIR = ASSET_DIR / "frames"
 
+# Shared decoded-frame cache. A full 96-frame loop is about 100 MB of RGBA,
+# so weak PCs keep a single still frame (glass_lite) and other tiers keep at
+# most one loop per form.
+_FRAME_CACHE: dict[str, list[Any]] = {}
+
+
+def glass_lite_enabled() -> bool:
+    """Weak PCs use one prerendered still: no animation loop, no live blur."""
+    flag = os.environ.get("SIOS_GLASS_LITE", "").strip().lower()
+    if flag in {"1", "true", "yes"}:
+        return True
+    if flag in {"0", "false", "no"}:
+        return False
+    if os.environ.get("SIOS_ONBOARD_TIER", "") == "weak":
+        return True
+    try:
+        from sios.hardware import detect_hardware
+        from sios.perf.profile import build_diet_plan
+
+        hw = detect_hardware()
+        plan = build_diet_plan(
+            ram_gb=hw.ram_mb / 1024.0,
+            cores=max(1, hw.cpu_cores),
+            has_gpu=bool(getattr(hw, "gpus", None)),
+        )
+        return plan.ui_style == "glass_lite"
+    except Exception:
+        return False
+
+
+def release_frame_cache(form: str | None = None) -> None:
+    if form is None:
+        _FRAME_CACHE.clear()
+    else:
+        _FRAME_CACHE.pop(form, None)
+
+
+def _cached_pixbufs(form: str, files: list[Path]) -> list[Any]:
+    lite = glass_lite_enabled()
+    key = f"{form}:{'still' if lite else 'loop'}"
+    cached = _FRAME_CACHE.get(key)
+    if cached:
+        return cached
+    import gi
+
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+
+    use = files[:1] if lite else files
+    loaded = [GdkPixbuf.Pixbuf.new_from_file(str(f)) for f in use]
+    _FRAME_CACHE[key] = loaded
+    return loaded
+
 # form display size: sprite pixels per widget "unit".  Each form is drawn at
 # FORM_PX sprite pixels per `size` logical pixels.
 FORM_UNITS = {
@@ -60,7 +113,7 @@ class GlassFormView:
         self.Gtk = Gtk
         self.form = form  # home / ready / working
         self.renderer = renderer
-        self.animated = animated
+        self.animated = animated and not glass_lite_enabled()
         self.state_getter = state_getter
         self.t0 = time.monotonic()
         self.gl_area: Any = None
@@ -115,7 +168,7 @@ class GlassFormView:
 
             name = {"home": "home", "ready": "ready", "working": "shell"}[form]
             files = [ASSET_DIR / SPRITES[name]]
-        self.frames = [GdkPixbuf.Pixbuf.new_from_file(str(f)) for f in files]
+        self.frames = _cached_pixbufs(form, files)
         self.frames_form = form
 
     def _frame_form(self, state: str) -> str:
@@ -134,7 +187,7 @@ class GlassFormView:
         from gi.repository import GdkPixbuf
 
         files = frame_files("liquid") or [ASSET_DIR / "work_liquid.png"]
-        self.liquid_frames = [GdkPixbuf.Pixbuf.new_from_file(str(f)) for f in files]
+        self.liquid_frames = _cached_pixbufs("liquid", files)
 
     def _draw_frame(self, _area: Any, cr: Any, width: int, height: int) -> None:
         try:
