@@ -1076,6 +1076,115 @@ def scenario_u_weeks_offline(sys_real: RealGoalSystem) -> dict[str, Any]:
         "error": "" if ok else summary,
     }
 
+def scenario_v_privacy_receipt(sys_real: RealGoalSystem) -> dict[str, Any]:
+    """Scenario V: Weekly Privacy Receipt (hash chain + Merkle + rogue observer + tamper + kill switch)."""
+    t0 = time.monotonic()
+    import tempfile
+    from sios.privacy import (
+        ObservedEgress, build_weekly_receipt, check_egress_allowed, export_receipt_html,
+        load_privacy_policy, record_egress, save_privacy_policy, verify_receipt,
+    )
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        pol = load_privacy_policy(base); pol.auto_block_unexplained = True; save_privacy_policy(pol, base)
+        record_egress("power", "peer-e2e", 2048, encrypted=True, reason="E2E transcode", base_dir=base)
+        obs = [ObservedEgress(process="rogue_e2e", destination="198.51.100.9:443", bytes_sent=32768)]
+        rec = build_weekly_receipt(base, observed_samples=obs)
+        ok_v, _ = verify_receipt(rec, base)
+        lp = base / "egress_ledger.jsonl"
+        orig = lp.read_text(encoding="utf-8")
+        lp.write_text(orig.replace("2048", "2049"), encoding="utf-8")
+        ok_tamper, _ = verify_receipt(rec, base)
+        lp.write_text(orig, encoding="utf-8")
+        pol2 = load_privacy_policy(base); pol2.ants_kill_switch = True; save_privacy_policy(pol2, base)
+        ok_ks, _ = check_egress_allowed("power", "peer-e2e", base_dir=base)
+        html_ok = "SiOS Weekly Privacy Receipt" in export_receipt_html(rec)
+        eng = GoalEngine(system=sys_real)
+        g = eng.execute(eng.resolve("what did my PC share this week?"), confirm=lambda _m: True)
+        ok = bool(ok_v and (not ok_tamper) and (not ok_ks) and len(rec["payload"]["discrepancies"]) == 1 and html_ok and g.ok)
+        summary = f"verify={ok_v}, tamper_caught={not ok_tamper}, rogue_caught={len(rec['payload']['discrepancies'])==1}, kill_switch={not ok_ks}, goal={g.ok}"
+    return {
+        "id": "scenario_v_privacy_receipt",
+        "title": "Weekly Privacy Receipt (Merkle verify + rogue observer + tamper catch + kill switch)",
+        "passed": ok,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": summary,
+        "error": "" if ok else summary,
+    }
+
+
+def scenario_w_week_in_the_life(sys_real: RealGoalSystem) -> dict[str, Any]:
+    """Scenario W: Combined 'A Week in the Life' across ALL SIX signature features.
+    1) Rewind snapshot -> 2) App Maker build/edit/share -> 3) Borrow Power encrypted transcode ->
+    4) Pick Up Where I Left Off crash-recovery + handoff -> 5) Weeks Offline delta + Ship LAN ->
+    6) Weekly Privacy Receipt verifies every outbound event end-to-end.
+    """
+    t0 = time.monotonic()
+    import base64, hashlib, os, tempfile
+    from sios.apps import AppMaker
+    from sios.offline import CatchupUpdateItem, LanCachePeerServer, OfflineGoalQueue, apply_chunked_delta, classify_connection, compute_chunked_delta, run_catchup
+    from sios.power import FairShareLedger, PowerWorkerServer, borrow_deterministic_job
+    from sios.privacy import build_weekly_receipt, load_privacy_policy, save_privacy_policy, verify_receipt
+    from sios.resume import BrowserTab, DocumentEntry, SessionStore, export_encrypted_handoff
+    from sios.rewind import RewindEngine
+    old_home = os.environ.get("SIOS_HOME")
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        os.environ["SIOS_HOME"] = str(base / "sios_home")
+        try:
+            # 1. Rewind: create a snapshot of user workspace
+            user_dir = base / "home"; user_dir.mkdir()
+            (user_dir / "thesis.docx").write_text("Chapter 1: Cache Eviction", encoding="utf-8")
+            rw = RewindEngine(home_dir=user_dir, snapshot_root=base / "rewind")
+            snap_rw = rw.create_snapshot(label="before-voyage")
+            # 2. App Maker: build + edit + opt-in share (logged to PrivacyLedger!)
+            maker = AppMaker(root=base / "apps")
+            ok_a, spec, _ = maker.build_app("a timer that beeps every 25 min", use_llm=False)
+            ok_sh, _ = maker.share_app_to_ants(spec.id, allow_share=True) if ok_a else (False, "")
+            # 3. Borrow Power: encrypted 2-peer transcode (logged to PrivacyLedger!)
+            sf = base / "idle.json"
+            sf.write_text(json.dumps({"owner_busy": False, "plugged_in": True, "cpu_pct": 5, "temp_c": 42, "hour": 2}), encoding="utf-8")
+            w1 = PowerWorkerServer("wk-p1", activity_state_file=sf, use_ollama=False, base_dir=base / "p1")
+            w2 = PowerWorkerServer("wk-p2", activity_state_file=sf, use_ollama=False, base_dir=base / "p2")
+            w1.start(); w2.start()
+            try:
+                pwr = borrow_deterministic_job([w1.endpoint(), w2.endpoint()], "transcode", {"input_b64": base64.b64encode(b"week-in-life" * 40).decode()}, redundant_peers=2, ledger=FairShareLedger(base / "pb"), base_dir=base / "pb")
+            finally:
+                w1.stop(); w2.stop()
+            # 4. Pick Up Where I Left Off: record session linked to Rewind + encrypted handoff (logged!)
+            rs = SessionStore(base / "resume")
+            ses = rs.record_snapshot(documents=[DocumentEntry(path=str(user_dir / "thesis.docx"), page=14)], browser_tabs=[BrowserTab(url="https://example.org/cloud", title="Cache Eviction")], rewind_snapshot_id=snap_rw.snapshot_id)
+            assert ses is not None
+            _handoff = export_encrypted_handoff(ses, b"week-pair-key")
+            # 5. Weeks Offline: delta + Ship LAN catch-up (logged!)
+            ob = b"SiOS-week-block-" * 3000; nb = ob[:10000] + b"PATCHED!" * 40 + ob[10320:]
+            dl = compute_chunked_delta(ob, nb); assert apply_chunked_delta(ob, dl) == nb
+            lan = LanCachePeerServer("wk-ship-peer", base / "lan")
+            lsha = lan.put("wk-pkg", b"SHIP_LAN_DATA" * 1000); lan.start()
+            try:
+                OfflineGoalQueue(base / "off").enqueue("sync thesis", estimated_mb=0.01)
+                off_rep = run_catchup(classify_connection(online=True, metered=True, bandwidth_kbps=256.0), updates=[CatchupUpdateItem("wk-pkg", "Ship LAN pack", "delta", 13000, 13000, lsha)], lan_peers=[lan.peer()], base_dir=base / "off")
+            finally:
+                lan.stop()
+            # 6. Weekly Privacy Receipt: verifies EVERY outbound feature in one Merkle-rooted receipt!
+            rec = build_weekly_receipt()
+            ok_ver, _notes = verify_receipt(rec)
+            feats = set((rec["payload"].get("by_feature") or {}).keys())
+            needed = {"apps_share", "power", "resume_handoff", "offline_lan"}
+            ok = bool(snap_rw.snapshot_id and ok_a and ok_sh and pwr.ok and off_rep.ok and ok_ver and needed.issubset(feats))
+            summary = f"rewind={snap_rw.snapshot_id}, app={ok_a}/{ok_sh}, power={pwr.ok}, offline={off_rep.ok}, receipt_ok={ok_ver}, features={sorted(feats)}"
+        finally:
+            if old_home is None: os.environ.pop("SIOS_HOME", None)
+            else: os.environ["SIOS_HOME"] = old_home
+    return {
+        "id": "scenario_w_week_in_the_life",
+        "title": "A Week in the Life (combined E2E across all 6 signature features)",
+        "passed": ok,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": summary,
+        "error": "" if ok else summary,
+    }
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -1194,6 +1303,16 @@ def main() -> int:
     res_u = scenario_u_weeks_offline(sys_real)
     scenarios.append(res_u)
     print(f"[E2E] Scenario U: {'PASS' if res_u['passed'] else 'FAIL'} ({res_u['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario V: Weekly Privacy Receipt...", flush=True)
+    res_v = scenario_v_privacy_receipt(sys_real)
+    scenarios.append(res_v)
+    print(f"[E2E] Scenario V: {'PASS' if res_v['passed'] else 'FAIL'} ({res_v['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario W: A Week in the Life (all 6 features)...", flush=True)
+    res_w = scenario_w_week_in_the_life(sys_real)
+    scenarios.append(res_w)
+    print(f"[E2E] Scenario W: {'PASS' if res_w['passed'] else 'FAIL'} ({res_w['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

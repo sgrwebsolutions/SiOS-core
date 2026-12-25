@@ -488,6 +488,12 @@ class AppMaker:
     ) -> tuple[bool, AppSpec | None, SandboxVerifyResult | None, str]:
         """Iterate on an existing mini-app with version archiving + sandbox verification."""
         spec = self.get_app(app_id)
+        if spec is not None:
+            try:
+                from sios.rewind.engine import auto_snapshot_before
+                auto_snapshot_before(f"app-edit:{spec.id}:v{spec.version}")
+            except Exception:
+                pass
         if spec is None:
             return False, None, None, f"App '{app_id}' not found."
 
@@ -640,6 +646,14 @@ class AppMaker:
             pass
         spec.ants_shared = True
         (adir / "manifest.json").write_text(json.dumps(spec.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        try:
+            from sios.privacy.ledger import check_egress_allowed, record_egress
+            allowed, why_b = check_egress_allowed("apps_share", "ants_network")
+            if not allowed:
+                return False, why_b
+            record_egress("apps_share", "ants_network", len(json.dumps(bundle)), encrypted=True, reason=f"Shared signed mini-app {spec.name} v{spec.version}")
+        except Exception:
+            pass
         return True, bundle
 
     def import_shared_app(self, bundle: dict[str, Any]) -> tuple[bool, str]:

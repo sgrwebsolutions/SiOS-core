@@ -132,7 +132,7 @@ def verify_receipt(receipt: dict[str, Any], base_dir: Path | None = None) -> tup
     pub = str(sig_info.get("public") or signer.public)
     sig = str(sig_info.get("sig") or "")
     if alg == "ed25519":
-        sig_ok = verify_signature(canonical_bytes, sig, public=pub, alg="ed25519")
+        sig_ok = verify_signature(pub, canonical_bytes, sig, alg="ed25519")
     else:
         sig_ok = (signer.sign(canonical_bytes) == sig)
     if not sig_ok:
