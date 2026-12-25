@@ -55,6 +55,15 @@ def _camera_mic_section() -> dict:
 
 
 
+def _struggle_helper_section(base_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        from sios.helper.flow import helper_privacy_receipt_section
+
+        return helper_privacy_receipt_section(base_dir)
+    except Exception:
+        return {"local_assists_count": 0, "screen_data_left_pc": False, "in_memory_only": True, "cloud_egress_bytes": 0}
+
+
 def _games_section(base_dir: Path | None = None) -> dict[str, Any]:
     try:
         from sios.games.readiness import games_privacy_receipt_section
@@ -160,6 +169,7 @@ def build_weekly_receipt(
         "self_improvement": _self_improvement_section(base_dir),
         "model_upgrades": _model_upgrades_section(base_dir),
         "games": _games_section(base_dir),
+        "struggle_helper": _struggle_helper_section(base_dir),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),

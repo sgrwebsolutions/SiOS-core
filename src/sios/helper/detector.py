@@ -64,6 +64,8 @@ class SuppressionContext:
     call_active: bool = False
     typing_active: bool = False
     dnd_enabled: bool = False
+    privacy_mode: bool = False
+    family_private_boundary: bool = False
 
     def blocked_reason(self) -> str | None:
         if self.game_running:
@@ -76,6 +78,10 @@ class SuppressionContext:
             return "suppressed:typing_active"
         if self.dnd_enabled:
             return "suppressed:dnd_enabled"
+        if self.privacy_mode:
+            return "suppressed:privacy_mode"
+        if self.family_private_boundary:
+            return "suppressed:family_private_boundary"
         return None
 
 

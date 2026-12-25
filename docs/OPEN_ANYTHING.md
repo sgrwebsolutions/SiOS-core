@@ -113,3 +113,10 @@ folder was writable, and `/etc` was read-only.
 ## Real Wine proof (ADR 0044)
 
 `tests/e2e/wine_real.sh` runs real Windows binaries through `hardened_open`. The sandbox recreates usr-merge symlinks, keeps IPC for X11, binds the X11 socket only for GUI programs, and applies cgroup v2 limits even when `systemd-run --user` has no user bus. If Bottles is not installed, a crash falls back to a fresh Wine prefix and says so.
+
+## Universal macOS .dmg, Linux packages, archive safety & Struggle Helper (ADR 0066)
+
+- **macOS `.dmg` / `.pkg` / `.app` (`src/sios/opener/universal.py`):** Lists members via `7z l -slt` with strict path-traversal rejection, extracts `Contents/Info.plist` in a `0700` sandbox, parses bundle name/ID/version via `plistlib`, and resolves in priority order: **(a) native Linux equivalent -> (b) web/PWA fallback -> (c) Darling -> (d) guided fallback**.
+- **Linux packages & portables:** `.AppImage` runs safely without FUSE crashes (`--appimage-extract-and-run` + `APPIMAGE_EXTRACT_AND_RUN=1`), alongside `.deb`, `.rpm`, and `.flatpakref`.
+- **Archive & magic-byte safety:** Zip/tar path-traversal and zip-bomb caps run before extraction; magic-byte inspection catches extension mismatches; unknown formats can synthesize a sandbox-tested viewer via `SelfImprovementLoop`.
+- **Manual Mode Struggle Helper:** Gently asks **"Do you want some help?"** (EN/FR/RU) -> confirms **"<X> — is this what you wanted to do?"** -> executes with a Rewind checkpoint, zero cloud egress, suppression for DND / Privacy Mode / Family boundaries, and a `struggle_helper` section in the signed Weekly Privacy Receipt.

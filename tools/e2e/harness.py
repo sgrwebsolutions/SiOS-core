@@ -2273,6 +2273,147 @@ def scenario_aa_hands_free_voice(_sys_real) -> dict:
     }
 
 
+
+def scenario_ai_open_anything_and_helper(sys_real: Path) -> dict[str, Any]:
+    """Scenario AI: Universal Open Anything (.dmg Info.plist, archive security, AppImage, magic bytes, self-improvement) + Manual Mode Struggle Helper (ADR 0066)."""
+    t0 = time.monotonic()
+    import plistlib
+    import zipfile
+    from sios.helper.detector import StruggleDetector, StruggleEvent, SuppressionContext
+    from sios.helper.flow import HelpFlowSession, HelpFlowState
+    from sios.helper.screen import FocusedWindow, _scrub_text
+    from sios.opener.ladder import hardened_open
+    from sios.opener.universal import (
+        detect_magic_kind,
+        inspect_archive_safe,
+        inspect_linux_package_or_portable,
+        inspect_macos_dmg_or_pkg,
+        synthesize_viewer_for_unknown,
+    )
+    from sios.privacy.receipt import build_weekly_receipt
+
+    import tempfile
+    work = Path(tempfile.mkdtemp(prefix="sios_e2e_ai_"))
+    home = work / "sios_home"
+    home.mkdir(parents=True, exist_ok=True)
+    old_home = os.environ.get("SIOS_HOME")
+    os.environ["SIOS_HOME"] = str(home)
+    try:
+        app_dir = work / "VLC.app"
+        contents = app_dir / "Contents"
+        contents.mkdir(parents=True, exist_ok=True)
+        (contents / "Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleDisplayName": "VLC",
+                    "CFBundleIdentifier": "org.videolan.vlc",
+                    "CFBundleShortVersionString": "3.0.21",
+                }
+            )
+        )
+        m_app = inspect_macos_dmg_or_pkg(app_dir)
+        opened = hardened_open(app_dir)
+        notion_dmg = work / "Notion.dmg"
+        notion_dmg.write_bytes(b"koly" + b"\x00" * 16)
+        m_web = inspect_macos_dmg_or_pkg(notion_dmg, has_darling=False)
+        obscure = work / "ObscureMac.dmg"
+        obscure.write_bytes(b"koly" + b"\x00" * 16)
+        m_darling = inspect_macos_dmg_or_pkg(obscure, has_darling=True)
+        m_guided = inspect_macos_dmg_or_pkg(obscure, has_darling=False)
+        macos_ok = (
+            m_app.safety_ok
+            and m_app.bundle_id == "org.videolan.vlc"
+            and m_app.resolution_priority == "native_linux"
+            and opened.ok
+            and m_web.resolution_priority == "web_pwa"
+            and m_darling.resolution_priority == "darling"
+            and m_guided.resolution_priority == "guided_fallback"
+        )
+
+        evil = work / "evil.zip"
+        with zipfile.ZipFile(evil, "w") as zf:
+            zf.writestr("../../etc/escape", "no")
+        bomb = work / "bomb.zip"
+        with zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("zeros.bin", b"\x00" * (2 * 1024 * 1024))
+        sec_ok = (
+            (not inspect_archive_safe(evil)["ok"])
+            and (not inspect_archive_safe(bomb, max_ratio=50.0)["ok"])
+        )
+
+        ai = work / "Tool.AppImage"
+        ai.write_bytes(b"\x7fELF" + b"\x00" * 32)
+        ai_res = inspect_linux_package_or_portable(ai, has_fuse=False)
+        fp = work / "org.videolan.VLC.flatpakref"
+        fp.write_text("[Flatpak Ref]\nName=org.videolan.VLC\nTitle=VLC\n", encoding="utf-8")
+        fp_res = inspect_linux_package_or_portable(fp)
+        fake = work / "mystery.xyz"
+        fake.write_bytes(b"%PDF-1.7\nhello\n")
+        mag = detect_magic_kind(fake)
+        unk = work / "sample.qzx"
+        unk.write_bytes(b"QZX1data")
+        synth = synthesize_viewer_for_unknown(unk, home=home)
+        formats_ok = (
+            ai_res["ok"]
+            and "--appimage-extract-and-run" in ai_res["command"]
+            and fp_res["ok"]
+            and fp_res["app_id"] == "org.videolan.VLC"
+            and mag["kind"] == "pdf"
+            and mag["mismatch"] is True
+            and synth["ok"] is True
+        )
+
+        det = StruggleDetector(profile_path=home / "prof.json", log_path=home / "log.jsonl")
+        offer = None
+        for i in range(4):
+            d = det.observe(StruggleEvent(kind="app_launch_failed", target="doc.docx", timestamp=500.0 + i))
+            if d.offer is not None:
+                offer = d.offer
+                break
+        session = HelpFlowSession(det, lang="en")
+        t1 = session.start_offer(offer, screen_context=FocusedWindow(title="Files", app_id="nautilus", timestamp=500.0)) if offer else None
+        t2 = session.accept_offer() if t1 else None
+        t3 = session.execute_selected(dry_run=True) if t2 else None
+        scrubbed = _scrub_text("Vault user@example.com secret=abcd1234")
+        receipt = build_weekly_receipt(home)
+        sh = receipt["payload"]["struggle_helper"]
+        helper_ok = (
+            t1 is not None
+            and t1.state == HelpFlowState.OFFERED
+            and t2 is not None
+            and t2.state == HelpFlowState.CONFIRMING
+            and t3 is not None
+            and t3.state == HelpFlowState.DONE
+            and bool(session.last_result and session.last_result.details.get("rewind_snapshot_id"))
+            and "user@example.com" not in scrubbed
+            and SuppressionContext(privacy_mode=True).blocked_reason() == "suppressed:privacy_mode"
+            and SuppressionContext(family_private_boundary=True).blocked_reason() == "suppressed:family_private_boundary"
+            and sh["screen_data_left_pc"] is False
+            and sh["cloud_egress_bytes"] == 0
+            and sh["local_assists_count"] >= 1
+        )
+
+        passed = macos_ok and sec_ok and formats_ok and helper_ok
+        return {
+            "id": "AI",
+            "title": "Scenario AI: Universal Open Anything & Struggle Helper",
+            "passed": passed,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "verification": "Real .app/Info.plist + DMG priority a/b/c/d, archive traversal/zip-bomb refusal, FUSE-free AppImage, magic-byte mismatch, unknown-format viewer synthesis, Manual Mode Struggle Helper + Rewind + Privacy Receipt (0 egress)",
+            "checks": {
+                "macos_plist_and_priority": macos_ok,
+                "archive_security": sec_ok,
+                "linux_magic_and_synthesis": formats_ok,
+                "struggle_helper_rewind_privacy": helper_ok,
+            },
+        }
+    finally:
+        if old_home is None:
+            os.environ.pop("SIOS_HOME", None)
+        else:
+            os.environ["SIOS_HOME"] = old_home
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -2456,6 +2597,11 @@ def main() -> int:
     res_ah = scenario_ah_proton_games(sys_real)
     scenarios.append(res_ah)
     print(f"[E2E] Scenario AH: {'PASS' if res_ah['passed'] else 'FAIL'} ({res_ah['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AI: Universal Open Anything & Struggle Helper...", flush=True)
+    res_ai = scenario_ai_open_anything_and_helper(sys_real)
+    scenarios.append(res_ai)
+    print(f"[E2E] Scenario AI: {'PASS' if res_ai['passed'] else 'FAIL'} ({res_ai['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
