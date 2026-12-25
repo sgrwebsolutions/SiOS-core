@@ -1231,6 +1231,7 @@ def build_parser() -> argparse.ArgumentParser:
             "first-boot-ready",
             "rewind",
             "your-apps",
+            "power",
         ],
     )
     p_ui.add_argument("--state-file", help="Path to a text file watched for live screen switches")
@@ -1275,6 +1276,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     from sios.apps.cli import register_apps_cli
     register_apps_cli(sub)
+
+    from sios.power.cli import register_power_cli
+    register_power_cli(sub)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)

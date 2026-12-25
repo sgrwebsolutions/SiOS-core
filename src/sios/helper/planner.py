@@ -311,6 +311,22 @@ def guess_intent(
             )
         )
 
+    # 6b. Heavy / slow task on weak PC -> offer Borrow Power
+    if any(k in blob for k in ("too slow", "out of memory", "borrow power", "heavy transcode", "render slow", "weak pc", "smarter brain", "lend gpu")):
+        candidates.append(
+            IntentGuess(
+                intent_phrase="Borrow spare power from nearby SiOS peers (encrypted)",
+                goal_prompt="borrow power",
+                action_kind="goal",
+                target="borrow_power",
+                steps=[
+                    "Ask consent and encrypt only the task payload (peers cannot see your files)",
+                    "Offload heavy compute or AI model to verified Ants peers",
+                ],
+                confidence=0.91,
+                params={"mode": "borrow", "enable": True},
+            )
+        )
     # 6. Sound / audio troubleshooting
     if any(k in blob for k in ("sound", "audio", "volume", "muted", "dummy output", "son", "звук")):
         candidates.append(

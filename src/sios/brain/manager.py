@@ -642,3 +642,29 @@ def garbage_collect_models(
         "removed": removed,
         "kept": sorted(installed.keys()),
     }
+
+def suggest_network_brain(
+    task_description: str,
+    *,
+    local_ram_gb: float = 4.0,
+    has_gpu: bool = False,
+    peer_models: list[str] | None = None,
+    borrow_enabled: bool = False,
+) -> dict[str, Any]:
+    """Offer to borrow a stronger LLM from Ants peers when local hardware is tight."""
+    from sios.power.config import CONSENT_COPY_EN
+    from sios.power.scheduler import decide_placement
+    dec = decide_placement("llm_large", local_ram_gb=local_ram_gb, has_gpu=has_gpu, borrow_enabled=True)
+    models = peer_models or ["qwen2.5:7b", "qwen2.5:14b"]
+    if dec.where != "borrow":
+        return {"suggest": False, "reason": dec.reason, "models": []}
+    return {
+        "suggest": True,
+        "prompt": "Use a smarter brain from the network for this?",
+        "consent_copy": CONSENT_COPY_EN,
+        "recommended_model": models[0],
+        "models": models,
+        "borrow_enabled": borrow_enabled,
+        "task": task_description[:120],
+        "reason": dec.reason,
+    }

@@ -2061,6 +2061,14 @@ def launch_breath_ui(
                 ctrl.dismiss_helper()
                 ctrl.enter_manual()
                 self._show_manual_apps("Your apps")
+            elif token == "power":
+                ctrl.dismiss_helper()
+                from sios.ui.power_card import build_power_card
+                card = build_power_card(Gtk)
+                if hasattr(self, "stack") and self.stack is not None:
+                    if self.stack.get_child_by_name("power") is None:
+                        self.stack.add_named(card, "power")
+                    self.stack.set_visible_child_name("power")
             elif token == "manual-apps":
                 ctrl.dismiss_helper()
                 ctrl.enter_manual()

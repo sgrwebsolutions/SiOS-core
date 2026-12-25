@@ -642,6 +642,21 @@ class SimulatedGoalSystem:
             self.save()
             return True, f"Ran safe command {' '.join(map(str, cmd))} (simulated).", None
 
+        if action == "power_sharing_execute":
+            from sios.power.config import CONSENT_COPY_EN, load_power_settings, save_power_settings
+            mode = str(params.get("mode") or "borrow")
+            enable = bool(params.get("enable", True))
+            night_only = bool(params.get("night_only", False))
+            st = load_power_settings()
+            if mode == "lend":
+                st.lend_enabled = enable
+                if night_only:
+                    st.limits.start_hour, st.limits.end_hour = 22, 7
+                save_power_settings(st)
+                return True, f"Lending spare power is now {'ON' if enable else 'OFF'} (hours {st.limits.start_hour}:00-{st.limits.end_hour}:00, pauses instantly when you use this PC).", None
+            st.borrow_enabled = enable
+            save_power_settings(st)
+            return True, f"Borrow Power is now {'ON' if enable else 'OFF'}. {CONSENT_COPY_EN if enable else ''}".strip(), None
         if action == "app_maker_execute":
             from sios.apps.finder import discover_apps
             from sios.apps.maker import AppMaker
@@ -1439,6 +1454,21 @@ class RealGoalSystem:
             appid = str(params.get("appid") or "")
             return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
 
+        if action == "power_sharing_execute":
+            from sios.power.config import CONSENT_COPY_EN, load_power_settings, save_power_settings
+            mode = str(params.get("mode") or "borrow")
+            enable = bool(params.get("enable", True))
+            night_only = bool(params.get("night_only", False))
+            st = load_power_settings()
+            if mode == "lend":
+                st.lend_enabled = enable
+                if night_only:
+                    st.limits.start_hour, st.limits.end_hour = 22, 7
+                save_power_settings(st)
+                return True, f"Lending spare power is now {'ON' if enable else 'OFF'} (hours {st.limits.start_hour}:00-{st.limits.end_hour}:00, pauses instantly when you use this PC).", None
+            st.borrow_enabled = enable
+            save_power_settings(st)
+            return True, f"Borrow Power is now {'ON' if enable else 'OFF'}. {CONSENT_COPY_EN if enable else ''}".strip(), None
         if action == "app_maker_execute":
             from sios.apps.finder import discover_apps
             from sios.apps.maker import AppMaker

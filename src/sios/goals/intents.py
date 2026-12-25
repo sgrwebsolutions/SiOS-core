@@ -167,6 +167,30 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_secondary_label="Your apps",
         )
 
+    # 0a3. Borrow / Lend Power over Ants (EN / FR / RU)
+    if re.search(
+        r"(?:\bborrow power\b|\blend (?:my )?(?:gpu|cpu|power|pc)\b|\bstop lending power\b|"
+        r"\bsmarter brain from the network\b|\bpower sharing\b|"
+        r"emprunter de la puissance|pr[eê]ter (?:mon |ma )?(?:gpu|cpu|puissance)|arr[eê]ter de pr[eê]ter|"
+        r"занять мощность|одолжить (?:мой )?(?:gpu|гпу|мощность)|поделиться мощностью)",
+        lower,
+    ):
+        is_lend = bool(re.search(r"\blend\b|pr[eê]ter|одолжить|поделиться", lower))
+        is_off = bool(re.search(r"\bstop\b|\boff\b|\bdisable\b|arr[eê]ter|выключ", lower))
+        is_night = bool(re.search(r"\bnight\b|\bovernight\b|la nuit|ночью", lower))
+        action_mode = "lend" if is_lend else "borrow"
+        return GoalIntent(
+            goal_id="borrow_power",
+            raw_text=raw,
+            target=action_mode,
+            language=lang,
+            params={"mode": action_mode, "enable": not is_off, "night_only": is_night},
+            end_state=f"Power sharing ({action_mode}) is updated safely with encryption and instant pause",
+            required_capabilities=["power_sharing_ready"],
+            ready_title="Power sharing updated.",
+            ready_primary_label="Done",
+            ready_secondary_label="Limits",
+        )
     # 0b. Convert video to mp4 / mkv / webm (EN / FR / RU)
     m_conv = re.search(
         r"\b(?:convert|convertis|convertir|конвертируй|перекодируй)\b.*?\b(?:to|en|в)\s+(mp4|mkv|webm)\b",
