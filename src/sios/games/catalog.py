@@ -289,6 +289,8 @@ def assess_hardware_fit(game: GameEntry, hw: HardwareSnapshot) -> FitVerdict:
             reasons.append(f"GPU VRAM {hw.vram_gb:.0f} GB < minimum {game.min_vram_gb} GB.")
         if hw.cpu_cores < game.min_cores:
             reasons.append(f"CPU {hw.cpu_cores} cores < minimum {game.min_cores}.")
+        if game.min_vram_gb > 0 and hw.gpu_vendor == "none":
+            reasons.append("No hardware GPU detected (software renderer only).")
         return FitVerdict(
             tier="too_weak",
             disk_ok=disk_ok,
