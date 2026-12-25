@@ -81,6 +81,10 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     led.add_argument("--limit", type=int, default=30)
 
     hs.add_parser("proof", help="Show the verifiable Ants Privacy Proof (open schema, ledger, how to verify)")
+    vp = hs.add_parser("verify-privacy", help="Build and verify a signed, self-contained Ants Privacy Proof Bundle")
+    vp.add_argument("--out", default="", help="Optional path to write the signed bundle JSON")
+    vp.add_argument("--json", action="store_true", help="Print full JSON bundle + verification report")
+    vp.add_argument("--lang", default="en", help="Explanation language (en, fr, ru)")
     hs.add_parser("peers", help="List cached P2P peers and configured bootstrap seeds")
 
     sds = hs.add_parser("seeds", help="Manage community P2P bootstrap seed peers")
@@ -447,5 +451,22 @@ def cmd_hive(args: argparse.Namespace) -> int:
                 return 0 if (have_pkt == n_total - 1 and ledger_ok) else 1
 
         return asyncio.run(_run_net_test())
+    if cmd == "verify-privacy":
+        from pathlib import Path
+        from sios.ants.verify_privacy import build_privacy_proof_bundle, verify_privacy_proof_bundle
+
+        bundle = build_privacy_proof_bundle(lang=getattr(args, "lang", "en"))
+        ok, report = verify_privacy_proof_bundle(bundle)
+        out_path = getattr(args, "out", "")
+        if out_path:
+            Path(out_path).write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
+        if getattr(args, "json", False):
+            print(json.dumps({"bundle": bundle, "verification": report}, indent=2, ensure_ascii=False))
+        else:
+            print(bundle["payload"]["plain_english_explanation"])
+            if out_path:
+                print(f"Saved signed bundle: {out_path}")
+            print(f"Independent offline verify: {bundle['payload']['offline_verify_command']}")
+        return 0 if ok else 1
     print("Unknown ants command.")
     return 2
