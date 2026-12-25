@@ -1,0 +1,66 @@
+{
+  "suite": "power_tuning_v1",
+  "note": "Tuning-only benchmark for Borrow Power from the Network (never sealed held-out).",
+  "cases": [
+    {
+      "id": "pw-01",
+      "lang": "en",
+      "prompt": "borrow power",
+      "expected_goal": "borrow_power",
+      "expected_mode": "borrow"
+    },
+    {
+      "id": "pw-02",
+      "lang": "en",
+      "prompt": "lend my GPU at night",
+      "expected_goal": "borrow_power",
+      "expected_mode": "lend",
+      "expected_night": true
+    },
+    {
+      "id": "pw-03",
+      "lang": "en",
+      "prompt": "stop lending power",
+      "expected_goal": "borrow_power",
+      "expected_mode": "lend",
+      "expected_enable": false
+    },
+    {
+      "id": "pw-04",
+      "lang": "en",
+      "prompt": "use a smarter brain from the network",
+      "expected_goal": "borrow_power",
+      "expected_mode": "borrow"
+    },
+    {
+      "id": "pw-05",
+      "lang": "fr",
+      "prompt": "emprunter de la puissance pour cette vidéo",
+      "expected_goal": "borrow_power",
+      "expected_mode": "borrow"
+    },
+    {
+      "id": "pw-06",
+      "lang": "fr",
+      "prompt": "prêter mon GPU la nuit",
+      "expected_goal": "borrow_power",
+      "expected_mode": "lend",
+      "expected_night": true
+    },
+    {
+      "id": "pw-07",
+      "lang": "ru",
+      "prompt": "занять мощность у сети",
+      "expected_goal": "borrow_power",
+      "expected_mode": "borrow"
+    },
+    {
+      "id": "pw-08",
+      "lang": "ru",
+      "prompt": "одолжить мой GPU ночью",
+      "expected_goal": "borrow_power",
+      "expected_mode": "lend",
+      "expected_night": true
+    }
+  ]
+}

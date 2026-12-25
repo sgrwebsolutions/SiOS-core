@@ -919,6 +919,41 @@ def scenario_r_app_maker(sys_real: RealGoalSystem) -> dict[str, Any]:
     }
 
 
+def scenario_s_borrow_power(sys_real: RealSystemAdapter) -> dict[str, Any]:
+    """Scenario S: Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine)."""
+    t0 = time.monotonic()
+    import base64
+    from sios.power import FairShareLedger, PowerWorkerServer, borrow_deterministic_job, read_power_privacy_log
+    eng = GoalEngine(sys_real)
+    g1 = eng.run("borrow power", auto_confirm=True)
+    g2 = eng.run("lend my GPU at night", auto_confirm=True)
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td)
+        sf = base / "idle.json"
+        sf.write_text(json.dumps({"owner_busy": False, "plugged_in": True, "cpu_pct": 5, "temp_c": 42, "hour": 2}), encoding="utf-8")
+        w1 = PowerWorkerServer("e2e-good-1", activity_state_file=sf, use_ollama=False, base_dir=base)
+        w2 = PowerWorkerServer("e2e-good-2", activity_state_file=sf, use_ollama=False, base_dir=base)
+        wc = PowerWorkerServer("e2e-cheat", activity_state_file=sf, cheat_mode=True, use_ollama=False, base_dir=base)
+        for w in (wc, w1, w2): w.start()
+        try:
+            led = FairShareLedger(base)
+            res = borrow_deterministic_job(
+                [wc.endpoint(), w1.endpoint(), w2.endpoint()],
+                "transcode", {"input_b64": base64.b64encode(b"SiOS E2E borrow power payload" * 50).decode("ascii")},
+                redundant_peers=2, ledger=led, base_dir=base,
+            )
+            ok = bool(g1.ok and g2.ok and res.ok and "e2e-cheat" in res.cheaters_detected and led.is_banned("e2e-cheat") and len(read_power_privacy_log(base)) >= 3)
+            evidence = f"g1={g1.ok}, g2={g2.ok}, verified={res.verified_by_peers}, cheaters={res.cheaters_detected}, ms={res.duration_ms}"
+        finally:
+            for w in (wc, w1, w2): w.stop()
+    return {
+        "id": "S",
+        "name": "Borrow Power from the Network (encrypted redundant verify + cheater ban)",
+        "passed": ok,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "evidence": evidence,
+    }
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -1022,6 +1057,11 @@ def main() -> int:
     res_r = scenario_r_app_maker(sys_real)
     scenarios.append(res_r)
     print(f"[E2E] Scenario R: {'PASS' if res_r['passed'] else 'FAIL'} ({res_r['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario S: Borrow Power from the Network...", flush=True)
+    res_s = scenario_s_borrow_power(sys_real)
+    scenarios.append(res_s)
+    print(f"[E2E] Scenario S: {'PASS' if res_s['passed'] else 'FAIL'} ({res_s['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
