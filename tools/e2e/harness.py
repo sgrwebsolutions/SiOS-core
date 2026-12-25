@@ -1186,6 +1186,49 @@ def scenario_w_week_in_the_life(sys_real: RealGoalSystem) -> dict[str, Any]:
         "error": "" if ok else summary,
     }
 
+def scenario_x_week_one_learning(_sys_real) -> dict:
+    """Scenario X: Week-One Learning (Like a Pet) — day 1->7 suggestions, weak-PC lean, non-destructive, EN/FR/RU."""
+    t0 = time.monotonic()
+    import tempfile
+    from sios.personal import PersonalLearningEngine
+    from sios.goals.intents import parse_goal_intent
+    with tempfile.TemporaryDirectory() as td:
+        eng = PersonalLearningEngine(Path(td))
+        for d in range(1, 8):
+            eng.observe_event(
+                routine_key="thesis_morning",
+                label="Thesis Morning",
+                hour=9,
+                day=d,
+                apps=["libreoffice", "zotero"],
+                manual_task_key="convert heic",
+            )
+        eng.bind_shortcut("my thesis stuff", "thesis_morning")
+        d7 = eng.get_suggestions(current_day=7, hour=9, local_ram_gb=16.0)
+        pw_weak = eng.plan_prewarm(current_day=7, hour=9, local_ram_gb=4.0)
+        pw_strong = eng.plan_prewarm(current_day=7, hour=9, local_ram_gb=16.0)
+        g_en = parse_goal_intent("the usual")
+        g_fr = parse_goal_intent("qu'est-ce que tu sais sur moi")
+        g_ru = parse_goal_intent("как обычно")
+        ok = (
+            2 <= len(d7) <= 3
+            and pw_weak.lean_mode and pw_weak.items == []
+            and not pw_strong.lean_mode and "libreoffice" in pw_strong.items
+            and eng.observe_event(routine_key="bad", label="Delete all files", goal_prompt="delete all files") is False
+            and g_en is not None and g_en.goal_id == "personal_me"
+            and g_fr is not None and g_fr.goal_id == "personal_me"
+            and g_ru is not None and g_ru.goal_id == "personal_me"
+        )
+        summary = f"day7_sugs={len(d7)} strong_prewarm={pw_strong.items} weak_lean={pw_weak.lean_mode}"
+        return {
+            "id": "scenario_x_week_one_learning",
+            "title": "Week-One Learning (Like a Pet): day 1->7 suggestions, weak-PC lean, non-destructive, EN/FR/RU",
+            "passed": ok,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "summary": summary,
+            "error": "" if ok else summary,
+        }
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -1314,6 +1357,11 @@ def main() -> int:
     res_w = scenario_w_week_in_the_life(sys_real)
     scenarios.append(res_w)
     print(f"[E2E] Scenario W: {'PASS' if res_w['passed'] else 'FAIL'} ({res_w['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario X: Week-One Learning (Like a Pet)...", flush=True)
+    res_x = scenario_x_week_one_learning(sys_real)
+    scenarios.append(res_x)
+    print(f"[E2E] Scenario X: {'PASS' if res_x['passed'] else 'FAIL'} ({res_x['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
