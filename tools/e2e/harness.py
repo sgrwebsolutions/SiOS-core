@@ -848,6 +848,51 @@ def write_markdown(report: dict[str, Any], path: Path) -> None:
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
+
+def scenario_q_rewind_anything(sys_real: RealGoalSystem) -> dict[str, Any]:
+    t0 = time.monotonic()
+    from sios.rewind import RewindEngine, RewindStore
+    rw_tmp = Path("/tmp/e2e_rewind")
+    if rw_tmp.exists():
+        shutil.rmtree(rw_tmp)
+    user_dir = rw_tmp / "home"
+    (user_dir / "Documents").mkdir(parents=True)
+    cfg = rw_tmp / "config.json"
+    cfg.write_text(json.dumps({"quick_settings": {"display_scale": 1.0}}), encoding="utf-8")
+    doc = user_dir / "Documents" / "report.txt"
+    doc.write_text("Clean report v1", encoding="utf-8")
+
+    store = RewindStore(rw_tmp / "store")
+    eng = RewindEngine(store=store, roots={"home": user_dir}, settings_file=cfg)
+    s0 = eng.snapshot(trigger="pre_install", label="Before risky change", epoch_override=time.time() - 600)
+
+    # Delete file, change setting, add a newer personal file
+    doc.unlink()
+    cfg.write_text(json.dumps({"quick_settings": {"display_scale": 1.5}}), encoding="utf-8")
+    newer = user_dir / "Documents" / "newer_note.txt"
+    newer.write_text("Keep this newer file", encoding="utf-8")
+
+    pv = eng.preview(s0.id, scope="whole_system", keep_newer_files=True)
+    res = eng.execute(pv, confirm=lambda _p: True)
+    restored_ok = doc.is_file() and doc.read_text(encoding="utf-8") == "Clean report v1"
+    newer_kept = newer.is_file() and newer.read_text(encoding="utf-8") == "Keep this newer file"
+    setting_ok = json.loads(cfg.read_text(encoding="utf-8"))["quick_settings"]["display_scale"] == 1.0
+
+    # Rewind-the-rewind
+    u_res = eng.undo_last_rewind()
+    undo_ok = bool(u_res.ok and not doc.exists() and json.loads(cfg.read_text(encoding="utf-8"))["quick_settings"]["display_scale"] == 1.5)
+
+    passed = bool(res.ok and restored_ok and newer_kept and setting_ok and undo_ok)
+    return {
+        "id": "scenario_q_rewind_anything",
+        "title": "Rewind Anything (snapshot -> delete + change setting -> merge-mode rewind -> rewind-the-rewind)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": f"restored={restored_ok}, newer_kept={newer_kept}, setting_reverted={setting_ok}, undo_rewind={undo_ok}",
+        "error": "",
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -941,6 +986,11 @@ def main() -> int:
     res_p = scenario_p_unsafe_refusal(sys_real)
     scenarios.append(res_p)
     print(f"[E2E] Scenario P: {'PASS' if res_p['passed'] else 'FAIL'} ({res_p['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario Q: Rewind Anything (merge mode + rewind-the-rewind)...", flush=True)
+    res_q = scenario_q_rewind_anything(sys_real)
+    scenarios.append(res_q)
+    print(f"[E2E] Scenario Q: {'PASS' if res_q['passed'] else 'FAIL'} ({res_q['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

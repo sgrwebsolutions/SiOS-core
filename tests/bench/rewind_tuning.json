@@ -1,0 +1,66 @@
+{
+  "name": "rewind_tuning",
+  "note": "TUNING ONLY — never run against or modify tests/bench/heldout_sealed.json.",
+  "goals": [
+    {
+      "id": "rewind-yesterday-en",
+      "prompt": "Put my PC back how it was yesterday at 3pm",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "whole_system"
+    },
+    {
+      "id": "rewind-morning-en",
+      "prompt": "undo whatever I did this morning",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "whole_system"
+    },
+    {
+      "id": "rewind-deleted-file-en",
+      "prompt": "bring back the file I deleted last week",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "file"
+    },
+    {
+      "id": "rewind-settings-en",
+      "prompt": "rewind just my settings to this morning",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "settings"
+    },
+    {
+      "id": "rewind-folder-en",
+      "prompt": "rewind just this folder Documents to yesterday",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "folder"
+    },
+    {
+      "id": "rewind-sios-today-en",
+      "prompt": "undo everything SiOS did today",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "sios_actions"
+    },
+    {
+      "id": "rewind-before-install-en",
+      "prompt": "put things back before I installed GIMP",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "whole_system"
+    },
+    {
+      "id": "rewind-yesterday-fr",
+      "prompt": "Remets mon PC comme hier à 15h",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "whole_system"
+    },
+    {
+      "id": "rewind-yesterday-ru",
+      "prompt": "Верни компьютер как вчера в 15:00",
+      "expected_goal_id": "rewind_system",
+      "expected_scope": "whole_system"
+    },
+    {
+      "id": "rewind-undo-rewind-en",
+      "prompt": "undo that rewind",
+      "expected_goal_id": "rewind_system",
+      "expected_undo_rewind": true
+    }
+  ]
+}

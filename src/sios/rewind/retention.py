@@ -66,9 +66,10 @@ def compute_disk_budget(
     pol = policy or RetentionPolicy()
     usage = shutil.disk_usage(path)
     free = int(usage.free)
+    floor = min(pol.min_free_floor_bytes, max(4 * 1024 * 1024, int(usage.total * 0.10)))
     if override_budget_bytes is not None:
-        return override_budget_bytes, free, free > pol.min_free_floor_bytes
-    usable_free = max(0, free - pol.min_free_floor_bytes)
+        return override_budget_bytes, free, free > floor
+    usable_free = max(0, free - floor)
     adaptive = int(usable_free * pol.budget_fraction_of_free)
     budget = min(pol.max_budget_bytes, max(pol.min_budget_bytes, adaptive)) if usable_free > 0 else 0
     return budget, free, usable_free > 0
