@@ -8,7 +8,7 @@ from typing import Any
 from sios.accessibility.settings import load_settings, save_settings
 from sios.family.guest import GuestSession
 from sios.family.kid import KidControls
-from sios.family.profiles import FamilyStore
+from sios.family.profiles import FamilyStore, generate_pin
 
 _ADD = re.compile(
     r"(?:add|create)\s+(?:my\s+)?(?:son|daughter|child|kid)?\s*([A-Za-zÀ-ÿ]{2,30})"
@@ -43,17 +43,30 @@ def handle_family_text(text: str, *, pin: str | None = None, create_unix_users: 
         if name.lower() in {"my", "son", "profile"}:
             return None
         role = "kid" if any(k in lower for k in ("son", "daughter", "child", "kid", "fils", "fille", "сын", "дочь")) else "member"
+        generated = None
+        if not pin:
+            generated = generate_pin()
+            pin = generated
         try:
-            profile = store.add_profile(name, pin or "0000", role=role)
+            profile = store.add_profile(name, pin, role=role)
         except ValueError as exc:
             return {"ok": False, "message": str(exc)}
-        note = " A starter PIN of 0000 was set; change it." if not pin else ""
-        return {"ok": True, "message": f"Added {profile.name}. Their files and settings stay separate.{note}", "profile": profile.name, "role": role}
+        if generated:
+            note = f" Their PIN is {generated}. It is shown once. You can change it from the phone."
+        else:
+            note = ""
+        return {"ok": True, "message": f"Added {profile.name}. Their files and settings stay separate.{note}", "profile": profile.name, "role": role, "pin_shown_once": generated}
 
     m = _SWITCH.search(raw)
     if m and (lower.startswith("it's") or lower.startswith("it is") or lower.startswith("this is") or lower.startswith("c'est") or lower.startswith("это")):
         name = next(g for g in m.groups() if g)
+        if store.get(name) is None:
+            return None
         return store.request_switch(name)
+
+    set_pin = re.search(r"(?:set|change)\s+([A-Za-zÀ-ÿ]{2,30})(?:'s)?\s+pin\s+(?:to\s+)?(\S+)", raw, re.I)
+    if set_pin:
+        return store.set_pin(set_pin.group(1), set_pin.group(2))
 
     if lower.startswith("pin ") or lower.startswith("code ") or lower.startswith("пин "):
         secret = raw.split(None, 1)[1] if " " in raw else ""

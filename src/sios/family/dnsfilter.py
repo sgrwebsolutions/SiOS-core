@@ -118,3 +118,17 @@ class SafeDnsFilter:
                 self.sock.sendto(reply, client)
             except OSError:
                 self.sock.sendto(nxdomain(packet), client)
+
+def main() -> None:
+    import sys
+    import time
+
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 5354
+    filt = SafeDnsFilter(listen=("127.0.0.1", port))
+    filt.start()
+    while True:
+        time.sleep(3600)
+
+
+if __name__ == "__main__":
+    main()

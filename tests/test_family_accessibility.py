@@ -130,5 +130,36 @@ class FamilyAccessibilityTests(unittest.TestCase):
         self.assertGreaterEqual(ep.silence_timeout_frames * ep.frame_ms, 1400)
 
 
+    def test_chat_generates_pin_and_stores_scrypt(self) -> None:
+        added = handle_family_text("add my son Leo")
+        self.assertTrue(added and added["ok"])
+        pin = added.get("pin_shown_once")
+        self.assertTrue(pin and pin != "0000" and len(pin) == 6)
+        self.assertNotIn("0000", added["message"])
+        store = FamilyStore(self.root, create_unix_users=False)
+        profile = store.get("Leo")
+        self.assertTrue(profile.pin_hash.startswith("scrypt$"))
+        self.assertTrue(store.verify_pin("Leo", pin))
+
+    def test_pin_lockout_and_owner_set_pin(self) -> None:
+        store = FamilyStore(self.root, create_unix_users=False)
+        store.add_profile("Leo", "2468", role="kid")
+        store.request_switch("Leo")
+        for _ in range(4):
+            bad = store.confirm_switch("1111")
+            self.assertFalse(bad["ok"])
+            self.assertFalse(bad.get("locked"))
+        locked = store.confirm_switch("1111")
+        self.assertTrue(locked.get("locked"))
+        still = store.confirm_switch("2468")
+        self.assertTrue(still.get("locked"))
+        changed = handle_family_text("set Leo's PIN to 8642")
+        self.assertTrue(changed and changed["ok"])
+        store.request_switch("Leo")
+        ok = store.confirm_switch("8642")
+        self.assertTrue(ok["ok"])
+
+
 if __name__ == "__main__":
+
     unittest.main()

@@ -19,3 +19,4 @@ htmlcov/
 *.img
 *.iso
 sios-e2e/
+artifacts/
