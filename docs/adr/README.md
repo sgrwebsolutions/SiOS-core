@@ -47,3 +47,4 @@
 | 0044 | [Real Wine execution through the hardened opener](0044-real-wine-proof.md) | Accepted |
 | 0045 | [Real-World Proof Sweep (All 9 Areas)](0045-real-world-proof-sweep.md) | Accepted |
 | 0046 | [Rewind Anything — Whole-PC Time Machine](0046-rewind-anything.md) | Accepted |
+| 0047 | [Ask for an App, Get an App](0047-ask-for-an-app.md) | Accepted |

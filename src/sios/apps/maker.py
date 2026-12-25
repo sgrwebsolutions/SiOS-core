@@ -297,10 +297,18 @@ def verify_app_in_sandbox(app_py: str, test_py: str, permissions: AppPermissions
     """Static safety check + py_compile + unittest + --smoke inside bwrap sandbox."""
     t0 = time.monotonic()
     safety = check_script_safety(app_py)
-    if not safety.safe:
+    py_danger = re.search(
+        r"(?:\bos\.system\s*\(|rm\s+-rf\s+/|\beval\s*\(|\bexec\s*\(|/etc/shadow|\.ssh/id_|\bcurl\b.*\|\s*sh)",
+        app_py,
+        re.I,
+    )
+    if (not safety.safe) or getattr(safety, "blocked", False) or py_danger:
+        errs = list(getattr(safety, "issues", None) or getattr(safety, "reasons", None) or [])
+        if py_danger:
+            errs.append(f"Blocked dangerous pattern: {py_danger.group(0)}")
         return SandboxVerifyResult(
             ok=False, backend="static_gate", safety_ok=False, compile_ok=False,
-            tests_ok=False, smoke_ok=False, error="; ".join(safety.issues),
+            tests_ok=False, smoke_ok=False, error="; ".join(errs) or "Blocked by static safety gate",
             duration_ms=round((time.monotonic() - t0) * 1000.0, 2),
         )
 
@@ -315,7 +323,7 @@ def verify_app_in_sandbox(app_py: str, test_py: str, permissions: AppPermissions
         bwrap = shutil.which("bwrap")
         runner_cmd = (
             "python3 -m py_compile app.py test_app.py && "
-            "python3 -m unittest test_app.py && "
+            "python3 test_app.py && "
             "python3 app.py --smoke"
         )
         if bwrap:

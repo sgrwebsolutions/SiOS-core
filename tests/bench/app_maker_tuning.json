@@ -1,0 +1,46 @@
+{
+  "name": "app_maker_tuning",
+  "note": "TUNING ONLY — never run against or modify tests/bench/heldout_sealed.json.",
+  "goals": [
+    {
+      "id": "app-cut-videos-en",
+      "prompt": "I need something to cut my videos",
+      "expected_goal_id": "app_maker"
+    },
+    {
+      "id": "app-timer-25m-en",
+      "prompt": "a timer that beeps every 25 min",
+      "expected_goal_id": "app_maker"
+    },
+    {
+      "id": "app-fuel-tracker-en",
+      "prompt": "track my fuel expenses",
+      "expected_goal_id": "app_maker"
+    },
+    {
+      "id": "app-pdf-aloud-en",
+      "prompt": "an app to read PDFs aloud",
+      "expected_goal_id": "app_maker"
+    },
+    {
+      "id": "app-heic-converter-en",
+      "prompt": "make me a converter for HEIC photos to JPG",
+      "expected_goal_id": "app_maker"
+    },
+    {
+      "id": "app-checklist-en",
+      "prompt": "make me a checklist for my watch handover",
+      "expected_goal_id": "app_maker"
+    },
+    {
+      "id": "app-timer-fr",
+      "prompt": "fais-moi un minuteur de 15 minutes",
+      "expected_goal_id": "app_maker"
+    },
+    {
+      "id": "app-tracker-ru",
+      "prompt": "сделай мне трекер расходов на топливо",
+      "expected_goal_id": "app_maker"
+    }
+  ]
+}
