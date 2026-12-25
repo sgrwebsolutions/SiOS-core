@@ -52,3 +52,4 @@
 - [ADR 0049 — Pick Up Where I Left Off](0049-pick-up-where-i-left-off.md)
 - [ADR 0050 — Weeks Offline, Then Catch Up](0050-weeks-offline-then-catch-up.md)
 - [ADR 0051 — Weekly Privacy Receipt](0051-weekly-privacy-receipt.md)
+- [ADR 0052 — Week-One Learning ("Like a Pet")](0052-week-one-learning-like-a-pet.md)
