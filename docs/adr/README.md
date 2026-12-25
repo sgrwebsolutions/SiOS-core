@@ -55,3 +55,4 @@
 - [ADR 0052 — Week-One Learning ("Like a Pet")](0052-week-one-learning-like-a-pet.md)
 - [ADR 0053 — End-to-End Code Signing & Trust Pipeline](0053-end-to-end-code-signing.md)
 - [ADR 0054 — Ants Real-Internet Bootstrapping & Decentralized NAT Traversal](0054-ants-internet-bootstrap-nat.md)
+- [ADR 0055 — Weak-PC Performance Diet & Multi-Tier Hardware Scaling](0055-weak-pc-performance-diet.md)
