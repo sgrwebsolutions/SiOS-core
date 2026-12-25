@@ -526,6 +526,13 @@ def launch_breath_ui(
 
             if os.environ.get("SIOS_LARGE_TEXT", "") == "1" and self.win is not None:
                 self.win.add_css_class("sios-large-text")
+            if self.win is not None:
+                try:
+                    from sios.accessibility.settings import apply_to_window
+
+                    apply_to_window(self.win)
+                except Exception:
+                    pass
 
             win.present()
             try:
@@ -583,6 +590,8 @@ def launch_breath_ui(
             pebble_btn.set_has_frame(False)
             pebble_btn.set_child(self._make_lightform_area("home", 740, 620))
             pebble_btn.connect("clicked", lambda _b: self._toggle_voice_input())
+            pebble_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Talk to SiOS"])
+            pebble_btn.set_can_focus(True)
             center.append(pebble_btn)
 
             # Main frosted glass bar
@@ -596,6 +605,7 @@ def launch_breath_ui(
             entry.set_hexpand(True)
             entry.set_alignment(0.5)
             entry.connect("activate", self._on_prompt_activate)
+            entry.update_property([Gtk.AccessibleProperty.LABEL], ["Ask SiOS"])
             self.entry = entry
             bar.append(entry)
 
@@ -635,6 +645,20 @@ def launch_breath_ui(
             reply.set_visible(False)
             self.reply_lbl = reply
             center.append(reply)
+
+            caption = Gtk.Label(label="")
+            caption.add_css_class("sios-caption")
+            caption.set_wrap(True)
+            caption.set_visible(False)
+            caption.update_property([Gtk.AccessibleProperty.LABEL], ["Captions"])
+            self.caption_lbl = caption
+            center.append(caption)
+
+            guest_btn = Gtk.Button(label="Guest")
+            guest_btn.add_css_class("sios-subtle-pill")
+            guest_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Start guest mode"])
+            guest_btn.connect("clicked", lambda _b: self._start_guest_mode())
+            center.append(guest_btn)
 
             root.append(center)
 
@@ -1114,6 +1138,7 @@ def launch_breath_ui(
                 bar.append(b)
 
             search_entry = Gtk.Entry()
+            search_entry.update_property([Gtk.AccessibleProperty.LABEL], ["Search apps, files, and settings"])
             search_entry.set_placeholder_text("Search apps, files, settings...")
             search_entry.add_css_class("sios-manual-search")
             search_entry.connect("activate", self._on_manual_search)
@@ -1146,6 +1171,7 @@ def launch_breath_ui(
             mini_btn.set_tooltip_text("Return to SiOS Chat")
             mini_btn.set_child(self._make_lightform_area("mini", 136, 96, state_override="mini"))
             mini_btn.connect("clicked", lambda _b: self._go_home())
+            mini_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Return to SiOS Chat"])
             top.append(mini_btn)
 
             root.append(top)
@@ -1342,6 +1368,7 @@ def launch_breath_ui(
                             box_c.append(v_lbl)
                             tile.set_child(box_c)
                             tile.connect("clicked", lambda _b, aid=cspec.id: maker.run_app(aid, smoke=True))
+                            tile.update_property([Gtk.AccessibleProperty.LABEL], [cspec.name])
                             ya_grid.attach(tile, idx_c % 3, idx_c // 3, 1, 1)
                         self.manual_body.append(ya_grid)
                 if category == "Your apps":
@@ -1362,6 +1389,7 @@ def launch_breath_ui(
                 lbl = Gtk.Label(label=app_entry.name[:18])
                 lbl.add_css_class("sios-tile-label")
                 inner.append(lbl)
+                btn.update_property([Gtk.AccessibleProperty.LABEL], [app_entry.name])
                 cat_lbl = Gtk.Label(label=app_entry.category)
                 cat_lbl.add_css_class("sios-badge-hint")
                 inner.append(cat_lbl)
@@ -1481,6 +1509,7 @@ def launch_breath_ui(
                 inner.append(lbl)
                 btn.set_child(inner)
                 btn.connect("clicked", lambda _b, name=label: self._open_folder(name))
+                btn.update_property([Gtk.AccessibleProperty.LABEL], [label])
                 grid.attach(btn, idx % 3, idx // 3, 1, 1)
 
             self.manual_body.append(grid)
@@ -1526,6 +1555,7 @@ def launch_breath_ui(
                 inner.set_valign(Gtk.Align.CENTER)
                 inner.append(self._make_svg_picture(file_icon_path(item), 58))
                 lbl = Gtk.Label(label=item.name[:18])
+                btn.update_property([Gtk.AccessibleProperty.LABEL], [item.name])
                 lbl.add_css_class("sios-tile-label")
                 inner.append(lbl)
                 btn.set_child(inner)
@@ -2469,5 +2499,24 @@ def launch_breath_ui(
                 self.clock_lbl.set_label(datetime.now().strftime("%H:%M"))
             return True
 
+        def _start_guest_mode(self) -> None:
+            from sios.family.guest import GuestSession
+
+            GuestSession(create_unix_users=False).start()
+            if getattr(self, "reply_lbl", None) is not None:
+                self.reply_lbl.set_text("Guest mode is on. This session is fresh and will be wiped when it ends.")
+                self.reply_lbl.set_visible(True)
+
+        def show_caption(self, text: str) -> None:
+            from sios.accessibility.settings import caption_for_reply
+
+            caption = caption_for_reply(text)
+            lbl = getattr(self, "caption_lbl", None)
+            if lbl is None or caption is None:
+                return
+            lbl.set_text(caption)
+            lbl.set_visible(True)
+
     app = BreathApp()
     return int(app.run([]))
+

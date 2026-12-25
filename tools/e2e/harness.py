@@ -1439,6 +1439,84 @@ def scenario_ad_backup_and_phone_companion(_sys_real) -> dict:
         "error": "" if passed else "Scenario AD check failed",
     }
 
+def scenario_ae_family_guest_accessibility(_sys_real) -> dict:
+    """Scenario AE: family profiles, PIN switch, guest wipe, kid approval, DNS filter, accessibility."""
+    t0 = time.monotonic()
+    import os
+    import socket
+    import struct
+    import tempfile
+    from sios.accessibility.settings import css_for, endpoint_window_ms, load_settings
+    from sios.family.dnsfilter import SafeDnsFilter
+    from sios.family.guest import GuestSession
+    from sios.family.intents import handle_family_text
+    from sios.family.kid import KidControls
+    from sios.family.profiles import FamilyStore
+
+    old_home = os.environ.get('SIOS_HOME')
+    checks = {}
+    with tempfile.TemporaryDirectory() as td:
+        os.environ['SIOS_HOME'] = td
+        root = Path(td)
+        added = handle_family_text('add my son Leo', pin='1357')
+        checks['chat_add_kid'] = bool(added and added.get('ok') and added.get('role') == 'kid')
+        asked = handle_family_text("it's Leo")
+        checks['switch_asks_pin'] = bool(asked and asked.get('needs_pin'))
+        store = FamilyStore(root, create_unix_users=False)
+        checks['wrong_pin_rejected'] = store.confirm_switch('0000').get('ok') is False
+        confirmed = handle_family_text('pin 1357')
+        checks['pin_switch'] = bool(confirmed and confirmed.get('ok'))
+        paths = store.profile_paths('Leo')
+        checks['private_dirs'] = Path(paths['personal_model']).is_dir() and Path(paths['privacy_receipt']).is_dir()
+
+        guest = GuestSession(root, create_unix_users=False)
+        info = guest.start()
+        marker = Path(info['home']) / 'note.txt'
+        marker.write_text('guest', encoding='utf-8')
+        ended = guest.end()
+        checks['guest_wiped'] = bool(ended.get('wiped')) and not Path(info['home']).exists()
+
+        kid = KidControls(root)
+        req = kid.request_parent_approval('Leo', 'purchase', 'a game')
+        checks['parent_approval'] = req.get('status') == 'pending' and 'I asked your dad' in req.get('child_message', '')
+        timed = handle_family_text('screen time 20 minutes for Leo')
+        checks['screen_time_chat'] = bool(timed and timed.get('ok') and timed.get('minutes') == 20)
+
+        filt = SafeDnsFilter(upstream=('127.0.0.1', 9))
+        host, port = filt.start()
+        try:
+            header = struct.pack('!HHHHHH', 0x2222, 0x0100, 1, 0, 0, 0)
+            q = b'\x05adult\x07example\x00' + struct.pack('!HH', 1, 1)
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(2)
+            sock.sendto(header + q, (host, port))
+            reply, _ = sock.recvfrom(4096)
+            checks['dns_nxdomain'] = (reply[3] & 0x0F) == 3
+            sock.close()
+        finally:
+            filt.stop()
+
+        a11y = handle_family_text('large text and high contrast and slow speech')
+        checks['a11y_chat'] = bool(a11y and a11y.get('ok'))
+        settings = load_settings(root)
+        css = css_for(settings)
+        checks['a11y_css'] = '20px' in css and '#000000' in css
+        checks['slow_speech_endpoint'] = endpoint_window_ms(root) >= 1400
+
+    if old_home is None:
+        os.environ.pop('SIOS_HOME', None)
+    else:
+        os.environ['SIOS_HOME'] = old_home
+    passed = all(checks.values())
+    return {
+        'id': 'scenario_ae_family_guest_accessibility',
+        'title': 'Family, guest and accessibility',
+        'passed': passed,
+        'duration_s': round(time.monotonic() - t0, 2),
+        'summary': ', '.join(f'{k}={v}' for k, v in checks.items()),
+        'error': '' if passed else 'Scenario AE check failed',
+    }
+
 def scenario_ac_peripherals_autopilot(_sys_real) -> dict:
     """Scenario AC: everyday peripherals autopilot (Bluetooth, print, displays, power, USB, camera/mic)."""
     t0 = time.monotonic()
@@ -1851,6 +1929,11 @@ def main() -> int:
     res_ad = scenario_ad_backup_and_phone_companion(sys_real)
     scenarios.append(res_ad)
     print(f"[E2E] Scenario AD: {'PASS' if res_ad['passed'] else 'FAIL'} ({res_ad['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AE: Family, guest and accessibility...", flush=True)
+    res_ae = scenario_ae_family_guest_accessibility(sys_real)
+    scenarios.append(res_ae)
+    print(f"[E2E] Scenario AE: {'PASS' if res_ae['passed'] else 'FAIL'} ({res_ae['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

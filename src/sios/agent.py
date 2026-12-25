@@ -99,6 +99,17 @@ class Agent:
     def _handle(self, user_text: str) -> AgentTurn:
         lowered = (user_text or "").strip().lower().rstrip(".!?")
         try:
+            from sios.family.intents import handle_family_text
+
+            fam = handle_family_text(user_text or "")
+        except Exception:
+            fam = None
+        if fam is not None:
+            self.history.append({"role": "user", "content": user_text})
+            reply = str(fam.get("message") or "")
+            self.history.append({"role": "assistant", "content": reply})
+            return AgentTurn(user=user_text, reply=reply)
+        try:
             from sios.backup.intents import handle_backup_text
 
             bkp = handle_backup_text(user_text or "")
