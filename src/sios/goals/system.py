@@ -642,6 +642,20 @@ class SimulatedGoalSystem:
             self.save()
             return True, f"Ran safe command {' '.join(map(str, cmd))} (simulated).", None
 
+        if action == "app_maker_execute":
+            from sios.apps.finder import discover_apps
+            from sios.apps.maker import AppMaker
+            prompt = str(params.get("prompt") or "")
+            disc = discover_apps(prompt)
+            if not disc.recommend_custom_build and disc.proven_apps:
+                lines = [f"{a.name} ({a.source}: {a.install_ref}) — {a.why}" for a in disc.proven_apps]
+                return True, "Recommended proven app(s): " + "; ".join(lines) + ". Say 'build custom' to create a mini-app instead.", None
+            maker = AppMaker()
+            ok_b, spec, ver = maker.build_app(prompt, use_llm=False)
+            if not ok_b:
+                return False, f"Mini-app failed sandbox verification: {ver.error}", None
+            return True, f"Built and sandbox-verified '{spec.name}' (v{spec.version}, {ver.backend}). Permissions: {spec.permissions.human_summary()}.", None
+
         if action == "rewind_execute":
             from sios.rewind.engine import RewindEngine
             raw_req = str(params.get("raw_request") or "previous")
@@ -1424,6 +1438,20 @@ class RealGoalSystem:
             name = str(params.get("name") or "game")
             appid = str(params.get("appid") or "")
             return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
+
+        if action == "app_maker_execute":
+            from sios.apps.finder import discover_apps
+            from sios.apps.maker import AppMaker
+            prompt = str(params.get("prompt") or "")
+            disc = discover_apps(prompt)
+            if not disc.recommend_custom_build and disc.proven_apps:
+                lines = [f"{a.name} ({a.source}: {a.install_ref}) — {a.why}" for a in disc.proven_apps]
+                return True, "Recommended proven app(s): " + "; ".join(lines) + ". Say 'build custom' to create a mini-app instead.", None
+            maker = AppMaker()
+            ok_b, spec, ver = maker.build_app(prompt, use_llm=False)
+            if not ok_b:
+                return False, f"Mini-app failed sandbox verification: {ver.error}", None
+            return True, f"Built and sandbox-verified '{spec.name}' (v{spec.version}, {ver.backend}). Permissions: {spec.permissions.human_summary()}.", None
 
         if action == "rewind_execute":
             from sios.rewind.engine import RewindEngine

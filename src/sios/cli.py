@@ -1230,6 +1230,7 @@ def build_parser() -> argparse.ArgumentParser:
             "first-boot-import",
             "first-boot-ready",
             "rewind",
+            "your-apps",
         ],
     )
     p_ui.add_argument("--state-file", help="Path to a text file watched for live screen switches")
@@ -1271,6 +1272,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     from sios.rewind.cli import register_rewind_cli
     register_rewind_cli(sub)
+
+    from sios.apps.cli import register_apps_cli
+    register_apps_cli(sub)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)

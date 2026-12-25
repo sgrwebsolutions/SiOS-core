@@ -130,6 +130,43 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_secondary_label="Undo rewind",
         )
 
+    # 0a2. Ask for an App, Get an App (EN / FR / RU)
+    if re.search(
+        r"(?:make me an? (?:app|timer|tracker|checklist|converter|reader|dashboard|recorder)|"
+        r"build me an? (?:app|timer|tracker|checklist|converter|tool)|"
+        r"\ban app to\b|\bsomething to cut my videos\b|\ba timer that beeps\b|"
+        r"\btrack my (?:fuel|expenses|btc|trades|habits)\b|"
+        r"fais-moi un(?:e)? (?:app|appli|minuteur|suivi|convertisseur)|une appli pour|"
+        r"сделай мне (?:приложение|таймер|трекер|конвертер)|приложение чтобы)",
+        lower,
+    ):
+        from sios.apps.finder import discover_apps
+        disc = discover_apps(raw)
+        mode = "build_custom" if disc.recommend_custom_build else "propose_proven"
+        proven_names = [a.name for a in disc.proven_apps]
+        return GoalIntent(
+            goal_id="app_maker",
+            raw_text=raw,
+            target=disc.suggested_template,
+            language=lang,
+            params={
+                "prompt": raw,
+                "mode": mode,
+                "template": disc.suggested_template,
+                "proven_apps": [a.to_dict() for a in disc.proven_apps],
+                "recommend_custom": disc.recommend_custom_build,
+            },
+            end_state=(
+                f"Custom '{disc.suggested_template}' mini-app is built, sandbox-tested, and added to Your apps"
+                if disc.recommend_custom_build
+                else f"Proven app ({', '.join(proven_names)}) proposed and ready to install"
+            ),
+            required_capabilities=["app_maker_ready"],
+            ready_title="Your app is ready.",
+            ready_primary_label="Open app",
+            ready_secondary_label="Your apps",
+        )
+
     # 0b. Convert video to mp4 / mkv / webm (EN / FR / RU)
     m_conv = re.search(
         r"\b(?:convert|convertis|convertir|конвертируй|перекодируй)\b.*?\b(?:to|en|в)\s+(mp4|mkv|webm)\b",
