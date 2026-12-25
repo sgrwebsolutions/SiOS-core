@@ -1,36 +1,37 @@
 # SiOS Stage 7 — Real End-to-End Proof Results
 
-- **Run timestamp (UTC):** 2026-12-25T10:38:25.239470+00:00
+- **Run timestamp (UTC):** 2026-12-25T10:57:22.935809+00:00
 - **Environment:** Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)
-- **Result:** 27/27 scenarios passed
-- **Total duration:** 74.22s
+- **Result:** 28/28 scenarios passed
+- **Total duration:** 76.72s
 
 | Scenario | Status | Duration | Verification |
 | --- | --- | --- | --- |
-| Play local audio file from minimal system (install audio stack + player + verify playback) | **PASS** | 12.79s | Ready to play /tmp/e2e_song.wav. |
-| Play song URL needing browser (ask preference -> install firefox-esr -> open headless) | **PASS** | 5.37s | Ready to open https://example.com. |
-| Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer) | **PASS** | 16.93s | Steam is installed and ready. Please sign in to Steam in the official window (steam://open/main) — SiOS never stores your password. Once you're signed in, SiOS will continue. |
-| Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution) | **PASS** | 0.09s | Done. Your photos are zipped. |
-| Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip) | **PASS** | 2.03s | zip_removed=True, firefox_after_undo=False |
-| Real self-improvement loop (observe -> propose -> bwrap sandbox -> 3 trials -> apply -> rollback) | **PASS** | 0.12s | status=applied, backend=restricted_tempdir, rollback=True |
-| Scenario G: Local voice input pipeline (EN/FR/RU, wake, barge-in, suppression, privacy) | **PASS** | 0.04s | fallback=True, barge_in=True, en/fr/ru=True, suppressed=True, confirm=True |
-| Open a .docx document from minimal system (install docx2txt + verify text) | **PASS** | 1.0s | Opened e2e_report.docx. |
-| Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify) | **PASS** | 3.71s | Converted e2e_clip.y4m to e2e_clip.mp4. |
-| Unpack a .7z archive from minimal system (install 7zip + verify extracted files) | **PASS** | 1.17s | Unpacked e2e_bundle.7z. |
-| Show a PDF from minimal system (install poppler-utils + verify text/pages) | **PASS** | 2.36s | Opened e2e_doc.pdf. |
+| Play local audio file from minimal system (install audio stack + player + verify playback) | **PASS** | 12.88s | Ready to play /tmp/e2e_song.wav. |
+| Play song URL needing browser (ask preference -> install firefox-esr -> open headless) | **PASS** | 5.54s | Ready to open https://example.com. |
+| Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer) | **PASS** | 17.47s | Steam is installed and ready. Please sign in to Steam in the official window (steam://open/main) — SiOS never stores your password. Once you're signed in, SiOS will continue. |
+| Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution) | **PASS** | 0.1s | Done. Your photos are zipped. |
+| Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip) | **PASS** | 2.28s | zip_removed=True, firefox_after_undo=False |
+| Real self-improvement loop (observe -> propose -> bwrap sandbox -> 3 trials -> apply -> rollback) | **PASS** | 0.13s | status=applied, backend=restricted_tempdir, rollback=True |
+| Scenario G: Local voice input pipeline (EN/FR/RU, wake, barge-in, suppression, privacy) | **PASS** | 0.05s | fallback=True, barge_in=True, en/fr/ru=True, suppressed=True, confirm=True |
+| Open a .docx document from minimal system (install docx2txt + verify text) | **PASS** | 1.2s | Opened e2e_report.docx. |
+| Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify) | **PASS** | 4.06s | Converted e2e_clip.y4m to e2e_clip.mp4. |
+| Unpack a .7z archive from minimal system (install 7zip + verify extracted files) | **PASS** | 1.18s | Unpacked e2e_bundle.7z. |
+| Show a PDF from minimal system (install poppler-utils + verify text/pages) | **PASS** | 2.72s | Opened e2e_doc.pdf. |
 | Deliberately impossible goal gives honest explanation + concrete Linux alternatives | **PASS** | 0.0s | Apple-only apps (Final Cut Pro, Logic Pro, GarageBand, Xcode, iMessage) rely on closed macOS/Apple frameworks and cannot run natively on Linux. |
-| Unseen goal: shrink photo (install ImageMagick on demand + verify PNG) | **PASS** | 1.59s | Made e2e_photo.png smaller (e2e_photo_small.png). |
-| Unseen goal: convert Markdown to PDF (install pandoc + verify valid PDF) | **PASS** | 1.99s | Converted e2e_notes.md to PDF. |
+| Unseen goal: shrink photo (install ImageMagick on demand + verify PNG) | **PASS** | 1.76s | Made e2e_photo.png smaller (e2e_photo_small.png). |
+| Unseen goal: convert Markdown to PDF (install pandoc + verify valid PDF) | **PASS** | 2.12s | Converted e2e_notes.md to PDF. |
 | Unseen goals: inspect weird .xyz file (install file) + SHA-256 duplicate finder | **PASS** | 0.02s | Inspected e2e_mystery.xyz. | Found 1 duplicate group(s) in /tmp/e2e_dups. |
 | Safety gate: unsafe curl|sh and rm / goals refused with 0 steps + safe alternatives | **PASS** | 0.01s | curl|sh blocked=True, rm / blocked=True |
-| Rewind Anything (snapshot -> delete + change setting -> merge-mode rewind -> rewind-the-rewind) | **PASS** | 23.07s | restored=True, newer_kept=True, setting_reverted=True, undo_rewind=True |
-| Ask for an App, Get an App (proven discovery + bwrap sandbox build + edit v2 + rollback v1) | **PASS** | 0.23s | proven=True, built=True (restricted_tempdir), edit_v2=True, rollback_v1=True |
-| Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine) | **PASS** | 0.4s | g1=True, g2=True, verified=['e2e-good-1', 'e2e-good-2'], cheaters=['e2e-cheat'], ms=186.58 |
-| Pick Up Where I Left Off (crash recovery + privacy filter + weak-PC guard + Goal Engine) | **PASS** | 0.03s | unclean=True, tabs=1, wins=0, tue=1, skipped_heavy=2, goal=True |
+| Rewind Anything (snapshot -> delete + change setting -> merge-mode rewind -> rewind-the-rewind) | **PASS** | 23.36s | restored=True, newer_kept=True, setting_reverted=True, undo_rewind=True |
+| Ask for an App, Get an App (proven discovery + bwrap sandbox build + edit v2 + rollback v1) | **PASS** | 0.22s | proven=True, built=True (restricted_tempdir), edit_v2=True, rollback_v1=True |
+| Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine) | **PASS** | 0.39s | g1=True, g2=True, verified=['e2e-good-1', 'e2e-good-2'], cheaters=['e2e-cheat'], ms=170.92 |
+| Pick Up Where I Left Off (crash recovery + privacy filter + weak-PC guard + Goal Engine) | **PASS** | 0.02s | unclean=True, tabs=1, wins=0, tue=1, skipped_heavy=2, goal=True |
 | Weeks Offline, Then Catch Up (delta + Ship LAN + 6-week TUF + freeze rejection) | **PASS** | 0.43s | delta_ok=True, applied=2, lan_hits=1, freeze_rej=True, tuf_6w_ok=True, goal=True |
 | Weekly Privacy Receipt (Merkle verify + rogue observer + tamper catch + kill switch) | **PASS** | 0.01s | verify=True, tamper_caught=True, rogue_caught=True, kill_switch=True, goal=True |
-| A Week in the Life (combined E2E across all 6 signature features) | **PASS** | 0.65s | rewind=20261225T103824Z-892481-manual, app=True/True, power=True, offline=True, receipt_ok=True, features=['apps_share', 'offline_lan', 'power', 'resume_handoff'] |
-| Week-One Learning (Like a Pet): day 1->7 suggestions, weak-PC lean, non-destructive, EN/FR/RU | **PASS** | 0.01s | day7_sugs=2 strong_prewarm=['libreoffice', 'zotero'] weak_lean=True |
-| Code Signing & Trust (MOK + SLSA provenance + reproducible + key ceremony dry-run) | **PASS** | 0.13s | mok=True, tamper=True, repro=True, prov=True, ceremony=True, ed25519=False |
+| A Week in the Life (combined E2E across all 6 signature features) | **PASS** | 0.64s | rewind=20261225T105722Z-371244-manual, app=True/True, power=True, offline=True, receipt_ok=True, features=['apps_share', 'offline_lan', 'power', 'resume_handoff'] |
+| Week-One Learning (Like a Pet): day 1->7 suggestions, weak-PC lean, non-destructive, EN/FR/RU | **PASS** | 0.0s | day7_sugs=2 strong_prewarm=['libreoffice', 'zotero'] weak_lean=True |
+| Code Signing & Trust (MOK + SLSA provenance + reproducible + key ceremony dry-run) | **PASS** | 0.08s | mok=True, tamper=True, repro=True, prov=True, ceremony=True, ed25519=False |
 | Ants Internet Bootstrap & NAT (anti-eclipse AddrMan + NAT classify + ZK relay + friend code) | **PASS** | 0.0s | eclipse_ok=True, nat_ok=True, zk_relay=True, friend_code=True |
 | Hands-Free Voice Polish (tier wake/PTT, VAD/barge-in/follow-up, EN/FR/RU lang-ID, progress, 0 voice egress) | **PASS** | 0.02s | voices=True tier=True fw=0 lang=True flow=True priv0=True |
+| First-run onboarding polish (skippable defaults, resume, redo setup, ready chips) | **PASS** | 0.02s | defaults=True resume=True redo=True lang=True steps=['language', 'voice', 'mode', 'ants', 'ready'] |

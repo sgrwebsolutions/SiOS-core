@@ -70,6 +70,7 @@ class FirstBootStep(str, Enum):
     MODE = "mode"
     ANTS = "ants"
     IMPORT = "import"
+    WIFI = "wifi"
     READY = "ready"
 
 
@@ -108,6 +109,174 @@ class FirstBootChoices:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+
+# --- First-run onboarding polish (ADR 0059) ---------------------------------
+
+PROGRESS_FILE = "first_boot_progress.json"
+
+PERF_MODE_WORDS = {"weak": "Weak", "mid": "Mid", "strong": "Strong"}
+
+TIER_SUGGESTIONS: dict[str, tuple[str, str, str]] = {
+    "weak": ("Check this computer", "Open a file", "Make text bigger"),
+    "mid": ("Check this computer", "Play your music", "Open a file"),
+    "strong": ("Play your music", "Ask for an app", "Check this computer"),
+}
+
+HANDS_FREE_TIP = "Tip: turn on “Hey SiOS” in Settings to talk hands-free. It stays off until you choose it."
+
+CONNECTION_EXPLAIN = (
+    "Local only (default): SiOS improves only on this PC, when needed or when you ask. "
+    "Connected: SiOS can also download vetted updates. Nothing about you is uploaded by this choice."
+)
+
+PRIVACY_VERIFY_LINK = "How you can verify this: open the weekly privacy receipt (sios privacy receipt)."
+
+
+def detect_default_language(env: dict[str, str] | None = None) -> str:
+    """Auto-detect EN/FR/RU from the locale. Falls back to English."""
+    e = env if env is not None else os.environ
+    for key in ("SIOS_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
+        val = (e.get(key) or "").strip().lower()
+        if val.startswith("fr"):
+            return "fr"
+        if val.startswith("ru"):
+            return "ru"
+        if val.startswith("en"):
+            return "en"
+    return "en"
+
+
+def scan_sentence(scan: HardwareScanResult) -> str:
+    hw = scan.hardware
+    cores = int(hw.get("cpu_cores") or 1)
+    ram_mb = float(hw.get("ram_mb") or 0)
+    ram_gb = ram_mb / 1024.0
+    from sios.perf.profile import build_diet_plan
+
+    tier = build_diet_plan(ram_gb=ram_mb / 1024.0, cores=max(1, cores), has_gpu=bool(hw.get("gpus"))).tier
+    word = PERF_MODE_WORDS.get(tier, "Mid")
+    return f"Your PC: {cores} cores, {ram_gb:.0f} GB. I'll run in {word} mode."
+
+
+def perf_tier_of(scan: HardwareScanResult | None) -> str:
+    if scan is None:
+        return "mid"
+    hw = scan.hardware
+    from sios.perf.profile import build_diet_plan
+
+    cores = int(hw.get("cpu_cores") or 1)
+    return build_diet_plan(
+        ram_gb=float(hw.get("ram_mb") or 0) / 1024.0,
+        cores=max(1, cores),
+        has_gpu=bool(hw.get("gpus")),
+    ).tier
+
+
+def suggestions_for_tier(tier: str) -> list[str]:
+    return list(TIER_SUGGESTIONS.get(tier, TIER_SUGGESTIONS["mid"]))
+
+
+def wifi_needed(scan: HardwareScanResult | None) -> bool:
+    """Offer Wi-Fi only when the PC is offline and a wireless interface exists."""
+    if scan is None or scan.network_online:
+        return False
+    net = Path("/sys/class/net")
+    if not net.is_dir():
+        return False
+    try:
+        for entry in net.iterdir():
+            if (entry / "wireless").exists() or (entry / "phy80211").exists():
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def import_estimate(source_home: Path | None, dest_home: Path | None = None) -> dict[str, Any]:
+    """Size and time estimate for the optional old-OS import. Never copies."""
+    if source_home is None or not Path(source_home).is_dir():
+        return {"available": False, "summary": "Size estimate appears once your old OS files are found."}
+    from sios.importer.transfer import estimate_import_size
+
+    dest = dest_home or Path.home()
+    try:
+        est = estimate_import_size(Path(source_home), dest)
+    except Exception:
+        return {"available": False, "summary": "Size estimate unavailable."}
+    data = est.to_dict() if hasattr(est, "to_dict") else {}
+    total = int(data.get("total_bytes") or 0)
+    seconds = max(1, int(total / (40 * 1024 * 1024))) if total else 0
+    if seconds < 60:
+        time_txt = f"about {seconds} seconds" if seconds else "under a second"
+    else:
+        time_txt = f"about {max(1, round(seconds / 60))} minutes"
+    size_txt = str(data.get("summary") or f"{total} bytes")
+    return {
+        "available": True,
+        "total_bytes": total,
+        "file_count": int(data.get("file_count") or 0),
+        "estimated_seconds": seconds,
+        "summary": f"{size_txt}. Estimated time: {time_txt}.",
+    }
+
+
+def _progress_path() -> Path:
+    from sios.paths import sios_home
+
+    return sios_home() / PROGRESS_FILE
+
+
+def save_progress(flow: "FirstBootFlow") -> None:
+    """Persist onboarding progress atomically so a power cut can resume."""
+    path = _progress_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "step": flow.step.value,
+        "choices": flow.choices.to_dict(),
+        "old_os_label": flow.old_os_label,
+        "language_detected": getattr(flow, "language_detected", "en"),
+    }
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_progress() -> dict[str, Any] | None:
+    path = _progress_path()
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def clear_progress() -> None:
+    try:
+        _progress_path().unlink()
+    except OSError:
+        pass
+
+
+def redo_setup() -> dict[str, Any]:
+    """Restart onboarding from the beginning. Keeps existing settings until new choices are applied."""
+    update_config(first_boot_onboarding_done=False)
+    clear_progress()
+    return {"ok": True, "message": "Setup will start again.", "step": FirstBootStep.SCAN.value}
+
+
+def voice_preview_text(voice: str, language: str = "en") -> str:
+    lang = language if language in {"en", "fr", "ru"} else "en"
+    table = {
+        "en": {"male": "Hello. I'm SiOS. This is the male voice.", "female": "Hello. I'm SiOS. This is the female voice."},
+        "fr": {"male": "Bonjour. Je suis SiOS. Voici la voix masculine.", "female": "Bonjour. Je suis SiOS. Voici la voix féminine."},
+        "ru": {"male": "Здравствуйте. Я SiOS. Это мужской голос.", "female": "Здравствуйте. Я SiOS. Это женский голос."},
+    }
+    return table[lang].get(voice, table[lang]["male"])
+
 
 
 def read_install_receipt(path: Path | None = None) -> dict[str, Any]:
@@ -287,6 +456,9 @@ class FirstBootFlow:
         self.step: FirstBootStep = FirstBootStep.SCAN
         self.beat_index: int = 0
         self.applied: bool = False
+        self.language_detected: str = detect_default_language()
+        self.choices.language = self.language_detected
+        self.skipped: list[str] = []
         self.import_offer: ImportOffer = get_first_boot_offer(self.old_os_label or None)
 
     @property
@@ -309,6 +481,10 @@ class FirstBootFlow:
         if self.scan is None:
             self.perform_scan()
         self.step = FirstBootStep.LANGUAGE
+        detected = detect_default_language()
+        self.language_detected = detected
+        self.choices.language = detected
+        save_progress(self)
         return self.step
 
     def choose_language(self, lang: str) -> FirstBootStep:
@@ -317,6 +493,7 @@ class FirstBootFlow:
             norm = "en"
         self.choices.language = norm
         self.step = FirstBootStep.VOICE
+        save_progress(self)
         return self.step
 
     def choose_voice(self, voice: str) -> FirstBootStep:
@@ -330,13 +507,15 @@ class FirstBootFlow:
         else:
             norm = "male"
         self.choices.voice = norm
-        self.step = FirstBootStep.MODE
+        self.step = FirstBootStep.WIFI if wifi_needed(self.scan) else FirstBootStep.MODE
+        save_progress(self)
         return self.step
 
     def choose_mode(self, mode: str) -> FirstBootStep:
         norm = (mode or "local").strip().lower()
         self.choices.mode = "connected" if norm in {"connected", "online", "2"} else "local"
         self.step = FirstBootStep.ANTS
+        save_progress(self)
         return self.step
 
     def choose_ants(self, opt_in: bool | str) -> FirstBootStep:
@@ -351,6 +530,7 @@ class FirstBootFlow:
             else:
                 self.choices.ants_level = "off"
         self.step = FirstBootStep.IMPORT if self.needs_import_step else FirstBootStep.READY
+        save_progress(self)
         return self.step
 
     def choose_import(self, choice: str) -> FirstBootStep:
@@ -362,7 +542,103 @@ class FirstBootFlow:
         else:
             self.choices.import_choice = "not_now"
         self.step = FirstBootStep.READY
+        save_progress(self)
         return self.step
+
+    def choose_wifi(self, choice: str = "skip") -> FirstBootStep:
+        """Wi-Fi is optional. Skipping keeps the PC offline-ready."""
+        self.choices_wifi = (choice or "skip").strip().lower()
+        self.step = FirstBootStep.MODE
+        save_progress(self)
+        return self.step
+
+    def skip_step(self) -> FirstBootStep:
+        """Skip the current step using its sensible default."""
+        step = self.step
+        self.skipped.append(step.value)
+        if step == FirstBootStep.SCAN:
+            return self.finish_scan()
+        if step == FirstBootStep.LANGUAGE:
+            return self.choose_language(self.language_detected)
+        if step == FirstBootStep.VOICE:
+            return self.choose_voice(self.choices.voice or "male")
+        if step == FirstBootStep.WIFI:
+            return self.choose_wifi("skip")
+        if step == FirstBootStep.MODE:
+            return self.choose_mode("local")
+        if step == FirstBootStep.ANTS:
+            return self.choose_ants("off")
+        if step == FirstBootStep.IMPORT:
+            return self.choose_import("not_now")
+        return step
+
+    def answer_by_voice(self, text: str) -> FirstBootStep:
+        """Map a short spoken answer onto the current step. Unknown speech skips with the default."""
+        t = (text or "").strip().lower()
+        step = self.step
+        if any(w in t for w in ("skip", "passer", "пропуст", "default", "continue", "next")):
+            return self.skip_step()
+        if step == FirstBootStep.SCAN:
+            return self.finish_scan()
+        if step == FirstBootStep.LANGUAGE:
+            if "fran" in t or t == "fr":
+                return self.choose_language("fr")
+            if "russ" in t or "рус" in t or t == "ru":
+                return self.choose_language("ru")
+            if "english" in t or "anglais" in t or t == "en":
+                return self.choose_language("en")
+            return self.skip_step()
+        if step == FirstBootStep.VOICE:
+            if "female" in t or "femme" in t or "жен" in t:
+                return self.choose_voice("female")
+            if "text" in t or "quiet" in t or "silent" in t:
+                return self.choose_voice("silent")
+            if "male" in t or "homme" in t or "муж" in t:
+                return self.choose_voice("male")
+            return self.skip_step()
+        if step == FirstBootStep.WIFI:
+            return self.choose_wifi("skip" if "skip" in t or not t else "connect")
+        if step == FirstBootStep.MODE:
+            if "connect" in t:
+                return self.choose_mode("connected")
+            return self.choose_mode("local")
+        if step == FirstBootStep.ANTS:
+            if any(w in t for w in ("join", "yes", "oui", "да")) and "don't" not in t and "not" not in t:
+                return self.choose_ants("full")
+            return self.choose_ants("off")
+        if step == FirstBootStep.IMPORT:
+            if "never" in t or "jamais" in t:
+                return self.choose_import("never")
+            if any(w in t for w in ("yes", "bring", "oui")):
+                return self.choose_import("yes")
+            return self.choose_import("not_now")
+        return step
+
+    def restore_progress(self) -> bool:
+        data = load_progress()
+        if not data or self.applied:
+            return False
+        try:
+            self.step = FirstBootStep(str(data.get("step") or "scan"))
+        except ValueError:
+            return False
+        ch = data.get("choices") or {}
+        if isinstance(ch, dict):
+            for key in ("language", "voice", "mode", "ants_level", "import_choice"):
+                if key in ch:
+                    setattr(self.choices, key, ch[key])
+        self.language_detected = str(data.get("language_detected") or self.language_detected)
+        return True
+
+    def ready_screen(self) -> dict[str, Any]:
+        tier = perf_tier_of(self.scan)
+        return {
+            "prompt": "What do you want to do today?",
+            "chips": suggestions_for_tier(tier),
+            "tip": HANDS_FREE_TIP,
+            "tier": tier,
+            "scan_sentence": scan_sentence(self.scan) if self.scan else "",
+        }
 
     def apply(self) -> dict[str, Any]:
         """Persist all first-boot scan and onboarding choices safely."""
@@ -400,6 +676,7 @@ class FirstBootFlow:
 
         self.step = FirstBootStep.READY
         self.applied = True
+        clear_progress()
         return {
             "ok": True,
             "scan": self.scan.to_dict(),

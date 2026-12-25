@@ -57,6 +57,14 @@ def cmd_hardware(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_redo_setup(args: argparse.Namespace) -> int:
+    from sios.first_boot import redo_setup
+
+    res = redo_setup()
+    print(res["message"])
+    return 0
+
+
 def cmd_first_boot(args: argparse.Namespace) -> int:
     if getattr(args, "scan_only", False):
         from sios.first_boot import run_hardware_scan
@@ -1036,6 +1044,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_fb.add_argument("--receipt", help="Path to install-receipt.json (default: /etc/sios/install-receipt.json)")
     p_fb.add_argument("--json", action="store_true", help="Print machine-readable JSON output")
     p_fb.set_defaults(func=cmd_first_boot)
+    p_redo = sub.add_parser("redo-setup", help="Run first-run setup again")
+    p_redo.set_defaults(func=cmd_redo_setup)
 
     p_chat = sub.add_parser("chat", help="Talk to SiOS")
     p_chat.add_argument("--mock", action="store_true", help="Use the no-model fallback")

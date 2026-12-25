@@ -1325,6 +1325,65 @@ def scenario_z_ants_bootstrap_nat(_sys_real) -> dict:
         }
 
 
+
+def scenario_ab_first_run_onboarding(_sys_real) -> dict:
+    """Scenario AB: first-run onboarding polish (defaults, skip, resume, redo, ready chips)."""
+    t0 = time.monotonic()
+    import os
+    import tempfile
+    from sios.first_boot import (
+        FirstBootFlow,
+        FirstBootStep,
+        detect_default_language,
+        redo_setup,
+        should_run_first_boot,
+    )
+
+    old_home = os.environ.get("SIOS_HOME")
+    with tempfile.TemporaryDirectory() as td:
+        os.environ["SIOS_HOME"] = td
+        flow = FirstBootFlow()
+        flow.perform_scan(run_autopilot=False)
+        flow.finish_scan()
+        steps = [flow.step.value]
+        while flow.step != FirstBootStep.READY:
+            flow.skip_step()
+            steps.append(flow.step.value)
+        result = flow.apply()
+        ready = flow.ready_screen()
+        defaults_ok = (
+            result["ok"]
+            and flow.choices.mode == "local"
+            and flow.choices.ants_level == "off"
+            and ready["prompt"] == "What do you want to do today?"
+            and len(ready["chips"]) == 3
+        )
+        # Resume after a simulated power cut.
+        redo_setup()
+        mid = FirstBootFlow()
+        mid.perform_scan(run_autopilot=False)
+        mid.finish_scan()
+        mid.choose_language("ru")
+        resumed = FirstBootFlow()
+        resume_ok = resumed.restore_progress() and resumed.step == FirstBootStep.VOICE and resumed.choices.language == "ru"
+        redo_setup()
+        redo_ok = should_run_first_boot()
+        lang_ok = detect_default_language({"LANG": "fr_BE.UTF-8"}) == "fr"
+    if old_home is None:
+        os.environ.pop("SIOS_HOME", None)
+    else:
+        os.environ["SIOS_HOME"] = old_home
+    passed = bool(defaults_ok and resume_ok and redo_ok and lang_ok)
+    return {
+        "id": "scenario_ab_first_run_onboarding",
+        "title": "First-run onboarding polish (skippable defaults, resume, redo setup, ready chips)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": f"defaults={defaults_ok} resume={resume_ok} redo={redo_ok} lang={lang_ok} steps={steps}",
+        "error": "" if passed else "Scenario AB check failed",
+    }
+
+
 def scenario_aa_hands_free_voice(_sys_real) -> dict:
     """Scenario AA: Hands-Free Voice Polish (tier wake policy, VAD/barge-in/follow-up, EN/FR/RU lang-ID, spoken confirm/progress, privacy 0 egress)."""
     t0 = time.monotonic()
@@ -1571,6 +1630,11 @@ def main() -> int:
     res_aa = scenario_aa_hands_free_voice(sys_real)
     scenarios.append(res_aa)
     print(f"[E2E] Scenario AA: {'PASS' if res_aa['passed'] else 'FAIL'} ({res_aa['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AB: First-run onboarding polish...", flush=True)
+    res_ab = scenario_ab_first_run_onboarding(sys_real)
+    scenarios.append(res_ab)
+    print(f"[E2E] Scenario AB: {'PASS' if res_ab['passed'] else 'FAIL'} ({res_ab['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

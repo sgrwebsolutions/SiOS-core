@@ -107,6 +107,12 @@ entry.sios-entry {
   color: #2d3040;
 }
 
+.sios-large-text .sios-ready-title, .sios-large-text .sios-status-pill, .sios-large-text button {
+  font-size: 30px;
+}
+.sios-glass-lite {
+  font-weight: 500;
+}
 .sios-ready-title {
   font-size: 23px;
   font-weight: 500;
@@ -482,6 +488,38 @@ def launch_breath_ui(
             if state_watch_path is not None:
                 GLib.timeout_add(250, self._poll_state_file)
 
+            if state_watch_path is None and os.environ.get("SIOS_FIRST_BOOT", "") == "1":
+                from sios.first_boot import FirstBootFlow, load_progress, should_run_first_boot
+
+                if should_run_first_boot() or load_progress():
+                    flow = FirstBootFlow()
+                    flow.perform_scan(run_autopilot=False)
+                    if not flow.restore_progress():
+                        flow.step = flow.step
+                    ctrl.start_first_boot(flow)
+                    self._sync_ui()
+            keys = Gtk.EventControllerKey()
+            def _on_key(_c: Any, keyval: int, _keycode: int, _state: Any) -> bool:
+                flow = ctrl.first_boot_flow
+                if flow is None:
+                    return False
+                from sios.first_boot import FirstBootStep
+                if keyval in (Gdk.KEY_Escape,):
+                    if flow.step == FirstBootStep.READY:
+                        self._fb_leave_ready()
+                    else:
+                        flow.skip_step()
+                        if flow.step == FirstBootStep.READY and not flow.applied:
+                            flow.apply()
+                        self._sync_ui()
+                    return True
+                return False
+            keys.connect("key-pressed", _on_key)
+            win.add_controller(keys)
+
+            if os.environ.get("SIOS_LARGE_TEXT", "") == "1" and self.win is not None:
+                self.win.add_css_class("sios-large-text")
+
             win.present()
             try:
                 Path("/tmp/sios-ui-ready").write_text("ready\n", encoding="utf-8")
@@ -686,8 +724,12 @@ def launch_breath_ui(
             self.fb_sub_lbl = sub
             box.append(sub)
 
-            btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+            btn_row = Gtk.FlowBox()
+            btn_row.set_selection_mode(Gtk.SelectionMode.NONE)
+            btn_row.set_max_children_per_line(4)
             btn_row.set_halign(Gtk.Align.CENTER)
+            btn_row.set_column_spacing(12)
+            btn_row.set_row_spacing(10)
             self.fb_btn_row = btn_row
             box.append(btn_row)
             return box
@@ -696,7 +738,16 @@ def launch_breath_ui(
             flow = ctrl.first_boot_flow
             if flow is None or not hasattr(self, "fb_btn_row"):
                 return
-            from sios.first_boot import ANTS_HONEST_SUMMARY, FirstBootStep, SUPPORTED_LANGUAGES, VOICE_OPTIONS
+            from sios.first_boot import (
+                ANTS_HONEST_SUMMARY,
+                CONNECTION_EXPLAIN,
+                FirstBootStep,
+                PRIVACY_VERIFY_LINK,
+                SUPPORTED_LANGUAGES,
+                VOICE_OPTIONS,
+                perf_tier_of,
+                scan_sentence,
+            )
 
             while True:
                 child = self.fb_btn_row.get_first_child()
@@ -704,56 +755,135 @@ def launch_breath_ui(
                     break
                 self.fb_btn_row.remove(child)
 
+            def _label(widget: Any, text: str) -> None:
+                try:
+                    widget.update_property([Gtk.AccessibleProperty.LABEL], [text])
+                except Exception:
+                    widget.set_tooltip_text(text)
+
             def _add_btn(label: str, cb: Any, primary: bool = False) -> None:
                 b = Gtk.Button(label=label)
                 b.add_css_class("sios-btn-primary" if primary else "sios-btn-secondary")
+                b.set_focusable(True)
+                _label(b, label)
                 b.connect("clicked", lambda _w: cb())
                 self.fb_btn_row.append(b)
 
+            def _skip() -> None:
+                flow.skip_step()
+                if flow.step == FirstBootStep.READY and not flow.applied:
+                    flow.apply()
+                self._sync_ui()
+
             step = flow.step
+            tier = perf_tier_of(flow.scan)
+            if tier == "weak":
+                self.fb_title_lbl.add_css_class("sios-glass-lite")
             if step == FirstBootStep.SCAN:
-                self.fb_title_lbl.set_label(flow.current_beat)
-                summary = flow.scan.friendly_summary if flow.scan else "Checking CPU, memory, graphics, sound, and mic…"
-                self.fb_sub_lbl.set_label(summary)
+                if flow.scan is None:
+                    flow.perform_scan(run_autopilot=False)
+                self.fb_title_lbl.set_label(scan_sentence(flow.scan) if flow.scan else flow.current_beat)
+                self.fb_sub_lbl.set_label("A quick look at this PC. You can skip any step.")
                 self.fb_sub_lbl.set_visible(True)
                 def _continue_scan() -> None:
                     flow.finish_scan()
                     self._sync_ui()
                 _add_btn("Continue", _continue_scan, primary=True)
             elif step == FirstBootStep.LANGUAGE:
+                detected = getattr(flow, "language_detected", flow.choices.language)
+                names = dict(SUPPORTED_LANGUAGES)
                 self.fb_title_lbl.set_label("Which language do you prefer?")
-                self.fb_sub_lbl.set_label("Used for chat and local voice recognition. You can change it anytime.")
+                self.fb_sub_lbl.set_label(f"Detected: {names.get(detected, 'English')}. You can change it, or skip.")
                 self.fb_sub_lbl.set_visible(True)
                 for code, name in SUPPORTED_LANGUAGES:
-                    _add_btn(name, lambda c=code: (flow.choose_language(c), self._sync_ui()), primary=(code == "en"))
+                    _add_btn(name, lambda c=code: (flow.choose_language(c), self._sync_ui()), primary=(code == detected))
+                _add_btn("Skip", _skip)
             elif step == FirstBootStep.VOICE:
                 self.fb_title_lbl.set_label("Pick a voice for SiOS")
-                self.fb_sub_lbl.set_label("100% offline on your PC. Male voice 2 or Female voice 3, or keep it quiet.")
+                self.fb_sub_lbl.set_label("Male M5 or the female blend. Preview either one. Skip keeps the male voice.")
                 self.fb_sub_lbl.set_visible(True)
                 for opt in VOICE_OPTIONS:
                     vid = opt["id"]
-                    _add_btn(opt["label"], lambda v=vid: (flow.choose_voice(v), self._sync_ui()), primary=(vid == "male"))
-            elif step == FirstBootStep.MODE:
-                self.fb_title_lbl.set_label("How should SiOS improve itself?")
-                self.fb_sub_lbl.set_label("Local mode improves only when needed or asked. Connected mode can also pull vetted updates from GitHub.")
+                    label = "Male voice — M5" if vid == "male" else ("Female voice — blend" if vid == "female" else opt["label"])
+                    _add_btn(label, lambda v=vid: (flow.choose_voice(v), self._sync_ui()), primary=(vid == "male"))
+                def _preview(voice: str) -> None:
+                    from sios.first_boot import voice_preview_text
+                    from sios.voice.config import VoiceSettings
+                    from sios.voice.tts import VoiceSynthesizer
+                    try:
+                        VoiceSynthesizer(VoiceSettings(enabled=True, gender=voice)).speak(
+                            voice_preview_text(voice, flow.choices.language), blocking=False
+                        )
+                    except Exception:
+                        pass
+                _add_btn("Preview male", lambda: _preview("male"))
+                _add_btn("Preview female", lambda: _preview("female"))
+                _add_btn("Skip", _skip)
+            elif step == FirstBootStep.WIFI:
+                self.fb_title_lbl.set_label("Connect to Wi-Fi?")
+                self.fb_sub_lbl.set_label("This PC is offline. Wi-Fi is optional. You can skip and stay local.")
                 self.fb_sub_lbl.set_visible(True)
-                _add_btn("Local mode (recommended)", lambda: (flow.choose_mode("local"), self._sync_ui()), primary=True)
-                _add_btn("Connected mode", lambda: (flow.choose_mode("connected"), self._sync_ui()), primary=False)
+                _add_btn("Skip Wi-Fi", lambda: (flow.choose_wifi("skip"), self._sync_ui()), primary=True)
+            elif step == FirstBootStep.MODE:
+                self.fb_title_lbl.set_label("Connected or Local only?")
+                self.fb_sub_lbl.set_label(CONNECTION_EXPLAIN)
+                self.fb_sub_lbl.set_visible(True)
+                _add_btn("Local only (default)", lambda: (flow.choose_mode("local"), self._sync_ui()), primary=True)
+                _add_btn("Connected", lambda: (flow.choose_mode("connected"), self._sync_ui()))
+                _add_btn("Skip", _skip)
             elif step == FirstBootStep.ANTS:
                 self.fb_title_lbl.set_label("Join the optional Ants network?")
-                self.fb_sub_lbl.set_label(ANTS_HONEST_SUMMARY)
+                self.fb_sub_lbl.set_label(ANTS_HONEST_SUMMARY + " " + PRIVACY_VERIFY_LINK)
                 self.fb_sub_lbl.set_visible(True)
                 _add_btn("Keep off (default)", lambda: self._fb_after_ants(False), primary=True)
-                _add_btn("Join Ants", lambda: self._fb_after_ants(True), primary=False)
+                _add_btn("Join Ants", lambda: self._fb_after_ants(True))
+                _add_btn("How you can verify this", lambda: self._fb_show_privacy())
+                _add_btn("Skip", lambda: self._fb_after_ants(False))
             elif step == FirstBootStep.IMPORT:
                 self.fb_title_lbl.set_label(flow.import_offer.question or "Bring over files from your old OS?")
-                self.fb_sub_lbl.set_label("Copy only — your old OS and files are never modified. Offered once; always optional.")
+                est = ""
+                try:
+                    from sios.first_boot import import_estimate
+                    est = str(import_estimate(None).get("summary") or "")
+                except Exception:
+                    est = ""
+                self.fb_sub_lbl.set_label("Optional. Copy only — your old OS stays untouched. " + est)
                 self.fb_sub_lbl.set_visible(True)
-                _add_btn("Yes, bring my files", lambda: self._fb_finish("yes"), primary=True)
-                _add_btn("Not now", lambda: self._fb_finish("not_now"), primary=False)
-                _add_btn("Never", lambda: self._fb_finish("never"), primary=False)
+                _add_btn("Yes, bring my files", lambda: self._fb_finish("yes"))
+                _add_btn("Not now", lambda: self._fb_finish("not_now"), primary=True)
+                _add_btn("Never", lambda: self._fb_finish("never"))
+            elif step == FirstBootStep.READY:
+                ready = flow.ready_screen()
+                self.fb_title_lbl.set_label(ready["prompt"])
+                self.fb_sub_lbl.set_label(ready["tip"])
+                self.fb_sub_lbl.set_visible(True)
+                for chip in ready["chips"]:
+                    _add_btn(chip, lambda c=chip: self._fb_choose_chip(c), primary=False)
+                _add_btn("Start", lambda: self._fb_leave_ready(), primary=True)
             else:
                 self._fb_finish()
+
+            _label(self.fb_title_lbl, self.fb_title_lbl.get_label())
+
+        def _fb_show_privacy(self) -> None:
+            from sios.first_boot import PRIVACY_VERIFY_LINK
+            self.fb_sub_lbl.set_label(PRIVACY_VERIFY_LINK + " It lists every byte that left this PC.")
+            self.fb_sub_lbl.set_visible(True)
+
+        def _fb_choose_chip(self, chip: str) -> None:
+            self._fb_leave_ready()
+            try:
+                if self.entry is not None:
+                    self.entry.set_text(chip)
+            except Exception:
+                pass
+
+        def _fb_leave_ready(self) -> None:
+            flow = ctrl.first_boot_flow
+            if flow is not None and not flow.applied:
+                flow.apply()
+            ctrl.finish_first_boot()
+            self._sync_ui()
 
         def _fb_after_ants(self, opt_in: bool) -> None:
             flow = ctrl.first_boot_flow
@@ -762,7 +892,9 @@ def launch_breath_ui(
             from sios.first_boot import FirstBootStep
             nxt = flow.choose_ants(opt_in)
             if nxt == FirstBootStep.READY:
-                self._fb_finish()
+                flow.apply()
+                flow.step = FirstBootStep.READY
+                self._sync_ui()
             else:
                 self._sync_ui()
 
@@ -772,6 +904,9 @@ def launch_breath_ui(
                 if import_choice is not None:
                     flow.choose_import(import_choice)
                 flow.apply()
+                flow.step = FirstBootStep.READY
+                self._sync_ui()
+                return
             ctrl.finish_first_boot()
             self._sync_ui()
 
@@ -2180,7 +2315,16 @@ def launch_breath_ui(
                 ctrl.dismiss_helper()
                 ctrl.clear_goal_overlays()
                 flow = FirstBootFlow(old_os_label="Windows")
-                flow.perform_scan(run_autopilot=False)
+                demo_hw = None
+                if os.environ.get("SIOS_ONBOARD_TIER") == "weak":
+                    from sios.hardware import HardwareProfile
+                    demo_hw = HardwareProfile(
+                        hostname="weak", os_name="SiOS", os_version="1", kernel="6", arch="x86_64",
+                        cpu_model="c", cpu_cores=2, cpu_threads=2, ram_mb=2048, ram_available_mb=1400,
+                    )
+                flow.perform_scan(hw=demo_hw, run_autopilot=False)
+                if token == "first-boot-resume":
+                    flow.restore_progress()
                 if token == "first-boot-scan":
                     flow.step = FirstBootStep.SCAN
                     ctrl.start_first_boot(flow)
@@ -2198,6 +2342,13 @@ def launch_breath_ui(
                     ctrl.start_first_boot(flow)
                 elif token == "first-boot-import":
                     flow.step = FirstBootStep.IMPORT
+                    ctrl.start_first_boot(flow)
+                elif token == "first-boot-wifi":
+                    flow.step = FirstBootStep.WIFI
+                    ctrl.start_first_boot(flow)
+                elif token == "first-boot-ready" or token == "first-boot-resume":
+                    if token == "first-boot-ready":
+                        flow.step = FirstBootStep.READY
                     ctrl.start_first_boot(flow)
                 else:
                     ctrl.finish_first_boot()

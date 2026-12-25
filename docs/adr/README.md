@@ -59,3 +59,4 @@
 - [ADR 0056 — Security Audit, Mutational Fuzzing & Prompt-Injection Hardening](0056-security-audit-and-fuzzing.md)
 - [ADR 0057 — Hands-Free Voice Polish](0057-hands-free-voice-polish.md)
 - [ADR 0058 — Voice Response Latency](0058-voice-response-latency.md)
+- [0059 — First-run onboarding polish](0059-first-run-onboarding-polish.md)
