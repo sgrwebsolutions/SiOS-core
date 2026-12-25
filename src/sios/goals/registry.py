@@ -898,6 +898,22 @@ def probe_and_select(
         )
         return ProbeResult("video_converter", False, "ffmpeg not installed"), step, [], None
 
+    if capability == "power_sharing_ready":
+        mode = str(intent.params.get("mode") or "borrow")
+        enable = bool(intent.params.get("enable", True))
+        night_only = bool(intent.params.get("night_only", False))
+        title = f"Configure Ants power sharing ({mode}={'on' if enable else 'off'})"
+        step = PlanStep(
+            id="power.configure",
+            capability="power_sharing_ready",
+            recipe_id="power.configure",
+            title=title,
+            working_text="Updating encrypted Ants power sharing settings…",
+            action="power_sharing_execute",
+            params={"mode": mode, "enable": enable, "night_only": night_only},
+            undoable=True,
+        )
+        return ProbeResult("power_sharing_ready", False, title), step, [], None
     if capability == "app_maker_ready":
         prompt = str(intent.params.get("prompt") or intent.raw_text)
         tmpl = str(intent.params.get("template") or "tracker")
