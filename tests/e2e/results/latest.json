@@ -1,9 +1,9 @@
 {
-  "timestamp_utc": "2026-12-25T12:57:47.526089+00:00",
+  "timestamp_utc": "2026-12-25T13:47:07.858187+00:00",
   "environment": "Debian GNU/Linux 13 (trixie) minimal chroot (mmdebstrap minbase, SIOS_GOALS_SIMULATE=0)",
-  "passed_count": 30,
-  "total_count": 30,
-  "total_duration_s": 83.88,
+  "passed_count": 31,
+  "total_count": 31,
+  "total_duration_s": 92.09,
   "scenarios": [
     {
       "id": "scenario_a_local_audio",
@@ -11,8 +11,8 @@
       "rms_amplitude": 0.3453,
       "title": "Play local audio file from minimal system (install audio stack + player + verify playback)",
       "passed": true,
-      "duration_s": 12.66,
-      "goal_id": "goal-ccea7d2f",
+      "duration_s": 16.9,
+      "goal_id": "goal-3ef6e5bd",
       "pre_state": {
         "has_sox": false,
         "audio_service_running": false
@@ -32,7 +32,7 @@
           "audio_verified": true,
           "rms_amplitude": 0.3453,
           "duration_s": 0.5,
-          "playback_elapsed_s": 1.967
+          "playback_elapsed_s": 1.968
         }
       },
       "steps_completed": [
@@ -49,8 +49,8 @@
       "id": "scenario_b_browser_url",
       "title": "Play song URL needing browser (ask preference -> install firefox-esr -> open headless)",
       "passed": true,
-      "duration_s": 7.0,
-      "goal_id": "goal-ff55637b",
+      "duration_s": 6.55,
+      "goal_id": "goal-41203a53",
       "pre_state": {
         "browser": null
       },
@@ -77,8 +77,8 @@
       "id": "scenario_c_steam_on_demand",
       "title": "Install Steam on demand (enable i386 multiarch + contrib/non-free + install steam-installer)",
       "passed": true,
-      "duration_s": 18.82,
-      "goal_id": "goal-ee5bce4c",
+      "duration_s": 21.14,
+      "goal_id": "goal-ab14f7de",
       "pre_state": {
         "i386": false,
         "steam_installer": false
@@ -103,8 +103,8 @@
       "id": "scenario_d_composer_unseen_task",
       "title": "Unseen task via Tier B script composer (safety check -> bwrap sandbox -> real execution)",
       "passed": true,
-      "duration_s": 0.11,
-      "goal_id": "goal-e54d9dfa",
+      "duration_s": 0.1,
+      "goal_id": "goal-70e5e785",
       "safety_safe": true,
       "sandbox_backend": "restricted_tempdir",
       "sandbox_ok": true,
@@ -121,12 +121,12 @@
       "id": "scenario_e_whole_goal_undo",
       "title": "Whole-goal undo really removes installed packages (firefox-esr) and created files (photos.zip)",
       "passed": true,
-      "duration_s": 2.37,
+      "duration_s": 2.45,
       "zip_removed": true,
-      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-e54d9dfa'.",
+      "undo_zip_messages": "Undone: rolled back all 1 step(s) for 'goal-70e5e785'.",
       "firefox_before_undo": true,
       "firefox_after_undo": false,
-      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-ff55637b'."
+      "undo_firefox_messages": "Undone: rolled back all 1 step(s) for 'goal-41203a53'."
     },
     {
       "id": "scenario_f_self_improvement_loop",
@@ -145,7 +145,7 @@
       "id": "scenario_g_voice_input_pipeline",
       "title": "Scenario G: Local voice input pipeline (EN/FR/RU, wake, barge-in, suppression, privacy)",
       "passed": true,
-      "duration_s": 0.04,
+      "duration_s": 0.05,
       "fallback_ok": true,
       "barge_in_ok": true,
       "all_langs_ok": true,
@@ -157,7 +157,7 @@
       "id": "scenario_h_open_docx",
       "title": "Open a .docx document from minimal system (install docx2txt + verify text)",
       "passed": true,
-      "duration_s": 1.13,
+      "duration_s": 1.21,
       "pre_has_viewer": false,
       "post_has_viewer": true,
       "text_verified": true,
@@ -168,7 +168,7 @@
       "id": "scenario_i_convert_video_mp4",
       "title": "Convert video to MP4 from minimal system (install ffmpeg + ffprobe verify)",
       "passed": true,
-      "duration_s": 4.1,
+      "duration_s": 4.24,
       "pre_has_ffmpeg": false,
       "post_has_ffmpeg": true,
       "mp4_bytes": 1274,
@@ -190,7 +190,7 @@
       "id": "scenario_k_show_pdf",
       "title": "Show a PDF from minimal system (install poppler-utils + verify text/pages)",
       "passed": true,
-      "duration_s": 2.6,
+      "duration_s": 2.59,
       "pre_has_pdf_tool": false,
       "post_has_pdf_tool": true,
       "text_verified": true,
@@ -210,7 +210,7 @@
       "id": "scenario_m_shrink_photo",
       "title": "Unseen goal: shrink photo (install ImageMagick on demand + verify PNG)",
       "passed": true,
-      "duration_s": 1.81,
+      "duration_s": 1.99,
       "pre_has_imagemagick": false,
       "post_has_imagemagick": true,
       "output_bytes": 7967,
@@ -221,7 +221,7 @@
       "id": "scenario_n_md_to_pdf",
       "title": "Unseen goal: convert Markdown to PDF (install pandoc + verify valid PDF)",
       "passed": true,
-      "duration_s": 2.66,
+      "duration_s": 2.28,
       "pdf_bytes": 681,
       "summary": "Converted e2e_notes.md to PDF.",
       "error": ""
@@ -248,7 +248,7 @@
       "id": "scenario_q_rewind_anything",
       "title": "Rewind Anything (snapshot -> delete + change setting -> merge-mode rewind -> rewind-the-rewind)",
       "passed": true,
-      "duration_s": 24.79,
+      "duration_s": 26.66,
       "summary": "restored=True, newer_kept=True, setting_reverted=True, undo_rewind=True",
       "error": ""
     },
@@ -256,7 +256,7 @@
       "id": "scenario_r_app_maker",
       "title": "Ask for an App, Get an App (proven discovery + bwrap sandbox build + edit v2 + rollback v1)",
       "passed": true,
-      "duration_s": 0.23,
+      "duration_s": 0.24,
       "summary": "proven=True, built=True (restricted_tempdir), edit_v2=True, rollback_v1=True",
       "error": ""
     },
@@ -265,7 +265,7 @@
       "title": "Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine)",
       "passed": true,
       "duration_s": 0.32,
-      "summary": "g1=True, g2=True, verified=['e2e-good-1', 'e2e-good-2'], cheaters=['e2e-cheat'], ms=67.9",
+      "summary": "g1=True, g2=True, verified=['e2e-good-1', 'e2e-good-2'], cheaters=['e2e-cheat'], ms=71.61",
       "error": ""
     },
     {
@@ -297,14 +297,14 @@
       "title": "A Week in the Life (combined E2E across all 6 signature features)",
       "passed": true,
       "duration_s": 0.61,
-      "summary": "rewind=20261225T125744Z-991715-manual, app=True/True, power=True, offline=True, receipt_ok=True, features=['apps_share', 'offline_lan', 'power', 'resume_handoff']",
+      "summary": "rewind=20261225T134704Z-176578-manual, app=True/True, power=True, offline=True, receipt_ok=True, features=['apps_share', 'offline_lan', 'power', 'resume_handoff']",
       "error": ""
     },
     {
       "id": "scenario_x_week_one_learning",
       "title": "Week-One Learning (Like a Pet): day 1->7 suggestions, weak-PC lean, non-destructive, EN/FR/RU",
       "passed": true,
-      "duration_s": 0.01,
+      "duration_s": 0.04,
       "summary": "day7_sugs=2 strong_prewarm=['libreoffice', 'zotero'] weak_lean=True",
       "error": ""
     },
@@ -312,7 +312,7 @@
       "id": "scenario_y_code_signing",
       "title": "Code Signing & Trust (MOK + SLSA provenance + reproducible + key ceremony dry-run)",
       "passed": true,
-      "duration_s": 0.08,
+      "duration_s": 0.1,
       "summary": "mok=True, tamper=True, repro=True, prov=True, ceremony=True, ed25519=True",
       "error": ""
     },
@@ -363,6 +363,14 @@
       "passed": true,
       "duration_s": 2.53,
       "summary": "backup_dedup=True, drill_ok=True, phrase_ok=True, unauth_blocked=True, paired=True, csrf_enforced=True, relay_e2ee_zk=True, revoked=True",
+      "error": ""
+    },
+    {
+      "id": "scenario_ae_family_guest_accessibility",
+      "title": "Family, guest and accessibility",
+      "passed": true,
+      "duration_s": 0.07,
+      "summary": "chat_add_kid=True, switch_asks_pin=True, wrong_pin_rejected=True, pin_switch=True, private_dirs=True, guest_wiped=True, parent_approval=True, screen_time_chat=True, dns_nxdomain=True, a11y_chat=True, a11y_css=True, slow_speech_endpoint=True",
       "error": ""
     }
   ]

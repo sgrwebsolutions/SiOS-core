@@ -753,6 +753,16 @@ class VoiceSynthesizer:
         and played first, and the remainder is synthesized while it plays (ADR 0058).
         Returns when the first chunk is ready (latency_s = first-chunk time)."""
         self.stop_speaking()
+        try:
+            from sios.accessibility.settings import caption_for_reply
+
+            caption = caption_for_reply(text)
+            if caption is not None:
+                cap_root = Path(os.environ.get("SIOS_HOME") or (Path.home() / ".sios"))
+                cap_root.mkdir(parents=True, exist_ok=True)
+                (cap_root / "captions.txt").write_text(caption + "\n", encoding="utf-8")
+        except Exception:
+            pass
         parts = split_first_clause(text) if os.environ.get("SIOS_TTS_STREAM", "1") != "0" else None
         if parts is None:
             tmp = Path(tempfile.gettempdir()) / f"sios-tts-{os.getpid()}.wav"

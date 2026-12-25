@@ -142,6 +142,13 @@ class EndpointingStateMachine:
         self.frame_ms = max(10, int(frame_ms))
         self.pre_roll_frames = max(1, int(pre_roll_ms // self.frame_ms))
         self.min_speech_frames = max(1, int(min_speech_ms // self.frame_ms))
+        if int(silence_timeout_ms) == 450:
+            try:
+                from sios.accessibility.settings import endpoint_window_ms
+
+                silence_timeout_ms = endpoint_window_ms()
+            except Exception:
+                pass
         self.silence_timeout_frames = max(1, int(silence_timeout_ms // self.frame_ms))
         self.adaptive = bool(adaptive)
         self.short_utterance_frames = max(1, int(900 // self.frame_ms))
