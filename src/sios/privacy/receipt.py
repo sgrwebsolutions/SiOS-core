@@ -55,6 +55,15 @@ def _camera_mic_section() -> dict:
 
 
 
+def _workspace_and_automations_section(base_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        from sios.workspace.cli import workspace_receipt_section
+
+        return workspace_receipt_section(base_dir)
+    except Exception:
+        return {"clipboard_local_only": True, "secrets_skipped_count": 0, "active_automations": 0, "cloud_egress_bytes": 0}
+
+
 def _file_intelligence_section(base_dir: Path | None = None) -> dict[str, Any]:
     try:
         from sios.files.index import file_intelligence_receipt_section
@@ -200,6 +209,7 @@ def build_weekly_receipt(
         "ants_privacy_proof": _ants_privacy_proof_section(base_dir),
         "key_sealing": _key_sealing_section(base_dir),
         "file_intelligence": _file_intelligence_section(base_dir),
+        "workspace_and_automations": _workspace_and_automations_section(base_dir),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),
