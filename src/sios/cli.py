@@ -1229,6 +1229,7 @@ def build_parser() -> argparse.ArgumentParser:
             "first-boot-ants",
             "first-boot-import",
             "first-boot-ready",
+            "rewind",
         ],
     )
     p_ui.add_argument("--state-file", help="Path to a text file watched for live screen switches")
@@ -1267,6 +1268,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_helper.add_argument("action", nargs="?", choices=["status", "on", "off"], default="status")
     p_helper.add_argument("--json", action="store_true")
     p_helper.set_defaults(func=cmd_helper)
+
+    from sios.rewind.cli import register_rewind_cli
+    register_rewind_cli(sub)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)

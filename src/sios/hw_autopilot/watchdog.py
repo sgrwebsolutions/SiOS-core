@@ -85,6 +85,11 @@ class DriverStagingWatchdog:
         touched_paths: list[str] | None = None,
     ) -> tuple[bool, str, StagedDriverState | None]:
         """Verify protected-core & boot-safety rules, then stage the driver change."""
+        try:
+            from sios.rewind.engine import auto_snapshot_hook
+            auto_snapshot_hook("pre_driver", label=f"Before driver change: {subsystem}")
+        except Exception:
+            pass
         for p in touched_paths or []:
             if is_core_path(p):
                 return False, f"Blocked: driver staging may never touch protected core path '{p}'.", None

@@ -363,6 +363,12 @@ def guess_intent(
             )
         )
 
+    # 9. Recent-change rewind offer: "Want me to put things back how they were before X?"
+    if offer.event_kind in ("error_dialog", "app_launch_failed", "repeated_failed_click", "failed_click"):
+        rw_guess = recent_change_rewind_guess()
+        if rw_guess is not None:
+            candidates.append(rw_guess)
+
     # Optional local LLM refinement if enabled and no high-confidence match
     if use_llm and (not candidates or candidates[0].confidence < 0.9):
         llm_guess = _try_llm_intent_guess(blob, llm_client=llm_client)
@@ -475,3 +481,54 @@ def execute_plan(
         path=log_path,
     )
     return res
+
+
+def recent_change_rewind_guess(lang: str = "en", *, within_seconds: float = 1800.0) -> IntentGuess | None:
+    """If the user is in trouble shortly after a recent change, offer to rewind before it."""
+    try:
+        from datetime import datetime
+        from sios import journal as sios_journal
+
+        entries = sios_journal.read_entries()
+        if not entries:
+            return None
+        now_ep = datetime.now().astimezone().timestamp()
+        for entry in reversed(entries):
+            if entry.get("undone") or str(entry.get("action") or "").startswith("rewind"):
+                continue
+            ts = str(entry.get("time") or "")
+            try:
+                dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.astimezone()
+                age = now_ep - dt.timestamp()
+            except Exception:
+                continue
+            if 0 <= age <= within_seconds:
+                desc = str(entry.get("description") or entry.get("action") or "that recent change")
+                if lang == "fr":
+                    phrase = f"Remettre les choses comme avant « {desc} »"
+                    goal = f"remets mon pc avant {desc}"
+                elif lang == "ru":
+                    phrase = f"Вернуть всё как было до «{desc}»"
+                    goal = f"верни компьютер до {desc}"
+                else:
+                    phrase = f"Put things back how they were before '{desc}'"
+                    goal = f"rewind before {desc}"
+                return IntentGuess(
+                    intent_phrase=phrase,
+                    goal_prompt=goal,
+                    action_kind="goal_engine",
+                    target="rewind",
+                    steps=[
+                        f"Preview changes since before '{desc}'",
+                        "Save a pre-rewind snapshot so you can undo the rewind too",
+                        "Restore files/settings while keeping newer personal files",
+                    ],
+                    confidence=0.86,
+                    params={"rewind_before": desc, "journal_id": entry.get("id", "")},
+                )
+            break
+    except Exception:
+        return None
+    return None

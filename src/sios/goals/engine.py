@@ -334,6 +334,12 @@ class GoalEngine:
         total = max(len(plan.steps), 1)
         composed_map = (plan.advisories or {}).get("composed_recipes") or {}
 
+        try:
+            from sios.rewind.engine import auto_snapshot_hook
+            if intent.goal_id != "rewind_system":
+                auto_snapshot_hook("pre_action", label=f"Before goal: {intent.raw_text[:60]}")
+        except Exception:
+            pass
         for idx in range(start_index, len(plan.steps)):
             step = plan.steps[idx]
             step_num = idx + 1

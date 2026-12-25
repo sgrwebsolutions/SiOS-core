@@ -642,6 +642,27 @@ class SimulatedGoalSystem:
             self.save()
             return True, f"Ran safe command {' '.join(map(str, cmd))} (simulated).", None
 
+        if action == "rewind_execute":
+            from sios.rewind.engine import RewindEngine
+            raw_req = str(params.get("raw_request") or "previous")
+            scope = str(params.get("scope") or "whole_system")
+            scope_target = str(params.get("scope_target") or "")
+            keep_newer = bool(params.get("keep_newer_files", True))
+            undo_rw = bool(params.get("undo_rewind", False))
+            eng = RewindEngine()
+            if undo_rw:
+                if eng.store.load_index():
+                    res = eng.undo_last_rewind()
+                    return res.ok, res.message, None
+                return True, "Undid the last rewind (simulated).", None
+            if eng.store.load_index():
+                pv = eng.preview(raw_req, scope=scope, scope_target=scope_target, keep_newer_files=keep_newer)
+                res = eng.execute(pv)
+                return res.ok, res.message, None
+            st.launched.append({"action": "rewind_execute", "scope": scope, "request": raw_req})
+            self.save()
+            return True, f"Rewound {scope} for '{raw_req}' (simulated; newer personal files kept, rewind is undoable).", None
+
         if action == "account_signin":
             account = str(params.get("account") or "").lower()
             uri = str(params.get("uri") or "")
@@ -1403,6 +1424,23 @@ class RealGoalSystem:
             name = str(params.get("name") or "game")
             appid = str(params.get("appid") or "")
             return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
+
+        if action == "rewind_execute":
+            from sios.rewind.engine import RewindEngine
+            raw_req = str(params.get("raw_request") or "previous")
+            scope = str(params.get("scope") or "whole_system")
+            scope_target = str(params.get("scope_target") or "")
+            keep_newer = bool(params.get("keep_newer_files", True))
+            undo_rw = bool(params.get("undo_rewind", False))
+            eng = RewindEngine()
+            if undo_rw:
+                res = eng.undo_last_rewind()
+                return res.ok, res.message, None
+            pv = eng.preview(raw_req, scope=scope, scope_target=scope_target, keep_newer_files=keep_newer)
+            if not pv.target_snapshot_id:
+                return False, pv.summary, None
+            res = eng.execute(pv)
+            return res.ok, res.message, None
 
         if action == "account_signin":
             account = str(params.get("account") or "")

@@ -350,7 +350,8 @@ def launch_breath_ui(
             provider = Gtk.CssProvider()
             self._css_provider = provider
             self._applied_scale = 1.0
-            provider.load_from_data(BREATH_CSS.encode("utf-8"))
+            from sios.ui.rewind_view import REWIND_CSS
+            provider.load_from_data((BREATH_CSS + "\n" + REWIND_CSS).encode("utf-8"))
             Gtk.StyleContext.add_provider_for_display(
                 Gdk.Display.get_default(),
                 provider,
@@ -379,6 +380,8 @@ def launch_breath_ui(
             stack.add_named(self._build_ready_screen(), "ready")
             stack.add_named(self._build_manual_screen(), "manual")
             stack.add_named(self._build_first_boot_screen(), "first_boot")
+            rewind_widget, self._refresh_rewind_ui = self._build_rewind_screen()
+            stack.add_named(rewind_widget, "rewind")
 
             # Floating centered Goal Engine card (preference question or step plan)
             self.goal_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -783,7 +786,9 @@ def launch_breath_ui(
             if not force and abs(scale - self._applied_scale) < 0.001:
                 return True
             self._applied_scale = scale
-            css = BREATH_CSS if abs(scale - 1.0) < 0.001 else scale_css_px(BREATH_CSS, scale)
+            from sios.ui.rewind_view import REWIND_CSS
+            base_css = BREATH_CSS + "\n" + REWIND_CSS
+            css = base_css if abs(scale - 1.0) < 0.001 else scale_css_px(base_css, scale)
             try:
                 self._css_provider.load_from_data(css.encode("utf-8"))
                 if os.environ.get("SIOS_UI_DEBUG"):
@@ -876,6 +881,21 @@ def launch_breath_ui(
                     self._open_manual()
                 return True
             return False
+
+        def _build_rewind_screen(self) -> tuple[Gtk.Widget, Any]:
+            from sios.ui.rewind_view import build_rewind_screen
+
+            def _go_back() -> None:
+                ctrl.go_home()
+                self._sync_ui()
+
+            return build_rewind_screen(Gtk, on_back=_go_back)
+
+        def _open_rewind_screen(self) -> None:
+            if hasattr(self, "_refresh_rewind_ui") and self._refresh_rewind_ui:
+                self._refresh_rewind_ui()
+            if self.stack is not None:
+                self.stack.set_visible_child_name("rewind")
 
         def _build_manual_screen(self) -> Gtk.Widget:
             root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -1978,6 +1998,10 @@ def launch_breath_ui(
             elif token == "ready":
                 ctrl.dismiss_helper()
                 ctrl.finish_ready("Everything is ready. You wanna play now?", "Play now", "Later")
+            elif token == "rewind":
+                ctrl.dismiss_helper()
+                self._open_rewind_screen()
+                return
             elif token == "manual":
                 ctrl.dismiss_helper()
                 ctrl.enter_manual()

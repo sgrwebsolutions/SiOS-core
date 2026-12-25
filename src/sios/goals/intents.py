@@ -92,6 +92,44 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_secondary_label="Manual mode",
         )
 
+    # 0a. Rewind Anything — whole-PC / scoped time machine (EN / FR / RU)
+    if re.search(
+        r"(?:\brewind\b|put my pc back|put things back|back how it was|undo whatever i did|everything sios did|"
+        r"bring back the file|restore the file|file i deleted|"
+        r"remets mon pc|remettre mon pc|annule ce que j'ai fait|tout ce que sios a fait|récupère le fichier|restaure le fichier|"
+        r"верни компьютер|верни пк|вернуть пк|отмени всё что|отмени все что|всё что sios сделал|верни файл|восстанови файл|отмени откат)",
+        lower,
+    ):
+        from sios.rewind.timeline import parse_rewind_request
+
+        parsed_rw = parse_rewind_request(raw)
+        scope_label = parsed_rw.scope.replace("_", " ")
+        when_label = parsed_rw.human_when or "the requested point in time"
+        title = (
+            "Undo the last rewind"
+            if parsed_rw.undo_rewind
+            else f"Rewind {scope_label} to {when_label}"
+        )
+        return GoalIntent(
+            goal_id="rewind_system",
+            raw_text=raw,
+            target=parsed_rw.scope_target or parsed_rw.scope,
+            language=lang,
+            params={
+                "raw_request": raw,
+                "scope": parsed_rw.scope,
+                "scope_target": parsed_rw.scope_target,
+                "keep_newer_files": parsed_rw.keep_newer_files,
+                "undo_rewind": parsed_rw.undo_rewind,
+                "human_when": when_label,
+            },
+            end_state=f"{title} (undoable, newer personal files preserved by default)",
+            required_capabilities=["rewind_state"],
+            ready_title=f"{title} is complete.",
+            ready_primary_label="Done",
+            ready_secondary_label="Undo rewind",
+        )
+
     # 0b. Convert video to mp4 / mkv / webm (EN / FR / RU)
     m_conv = re.search(
         r"\b(?:convert|convertis|convertir|конвертируй|перекодируй)\b.*?\b(?:to|en|в)\s+(mp4|mkv|webm)\b",

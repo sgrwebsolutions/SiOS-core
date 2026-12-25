@@ -299,6 +299,11 @@ def apply_candidate_with_watchdog(
 
 def rollback_last_improvement(*, lang: str = "en") -> tuple[bool, str]:
     """One-command rollback of the most recently applied self-improvement."""
+    try:
+        from sios.rewind.engine import auto_snapshot_hook
+        auto_snapshot_hook("pre_self_improve", label=f"Before self-improve: {candidate.id}")
+    except Exception:
+        pass
     entries = read_journal(limit=100)
     rolled_ids = {e.snapshot_id for e in entries if e.decision in {"rolled_back", "auto_rolled_back"} and e.snapshot_id}
     target: JournalEntry | None = None

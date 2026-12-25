@@ -898,6 +898,49 @@ def probe_and_select(
         )
         return ProbeResult("video_converter", False, "ffmpeg not installed"), step, [], None
 
+    if capability == "rewind_state":
+        raw_req = str(intent.params.get("raw_request") or intent.raw_text)
+        scope = str(intent.params.get("scope") or "whole_system")
+        scope_target = str(intent.params.get("scope_target") or "")
+        keep_newer = bool(intent.params.get("keep_newer_files", True))
+        undo_rw = bool(intent.params.get("undo_rewind", False))
+        when_lbl = str(intent.params.get("human_when") or "previous snapshot")
+        big = (not undo_rw) and (scope in ("whole_system", "home", "app") or not keep_newer)
+        preview_note = ""
+        try:
+            from sios.rewind.engine import RewindEngine
+            eng = RewindEngine()
+            if eng.store.load_index() and not undo_rw:
+                pv = eng.preview(raw_req, scope=scope, scope_target=scope_target, keep_newer_files=keep_newer)
+                preview_note = pv.summary
+                big = pv.requires_confirmation
+        except Exception:
+            pass
+        step_title = (
+            "Undo the last rewind"
+            if undo_rw
+            else f"Rewind {scope.replace('_', ' ')} to {when_lbl}"
+        )
+        step = PlanStep(
+            id="rewind.execute",
+            capability="rewind_state",
+            recipe_id="rewind.execute",
+            title=step_title,
+            working_text="Rewinding safely (saving a pre-rewind snapshot first)…",
+            action="rewind_execute",
+            params={
+                "raw_request": raw_req,
+                "scope": scope,
+                "scope_target": scope_target,
+                "keep_newer_files": keep_newer,
+                "undo_rewind": undo_rw,
+            },
+            requires_confirmation=big,
+            confirmation_reason=preview_note or f"Preview before rewinding {scope} to {when_lbl} (newer personal files kept by default; rewind is itself undoable).",
+            undoable=True,
+        )
+        return ProbeResult("rewind_state", False, preview_note or f"Ready to rewind {scope}"), step, [], None
+
     if capability == "video_convert":
         src = str(intent.params.get("source") or intent.target)
         dst = str(intent.params.get("output") or str(Path(src).with_suffix(".mp4")))
