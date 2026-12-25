@@ -851,7 +851,7 @@ def write_markdown(report: dict[str, Any], path: Path) -> None:
 
 def scenario_q_rewind_anything(sys_real: RealGoalSystem) -> dict[str, Any]:
     t0 = time.monotonic()
-    from sios.rewind import RewindEngine, RewindStore
+    from sios.rewind import RewindEngine, RewindStore, RewindStore
     rw_tmp = Path("/tmp/e2e_rewind")
     if rw_tmp.exists():
         shutil.rmtree(rw_tmp)
@@ -1135,8 +1135,8 @@ def scenario_w_week_in_the_life(sys_real: RealGoalSystem) -> dict[str, Any]:
             # 1. Rewind: create a snapshot of user workspace
             user_dir = base / "home"; user_dir.mkdir()
             (user_dir / "thesis.docx").write_text("Chapter 1: Cache Eviction", encoding="utf-8")
-            rw = RewindEngine(home_dir=user_dir, snapshot_root=base / "rewind")
-            snap_rw = rw.create_snapshot(label="before-voyage")
+            rw = RewindEngine(RewindStore(root=base / "rewind", source_dirs={"home": user_dir}))
+            snap_rw = rw.snapshot("before-voyage")
             # 2. App Maker: build + edit + opt-in share (logged to PrivacyLedger!)
             maker = AppMaker(root=base / "apps")
             ok_a, spec, _ = maker.build_app("a timer that beeps every 25 min", use_llm=False)
@@ -1153,7 +1153,7 @@ def scenario_w_week_in_the_life(sys_real: RealGoalSystem) -> dict[str, Any]:
                 w1.stop(); w2.stop()
             # 4. Pick Up Where I Left Off: record session linked to Rewind + encrypted handoff (logged!)
             rs = SessionStore(base / "resume")
-            ses = rs.record_snapshot(documents=[DocumentEntry(path=str(user_dir / "thesis.docx"), page=14)], browser_tabs=[BrowserTab(url="https://example.org/cloud", title="Cache Eviction")], rewind_snapshot_id=snap_rw.snapshot_id)
+            ses = rs.record_snapshot(documents=[DocumentEntry(path=str(user_dir / "thesis.docx"), page=14)], browser_tabs=[BrowserTab(url="https://example.org/cloud", title="Cache Eviction")], rewind_snapshot_id=snap_rw.id)
             assert ses is not None
             _handoff = export_encrypted_handoff(ses, b"week-pair-key")
             # 5. Weeks Offline: delta + Ship LAN catch-up (logged!)
@@ -1171,8 +1171,8 @@ def scenario_w_week_in_the_life(sys_real: RealGoalSystem) -> dict[str, Any]:
             ok_ver, _notes = verify_receipt(rec)
             feats = set((rec["payload"].get("by_feature") or {}).keys())
             needed = {"apps_share", "power", "resume_handoff", "offline_lan"}
-            ok = bool(snap_rw.snapshot_id and ok_a and ok_sh and pwr.ok and off_rep.ok and ok_ver and needed.issubset(feats))
-            summary = f"rewind={snap_rw.snapshot_id}, app={ok_a}/{ok_sh}, power={pwr.ok}, offline={off_rep.ok}, receipt_ok={ok_ver}, features={sorted(feats)}"
+            ok = bool(snap_rw.id and ok_a and ok_sh and pwr.ok and off_rep.ok and ok_ver and needed.issubset(feats))
+            summary = f"rewind={snap_rw.id}, app={ok_a}/{ok_sh}, power={pwr.ok}, offline={off_rep.ok}, receipt_ok={ok_ver}, features={sorted(feats)}"
         finally:
             if old_home is None: os.environ.pop("SIOS_HOME", None)
             else: os.environ["SIOS_HOME"] = old_home
