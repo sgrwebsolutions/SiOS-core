@@ -16,6 +16,7 @@ import io
 import os
 import re
 import shutil
+import sys
 import struct
 import tarfile
 import zipfile
@@ -327,6 +328,78 @@ def scan_file_safety(path: Path, *, detected_kind: str = "") -> SafetyVerdict:
     return SafetyVerdict(action="allow", risk_level="low", nested_archives=nested)
 
 
+def _systemd_user_ok() -> bool:
+    """True only if systemd-run --user can actually reach a user bus (binary alone is not enough)."""
+    if not shutil.which("systemd-run"):
+        return False
+    runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    if not Path(runtime, "bus").exists():
+        return False
+    try:
+        import subprocess
+        p = subprocess.run(["systemd-run", "--user", "--scope", "--quiet", "--", "true"], capture_output=True, timeout=5)
+        return p.returncode == 0
+    except Exception:
+        return False
+
+
+def _cgroup_of_self() -> Path:
+    try:
+        for line in Path("/proc/self/cgroup").read_text().splitlines():
+            if line.startswith("0::"):
+                return Path("/sys/fs/cgroup") / line[3:].lstrip("/")
+    except OSError:
+        pass
+    return Path("/sys/fs/cgroup")
+
+
+def find_delegated_cgroup_parent() -> Path | None:
+    """Find a cgroup v2 directory where we may create a limited child and move into it.
+
+    Moving a process into a sibling requires write access to cgroup.procs of the
+    common ancestor, and the memory controller must be enabled for children.
+    """
+    candidates: list[Path] = []
+    env = os.environ.get("SIOS_CGROUP_ROOT")
+    if env:
+        candidates.append(Path(env))
+    cur = _cgroup_of_self()
+    p = cur
+    while True:
+        candidates.append(p)
+        if p == Path("/sys/fs/cgroup") or p.parent == p:
+            break
+        p = p.parent
+    for cand in candidates:
+        try:
+            if not cand.is_dir() or not os.access(cand, os.W_OK):
+                continue
+            if not os.access(cand / "cgroup.procs", os.W_OK):
+                continue
+            ctrls = (cand / "cgroup.subtree_control").read_text().split()
+            if "memory" not in ctrls:
+                continue
+            probe = cand / f".sios-probe-{os.getpid()}"
+            probe.mkdir()
+            ok = os.access(probe / "memory.max", os.W_OK)
+            probe.rmdir()
+            if ok:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def sandbox_limit_backend() -> str:
+    if _systemd_user_ok():
+        return "systemd-run"
+    if find_delegated_cgroup_parent() is not None:
+        return "cgroup-v2"
+    if shutil.which("prlimit"):
+        return "prlimit"
+    return "none"
+
+
 def build_sandbox_command(
     argv: list[str],
     *,
@@ -335,45 +408,77 @@ def build_sandbox_command(
     allow_network: bool = False,
     memory_max_mb: int = 2048,
     cpu_quota_pct: int = 80,
+    pids_max: int = 512,
     use_bwrap: bool | None = None,
     use_cgroups: bool | None = None,
+    display: str | None = None,
+    limit_backend: str | None = None,
 ) -> list[str]:
-    """Wrap an untrusted executable command in bubblewrap + systemd-run cgroups v2 limits."""
+    """Wrap an untrusted executable in bubblewrap + real resource limits.
+
+    bubblewrap layout (ADR 0044 fixes): usr-merge symlinks (/lib, /lib64, /bin,
+    /sbin) are recreated, /dev/shm is provided, the X11 socket is bound only
+    when a display is requested, $HOME is hidden by tmpfs, and only the chosen
+    folder and the per-app prefix are writable. Network is off unless allowed.
+    Limits: systemd-run --user when a user bus exists, else a delegated cgroup
+    v2 (cgroup_exec), else prlimit address-space as a last resort.
+    """
     cmd = list(argv)
     want_bwrap = shutil.which("bwrap") is not None if use_bwrap is None else use_bwrap
-    want_cgroups = shutil.which("systemd-run") is not None if use_cgroups is None else use_cgroups
 
     if want_bwrap:
-        bwrap_cmd = [
-            "bwrap",
-            "--die-with-parent",
-            "--new-session",
-            "--ro-bind", "/usr", "/usr",
-            "--ro-bind", "/lib", "/lib",
-            "--ro-bind", "/bin", "/bin",
+        bwrap_cmd = ["bwrap", "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-uts"]  # IPC kept: X11 MIT-SHM needs it
+        bwrap_cmd += ["--ro-bind", "/usr", "/usr"]
+        for link in ("/lib", "/lib64", "/bin", "/sbin"):
+            p = Path(link)
+            if p.is_symlink():
+                bwrap_cmd += ["--symlink", os.readlink(link), link]
+            elif p.is_dir():
+                bwrap_cmd += ["--ro-bind", link, link]
+        bwrap_cmd += [
             "--ro-bind", "/etc", "/etc",
             "--proc", "/proc",
             "--dev", "/dev",
+            "--tmpfs", "/dev/shm",
             "--tmpfs", "/tmp",
             "--tmpfs", str(Path.home()),  # Hide real $HOME completely!
-            "--bind", str(allowed_dir), str(allowed_dir),
         ]
         if prefix_dir is not None:
             bwrap_cmd += ["--bind", str(prefix_dir), str(prefix_dir)]
+        bwrap_cmd += ["--bind", str(allowed_dir), str(allowed_dir)]
+        disp = display if display is not None else ""
+        if disp.startswith(":") and Path("/tmp/.X11-unix").is_dir():
+            bwrap_cmd += ["--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"]
         if not allow_network:
             bwrap_cmd.append("--unshare-net")
-        bwrap_cmd += ["--", *cmd]
+        bwrap_cmd += ["--chdir", str(allowed_dir), "--", *cmd]
         cmd = bwrap_cmd
 
-    if want_cgroups:
-        cmd = [
-            "systemd-run",
-            "--user",
-            "--scope",
-            "-p", f"MemoryMax={int(memory_max_mb)}M",
-            "-p", f"CPUQuota={int(cpu_quota_pct)}%",
-            "--",
-            *cmd,
-        ]
-
+    want_limits = True if use_cgroups is None else use_cgroups
+    if want_limits:
+        backend = limit_backend or sandbox_limit_backend()
+        if backend == "systemd-run" and use_cgroups is True and not _systemd_user_ok():
+            backend = "cgroup-v2" if find_delegated_cgroup_parent() else ("prlimit" if shutil.which("prlimit") else "none")
+        if backend == "systemd-run":
+            cmd = [
+                "systemd-run", "--user", "--scope",
+                "-p", f"MemoryMax={int(memory_max_mb)}M",
+                "-p", f"CPUQuota={int(cpu_quota_pct)}%",
+                "-p", f"TasksMax={int(pids_max)}",
+                "--", *cmd,
+            ]
+        elif backend == "cgroup-v2":
+            parent = find_delegated_cgroup_parent()
+            if parent is not None:
+                cmd = [
+                    sys.executable, "-m", "sios.opener.cgroup_exec",
+                    "--parent", str(parent),
+                    "--name", f"sios-wine-{os.getpid()}-{abs(hash(str(allowed_dir))) % 100000}",
+                    "--memory-mb", str(int(memory_max_mb)),
+                    "--pids", str(int(pids_max)),
+                    "--cpu-pct", str(int(cpu_quota_pct)),
+                    "--", *cmd,
+                ]
+        elif backend == "prlimit":
+            cmd = ["prlimit", f"--as={int(memory_max_mb) * 1024 * 1024 * 4}", "--", *cmd]
     return cmd

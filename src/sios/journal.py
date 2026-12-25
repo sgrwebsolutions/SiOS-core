@@ -149,6 +149,21 @@ def _apply_undo(undo: dict[str, Any]) -> str:
         state["installed"] = [p for p in state.get("installed", []) if p != pkg]
         sim._save(state)
         return f"{pkg} was removed."
+    if kind == "opener_wine_prefix":
+        target = Path(str(undo.get("path", "")))
+        root = sios_home() / "wine-prefixes"
+        try:
+            target.resolve().relative_to(root.resolve())
+        except ValueError:
+            raise ValueError("that Wine prefix is not managed by SiOS")
+        if target == root.resolve():
+            raise ValueError("refusing to remove the Wine prefix root")
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+        alt = target.parent / f"{target.name}-alt"
+        if alt.is_dir():
+            shutil.rmtree(alt, ignore_errors=True)
+        return undo.get("message") or f"Removed Wine prefix {target.name}."
     if kind == "opener_folder":
         target = Path(str(undo.get("path", "")))
         root = sios_home() / "opener"
