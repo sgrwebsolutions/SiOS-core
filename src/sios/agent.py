@@ -98,6 +98,23 @@ class Agent:
 
     def _handle(self, user_text: str) -> AgentTurn:
         lowered = (user_text or "").strip().lower().rstrip(".!?")
+        try:
+            from sios.hw_autopilot.peripherals import handle_peripheral_text
+
+            peripheral = handle_peripheral_text(user_text or "")
+            if peripheral is not None:
+                from sios.hw_autopilot.peripherals import parse_peripheral_intent
+
+                parsed = parse_peripheral_intent(user_text or "")
+                if parsed and parsed[0] == "print":
+                    peripheral = None
+        except Exception:
+            peripheral = None
+        if peripheral is not None:
+            self.history.append({"role": "user", "content": user_text})
+            reply = peripheral.message
+            self.history.append({"role": "assistant", "content": reply})
+            return AgentTurn(user=user_text, reply=reply)
         if lowered in {"redo setup", "redo the setup", "refaire la configuration", "recommencer la configuration", "повторить настройку", "заново настроить"}:
             from sios.first_boot import redo_setup
 

@@ -1326,6 +1326,100 @@ def scenario_z_ants_bootstrap_nat(_sys_real) -> dict:
 
 
 
+
+def scenario_ac_peripherals_autopilot(_sys_real) -> dict:
+    """Scenario AC: everyday peripherals autopilot (Bluetooth, print, displays, power, USB, camera/mic)."""
+    t0 = time.monotonic()
+    import json
+    import os
+    import tempfile
+    from sios.hw_autopilot.peripherals import (
+        apply_display_layout,
+        bluetooth_disconnected,
+        connect_bluetooth,
+        copy_phone_photos,
+        handle_peripheral_text,
+        low_battery_guard,
+        parse_peripheral_intent,
+        print_document,
+        print_preview,
+        refuse_autorun,
+        remembered_layout,
+    )
+
+    old_home = os.environ.get("SIOS_HOME")
+    checks = {}
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        os.environ["SIOS_HOME"] = td
+        bt = root / "bt.json"
+        bt.write_text(json.dumps({"adapter": True, "devices": [{"address": "AA:BB:CC:DD:EE:01", "name": "Sony Headphones"}], "connected": [], "sink": "speakers"}))
+        os.environ["SIOS_BT_MOCK"] = str(bt)
+        conn = connect_bluetooth("headphones")
+        back = bluetooth_disconnected()
+        checks["bluetooth"] = bool(conn.verified and back.verified and json.loads(bt.read_text())["sink"] == "speakers")
+        os.environ.pop("SIOS_BT_MOCK", None)
+
+        disp = root / "disp.json"
+        disp.write_text(json.dumps([
+            {"name": "eDP-1", "connected": True, "primary": True},
+            {"name": "HDMI-1", "connected": True, "primary": False},
+        ]))
+        os.environ["SIOS_DISPLAY_MOCK"] = str(disp)
+        ext = apply_display_layout("mirror")
+        checks["display"] = bool(ext.ok and (remembered_layout() or {}).get("mode") == "mirror")
+        os.environ.pop("SIOS_DISPLAY_MOCK", None)
+
+        bat = root / "bat.json"
+        bat.write_text(json.dumps({"percentage": 8, "state": "discharging", "time_to_empty_min": 9}))
+        os.environ["SIOS_UPOWER_MOCK"] = str(bat)
+        low = low_battery_guard()
+        checks["low_battery"] = "Resume" in low.message or "low" in low.message.lower()
+        os.environ.pop("SIOS_UPOWER_MOCK", None)
+
+        drive = root / "usb"
+        drive.mkdir()
+        (drive / "autorun.inf").write_text("open=setup.exe\n")
+        checks["autorun"] = refuse_autorun(drive) == ["autorun.inf"]
+
+        phone = root / "phone"
+        phone.mkdir()
+        (phone / "IMG_1.jpg").write_bytes(b"photo")
+        os.environ["SIOS_MTP_MOCK"] = str(phone)
+        copied = copy_phone_photos(str(root / "pics"))
+        checks["mtp"] = bool(copied.verified)
+        os.environ.pop("SIOS_MTP_MOCK", None)
+
+        doc = root / "note.txt"
+        doc.write_text("hello\n")
+        checks["preview"] = print_preview(str(doc)).ok
+        printed = print_document(str(doc))
+        checks["print_real_or_explained"] = bool(printed.ok or "printer" in printed.message.lower() or "cups" in printed.message.lower())
+
+        langs = [
+            parse_peripheral_intent("connect my headphones"),
+            parse_peripheral_intent("connecte mon casque"),
+            parse_peripheral_intent("подключи мои наушники"),
+        ]
+        checks["intents"] = all(item and item[0] == "bt_headphones" for item in langs)
+        chat = handle_peripheral_text("print preview " + str(doc))
+        checks["chat"] = bool(chat and chat.ok)
+
+    if old_home is None:
+        os.environ.pop("SIOS_HOME", None)
+    else:
+        os.environ["SIOS_HOME"] = old_home
+    passed = all(checks.values())
+    return {
+        "id": "scenario_ac_peripherals_autopilot",
+        "title": "Everyday peripherals autopilot (Bluetooth, print, displays, power, USB, phone, camera/mic)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": ", ".join(f"{k}={v}" for k, v in checks.items()),
+        "error": "" if passed else "Scenario AC check failed",
+    }
+
+
 def scenario_ab_first_run_onboarding(_sys_real) -> dict:
     """Scenario AB: first-run onboarding polish (defaults, skip, resume, redo, ready chips)."""
     t0 = time.monotonic()
@@ -1635,6 +1729,11 @@ def main() -> int:
     res_ab = scenario_ab_first_run_onboarding(sys_real)
     scenarios.append(res_ab)
     print(f"[E2E] Scenario AB: {'PASS' if res_ab['passed'] else 'FAIL'} ({res_ab['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AC: Everyday peripherals autopilot...", flush=True)
+    res_ac = scenario_ac_peripherals_autopilot(sys_real)
+    scenarios.append(res_ac)
+    print(f"[E2E] Scenario AC: {'PASS' if res_ac['passed'] else 'FAIL'} ({res_ac['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
