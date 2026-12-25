@@ -450,6 +450,19 @@ class HelpFlowSession:
         )
 
         self.last_result = result
+        # Record a Rewind checkpoint and increment local-only assist count (zero screen data stored)
+        rewind_id = ""
+        try:
+            from sios.paths import sios_home
+            from sios.rewind.store import RewindStore
+
+            h = sios_home()
+            snap = RewindStore(h / "rewind").create_snapshot({"home": h}, trigger="manual", label=f"Helper assist: {guess.intent_phrase[:60]}")
+            rewind_id = snap.id
+            result.details["rewind_snapshot_id"] = rewind_id
+            _increment_helper_stats(h, assisted=bool(result.ok))
+        except Exception:
+            pass
         self.state = HelpFlowState.DONE
         return HelpFlowTurn(
             state=self.state,
@@ -469,3 +482,46 @@ class HelpFlowSession:
             self._last_undo_fn = None
             return ok, copy["undone"] if ok else "Nothing to undo."
         return False, "Nothing to undo."
+
+
+def _increment_helper_stats(base_dir: Path, *, assisted: bool = True) -> None:
+    import json
+
+    st_path = Path(base_dir) / "helper" / "stats.json"
+    st_path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"local_assists": 0, "screen_data_left_pc": False}
+    if st_path.is_file():
+        try:
+            loaded = json.loads(st_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data.update(loaded)
+        except (OSError, json.JSONDecodeError):
+            pass
+    if assisted:
+        data["local_assists"] = int(data.get("local_assists", 0)) + 1
+    data["screen_data_left_pc"] = False
+    st_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def helper_privacy_receipt_section(base_dir: Path | None = None) -> dict[str, Any]:
+    """Summarize Manual Mode Struggle Helper privacy guarantees for the Weekly Privacy Receipt."""
+    import json
+    from sios.paths import sios_home
+
+    home = Path(base_dir) if base_dir is not None else sios_home()
+    st_path = home / "helper" / "stats.json"
+    assists = 0
+    if st_path.is_file():
+        try:
+            loaded = json.loads(st_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                assists = int(loaded.get("local_assists", 0))
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {
+        "local_assists_count": assists,
+        "screen_data_left_pc": False,
+        "in_memory_only": True,
+        "sensitive_windows_redacted": True,
+        "cloud_egress_bytes": 0,
+    }

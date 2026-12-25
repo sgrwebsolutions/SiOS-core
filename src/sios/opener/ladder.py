@@ -392,15 +392,29 @@ def hardened_open(
             details={"target_detail": target.detail},
         )
 
-    # --- macOS .dmg / .pkg / .app ---
+    # --- macOS .dmg / .pkg / .app (real Info.plist extraction + priority order a/b/c/d, ADR 0066) ---
     if target.kind in ("macos_dmg", "macos_pkg", "macos_app"):
-        app_key, found_apps = _inspect_macos_bundle_or_dmg(path) if path else (target.app, [])
-        alts = _macos_equivalents_for(app_key)
-        app_label = found_apps[0] if found_apps else (app_key or target.name)
+        from sios.opener.universal import inspect_macos_dmg_or_pkg
+
+        meta = inspect_macos_dmg_or_pkg(path) if path else None
+        if meta is not None and not meta.safety_ok:
+            return HardenedOpenResult(
+                ok=False,
+                kind=target.kind,
+                strategy="refused_safety",
+                refused=True,
+                reply=meta.safety_note,
+                safety=verdict.to_dict(),
+            )
+        app_key = meta.normalized_key if meta else target.app
+        app_label = meta.app_name if meta else (app_key or target.name)
+        alts = meta.alternatives if meta else _macos_equivalents_for(app_key)
+        prio = meta.resolution_priority if meta else "guided_fallback"
+        rec_action = meta.recommended_action if meta else (alts[0] if alts else "")
         reply = (
             f"{target.name} is a macOS package ({app_label}). "
-            f"macOS binaries cannot run natively on Linux — instead, here are the best ways to run {app_label} on SiOS: "
-            + "; ".join(alts) + "."
+            f"macOS binaries cannot run natively on Linux — recommended: {rec_action}. "
+            f"Alternatives: " + "; ".join(alts) + "."
         )
         return HardenedOpenResult(
             ok=True,
@@ -410,7 +424,14 @@ def hardened_open(
             alternatives=alts,
             manual_hint=f"7z l '{path}'" if path else "",
             safety=verdict.to_dict(),
-            details={"extracted_apps": found_apps, "app_key": app_key},
+            details={
+                "extracted_apps": [app_label],
+                "app_key": app_key,
+                "bundle_id": meta.bundle_id if meta else "",
+                "version": meta.version if meta else "",
+                "extracted_via": meta.extracted_via if meta else "",
+                "resolution_priority": prio,
+            },
         )
 
     # --- Windows .lnk / .bat / .ps1 (safe scripts that weren't refused as droppers) ---
