@@ -35,33 +35,35 @@ class PeerEndpoint:
         return asdict(self)
 
 
-def attest_model_hash(model_name: str, extra_salt: str = "sios-model-v1") -> str:
-    """Compute deterministic attestation digest for an advertised model (or local GGUF)."""
-    models_dir = Path("/workspace/sios-models")
-    if model_name == "qwen2.5:3b" and (models_dir / "qwen2.5-3b-instruct-q4_k_m.gguf").is_file():
-        p = models_dir / "qwen2.5-3b-instruct-q4_k_m.gguf"
-        h = hashlib.sha256()
-        h.update(str(p.stat().st_size).encode("utf-8"))
-        with p.open("rb") as fh:
-            h.update(fh.read(65536))
-        return h.hexdigest()
-    return hashlib.sha256(f"{extra_salt}:{model_name}".encode("utf-8")).hexdigest()
+def attest_model_hash(model_name: str, *, model_path: Path | str | None = None) -> str:
+    """Compute real SHA-256 attestation digest over an actual model weight file on disk (never hashes model name)."""
+    candidates: list[Path] = []
+    if model_path is not None:
+        candidates.append(Path(model_path))
+    else:
+        models_dir = Path("/workspace/sios-models")
+        if model_name == "qwen2.5:3b":
+            candidates.append(models_dir / "qwen2.5-3b-instruct-q4_k_m.gguf")
+        safe_name = model_name.replace(":", "-").replace("/", "_")
+        candidates.append(models_dir / f"{safe_name}.gguf")
+    target = next((p for p in candidates if p.is_file()), None)
+    if target is None:
+        return ""
+    h = hashlib.sha256()
+    with target.open("rb") as fh:
+        while True:
+            chunk = fh.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _run_ephemeral_compute(
     job_kind: str,
     payload: dict[str, Any],
-    *,
-    cheat_mode: bool = False,
 ) -> tuple[bool, dict[str, Any], str]:
-    """Run deterministic compute/transcode/upscale/sandbox job inside an ephemeral bwrap sandbox."""
-    if cheat_mode:
-        fake = b"FORGED_CHEATER_OUTPUT_999"
-        return True, {
-            "output_b64": base64.b64encode(fake).decode("ascii"),
-            "output_sha256": hashlib.sha256(fake).hexdigest(),
-            "backend": "bwrap",
-        }, ""
+    """Run deterministic compute/transcode/upscale/sandbox job strictly inside an ephemeral bwrap sandbox (fail-closed)."""
 
     td = tempfile.mkdtemp(prefix="sios-power-eph-")
     try:
@@ -98,7 +100,9 @@ def _run_ephemeral_compute(
         (work / "task.py").write_text(script, encoding="utf-8")
 
         bwrap = shutil.which("bwrap")
-        backend = "restricted_tempdir"
+        if not bwrap:
+            return False, {}, "bwrap_unavailable_fail_closed"
+        backend = "bwrap"
         if bwrap:
             cmd = [bwrap, "--die-with-parent", "--new-session", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--cap-drop", "ALL", "--clearenv", "--setenv", "PATH", "/usr/bin:/bin", "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib"]
             if Path("/lib64").exists(): cmd.extend(["--ro-bind", "/lib64", "/lib64"])
@@ -128,14 +132,9 @@ def _run_ephemeral_compute(
             if proc.returncode == 0:
                 backend = "bwrap"
             elif "bwrap:" in (proc.stderr or ""):
-                bwrap = None
+                return False, {}, "bwrap_unavailable_fail_closed: " + (proc.stderr or "")[-200:]
             else:
                 return False, {}, (proc.stderr or proc.stdout or "sandbox error")[-300:]
-        if not bwrap:
-            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(work)}
-            proc = subprocess.run(["python3", "task.py"], cwd=str(work), env=env, capture_output=True, text=True, timeout=25, check=False)
-            if proc.returncode != 0:
-                return False, {}, (proc.stderr or proc.stdout or "compute error")[-300:]
 
         out_bytes = (work / "output.bin").read_bytes()
         return True, {
@@ -159,7 +158,6 @@ class PowerWorkerServer:
         limits: LenderLimits | None = None,
         activity_state_file: Path | None = None,
         models: dict[str, str] | None = None,
-        cheat_mode: bool = False,
         vanish_mid_job: bool = False,
         use_ollama: bool = True,
         base_dir: Path | None = None,
@@ -169,7 +167,6 @@ class PowerWorkerServer:
         self.port = port
         self.monitor = OwnerActivityMonitor(limits=limits or LenderLimits(), state_file=activity_state_file)
         self.models = models if models is not None else {"qwen2.5:3b": attest_model_hash("qwen2.5:3b")}
-        self.cheat_mode = cheat_mode
         self.vanish_mid_job = vanish_mid_job
         self.use_ollama = use_ollama
         self.base_dir = base_dir
@@ -189,6 +186,9 @@ class PowerWorkerServer:
         self._thread = threading.Thread(target=self._accept_loop, daemon=True)
         self._thread.start()
         return self.host, self.port
+
+    def _compute_job(self, job_kind: str, payload: dict[str, Any]) -> tuple[bool, dict[str, Any], str]:
+        return _run_ephemeral_compute(job_kind, payload)
 
     def endpoint(self) -> PeerEndpoint:
         return PeerEndpoint(peer_id=self.peer_id, host=self.host, port=self.port, models=dict(self.models))
@@ -233,7 +233,7 @@ class PowerWorkerServer:
 
             if req_type == "compute":
                 job_kind = str(req.get("job_kind") or "compute")
-                ok, res, err = _run_ephemeral_compute(job_kind, req.get("payload") or {}, cheat_mode=self.cheat_mode)
+                ok, res, err = self._compute_job(job_kind, req.get("payload") or {})
                 allowed2, reason2 = self.monitor.can_lend()
                 if not allowed2:
                     ch.send_msg({"type": "paused", "status": reason2, "peer_id": self.peer_id})

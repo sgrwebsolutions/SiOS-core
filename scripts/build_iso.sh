@@ -65,33 +65,41 @@ mount -t sysfs sys "$ROOTFS/sys"
 chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   python3 python3-minimal python3-cryptography curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps \
+apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps \
   labwc gir1.2-gtk-4.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot alsa-utils libdrm2
 
 # Ensure btrfs is in initramfs for booting installed Btrfs @ subvolume
 grep -qxF btrfs /etc/initramfs-tools/modules || echo btrfs >> /etc/initramfs-tools/modules
 update-initramfs -u -k all
 
-# Create sios user with passwordless sudo
-useradd -m -s /bin/bash -G sudo sios || true
-echo "sios:sios" | chpasswd
-echo "root:sios" | chpasswd
-echo "sios ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/sios
-chmod 440 /etc/sudoers.d/sios
+# Lock root account; create unprivileged sios user (password set during first-boot setup)
+passwd -l root
+useradd -m -s /bin/bash sios || true
+passwd -l sios
 
-# Autologin on tty1 and serial ttyS0 for seamless live boot & testing
+# Narrow allowlisted privilege helper (strict command allowlist)
+mkdir -p /usr/local/libexec
+cat > /usr/local/libexec/sios-priv-helper <<'HELPER_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  apt-update) exec /usr/bin/apt-get update -qq ;;
+  timedatectl-set) exec /usr/bin/timedatectl set-timezone -- "${2:?missing timezone}" ;;
+  nmcli-status) exec /usr/bin/nmcli general status ;;
+  *) echo "Denied: unallowlisted privileged operation" >&2; exit 1 ;;
+esac
+HELPER_EOF
+chown root:root /usr/local/libexec/sios-priv-helper
+chmod 0755 /usr/local/libexec/sios-priv-helper
+echo "sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper" > /etc/sudoers.d/sios-helper
+chmod 440 /etc/sudoers.d/sios-helper
+
+# Unprivileged live session on tty1 (never auto-root login)
 mkdir -p /etc/systemd/system/getty@tty1.service.d
 cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'EOF'
 [Service]
 ExecStart=
-ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
-EOF
-
-mkdir -p /etc/systemd/system/serial-getty@ttyS0.service.d
-cat > /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf <<'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin root --keep-baud 115200,57600,38400,9600 %I vt220
+ExecStart=-/sbin/agetty --autologin sios --noclear %I $TERM
 EOF
 
 # Strip apt caches and docs to keep ISO well under 2 GB

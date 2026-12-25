@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from sios.config import load_config, run_first_boot
 from sios.llm import LLMBackend, MockLLM, ToolCall, select_backend
+from sios.security.broker import PermissionBroker
 from sios.tools import TOOLS, describe_action, tool_catalog
 
 ConfirmFn = Callable[[str], bool]
@@ -65,6 +66,7 @@ class Agent:
             self.confirm = confirm or default_confirm
         self.use_memory = use_memory
         self.history: list[dict[str, Any]] = []
+        self.broker = PermissionBroker(confirm=self.confirm)
 
     # ------------------------------------------------------------ context
 
@@ -189,6 +191,7 @@ class Agent:
             self._log(user_text, reply, ["undo"])
             return AgentTurn(user_text, reply, [reply], getattr(self.backend, "name", "unknown"), ["undo"])
 
+        self.broker = PermissionBroker(confirm=self.confirm)
         self.history.append({"role": "user", "content": user_text})
         native = bool(getattr(self.backend, "supports_native_tools", False))
         tool_results: list[str] = []
@@ -257,23 +260,23 @@ class Agent:
         spec = TOOLS.get(call.name)
         if spec is None:
             return f"I do not have a tool called {call.name}."
-        cfg = load_config()
-        needs_confirm = spec.risk == "confirm" and cfg.get("confirm_risky", True)
-        if spec.risk == "deny":
-            return f"I am not allowed to {describe_action(call.name, call.arguments)}."
-        if needs_confirm:
-            prompt = f"May I {describe_action(call.name, call.arguments)}?"
-            if not self.confirm(prompt):
-                return "Okay, I will not do that."
+        args = call.arguments if isinstance(call.arguments, dict) else {}
+        desc = describe_action(call.name, args)
+        self.broker._confirm = self.confirm
+        decision = self.broker.authorize(call.name, spec.risk, args, desc)
+        if not decision.allowed:
+            return decision.reason
+        import sios.tools as tools_module
+        prev_confirm = tools_module.OPEN_CONFIRM
+        tools_module.OPEN_CONFIRM = self.confirm
         try:
-            args = call.arguments if isinstance(call.arguments, dict) else {}
-            if call.name == "open_anything":
-                import sios.tools as tools_module
-
-                tools_module.OPEN_CONFIRM = self.confirm
-            return spec.handler(args)
+            out = spec.handler(args)
+            self.broker.observe_tool_output(call.name, out)
+            return out
         except Exception as exc:  # Keep the chat alive if a tool fails.
             return f"That action failed: {exc}"
+        finally:
+            tools_module.OPEN_CONFIRM = prev_confirm
 
 
 def build_agent(*, mock: bool = False, auto_confirm: bool = False) -> Agent:

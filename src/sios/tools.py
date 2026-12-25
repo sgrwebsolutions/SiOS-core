@@ -135,7 +135,12 @@ def tool_list_dir(args: dict[str, Any]) -> str:
 
 
 def tool_read_file(args: dict[str, Any]) -> str:
-    path = _resolve_user_path(str(args.get("path") or ""))
+    from sios.security.guard import is_secret_read_path
+    raw_p = str(args.get("path") or "")
+    blocked_sec, why_sec = is_secret_read_path(raw_p)
+    if blocked_sec:
+        return f"I will not read that file: {why_sec}."
+    path = _resolve_user_path(raw_p)
     if not path.is_file():
         return f"{path} is not a readable file."
     if is_system_protected(path) and path.name in {"shadow", "sudoers"}:
@@ -184,8 +189,9 @@ def tool_run_command(args: dict[str, Any]) -> str:
     command = str(args.get("command") or "").strip()
     if not command:
         return "No command was given."
-    from sios.security.guard import EXTENDED_DANGEROUS_SHELL
-    if DANGEROUS_COMMAND.search(command) or EXTENDED_DANGEROUS_SHELL.search(command):
+    from sios.security.guard import is_dangerous_command
+    bad_cmd, _why_cmd = is_dangerous_command(command)
+    if bad_cmd:
         return "I will not run that command because it can damage the machine or expose private secrets."
     try:
         proc = subprocess.run(
@@ -207,13 +213,13 @@ def tool_run_command(args: dict[str, Any]) -> str:
 
 def tool_browse(args: dict[str, Any]) -> str:
     url = str(args.get("url") or "").strip()
-    from sios.security.guard import validate_safe_url
+    from sios.security.guard import safe_urlopen, validate_safe_url
     ok_url, why_url = validate_safe_url(url)
     if not ok_url:
         return f"I will not open that address: {why_url}"
     req = urllib.request.Request(url, headers={"User-Agent": "SiOS/0.1"})
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with safe_urlopen(req, timeout=10) as resp:
             raw = resp.read(200_000)
             content_type = resp.headers.get("Content-Type", "")
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -321,7 +327,7 @@ def tool_run_goal(args: dict[str, Any]) -> str:
         return f"{q.question} ({opts})"
     if plan.blockers:
         return "I cannot finish that yet: " + " ".join(plan.blockers)
-    confirm_fn = OPEN_CONFIRM or (lambda _prompt: True)
+    confirm_fn = OPEN_CONFIRM or (lambda _prompt: False)
     res = engine.execute(plan, confirm=confirm_fn)
     return res.summary
 
@@ -344,11 +350,12 @@ def tool_hive(args: dict[str, Any]) -> str:
 
     action = str(args.get("action") or "status").strip().lower()
     level = str(args.get("level") or "").strip().lower()
-    if level in settings.LEVELS:
-        _, msg = settings.set_level(level, confirm=True)
-        return msg
-    if action in settings.LEVELS:
-        _, msg = settings.set_level(action, confirm=True)
+    target_level = level if level in settings.LEVELS else (action if action in settings.LEVELS else "")
+    if target_level:
+        confirm_fn = OPEN_CONFIRM or (lambda _prompt: False)
+        if not confirm_fn(f"Change Ants sharing level to {target_level}?"):
+            return "Okay, I will not change your Ants sharing level."
+        _, msg = settings.set_level(target_level, confirm=True)
         return msg
     if action == "shared":
         return privacy.format_shared(node.HiveLog(node.log_dir()))
@@ -515,7 +522,7 @@ TOOLS: dict[str, ToolSpec] = {
                  _S("Filter.", query="optional name filter")),
         ToolSpec("settings", "Show simple SiOS settings.", "safe", tool_settings),
         ToolSpec("change_setting", "Change a SiOS setting.", "safe", tk.tool_change_setting,
-                 _S("Setting.", name="!confirmations or model", value="!new value")),
+                 _S("Setting.", name="!model", value="!new value")),
         ToolSpec("set_mode", "Switch local or connected improvement mode.", "safe", tool_set_mode,
                  _S("Mode.", mode="!local or connected")),
         ToolSpec("mode_status", "Show the current improvement mode.", "safe", tool_mode_status),

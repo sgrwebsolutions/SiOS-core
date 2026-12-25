@@ -123,3 +123,13 @@ An adversarial review of all subsystems added in ADRs 0063–0069 plus a **1,000
 | SEC-R4-06 | **MEDIUM** | `core/atomic.py` | Symlinked `.bak` or `.lock`/`.part` paths could redirect backup writes or traversal. | Unlinked symlinked `.bak` before backup and skipped symlinks in cleanup. |
 | SEC-R4-07 | **HIGH** | `games/recipes.py` | Unsanitized `game_slug` allowed path traversal; `launch_options`/`env_vars` allowed shell metacharacters & `LD_PRELOAD`. | Added `sanitize_game_slug` and `validate_game_recipe_security`. |
 | SEC-R4-08 | **MEDIUM** | `brain/downloader.py` | Download URL lacked SSRF scheme/private-IP/metadata validation; `.part` file lacked symlink check. | Added `validate_download_url` and refused symlinked `.part` files. |
+
+
+## Audit Remediation Pass 1 (ADR 0073 — 2026-12-25)
+All 6 critical audit findings and both guard bypasses have been remediated and verified by the live adversarial red-team suite (`tests/test_audit_redteam.py`):
+- **Permission Broker & Self-Approval Lock:** `src/sios/security/broker.py` wired into `Agent`; fail-closed when `confirm` is `None`; `confirmations`/`confirm_risky` permanently locked out of `change_setting`; `run_goal` and `hive_control` level changes gated.
+- **Live Prompt-Injection Taint Gate & Secret-File Block:** `read_file` resolves symlinks via `os.path.realpath` and blocks `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.config/gh`, `/etc/shadow`, `$SIOS_HOME/keys`, `*.pem`, `*.key`; untrusted tool outputs taint the `Agent` turn and trigger `enforce_untrusted_action_gate`.
+- **Local Mode Cloud Hard-Block:** `select_backend` and `OpenAICompatLLM` refuse remote cloud APIs in Local mode even if `OPENAI_API_KEY` is set and Ollama is down.
+- **Fail-Closed Bubblewrap & Un-Forgeable Ants / Borrow Power:** Removed un-isolated subprocess fallbacks in `ants/verifier.py`, `goals/sandbox.py`, and `power/worker.py`; killed self-reported peer voting in `updates/chain.py` (requires registered `trusted_peers` + pinned maintainer root key); deleted `cheat_mode` and home-made XOR cipher fallback; real weight-file SHA-256 attestation.
+- **ISO Hardening:** Removed `root:sios`, `sios:sios`, auto-root login, and blanket `NOPASSWD:ALL` from `scripts/build_iso.sh`; locked `root` and added narrow allowlisted `/usr/local/libexec/sios-priv-helper`.
+- **Command & SSRF Guards:** Fixed `rm -r -f ~` / `find ~ -delete` / `"add"` false positive in `is_dangerous_command`; added integer/short/IPv6-mapped IP normalization, DNS resolution, and redirect-hop checking in `validate_safe_url` / `safe_urlopen`.

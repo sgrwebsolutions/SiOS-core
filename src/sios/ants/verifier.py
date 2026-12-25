@@ -10,7 +10,9 @@ current version on this machine and the scoreboard does not go down.
 
 from __future__ import annotations
 
+import json
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -60,6 +62,14 @@ def sandbox_retest(packet: dict[str, Any], root: Path | None = None) -> dict[str
         from sios.opener.hiverecipes import verify_recipe
 
         return verify_recipe(packet)
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return {
+            "verdict": "fail",
+            "reason": "bwrap_unavailable_fail_closed",
+            "stage": "sandbox",
+            "executed": False,
+        }
     parent = Path(tempfile.mkdtemp(prefix="sios-hive-verify-"))
     copy = parent / "tree"
     try:
@@ -68,38 +78,90 @@ def sandbox_retest(packet: dict[str, Any], root: Path | None = None) -> dict[str
             copy,
             ignore=shutil.ignore_patterns(".git", ".sios", ".sios-demo", ".sios-state", "__pycache__", "*.pyc", ".venv", "*.egg-info"),
         )
-        proposal = Proposal(
-            id="hive-" + str(body.get("title", "improvement"))[:40].replace(" ", "-"),
-            description=str(body.get("title", "")),
-            files=dict(body["files"]),
-            source="hive",
+        prop_payload = {
+            "id": "hive-" + str(body.get("title", "improvement"))[:40].replace(" ", "-"),
+            "description": str(body.get("title", "")),
+            "files": dict(body["files"]),
+            "source": "hive",
+        }
+        (parent / "proposal.json").write_text(json.dumps(prop_payload), encoding="utf-8")
+        runner = (
+            "import json, pathlib, sys\n"
+            "sys.path.insert(0, '/work/tree/src')\n"
+            "from sios.improve import Proposal, run_improvement_cycle\n"
+            "p = json.loads(pathlib.Path('/work/proposal.json').read_text(encoding='utf-8'))\n"
+            "prop = Proposal(id=p['id'], description=p['description'], files=p['files'], source=p['source'])\n"
+            "res = run_improvement_cycle(prop, root=pathlib.Path('/work/tree'), use_scoreboard=True, require_improvement=True)\n"
+            "before = res.details.get('scoreboard_before') or {}\n"
+            "after = res.details.get('scoreboard_after') or {}\n"
+            "out = {'accepted': res.accepted, 'tests_passed': res.tests_passed, 'reason': res.reason, 'baseline_score': res.baseline_score, 'candidate_score': res.candidate_score, 'before': before.get('score'), 'after': after.get('score')}\n"
+            "pathlib.Path('/work/result.json').write_text(json.dumps(out), encoding='utf-8')\n"
         )
-        result = run_improvement_cycle(proposal, root=copy, use_scoreboard=True, require_improvement=True)
-        before = result.details.get("scoreboard_before") or {}
-        after = result.details.get("scoreboard_after") or {}
-        regressed = bool(before) and bool(after) and after.get("score", 0) < before.get("score", 0) - 1e-9
-        # pass: strictly better here. neutral: works but not better here (for
-        # example this bee already has it), so it is not a vote against it.
-        # fail: broken, rejected by the checks, or worse than the current version.
-        if result.accepted:
+        (parent / "run_verify.py").write_text(runner, encoding="utf-8")
+        cmd = [
+            bwrap,
+            "--die-with-parent", "--new-session",
+            "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--unshare-net",
+            "--cap-drop", "ALL", "--clearenv",
+            "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin",
+            "--setenv", "HOME", "/tmp",
+            "--setenv", "SIOS_HOME", "/tmp/sios-home",
+            "--setenv", "SIOS_LLM", "mock",
+            "--ro-bind", "/usr", "/usr",
+            "--ro-bind", "/lib", "/lib",
+        ]
+        if Path("/lib64").exists():
+            cmd.extend(["--ro-bind", "/lib64", "/lib64"])
+        if Path("/bin").exists():
+            cmd.extend(["--ro-bind", "/bin", "/bin"])
+        if Path("/etc").exists():
+            cmd.extend(["--ro-bind", "/etc", "/etc"])
+        cmd.extend([
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--bind", str(parent), "/work",
+            "--chdir", "/work/tree",
+            "--", "python3", "/work/run_verify.py",
+        ])
+        from sios.security.seccomp_bpf import open_seccomp_bpf_temp
+        bpf_tf = open_seccomp_bpf_temp(wine_compat=False)
+        pass_fds: tuple[int, ...] = ()
+        if bpf_tf is not None:
+            cmd.insert(1, "--seccomp")
+            cmd.insert(2, str(bpf_tf.fileno()))
+            pass_fds = (bpf_tf.fileno(),)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False, pass_fds=pass_fds)
+        finally:
+            if bpf_tf is not None:
+                bpf_tf.close()
+        res_file = parent / "result.json"
+        if proc.returncode != 0 or not res_file.is_file():
+            return {
+                "verdict": "fail",
+                "reason": "bwrap_unavailable_fail_closed: " + (proc.stderr or proc.stdout or "sandbox_error")[-240:],
+                "stage": "sandbox",
+                "executed": False,
+            }
+        data = json.loads(res_file.read_text(encoding="utf-8"))
+        before_s = data.get("before")
+        after_s = data.get("after")
+        regressed = (before_s is not None) and (after_s is not None) and float(after_s) < float(before_s) - 1e-9
+        if data.get("accepted"):
             verdict = "pass"
-        elif (
-            result.tests_passed
-            and not regressed
-            and result.candidate_score >= result.baseline_score - 1e-9
-        ):
+        elif data.get("tests_passed") and not regressed and float(data.get("candidate_score", 0.0)) >= float(data.get("baseline_score", 0.0)) - 1e-9:
             verdict = "neutral"
         else:
             verdict = "fail"
         return {
             "verdict": verdict,
-            "reason": result.reason,
+            "reason": str(data.get("reason", "")),
             "stage": "sandbox",
             "executed": True,
-            "workload_before": round(result.baseline_score, 4),
-            "workload_after": round(result.candidate_score, 4),
-            "scoreboard_before": before.get("score"),
-            "scoreboard_after": after.get("score"),
+            "backend": "bwrap",
+            "workload_before": round(float(data.get("baseline_score", 0.0)), 4),
+            "workload_after": round(float(data.get("candidate_score", 0.0)), 4),
+            "scoreboard_before": before_s,
+            "scoreboard_after": after_s,
         }
     finally:
         shutil.rmtree(parent, ignore_errors=True)

@@ -257,7 +257,7 @@ class UpdateEngine:
             blk = self.chain.find_unit_block(unit.unit_id)
             if blk is not None and not atts:
                 atts = [Attestation(**a) for a in blk.attestations]
-            ok_ants, accepted_atts, why_ants = validate_attestations(unit.unit_id, atts, self.chain.config)
+            ok_ants, accepted_atts, why_ants = validate_attestations(unit.unit_id, atts, self.chain.config, trusted_peers=self.chain.trusted_peers)
             if not ok_ants:
                 return ApplyResult(False, unit.unit_id, "refused", f"Ants consensus failed: {why_ants}", mode)
             ants_proof = {

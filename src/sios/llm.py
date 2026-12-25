@@ -386,6 +386,25 @@ class MockLLM:
         return None
 
 
+class LocalOnlyRefusalLLM(LLMBackend):
+    """Fail-closed local-only backend returned when cloud LLM is requested in Local mode."""
+
+    name = "local_only"
+    supports_native_tools = False
+
+    def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> LLMResponse:
+        return LLMResponse(
+            text="Local mode is active: cloud AI backends (like OpenAI) are blocked. Start Ollama locally or switch to Hybrid/Cloud mode explicitly.",
+            tool_calls=[],
+            backend=self.name,
+        )
+
+
+def _is_remote_url(url: str) -> bool:
+    low = (url or "").strip().lower()
+    return not (low.startswith("http://127.0.0.1") or low.startswith("http://localhost") or low.startswith("http://[::1]"))
+
+
 class OpenAICompatLLM:
     """OpenAI-compatible HTTP backend (OpenAI, Ollama /v1, llama.cpp server, etc.)."""
 
@@ -753,19 +772,25 @@ def select_backend(force: str | None = None) -> LLMBackend:
         backend.model_pinned = bool(model)
         return backend
 
+    local_only = str(cfg.get("mode") or "local").strip().lower() == "local"
+
     if choice in {"openai", "remote"}:
         url = base_url or "https://api.openai.com/v1"
+        if local_only and _is_remote_url(url):
+            return LocalOnlyRefusalLLM()
         return OpenAICompatLLM(url, model or "gpt-4o-mini", api_key=api_key, name="openai")
 
     if choice == "ollama":
         backend = ollama_backend(require_enabled=False)
         if backend:
             return backend
+        if local_only:
+            return LocalOnlyRefusalLLM() if api_key else MockLLM()
         if api_key:
             return OpenAICompatLLM(base_url or "https://api.openai.com/v1", model or "gpt-4o-mini", api_key=api_key, name="openai")
         return MockLLM()
 
-    # auto: local model sized for this hardware tier -> remote API -> mock
+    # auto: local model sized for this hardware tier -> (remote API ONLY if not in local mode) -> mock
     if not adaptive:
         try:
             from sios.hardware import adapt, detect_hardware
@@ -776,7 +801,7 @@ def select_backend(force: str | None = None) -> LLMBackend:
     backend = ollama_backend(require_enabled=True)
     if backend:
         return backend
-    if api_key:
+    if api_key and not local_only:
         url = base_url or "https://api.openai.com/v1"
         return OpenAICompatLLM(url, model or "gpt-4o-mini", api_key=api_key, name="openai")
-    return MockLLM()
+    return LocalOnlyRefusalLLM() if (api_key and local_only) else MockLLM()

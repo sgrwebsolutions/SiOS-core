@@ -132,13 +132,31 @@ class Attestation:
         return att
 
 
+def verify_official_update_signature(
+    unit_body: dict[str, Any],
+    sig: str,
+    alg: str,
+    *,
+    pinned_maintainer_pub: str,
+) -> tuple[bool, str]:
+    """Verify an official OS update against a pinned maintainer Ed25519 root key."""
+    if not pinned_maintainer_pub or not sig:
+        return False, "missing pinned maintainer key or signature"
+    ok = verify_signature(pinned_maintainer_pub, canonical(unit_body), sig, alg)
+    return (True, "verified by pinned maintainer root key") if ok else (False, "invalid maintainer root signature")
+
+
 def validate_attestations(
     unit_id: str,
     attestations: list[Attestation],
     config: ConsensusConfig | None = None,
+    *,
+    trusted_peers: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[bool, list[Attestation], str]:
-    """Validate a set of attestations with full Sybil, privacy, PoW, subnet & ASN checks."""
+    """Validate peer attestations using ONLY locally registered trusted_peers (never self-reported reputation/age/ASN)."""
     cfg = config or ConsensusConfig()
+    if not trusted_peers:
+        return False, [], "self-reported peer voting rejected (Sybil protection): registered trusted_peers registry required"
     accepted: list[Attestation] = []
     seen_peers: set[str] = set()
     subnet_counts: dict[str, int] = {}
@@ -162,16 +180,24 @@ def validate_attestations(
         # PoW-light anti-spam check
         if not verify_pow_nonce(att.attester_id, unit_id, att.pow_nonce, cfg.pow_difficulty_zeros):
             continue
-        # Reputation & age gate
-        if att.reputation < cfg.min_reputation or att.age_days < cfg.min_age_days:
+        # NEVER trust self-reported reputation, age_days, subnet, or ASN from the packet!
+        reg = trusted_peers.get(att.attester_id)
+        if not reg or reg.get("pub") != att.attester_pub:
             continue
-        # /16 subnet dominance cap (stops Sybil floods from one subnet!)
-        if subnet_counts.get(att.ip_subnet_16, 0) >= cfg.max_per_subnet16:
+        reg_rep = float(reg.get("reputation", 0.0))
+        reg_age = int(reg.get("age_days", 0))
+        reg_sub = str(reg.get("ip_subnet_16", ""))
+        reg_asn = str(reg.get("asn", ""))
+        if reg_rep < cfg.min_reputation or reg_age < cfg.min_age_days:
+            continue
+        if not reg_sub or not reg_asn:
+            continue
+        if subnet_counts.get(reg_sub, 0) >= cfg.max_per_subnet16:
             continue
 
         seen_peers.add(att.attester_id)
-        subnet_counts[att.ip_subnet_16] = subnet_counts.get(att.ip_subnet_16, 0) + 1
-        asns.add(att.asn)
+        subnet_counts[reg_sub] = subnet_counts.get(reg_sub, 0) + 1
+        asns.add(reg_asn)
         accepted.append(att)
 
     if len(accepted) < cfg.min_attestations:
@@ -222,8 +248,9 @@ class AntsChain:
 
     GENESIS_HASH = "0" * 64
 
-    def __init__(self, config: ConsensusConfig | None = None) -> None:
+    def __init__(self, config: ConsensusConfig | None = None, *, trusted_peers: dict[str, dict[str, Any]] | None = None) -> None:
         self.config = config or ConsensusConfig()
+        self.trusted_peers: dict[str, dict[str, Any]] = dict(trusted_peers or {})
         self.blocks: list[UpdateBlock] = []
         self.proposals: dict[str, dict[str, Any]] = {}  # opt-in peer proposals
 
@@ -254,7 +281,7 @@ class AntsChain:
             return False, None, "empty block"
         valid_atts: list[dict[str, Any]] = []
         for uid in unit_ids:
-            ok, accepted, why = validate_attestations(uid, attestations, self.config)
+            ok, accepted, why = validate_attestations(uid, attestations, self.config, trusted_peers=self.trusted_peers)
             if not ok:
                 return False, None, f"unit {uid[:12]} failed consensus: {why}"
             valid_atts.extend(a.to_dict() for a in accepted)
@@ -286,7 +313,7 @@ class AntsChain:
                 return False, 0, f"tampered block_hash at height {idx}"
             atts = [Attestation(**a) for a in blk.attestations]
             for uid in blk.unit_ids:
-                ok, accepted, why = validate_attestations(uid, atts, self.config)
+                ok, accepted, why = validate_attestations(uid, atts, self.config, trusted_peers=self.trusted_peers)
                 if not ok:
                     return False, 0, f"block {idx} consensus invalid: {why}"
                 total_weight += len(accepted)

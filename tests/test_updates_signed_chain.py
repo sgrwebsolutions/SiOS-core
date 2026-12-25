@@ -74,6 +74,17 @@ def _sign_bundle(units: list[UpdateUnit], signers: list[Signer], *, version: int
     return {"targets": t_meta, "snapshot": s_meta, "timestamp": ts_meta}
 
 
+def _register_peers(chain: AntsChain, atts: list[Attestation]) -> None:
+    for a in atts:
+        chain.trusted_peers[a.attester_id] = {
+            "pub": a.attester_pub,
+            "reputation": a.reputation,
+            "age_days": a.age_days,
+            "ip_subnet_16": a.ip_subnet_16,
+            "asn": a.asn,
+        }
+
+
 def _make_diverse_attestations(unit_id: str, count: int, *, pow_diff: int = 1) -> list[Attestation]:
     atts: list[Attestation] = []
     tiers = ("weak", "mid", "strong")
@@ -265,6 +276,7 @@ class SafeSignedUpdatesTests(unittest.TestCase):
         eng = self._engine(gov_mode=ANTS_PRIMARY)
 
         # Ants-only (no Mother TUF bundle) -> MUST REFUSE!
+        _register_peers(eng.chain, atts)
         res = eng.apply_unit(core_unit, ants_attestations=atts)
         self.assertFalse(res.ok)
         self.assertIn("protected core", res.reason.lower())
@@ -272,6 +284,7 @@ class SafeSignedUpdatesTests(unittest.TestCase):
         # Malicious non-core unit EVEN WITH full diverse Ants consensus -> local Safety Gate refuses!
         mal = UpdateUnit(name="evil-skill", kind="skill", version="1.0", files={"skills/bad.py": "import os\nos.system('rm -rf /')\n"})
         mal_atts = _make_diverse_attestations(mal.unit_id, 8)
+        _register_peers(eng.chain, mal_atts)
         res_mal = eng.apply_unit(mal, ants_attestations=mal_atts)
         self.assertFalse(res_mal.ok)
         self.assertIn("safety gate", res_mal.reason.lower())
@@ -296,7 +309,7 @@ class SafeSignedUpdatesTests(unittest.TestCase):
         ]
         ok, accepted, why = validate_attestations(uid, sybils, ConsensusConfig(min_attestations=5, max_per_subnet16=1, pow_difficulty_zeros=1))
         self.assertFalse(ok)
-        self.assertEqual(len(accepted), 1)
+        self.assertEqual(len(accepted), 0)
         self.assertIn("sybil", why.lower())
 
     # 7. Fork resolution (most attested valid chain wins!)
@@ -307,8 +320,10 @@ class SafeSignedUpdatesTests(unittest.TestCase):
 
         u1 = "1" * 64
         u2 = "2" * 64
-        ok_a, _, _ = chain_a.append_block(unit_ids=[u1], attestations=_make_diverse_attestations(u1, 5), proposer_id="pA")
-        ok_b, _, _ = chain_b.append_block(unit_ids=[u2], attestations=_make_diverse_attestations(u2, 9), proposer_id="pB")
+        atts_a = _make_diverse_attestations(u1, 5); _register_peers(chain_a, atts_a)
+        atts_b = _make_diverse_attestations(u2, 9); _register_peers(chain_b, atts_b)
+        ok_a, _, _ = chain_a.append_block(unit_ids=[u1], attestations=atts_a, proposer_id="pA")
+        ok_b, _, _ = chain_b.append_block(unit_ids=[u2], attestations=atts_b, proposer_id="pB")
         self.assertTrue(ok_a and ok_b)
 
         winner, desc = select_canonical_chain([chain_a, chain_b])
@@ -405,6 +420,7 @@ class SafeSignedUpdatesTests(unittest.TestCase):
             )
             for p in peers
         ]
+        _register_peers(chain, atts)
         ok_blk, blk, _ = chain.append_block(unit_ids=[unit.unit_id], attestations=atts, proposer_id=peers[0]["signer"].node_id)
         self.assertTrue(ok_blk and blk is not None)
         ok_ch, weight, _ = chain.verify_chain()
