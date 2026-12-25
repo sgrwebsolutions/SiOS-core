@@ -477,6 +477,15 @@ class BreathShellServer:
                     if prof in ("owner", "family_member", "guest"):
                         bridge.family_profile = prof
                     self._send_json(200, {"ok": True, "active_profile": bridge.family_profile})
+                elif path == "/api/files/search":
+                    from sios.files.index import LocalFileIndex
+
+                    hits = LocalFileIndex(base_dir=bridge.base_dir).search(str(data.get("query", "")), limit=int(data.get("limit", 10)))
+                    self._send_json(200, {"ok": True, "hits": hits})
+                elif path == "/api/files/clean":
+                    from sios.files.organizer import plan_folder_cleanup
+
+                    self._send_json(200, plan_folder_cleanup(str(data.get("folder", str(bridge.base_dir)))))
                 elif path == "/api/app-maker":
                     self._send_json(200, {"ok": True, "status": "scaffolded", "app": str(data.get("description", "Quick Note"))})
                 else:
