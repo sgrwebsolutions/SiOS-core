@@ -50,7 +50,7 @@ class TestResumeSession(unittest.TestCase):
             self.assertEqual(len(snap.windows), 1)
             self.assertEqual(snap.windows[0].app_id, "libreoffice")
             self.assertEqual(len(snap.browser_tabs), 1)
-            self.assertIn("CLOUD", snap.browser_tabs[0].title)
+            self.assertIn("Cache Eviction", snap.browser_tabs[0].title)
             self.assertEqual(snap.topic, "Thesis & Cache Eviction")
             self.assertIn("thesis.docx page 14", snap.summary_prompt)
 

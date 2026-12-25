@@ -13,7 +13,7 @@
     "sealed_ratio": 0.3
   },
   "sha256": {
-    "tests/bench/heldout_tuning.json": "5fd38894849a77001a85e94b233208b0118e8028573c8d3e4dcee0b911397752",
+    "tests/bench/heldout_tuning.json": "02cc3150bd223cb404d829c72e3223a0c13ba7a2d94addea0d024de28884de14",
     "tests/bench/heldout_sealed.json": "fe291d329e28994cf2388c71ab5d93f8d7870a517fb8223279132352dd71745a"
   }
 }
