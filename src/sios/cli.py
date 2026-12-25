@@ -1233,6 +1233,7 @@ def build_parser() -> argparse.ArgumentParser:
             "your-apps",
             "power",
             "resume",
+            "offline",
         ],
     )
     p_ui.add_argument("--state-file", help="Path to a text file watched for live screen switches")
