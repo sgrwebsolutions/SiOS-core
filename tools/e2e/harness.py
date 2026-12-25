@@ -919,14 +919,14 @@ def scenario_r_app_maker(sys_real: RealGoalSystem) -> dict[str, Any]:
     }
 
 
-def scenario_s_borrow_power(sys_real: RealSystemAdapter) -> dict[str, Any]:
+def scenario_s_borrow_power(sys_real: RealGoalSystem) -> dict[str, Any]:
     """Scenario S: Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine)."""
     t0 = time.monotonic()
-    import base64
+    import base64, tempfile
     from sios.power import FairShareLedger, PowerWorkerServer, borrow_deterministic_job, read_power_privacy_log
-    eng = GoalEngine(sys_real)
-    g1 = eng.run("borrow power", auto_confirm=True)
-    g2 = eng.run("lend my GPU at night", auto_confirm=True)
+    eng = GoalEngine(system=sys_real)
+    g1 = eng.execute(eng.resolve("borrow power"), confirm=lambda _m: True)
+    g2 = eng.execute(eng.resolve("lend my GPU at night"), confirm=lambda _m: True)
     with tempfile.TemporaryDirectory() as td:
         base = Path(td)
         sf = base / "idle.json"
@@ -943,15 +943,16 @@ def scenario_s_borrow_power(sys_real: RealSystemAdapter) -> dict[str, Any]:
                 redundant_peers=2, ledger=led, base_dir=base,
             )
             ok = bool(g1.ok and g2.ok and res.ok and "e2e-cheat" in res.cheaters_detected and led.is_banned("e2e-cheat") and len(read_power_privacy_log(base)) >= 3)
-            evidence = f"g1={g1.ok}, g2={g2.ok}, verified={res.verified_by_peers}, cheaters={res.cheaters_detected}, ms={res.duration_ms}"
+            summary = f"g1={g1.ok}, g2={g2.ok}, verified={res.verified_by_peers}, cheaters={res.cheaters_detected}, ms={res.duration_ms}"
         finally:
             for w in (wc, w1, w2): w.stop()
     return {
-        "id": "S",
-        "name": "Borrow Power from the Network (encrypted redundant verify + cheater ban)",
+        "id": "scenario_s_borrow_power",
+        "title": "Borrow Power from the Network (encrypted redundant verify + cheater ban + Goal Engine)",
         "passed": ok,
         "duration_s": round(time.monotonic() - t0, 2),
-        "evidence": evidence,
+        "summary": summary,
+        "error": "" if ok else summary,
     }
 
 def main() -> int:
