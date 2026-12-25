@@ -133,7 +133,9 @@ class EndpointingStateMachine:
         frame_ms: int = 30,
         pre_roll_ms: int = 300,
         min_speech_ms: int = 180,
-        silence_timeout_ms: int = 660,
+        silence_timeout_ms: int = 450,
+        adaptive: bool = True,
+        short_utterance_timeout_ms: int = 600,
         max_utterance_ms: int = 15000,
         vad: VoiceActivityDetector | None = None,
     ) -> None:
@@ -141,6 +143,11 @@ class EndpointingStateMachine:
         self.pre_roll_frames = max(1, int(pre_roll_ms // self.frame_ms))
         self.min_speech_frames = max(1, int(min_speech_ms // self.frame_ms))
         self.silence_timeout_frames = max(1, int(silence_timeout_ms // self.frame_ms))
+        self.adaptive = bool(adaptive)
+        self.short_utterance_frames = max(1, int(900 // self.frame_ms))
+        self.short_utterance_timeout_frames = max(
+            self.silence_timeout_frames, int(short_utterance_timeout_ms // self.frame_ms)
+        )
         self.max_utterance_frames = max(10, int(max_utterance_ms // self.frame_ms))
         self.vad = vad or VoiceActivityDetector()
 
@@ -149,6 +156,20 @@ class EndpointingStateMachine:
         self._buffer: list[bytes] = []
         self._speech_frames = 0
         self._silence_frames = 0
+
+    @property
+    def silence_frames(self) -> int:
+        return self._silence_frames
+
+    @property
+    def hangover_ms(self) -> float:
+        return float(self.silence_timeout_frames * self.frame_ms)
+
+    def buffered_pcm(self) -> bytes:
+        return b"".join(self._buffer)
+
+    def buffered_frame_count(self) -> int:
+        return len(self._buffer)
 
     def reset(self) -> None:
         self.state = EndpointState.SILENCE
@@ -178,8 +199,14 @@ class EndpointingStateMachine:
         else:
             self._silence_frames += 1
 
+        # Adaptive endpointing (ADR 0058): short utterances (< 0.9 s of speech,
+        # e.g. "yes" followed by a pause) get a longer hangover so they are not
+        # cut mid-phrase; longer commands end after the tighter 450 ms hangover.
+        timeout_frames = self.silence_timeout_frames
+        if self.adaptive and self._speech_frames < self.short_utterance_frames:
+            timeout_frames = self.short_utterance_timeout_frames
         reached_end = (
-            self._silence_frames >= self.silence_timeout_frames
+            self._silence_frames >= timeout_frames
             or len(self._buffer) >= self.max_utterance_frames
         )
         if reached_end:

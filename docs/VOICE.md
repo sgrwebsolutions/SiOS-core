@@ -56,3 +56,27 @@ Measured on this CPU-only Linux box using **real synthesized TTS audio** fed int
 - **No physical microphone exists on this CI/build box.** All acoustic measurements above used **synthetic TTS loopback audio** (Supertonic 3 / Piper WAVs converted to 16 kHz mono PCM and streamed through VAD -> Wake -> `faster-whisper` -> Goal Engine -> TTS).
 - Real-world room acoustics, far-field reverberation, speaker-to-mic acoustic echo cancellation (AEC during barge-in), background TV/music false-wake testing, and real PipeWire/ALSA mic latency must be validated on a physical test PC with a real microphone and speakers.
 - E2E latencies on this box reflect the locally cached `faster-whisper small` CPU int8 model; weak/mid PCs with `tiny` cached will achieve lower STT latency.
+
+## 9. Voice Response Latency (ADR 0058)
+
+Measured by `tests/bench/voice_latency_bench.py before|after`. End of speech -> first TTS audio, median of 9 runs per tier (EN/FR/RU synthesized with Supertonic, real endpointer, real faster-whisper, real Goal Engine, real TTS). The endpointer hangover is real-time wait; speculative STT overlap was measured with real threads and real-time pacing.
+
+| Tier | Before (ms) | After, novel reply (ms) | After, cached/prewarmed reply (ms) | After, instant earcon (ms) | Target |
+|---|---|---|---|---|---|
+| weak | 4416 | 1936 | 1857 | 1856 | <= 2500 |
+| mid | 3897 | 2051 | 1390 | 1389 | <= 1500 |
+| strong | 3973 | 1915 | 1261 | 1260 | <= 1500 |
+
+Stage medians, before -> after (ms):
+
+| Tier | Endpoint wait | STT | STT exposed after hangover | Goal | TTS first chunk |
+|---|---|---|---|---|---|
+| weak | 660 -> 450 | 3148 -> 1748 | 3148 -> 1387 | 56 -> 53 | 619 -> 78 (Piper) |
+| mid | 660 -> 450 | 1789 -> 1236 | 1789 -> 850 | 54 -> 52 | 1370 -> 640 (Supertonic) |
+| strong | 660 -> 450 | 1631 -> 1137 | 1631 -> 777 | 51 -> 53 | 1639 -> 633 (Supertonic) |
+
+Notes:
+- Novel replies on mid/strong still pay ~600 ms of resident Supertonic synthesis (10 steps, locked voice), so they land around 1.9–2.1 s. Replies already in the in-memory cache, and the instant earcon, meet <= 1.5 s.
+- The previous ADR 0057 figure (3.1–3.5 s) did not include the 660 ms hangover; the "before" column here does.
+- FR clips synthesized by the English Supertonic voice are transcribed as "Salut SiOS due to music" by `small` in both before and after; this is a synthetic-pronunciation limitation, not a latency-path regression.
+- All audio is synthetic. Real microphone latency, echo and room noise are not measured.
