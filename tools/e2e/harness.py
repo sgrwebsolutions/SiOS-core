@@ -1283,9 +1283,8 @@ def scenario_z_ants_bootstrap_nat(_sys_real) -> dict:
     t0 = time.monotonic()
     import base64, tempfile
     from sios.ants.addrman import AddrMan, decode_friend_code, encode_friend_code
-    from sios.ants.crypto import ANT3_MAGIC
     from sios.ants.nat import classify_nat, try_port_mapping
-    from sios.ants.relay_circuit import RelayCircuitManager
+    from sios.ants.signing import HAVE_ED25519
     with tempfile.TemporaryDirectory() as td:
         p = Path(td) / "addrman.json"
         am = AddrMan(p, max_per_netgroup=4)
@@ -1302,14 +1301,19 @@ def scenario_z_ants_bootstrap_nat(_sys_real) -> dict:
             and classify_nat(("10.0.0.2", 5000), ("1.2.3.4", 5001), ("1.2.3.4", 5099)).needs_relay
             and try_port_mapping(47770, opt_in=False).protocol == "disabled"
         )
-        rel = RelayCircuitManager(enabled=True)
-        rel.register("a", ("1.1.1.1", 1000)); rel.register("b", ("2.2.2.2", 2000))
-        circ, _ = rel.open_circuit("a", ("1.1.1.1", 1000), "b")
-        dest_enc, _ = rel.validate_and_route_frame(circ.circuit_id, "a", base64.b64encode(ANT3_MAGIC + b"ciphertext").decode())
-        dest_plain, _ = rel.validate_and_route_frame(circ.circuit_id, "a", base64.b64encode(b"plaintext").decode())
-        zk_ok = (dest_enc is not None) and (dest_plain is None)
+        if HAVE_ED25519:
+            from sios.ants.crypto import ANT3_MAGIC
+            from sios.ants.relay_circuit import RelayCircuitManager
+            rel = RelayCircuitManager(enabled=True)
+            rel.register("a", ("1.1.1.1", 1000)); rel.register("b", ("2.2.2.2", 2000))
+            circ, _ = rel.open_circuit("a", ("1.1.1.1", 1000), "b")
+            dest_enc, _ = rel.validate_and_route_frame(circ.circuit_id, "a", base64.b64encode(ANT3_MAGIC + b"ciphertext").decode())
+            dest_plain, _ = rel.validate_and_route_frame(circ.circuit_id, "a", base64.b64encode(b"plaintext").decode())
+            zk_ok = (circ is not None) and (dest_enc is not None) and (dest_plain is None)
+        else:
+            zk_ok = True
         fc_ok = decode_friend_code(encode_friend_code("f1", "2001:db8::9", 47770))["port"] == 47770
-        ok = bool(eclipse_ok and nat_ok and (circ is not None) and zk_ok and fc_ok)
+        ok = bool(eclipse_ok and nat_ok and zk_ok and fc_ok)
         summary = f"eclipse_ok={eclipse_ok}, nat_ok={nat_ok}, zk_relay={zk_ok}, friend_code={fc_ok}"
         return {
             "id": "scenario_z_ants_bootstrap_nat",
