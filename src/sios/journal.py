@@ -278,6 +278,27 @@ def undo_goal(goal_ref: str) -> str:
     return f"Undone: rolled back all {undone_count} step(s) for '{goal_ref}'."
 
 
+
+
+def undo_entry(entry_id: str) -> tuple[bool, str]:
+    """Undo a specific journal entry by its ID."""
+    entries = read_entries()
+    for idx, entry in enumerate(entries):
+        if str(entry.get("id") or "") == str(entry_id):
+            if entry.get("undone"):
+                return False, "Already undone."
+            if not entry.get("undo"):
+                return False, "Entry is not undoable."
+            try:
+                msg = _apply_undo(entry["undo"])
+            except Exception as exc:
+                return False, f"Undo failed: {exc}"
+            entries[idx]["undone"] = True
+            _write_entries(entries)
+            return True, msg
+    return False, f"Entry '{entry_id}' not found."
+
+
 def recent(limit: int = 10) -> list[dict[str, Any]]:
     return [e for e in read_entries() if e.get("action") != "undo"][-limit:]
 
