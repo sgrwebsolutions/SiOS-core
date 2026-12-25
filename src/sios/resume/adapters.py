@@ -212,7 +212,7 @@ def collect_wine_sessions(proc_root: Path = Path("/proc"), *, uid: int | None = 
                 continue
             cmdline = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore").split("\x00")
             exe = next((a for a in cmdline if a.lower().endswith(".exe")), "")
-            if not exe or exe.lower().endswith(("services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "explorer.exe", "conhost.exe")):
+            if not exe or exe.lower().endswith(("services.exe", "winedevice.exe", "plugplay.exe", "svchost.exe", "rpcss.exe", "explorer.exe", "conhost.exe", "start.exe", "wineboot.exe", "winemenubuilder.exe")):
                 continue
             env_raw = (entry / "environ").read_bytes().decode("utf-8", errors="ignore").split("\x00")
             prefix = ""

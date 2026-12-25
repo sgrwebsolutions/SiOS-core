@@ -955,6 +955,44 @@ def scenario_s_borrow_power(sys_real: RealGoalSystem) -> dict[str, Any]:
         "error": "" if ok else summary,
     }
 
+def scenario_t_resume_session(sys_real: RealGoalSystem) -> dict[str, Any]:
+    """Scenario T: Pick Up Where I Left Off (crash recovery + privacy filter + topic/time search + Goal Engine)."""
+    t0 = time.monotonic()
+    import tempfile
+    from sios.resume import BrowserTab, DocumentEntry, SessionStore, WindowEntry, WineSessionEntry, export_encrypted_handoff, import_encrypted_handoff
+    with tempfile.TemporaryDirectory() as td:
+        store = SessionStore(Path(td))
+        snap = store.record_snapshot(
+            timestamp="2026-12-22T15:00:00+00:00",
+            documents=[DocumentEntry(path="/tmp/thesis.docx", app="libreoffice", page=14, unsaved_recovery_hint="AutoRecovery lockfile")],
+            browser_tabs=[
+                BrowserTab(url="https://example.org/cloud", title="Cache Eviction Study"),
+                BrowserTab(url="https://bank.local", title="Incognito — Secret Bank"),
+            ],
+            windows=[WindowEntry(app_id="keepassxc", title="Vault.kdbx")],
+            wine_sessions=[WineSessionEntry(prefix="/tmp/wpfx", exe="rok.exe", title="rok.exe")],
+        )
+        assert snap is not None
+        # Crash simulation: do not call mark_clean_shutdown()
+        unclean = store.detect_unclean_shutdown()
+        lat = store.latest()
+        tue = store.find_sessions("what was I doing Tuesday afternoon?")
+        rep_weak = store.restore_session(snap, local_ram_gb=4.0, confirm_heavy=False, dry_run=True)
+        blob = export_encrypted_handoff(snap, b"e2e-pair-key")
+        s2 = import_encrypted_handoff(blob, b"e2e-pair-key")
+        eng = GoalEngine(system=sys_real)
+        g = eng.execute(eng.resolve("pick up where I left off"), confirm=lambda _m: True)
+        ok = bool(unclean and lat and lat.crash_recovery and len(snap.browser_tabs) == 1 and len(snap.windows) == 0 and len(tue) == 1 and len(rep_weak.skipped_heavy) >= 2 and s2.session_id == snap.session_id and g.ok)
+        summary = f"unclean={unclean}, tabs={len(snap.browser_tabs)}, wins={len(snap.windows)}, tue={len(tue)}, skipped_heavy={len(rep_weak.skipped_heavy)}, goal={g.ok}"
+    return {
+        "id": "scenario_t_resume_session",
+        "title": "Pick Up Where I Left Off (crash recovery + privacy filter + weak-PC guard + Goal Engine)",
+        "passed": ok,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": summary,
+        "error": "" if ok else summary,
+    }
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -1063,6 +1101,11 @@ def main() -> int:
     res_s = scenario_s_borrow_power(sys_real)
     scenarios.append(res_s)
     print(f"[E2E] Scenario S: {'PASS' if res_s['passed'] else 'FAIL'} ({res_s['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario T: Pick Up Where I Left Off...", flush=True)
+    res_t = scenario_t_resume_session(sys_real)
+    scenarios.append(res_t)
+    print(f"[E2E] Scenario T: {'PASS' if res_t['passed'] else 'FAIL'} ({res_t['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
