@@ -477,6 +477,20 @@ class BreathShellServer:
                     if prof in ("owner", "family_member", "guest"):
                         bridge.family_profile = prof
                     self._send_json(200, {"ok": True, "active_profile": bridge.family_profile})
+                elif path == "/api/clipboard":
+                    from sios.workspace.clipboard import ClipboardStore
+
+                    cb = ClipboardStore(base_dir=bridge.base_dir)
+                    q = str(data.get("query", ""))
+                    self._send_json(200, {"ok": True, "hits": cb.search(q) if q else cb.list_items(), "stats": cb.stats()})
+                elif path == "/api/workspace":
+                    from sios.workspace.modes import ModeController, WorkspaceStore
+
+                    self._send_json(200, {"ok": True, "mode": ModeController(base_dir=bridge.base_dir).current_state(), "workspaces": WorkspaceStore(base_dir=bridge.base_dir).list_workspaces()})
+                elif path == "/api/automations":
+                    from sios.workspace.automations import AutomationEngine
+
+                    self._send_json(200, {"ok": True, "rules": AutomationEngine(base_dir=bridge.base_dir).list_rules()})
                 elif path == "/api/files/search":
                     from sios.files.index import LocalFileIndex
 

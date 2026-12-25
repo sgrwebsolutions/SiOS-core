@@ -2713,6 +2713,70 @@ def scenario_al_chaos_and_resilience(sys_real: Path) -> dict[str, Any]:
 
 
 
+
+
+def scenario_ao_clipboard_workspaces_automations(sys_real: Path) -> dict[str, Any]:
+    """Scenario AO: Secret-Safe Clipboard, Named Workspaces, Focus/Gaming Modes & Local Automations (ADR 0072)."""
+    t0 = time.monotonic()
+    import tempfile
+    from sios.privacy.receipt import build_weekly_receipt, verify_receipt
+    from sios.workspace.automations import AutomationEngine, compile_plain_language_rule
+    from sios.workspace.clipboard import ClipboardStore
+    from sios.workspace.modes import ModeController, WorkspaceStore
+
+    with tempfile.TemporaryDirectory(prefix="sios_e2e_ws_") as td:
+        root = Path(td)
+        base = root / "home"
+        user = root / "user"
+        dl = user / "Downloads"
+        dl.mkdir(parents=True)
+        (dl / "report.pdf").write_bytes(b"%PDF-1.4\n")
+
+        cb = ClipboardStore(base_dir=base, seal_at_rest=True)
+        cb.record("https://sios.local/handbook", now=1000.0)
+        cb.record("4532 0151 1283 0366", now=1001.0)
+        cb.record("ghp_1234567890abcdef1234567890abcdef1234", now=1002.0)
+        cb_ok = (
+            cb.stats(now=1003.0)["secrets_skipped_count"] == 2
+            and bool(cb.search("what was that link I copied?", now=1003.0))
+            and "4532" not in cb.store_path.read_text(encoding="utf-8")
+        )
+
+        ws = WorkspaceStore(base_dir=base)
+        sv = ws.save_workspace("ProjectAlpha setup", apps=["firefox"], active_folder=str(user))
+        rs = ws.restore_workspace("ProjectAlpha setup")
+        ws_ok = sv["ok"] and rs["ok"] and bool(sv["workspace"]["resume_snapshot_id"])
+
+        mc = ModeController(base_dir=base)
+        mc.activate_mode("focus", duration_minutes=45, now=1000.0)
+        exp = mc.current_state(now=1000.0 + 46 * 60)
+        mode_ok = exp["active_mode"] == "normal" and not exp["flags"]["dnd_enabled"]
+
+        eng = AutomationEngine(base_dir=base, user_root=user)
+        no_shell = compile_plain_language_rule("Every time a PDF lands in Downloads, run bash -c rm -rf /") is None
+        added = eng.add_rule_from_text("Every time a PDF lands in Downloads, move it to Documents/PDFs")
+        rid = added["rule"]["id"]
+        ran = eng.run_rule(rid, dry_run=False, now=1005.0)
+        und = eng.undo_last_move_run(rid)
+        auto_ok = no_shell and added["ok"] and ran["moved"] == 1 and und["ok"] and (dl / "report.pdf").exists()
+
+        rec = build_weekly_receipt(base_dir=base)
+        sig_ok, _ = verify_receipt(rec, base_dir=base)
+        wa = rec["payload"]["workspace_and_automations"]
+        priv_ok = sig_ok and wa["clipboard_local_only"] and wa["secrets_skipped_count"] == 2 and wa["cloud_egress_bytes"] == 0
+
+        ok = bool(cb_ok and ws_ok and mode_ok and auto_ok and priv_ok)
+        summary = f"cb={cb_ok} ws={ws_ok} mode={mode_ok} auto={auto_ok} priv={priv_ok}"
+    return {
+        "id": "scenario_ao_clipboard_workspaces_automations",
+        "title": "Secret-Safe Clipboard, Workspaces/Focus Modes & Local Automations (ADR 0072)",
+        "passed": ok,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "summary": summary,
+        "error": "" if ok else summary,
+    }
+
+
 def scenario_an_local_file_intelligence(sys_real: Path) -> dict[str, Any]:
     """Scenario AN: 100% Local File Intelligence & Everyday Organizer (ADR 0071)."""
     t0 = time.monotonic()
@@ -3082,6 +3146,11 @@ def main() -> int:
     res_an = scenario_an_local_file_intelligence(sys_real)
     scenarios.append(res_an)
     print(f"[E2E] Scenario AN: {'PASS' if res_an['passed'] else 'FAIL'} ({res_an['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AO: Secret-Safe Clipboard, Workspaces/Focus Modes & Local Automations...", flush=True)
+    res_ao = scenario_ao_clipboard_workspaces_automations(sys_real)
+    scenarios.append(res_ao)
+    print(f"[E2E] Scenario AO: {'PASS' if res_ao['passed'] else 'FAIL'} ({res_ao['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
