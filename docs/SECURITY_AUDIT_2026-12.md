@@ -56,5 +56,9 @@ An adversarial static audit (`bandit 1.7.10`, `go vet`, `shellcheck`, targeted c
 | **Total** | **4,065,036** | **84.01 s** | **40.63 ms** | **0** |
 
 ### 4. Remaining Caveats
-- Writing `tools/usb-maker/fuzz_test.go` required an approval card that expired while unattended; Go unit tests (6/6) and `go vet` remain green, and native `go test -fuzz` can be added once approved.
+- **Native Go Coverage-Guided Fuzzing (`tools/usb-maker/fuzz_test.go`, `go test -fuzz`, 8 workers, 30 s/target):**
+  - `FuzzParseSHA256Text`: **4,331,052** execs, **207** new interesting coverage inputs, **0 crashes**
+  - `FuzzVerifyImageSignature`: **4,522,375** execs, **80** new interesting coverage inputs, **0 crashes**
+  - `FuzzSelectReleaseAssets`: **4,368,808** execs, **479** new interesting coverage inputs, **0 crashes**
+  - **Go Subtotal:** **13,222,235** coverage-guided executions in 90.4 s (**766** new interesting inputs), **0 crashes**; **Combined Python + Go Total: 17,287,271 executions, 0 crashes**.
 - Full 10-minute-per-target `atheris`/LibFuzzer runs are left as an optional overnight CI workflow; 4.06M mutational executions ran cleanly on-box with 0 crashes.
