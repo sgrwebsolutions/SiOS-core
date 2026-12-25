@@ -20,10 +20,27 @@ func main() {
 	repoFlag := flag.String("repo", DefaultGitHubRepo, "GitHub owner/repo for Releases")
 	tokenFlag := flag.String("token", os.Getenv("GITHUB_TOKEN"), "Optional GitHub token (for private repo)")
 	shaFlag := flag.String("sha256", "", "Expected SHA-256 hex digest of ISO")
+	sigFlag := flag.String("sig", "", "Optional detached Ed25519 signature file (.sig) for ISO")
+	pubKeyFlag := flag.String("pubkey", "", "Optional hex Ed25519 public key to verify --sig")
+	verifyOnlyFlag := flag.Bool("verify-only", false, "Verify ISO hash/signature and exit without writing")
 	yesFlag := flag.Bool("yes", false, "Skip interactive confirmation prompt in CLI mode")
 	allowLoopFlag := flag.Bool("allow-loop", false, "Linux testing only: allow writing to /dev/loop* devices")
 	noOpenFlag := flag.Bool("no-browser", false, "Do not auto-open browser in web UI mode")
 	flag.Parse()
+
+	if *verifyOnlyFlag {
+		if *isoFlag == "" {
+			fmt.Fprintln(os.Stderr, "--verify-only requires --iso <path>")
+			os.Exit(2)
+		}
+		actual, err := VerifyImageBeforeWrite(*isoFlag, *shaFlag, *sigFlag, *pubKeyFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "VERIFY FAILED: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("VERIFY OK: sha256=%s\n", actual)
+		return
+	}
 
 	if *listFlag {
 		drives, err := ListUSBDrives()
@@ -54,6 +71,12 @@ func main() {
 	}
 
 	if *writeFlag {
+		if *isoFlag != "" && (*shaFlag != "" || *sigFlag != "" || *pubKeyFlag != "" || ReleaseImagePubKeyHex != "") {
+			if _, verr := VerifyImageBeforeWrite(*isoFlag, *shaFlag, *sigFlag, *pubKeyFlag); verr != nil {
+				fmt.Fprintf(os.Stderr, "Verification refused write: %v\n", verr)
+				os.Exit(1)
+			}
+		}
 		if err := runCLIWrite(*deviceFlag, *isoFlag, *urlFlag, *repoFlag, *tokenFlag, *shaFlag, *yesFlag, *allowLoopFlag); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)

@@ -34,6 +34,7 @@ type ReleaseInfo struct {
 	ISOURL    string
 	ISOSize   int64
 	SHA256URL string
+	SigURL    string
 }
 
 func parseSHA256Text(text string) (string, error) {
@@ -53,7 +54,7 @@ func parseSHA256Text(text string) (string, error) {
 }
 
 func selectReleaseAssets(rel ghRelease) (*ReleaseInfo, error) {
-	var isoAsset, shaAsset *ghAsset
+	var isoAsset, shaAsset, sigAsset *ghAsset
 	for i := range rel.Assets {
 		a := &rel.Assets[i]
 		lower := strings.ToLower(a.Name)
@@ -62,6 +63,9 @@ func selectReleaseAssets(rel ghRelease) (*ReleaseInfo, error) {
 		}
 		if strings.HasSuffix(lower, ".iso.sha256") || lower == "sha256sums" {
 			shaAsset = a
+		}
+		if strings.HasSuffix(lower, ".iso.sig") || strings.HasSuffix(lower, ".iso.minisig") {
+			sigAsset = a
 		}
 	}
 	if isoAsset == nil {
@@ -75,6 +79,9 @@ func selectReleaseAssets(rel ghRelease) (*ReleaseInfo, error) {
 	}
 	if shaAsset != nil {
 		info.SHA256URL = shaAsset.BrowserDownloadURL
+	}
+	if sigAsset != nil {
+		info.SigURL = sigAsset.BrowserDownloadURL
 	}
 	return info, nil
 }
