@@ -35,8 +35,27 @@ def family_root(base_dir: Path | None = None) -> Path:
     return path
 
 
+SCRYPT_N = 2**14
+SCRYPT_R = 8
+SCRYPT_P = 1
+MAX_PIN_FAILURES = 5
+LOCKOUT_SECONDS = 300
+
+
 def _hash_secret(secret: str, salt: bytes) -> str:
-    return hashlib.pbkdf2_hmac("sha256", secret.encode("utf-8"), salt, 120_000).hex()
+    digest = hashlib.scrypt(
+        secret.encode("utf-8"),
+        salt=salt,
+        n=SCRYPT_N,
+        r=SCRYPT_R,
+        p=SCRYPT_P,
+        dklen=32,
+    )
+    return "scrypt$" + digest.hex()
+
+
+def generate_pin() -> str:
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 def _slug(name: str) -> str:
@@ -58,6 +77,8 @@ class Profile:
     speaker_hint: str = ""
     screen_time_minutes: int | None = None
     created_at: float = field(default_factory=time.time)
+    failed_attempts: int = 0
+    locked_until: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -160,7 +181,27 @@ class FamilyStore:
         if profile is None:
             return False
         salt = bytes.fromhex(profile.pin_salt)
-        return hmac.compare_digest(profile.pin_hash, _hash_secret(pin, salt))
+        stored = profile.pin_hash
+        if stored.startswith("scrypt$"):
+            return hmac.compare_digest(stored, _hash_secret(pin, salt))
+        legacy = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, 120_000).hex()
+        return hmac.compare_digest(stored, legacy)
+
+    def set_pin(self, name: str, pin: str) -> dict[str, Any]:
+        if not pin or len(pin) < 4:
+            return {"ok": False, "message": "PIN or password must be at least 4 characters"}
+        data = self._load()
+        key = name.strip().lower()
+        prof = data.get("profiles", {}).get(key)
+        if prof is None:
+            return {"ok": False, "message": f"No profile named {name}."}
+        salt = secrets.token_bytes(16)
+        prof["pin_salt"] = salt.hex()
+        prof["pin_hash"] = _hash_secret(pin, salt)
+        prof["failed_attempts"] = 0
+        prof["locked_until"] = 0.0
+        self._save(data)
+        return {"ok": True, "message": f"PIN updated for {prof['name']}."}
 
     def request_switch(self, name: str, *, speaker_hint: str = "") -> dict[str, Any]:
         profile = self.get(name)
@@ -184,14 +225,45 @@ class FamilyStore:
         if not pending:
             return {"ok": False, "message": "No profile switch is waiting for a PIN."}
         name = str(pending["name"])
+        key = name.lower()
+        prof = data.get("profiles", {}).get(key) or {}
+        now = time.time()
+        if float(prof.get("locked_until") or 0) > now:
+            wait = int(float(prof["locked_until"]) - now)
+            return {"ok": False, "locked": True, "message": f"Too many wrong PINs. Try again in {wait} seconds."}
         if not self.verify_pin(name, pin):
+            failures = int(prof.get("failed_attempts") or 0) + 1
+            prof["failed_attempts"] = failures
+            locked = False
+            if failures >= MAX_PIN_FAILURES:
+                prof["locked_until"] = now + LOCKOUT_SECONDS
+                prof["failed_attempts"] = 0
+                locked = True
+            data["profiles"][key] = prof
+            self._save(data)
+            if locked:
+                return {"ok": False, "locked": True, "message": "Too many wrong PINs. This profile is locked for 5 minutes."}
             return {"ok": False, "message": "That PIN was not accepted. The profile did not change."}
         profile = self.get(name)
         assert profile is not None
+        prof["failed_attempts"] = 0
+        prof["locked_until"] = 0.0
+        data["profiles"][key] = prof
         self.active_path.write_text(json.dumps({"name": profile.name, "unix_user": profile.unix_user, "role": profile.role}) + "\n", encoding="utf-8")
         data["pending_switch"] = None
         self._save(data)
-        return {"ok": True, "message": f"Switched to {profile.name}.", "profile": profile.name, "unix_user": profile.unix_user}
+        result = {"ok": True, "message": f"Switched to {profile.name}.", "profile": profile.name, "unix_user": profile.unix_user}
+        if self.create_unix_users or os.environ.get("SIOS_FAMILY_SESSION") == "1":
+            try:
+                from sios.family.session import SessionManager
+
+                session = SessionManager(self.root.parent).activate(profile.name, self)
+                result["session"] = session
+                if session.get("session_uid") == session.get("expected_uid"):
+                    result["message"] = f"Switched to {profile.name}. Their session is running as {profile.unix_user}."
+            except Exception as exc:
+                result["session_error"] = str(exc)
+        return result
 
     def active(self) -> dict[str, Any] | None:
         if not self.active_path.is_file():
