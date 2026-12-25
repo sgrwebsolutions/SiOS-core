@@ -169,7 +169,16 @@ def _default_runner(cmd: list[str], env: dict[str, str], timeout_s: float) -> tu
 
 def _is_game_target(target: Target) -> bool:
     hay = f"{target.app} {target.name}".lower()
-    return any(g in hay for g in PROTON_GAMES) or bool(re.search(r"\b(game|dx11|dx12|steam)\b", hay))
+    if any(g in hay for g in PROTON_GAMES) or bool(re.search(r"\b(game|dx11|dx12|steam)\b", hay)):
+        return True
+    try:
+        from sios.goals.games import looks_like_known_game
+
+        stem = re.sub(r"(?i)[-_ ]*(setup|installer|install|win64|x64|gog|offline|\.exe|\.msi)+", " ", hay).strip()
+        stem = re.sub(r"[_-]+", " ", stem).strip()
+        return bool(stem and looks_like_known_game(stem))
+    except Exception:
+        return False
 
 
 def _wine_prefix_path(app_slug: str) -> Path:
@@ -685,6 +694,24 @@ def _run_program_ladder(
         undo_id = f"prefix:{app_slug}"
 
     primary_rung = "proton_game" if _is_game_target(target) else "wine_sandboxed"
+    game_route: dict[str, Any] = {}
+    if primary_rung == "proton_game" and target.path is not None:
+        try:
+            from sios.games.readiness import route_game_exe_installer
+
+            game_route = route_game_exe_installer(target.path)
+            if game_route.get("blocked_by_anticheat"):
+                return HardenedOpenResult(
+                    ok=False,
+                    kind=target.kind,
+                    strategy="proton_anticheat_blocked",
+                    reply=str(game_route.get("message") or "Blocked by kernel anti-cheat."),
+                    refused=True,
+                    tried=["proton_anticheat_blocked"],
+                    safety=verdict.to_dict(),
+                )
+        except Exception:
+            game_route = {}
     extra = list(program_args or [])
     wine_bin = shutil.which("wine") or shutil.which("wine64") or "wine"
     base_cmd = (
@@ -710,6 +737,9 @@ def _run_program_ladder(
     env = _wine_env(prefix, disp)
     if dxvk:
         env["DXVK_HUD"] = "0"
+    if game_route.get("env_vars"):
+        for _k, _v in game_route["env_vars"].items():
+            env[str(_k)] = str(_v)
 
     tried.append(primary_rung)
     if dry_run:

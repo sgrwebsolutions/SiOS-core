@@ -1198,6 +1198,141 @@ def scenario_ag_model_scout_upgrades(_sys_real) -> dict:
     }
 
 
+
+
+def scenario_ah_proton_games(_sys_real) -> dict:
+    """Scenario AH: Proton & Games Compatibility — stores, Proton/DXVK/VKD3D, anti-cheat, recipes, .exe routing, EN/FR/RU & receipt (ADR 0065)."""
+    t0 = time.monotonic()
+    checks: list[dict] = []
+
+    def chk(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    import tempfile
+    from sios.ants.signing import Signer
+    from sios.games import (
+        GameFixRecipe,
+        apply_game_fix_recipe,
+        check_anti_cheat,
+        check_game_readiness,
+        export_compat_dataset,
+        load_game_fix_recipe,
+        lookup_game_compat,
+        sign_compat_dataset,
+        verify_compat_dataset,
+    )
+    from sios.goals.intents import parse_goal_intent
+    from sios.hardware import GpuInfo, HardwareProfile
+    from sios.modes import set_mode
+    from sios.opener.ladder import hardened_open
+    from sios.privacy.receipt import build_weekly_receipt, verify_receipt
+
+    def _hw(ram_gb: int, cores: int, vram_gb: int = 0, vendor: str = "nvidia", gpu_name: str = "RTX 4070", disk_gb: float = 200.0) -> HardwareProfile:
+        gpus = [GpuInfo(name=gpu_name, vendor=vendor, memory_mb=vram_gb * 1024)] if vram_gb > 0 else []
+        return HardwareProfile(
+            hostname="e2e-pc", os_name="Debian", os_version="13", kernel="6.12", arch="x86_64",
+            cpu_model="MockCPU", cpu_cores=cores, cpu_threads=cores,
+            ram_mb=ram_gb * 1024, ram_available_mb=int(ram_gb * 1024 * 0.75),
+            gpus=gpus, storage_total_gb=disk_gb * 2, storage_free_gb=disk_gb,
+        )
+
+    with tempfile.TemporaryDirectory(prefix="sios-e2e-ah-") as td:
+        root = Path(td)
+        home = root / "home"
+        home.mkdir(parents=True, exist_ok=True)
+        old_home = os.environ.get("SIOS_HOME")
+        os.environ["SIOS_HOME"] = str(home)
+        try:
+            # 1. EN / FR / RU intents ("I wanna run Cyberpunk" etc.)
+            i_en = parse_goal_intent("I wanna run Cyberpunk")
+            i_fr = parse_goal_intent("Je veux lancer Cyberpunk")
+            i_ru = parse_goal_intent("Хочу запустить Киберпанк")
+            chk(
+                "intents_en_fr_ru",
+                i_en is not None and i_fr is not None and i_ru is not None
+                and i_en.goal_id == "play_game" and "Everything is ready" in i_en.ready_title
+                and "Tout est prêt" in i_fr.ready_title and "Всё готово" in i_ru.ready_title,
+                "en+fr+ru",
+            )
+
+            # 2. Signed ProtonDB dataset + Local vs Connected lookup
+            ds = export_compat_dataset()
+            signer = Signer.generate()
+            trusted = {signer.node_id: signer.public}
+            env = sign_compat_dataset(ds, signer)
+            bad = json.loads(json.dumps(env))
+            bad["dataset"]["schema_version"] = 999
+            ok_g, _ = verify_compat_dataset(env, trusted)
+            ok_b, _ = verify_compat_dataset(bad, trusted)
+            set_mode("local")
+            _, m_loc = lookup_game_compat("Cyberpunk 2077", online=True, http_get=lambda _u: {"tier": "platinum"})
+            set_mode("connected")
+            e_on, m_on = lookup_game_compat("Cyberpunk 2077", online=True, http_get=lambda _u: {"tier": "platinum"})
+            chk("signed_dataset_and_lookup", ok_g and (not ok_b) and (not m_loc["network_used"]) and m_on["network_used"] and e_on.protondb_tier == "platinum", "verified")
+
+            # 3. Store ambiguity + Readiness across RTX / mid / weak PCs + Anti-cheat
+            hw_rtx = _hw(32, 12, 12, "nvidia", "RTX 4070", 250.0)
+            hw_mid = _hw(16, 6, 6, "amd", "RX 6600", 180.0)
+            hw_weak = _hw(4, 2, 0, "none", "none", 120.0)
+            amb = check_game_readiness("Cyberpunk 2077", hw_rtx, free_disk_gb=250.0)
+            rtx = check_game_readiness("Cyberpunk 2077", hw_rtx, store="steam", free_disk_gb=250.0, controller_probe=lambda: {"detected": True, "devices": ["js0"], "note": "ok"}, lang="en")
+            w3 = check_game_readiness("The Witcher 3", hw_mid, store="gog", free_disk_gb=180.0)
+            weak = check_game_readiness("Cyberpunk 2077", hw_weak, store="steam", free_disk_gb=120.0)
+            val = check_game_readiness("Valorant", hw_rtx, lang="en")
+            chk(
+                "readiness_tiers_and_anticheat",
+                amb.needs_store_choice and rtx.ok and rtx.compat_layer["translator"] == "vkd3d-proton"
+                and w3.compat_layer["translator"] == "dxvk" and weak.compat_layer["performance_tier"] == "struggle"
+                and "will run poorly" in weak.weak_pc_warning and (not val.ok) and val.anti_cheat["blocked"]
+                and check_anti_cheat("Fortnite", lang="fr").blocked,
+                rtx.ready_prompt,
+            )
+
+            # 4. Per-game self-improving fix recipes (apply + reject + canary rollback)
+            rec_ok = apply_game_fix_recipe(
+                GameFixRecipe(game_slug="cyberpunk_2077", game_name="Cyberpunk 2077", proton_version="Proton Experimental", translator="vkd3d-proton", launch_options="gamemoderun %command%", version=1),
+                home=home,
+            )
+            rec_reg = apply_game_fix_recipe(
+                GameFixRecipe(game_slug="cyberpunk_2077", game_name="Cyberpunk 2077", proton_version="Proton 8.0", translator="wined3d", launch_options="bad", version=2),
+                home=home, baseline_probe=lambda _p: 0.9, candidate_probe=lambda _p: 0.2,
+            )
+            rec_can = apply_game_fix_recipe(
+                GameFixRecipe(game_slug="cyberpunk_2077", game_name="Cyberpunk 2077", proton_version="GE-Proton9-22", translator="vkd3d-proton", launch_options="can", version=3),
+                home=home, extra_health_check=lambda: (False, "crash"),
+            )
+            loaded = load_game_fix_recipe("cyberpunk_2077", home=home)
+            chk("per_game_recipes_self_improve", rec_ok["ok"] and rec_reg["status"] == "rejected" and rec_can["status"] == "auto_rolled_back" and loaded is not None and loaded.version == 1, rec_ok["status"])
+
+            # 5. Open-anything routing for Windows .exe game installers + Privacy Receipt
+            cp_exe = root / "Cyberpunk2077_Setup.exe"
+            cp_exe.write_bytes(b"MZ" + b"\x00" * 126)
+            val_exe = root / "Valorant_Installer.exe"
+            val_exe.write_bytes(b"MZ" + b"\x00" * 126)
+            r_cp = hardened_open(str(cp_exe), dry_run=True, use_bwrap=False, use_cgroups=False)
+            r_val = hardened_open(str(val_exe), dry_run=True, use_bwrap=False, use_cgroups=False)
+            chk("open_anything_exe_routing", r_cp.ok and r_cp.strategy == "proton_game" and (not r_val.ok) and r_val.strategy == "proton_anticheat_blocked", f"cp={r_cp.strategy} val={r_val.strategy}")
+
+            receipt = build_weekly_receipt(home)
+            ok_p, _ = verify_receipt(receipt, home)
+            gsec = receipt["payload"].get("games") or {}
+            chk("privacy_receipt_games", ok_p and (not gsec.get("stores_preinstalled")) and gsec.get("per_game_fix_recipes", 0) >= 1, str(gsec))
+        finally:
+            if old_home is None:
+                os.environ.pop("SIOS_HOME", None)
+            else:
+                os.environ["SIOS_HOME"] = old_home
+
+    passed = all(c["ok"] for c in checks)
+    return {
+        "id": "scenario_ah_proton_games",
+        "title": "Scenario AH: Proton & Games Compatibility (Stores, Proton/DXVK/VKD3D, Anti-Cheat, Recipes, .exe Routing)",
+        "passed": passed,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "checks": checks,
+    }
+
+
 def write_markdown(report: dict[str, Any], path: Path) -> None:
     lines = [
         "# SiOS Stage 7 — Real End-to-End Proof Results",
@@ -2316,6 +2451,11 @@ def main() -> int:
     res_ag = scenario_ag_model_scout_upgrades(sys_real)
     scenarios.append(res_ag)
     print(f"[E2E] Scenario AG: {'PASS' if res_ag['passed'] else 'FAIL'} ({res_ag['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AH: Proton & Games Compatibility...", flush=True)
+    res_ah = scenario_ah_proton_games(sys_real)
+    scenarios.append(res_ah)
+    print(f"[E2E] Scenario AH: {'PASS' if res_ah['passed'] else 'FAIL'} ({res_ah['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
