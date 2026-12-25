@@ -1278,6 +1278,48 @@ def scenario_y_code_signing(_sys_real) -> dict:
             "error": "" if ok else summary,
         }
 
+def scenario_z_ants_bootstrap_nat(_sys_real) -> dict:
+    """Scenario Z: Ants Internet Bootstrap & NAT Traversal (anti-eclipse AddrMan + NAT + relay + kill switch)."""
+    t0 = time.monotonic()
+    import base64, tempfile
+    from sios.ants.addrman import AddrMan, decode_friend_code, encode_friend_code
+    from sios.ants.crypto import ANT3_MAGIC
+    from sios.ants.nat import classify_nat, try_port_mapping
+    from sios.ants.relay_circuit import RelayCircuitManager
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "addrman.json"
+        am = AddrMan(p, max_per_netgroup=4)
+        am.add(node_id="h1", host="198.51.1.1", port=47770, source="seed")
+        am.add(node_id="h2", host="198.52.2.2", port=47770, source="seed")
+        am.add(node_id="hv6", host="2001:db8::1", port=47770, source="seed")
+        for i in range(60):
+            am.add(node_id=f"atk{i}", host=f"10.77.0.{i+1}", port=47770, source="pex")
+        am.save()
+        out = AddrMan(p).select_outbound(count=4, prefer_ipv6=True, max_per_netgroup=1)
+        eclipse_ok = out[0].ipv6 and sum(1 for e in out if e.netgroup == "v4:10.77") <= 1
+        nat_ok = (
+            classify_nat(("10.0.0.2", 5000), ("1.2.3.4", 5000), ("1.2.3.4", 5000)).can_direct_punch
+            and classify_nat(("10.0.0.2", 5000), ("1.2.3.4", 5001), ("1.2.3.4", 5099)).needs_relay
+            and try_port_mapping(47770, opt_in=False).protocol == "disabled"
+        )
+        rel = RelayCircuitManager(enabled=True)
+        rel.register("a", ("1.1.1.1", 1000)); rel.register("b", ("2.2.2.2", 2000))
+        circ, _ = rel.open_circuit("a", ("1.1.1.1", 1000), "b")
+        dest_enc, _ = rel.validate_and_route_frame(circ.circuit_id, "a", base64.b64encode(ANT3_MAGIC + b"ciphertext").decode())
+        dest_plain, _ = rel.validate_and_route_frame(circ.circuit_id, "a", base64.b64encode(b"plaintext").decode())
+        zk_ok = (dest_enc is not None) and (dest_plain is None)
+        fc_ok = decode_friend_code(encode_friend_code("f1", "2001:db8::9", 47770))["port"] == 47770
+        ok = bool(eclipse_ok and nat_ok and (circ is not None) and zk_ok and fc_ok)
+        summary = f"eclipse_ok={eclipse_ok}, nat_ok={nat_ok}, zk_relay={zk_ok}, friend_code={fc_ok}"
+        return {
+            "id": "scenario_z_ants_bootstrap_nat",
+            "title": "Ants Internet Bootstrap & NAT (anti-eclipse AddrMan + NAT classify + ZK relay + friend code)",
+            "passed": ok,
+            "duration_s": round(time.monotonic() - t0, 2),
+            "summary": summary,
+            "error": "" if ok else summary,
+        }
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -1416,6 +1458,11 @@ def main() -> int:
     res_y = scenario_y_code_signing(sys_real)
     scenarios.append(res_y)
     print(f"[E2E] Scenario Y: {'PASS' if res_y['passed'] else 'FAIL'} ({res_y['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario Z: Ants Internet Bootstrap & NAT...", flush=True)
+    res_z = scenario_z_ants_bootstrap_nat(sys_real)
+    scenarios.append(res_z)
+    print(f"[E2E] Scenario Z: {'PASS' if res_z['passed'] else 'FAIL'} ({res_z['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {
