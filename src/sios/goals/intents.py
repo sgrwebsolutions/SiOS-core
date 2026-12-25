@@ -175,7 +175,7 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
         r"занять мощность|одолжить (?:мой )?(?:gpu|гпу|мощность)|поделиться мощностью)",
         lower,
     ):
-        is_lend = bool(re.search(r"\blend\b|pr[eê]ter|одолжить|поделиться", lower))
+        is_lend = bool(re.search(r"\blend(?:ing)?\b|pr[eê]ter|одолжить|поделиться", lower))
         is_off = bool(re.search(r"\bstop\b|\boff\b|\bdisable\b|arr[eê]ter|выключ", lower))
         is_night = bool(re.search(r"\bnight\b|\bovernight\b|la nuit|ночью", lower))
         action_mode = "lend" if is_lend else "borrow"
