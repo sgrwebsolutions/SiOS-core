@@ -36,3 +36,5 @@ Weak stays under 140 MB because glass_lite keeps one still frame and uses Cairo.
 Wi-Fi join uses NetworkManager. The password field is masked. Tests used a mocked nmcli because this box has no NetworkManager and no virtual radio.
 
 On a fresh install, the graphical session opens setup by itself. After setup is completed, later starts open the home screen.
+
+Verified later in a QEMU serial boot of the existing live ISO and in the clean chroot: a fresh home should run setup, and the session command starts the UI. The graphical screen itself was checked under Xvfb, not inside the VM.
