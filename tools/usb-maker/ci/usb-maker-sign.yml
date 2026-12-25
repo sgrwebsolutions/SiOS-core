@@ -1,0 +1,77 @@
+name: USB Maker Build & Code Signing Verification
+
+# Builds, signs (with dev keys on PR/dispatch or production secrets when configured),
+# and verifies Windows, Linux, and macOS Intel binaries. Never auto-publishes releases.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Signing mode (dev or production)"
+        required: true
+        default: "dev"
+        type: choice
+        options: [dev, production]
+  pull_request:
+    paths:
+      - "tools/usb-maker/**"
+      - ".github/workflows/usb-maker-sign.yml"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  build-and-sign-linux-windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Install signing tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osslsigncode minisign
+      - name: Run Go unit tests (including tamper refusal)
+        working-directory: tools/usb-maker
+        run: go test -v ./...
+      - name: Build, sign & verify (dev or ceremony secrets)
+        working-directory: tools/usb-maker
+        env:
+          SIOS_WIN_CERT_P12: ${{ secrets.SIOS_WIN_CERT_P12 }}
+          SIOS_WIN_CERT_PASS: ${{ secrets.SIOS_WIN_CERT_PASS }}
+          SIOS_TSA_URL: ${{ secrets.SIOS_TSA_URL || 'http://timestamp.digicert.com' }}
+          SIOS_MINISIGN_KEY: ${{ secrets.SIOS_MINISIGN_KEY }}
+          SIOS_MINISIGN_PUB: ${{ secrets.SIOS_MINISIGN_PUB }}
+        run: |
+          if [[ "${{ inputs.mode }}" == "production" && -n "$SIOS_WIN_CERT_P12" ]]; then
+            bash ./sign.sh "$RUNNER_TEMP/usb-maker-out"
+          else
+            bash ./sign.sh "$RUNNER_TEMP/usb-maker-out" --dev
+          fi
+
+  sign-macos-intel:
+    # Intel macOS only; Apple Silicon (M-series) is intentionally skipped per owner decision.
+    runs-on: macos-13
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Build macOS Intel binary
+        working-directory: tools/usb-maker
+        run: |
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64             go build -trimpath -buildvcs=false -ldflags="-s -w -buildid="             -o "$RUNNER_TEMP/sios-usb-maker-macos-intel" .
+      - name: Codesign & Notarize (or dry-run when secrets unset)
+        working-directory: tools/usb-maker
+        env:
+          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [[ -n "$APPLE_DEVELOPER_ID" && "${{ inputs.mode }}" == "production" ]]; then
+            bash ./sign_macos.sh "$RUNNER_TEMP/sios-usb-maker-macos-intel"
+          else
+            bash ./sign_macos.sh "$RUNNER_TEMP/sios-usb-maker-macos-intel" --dry-run
+          fi

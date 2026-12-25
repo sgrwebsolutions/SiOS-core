@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -109,5 +110,53 @@ func TestRawWriteAndVerify(t *testing.T) {
 	// Wrong expected SHA must fail
 	if _, err := RawWriteAndVerify(isoPath, usbPath, "0000000000000000000000000000000000000000000000000000000000000000", WriteCallbacks{}); err == nil {
 		t.Fatal("expected checksum mismatch error")
+	}
+}
+
+func TestVerifyImageBeforeWriteValidAndTampered(t *testing.T) {
+	dir := t.TempDir()
+	img := filepath.Join(dir, "sios-test.iso")
+	if err := os.WriteFile(img, []byte("SiOS genuine image payload v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, _, err := ComputeFileSHA256(img, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(priv, []byte(sum))
+	sigPath := img + ".sig"
+	if err := os.WriteFile(sigPath, []byte(hex.EncodeToString(sig)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pubHex := hex.EncodeToString(pub)
+
+	// 1) Genuine image + valid hash + valid signature passes
+	got, err := VerifyImageBeforeWrite(img, sum, sigPath, pubHex)
+	if err != nil || got != sum {
+		t.Fatalf("expected valid verification, got sha=%s err=%v", got, err)
+	}
+
+	// 2) Tampered image must be refused (both hash check and signature check)
+	if err := os.WriteFile(img, []byte("SiOS TAMPERED image payload v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyImageBeforeWrite(img, sum, sigPath, pubHex); err == nil {
+		t.Fatal("expected refusal on tampered image (hash mismatch)")
+	}
+	if _, err := VerifyImageBeforeWrite(img, "", sigPath, pubHex); err == nil {
+		t.Fatal("expected refusal on tampered image (signature mismatch)")
+	}
+
+	// 3) Wrong public key must be refused
+	pub2, _, _ := ed25519.GenerateKey(rand.Reader)
+	if err := os.WriteFile(img, []byte("SiOS genuine image payload v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyImageBeforeWrite(img, sum, sigPath, hex.EncodeToString(pub2)); err == nil {
+		t.Fatal("expected refusal when verified with wrong public key")
 	}
 }
