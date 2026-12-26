@@ -353,6 +353,16 @@ class BreathShellBridge:
         return {"ok": True, "action": "reply", "reply": turn.reply, "tools_used": turn.tools_used, "backend": turn.backend}
 
 
+    def get_ants_live(self) -> dict[str, Any]:
+        from sios.ants.sync import get_ants_live_status
+
+        return get_ants_live_status(self.base_dir)
+
+    def get_power_live(self) -> dict[str, Any]:
+        from sios.power.network_exec import get_power_live_status
+
+        return get_power_live_status(self.base_dir)
+
     # --- Honest Live Telemetry (ADR 0076) ---
     def get_watchdog_telemetry(self) -> dict[str, Any]:
         from sios.core.watchdog import SelfHealingWatchdog
@@ -656,6 +666,18 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/ants/status":
             self._send_json(200, self.bridge.get_ants_status())
+            return
+        if path == "/api/ants/live":
+            try:
+                self._send_json(200, self.bridge.get_ants_live())
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/power/live":
+            try:
+                self._send_json(200, self.bridge.get_power_live())
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
             return
         if path == "/api/ants/verify-privacy":
             lang = "en"

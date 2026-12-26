@@ -111,6 +111,9 @@ def add_parser(subparsers: argparse._SubParsersAction) -> None:
     nt = hs.add_parser("net-test", help="Run a multi-node localhost UDP P2P proof (bootstrap, gossip, privacy ledger)")
     nt.add_argument("--nodes", type=int, default=6)
 
+    sst = hs.add_parser("sync-status", help="Show encrypted P2P Ants Hive delta sync status, chain height & quarantined peers")
+    sst.add_argument("--json", action="store_true", help="Output sync status as JSON")
+
     p.set_defaults(func=cmd_hive)
 
 
@@ -118,6 +121,24 @@ def cmd_hive(args: argparse.Namespace) -> int:
     cmd = args.hive_command or "status"
     if cmd == "status":
         print(node.status_text())
+        return 0
+    if cmd == "sync-status":
+        from sios.ants.sync import get_ants_live_status
+
+        info = get_ants_live_status()
+        if getattr(args, "json", False):
+            print(json.dumps(info, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"Ants Sync: {'ALLOWED' if info['sync_allowed'] else 'OFF/BLOCKED'} "
+                f"(mode={info['mode']}, level={info['ants_level']})"
+            )
+            print(
+                f"Chain: height={info['chain_height']}, blocks={info['block_count']}, "
+                f"peers={info['known_peers_count']}, quarantined={info['quarantined_peers_count']}"
+            )
+            cur = info["sync_cursor"]
+            print(f"Sync cursor: height={cur['height']}, total_synced={cur['total_blocks_synced']}")
         return 0
     if cmd == "level":
         if not args.value:

@@ -18,9 +18,13 @@ def cmd_power(args: argparse.Namespace) -> int:
     led = FairShareLedger(base)
 
     if action == "status":
+        from sios.power.network_exec import get_power_live_status
+
+        net_live = get_power_live_status(base)
         data = {
             "settings": st.to_dict(),
             "credits": led.summary(),
+            "network": net_live,
             "privacy_events": len(read_power_privacy_log(base)),
             "consent_copy": CONSENT_COPY_EN,
         }
