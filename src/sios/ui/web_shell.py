@@ -352,6 +352,127 @@ class BreathShellBridge:
         return {"ok": True, "action": "reply", "reply": turn.reply, "tools_used": turn.tools_used, "backend": turn.backend}
 
 
+    # --- Honest Live Telemetry (ADR 0076) ---
+    def get_watchdog_telemetry(self) -> dict[str, Any]:
+        from sios.core.watchdog import SelfHealingWatchdog
+
+        wd = SelfHealingWatchdog(home=self.base_dir)
+        snap = wd.collect_snapshot()
+        return {
+            "ok": True,
+            "snapshot": snap.to_dict(),
+            "recent_events": wd.read_events(limit=25),
+        }
+
+    def get_privacy_live(self) -> dict[str, Any]:
+        from sios.modes import current_mode
+        from sios.privacy.kernel_monitor import collect_kernel_network_snapshot
+        from sios.security.key_sealing import KeySealManager, tpm2_available
+
+        net = collect_kernel_network_snapshot()
+        mode = current_mode()
+        sealer = KeySealManager(base_dir=self.base_dir)
+        sealed_count = 0
+        plaintext_key_count = 0
+        if self.base_dir.is_dir():
+            for p in self.base_dir.rglob("*"):
+                if p.is_symlink() or not p.is_file():
+                    continue
+                if p.name.endswith(".sealed.json"):
+                    sealed_count += 1
+                elif p.suffix in (".key", ".pem"):
+                    plaintext_key_count += 1
+        return {
+            "ok": True,
+            "mode": mode,
+            "kernel_network": net.to_dict(),
+            "key_sealing": {
+                "backend": sealer.backend_name,
+                "tpm2_available": tpm2_available(),
+                "sealed_envelopes": sealed_count,
+                "legacy_plaintext_keys": plaintext_key_count,
+            },
+        }
+
+    def get_activity_feed(self, limit: int = 40) -> dict[str, Any]:
+        from sios.core.watchdog import SelfHealingWatchdog
+        from sios.rewind.store import RewindStore
+        from sios.security.broker import read_broker_decisions
+
+        items: list[dict[str, Any]] = []
+        counts = {"broker": 0, "rewind": 0, "watchdog": 0, "self_improve": 0}
+
+        for dec in read_broker_decisions(self.base_dir, limit=limit):
+            counts["broker"] += 1
+            items.append(
+                {
+                    "timestamp": str(dec.get("timestamp") or ""),
+                    "source": "permission_broker",
+                    "kind": "allowed" if dec.get("allowed") else "denied",
+                    "summary": f"{dec.get('tool', 'tool')}: {dec.get('reason', '')}",
+                    "details": dec,
+                }
+            )
+
+        rw_snaps = RewindStore(self.base_dir / "rewind").load_index()
+        for snap in rw_snaps[-limit:]:
+            counts["rewind"] += 1
+            items.append(
+                {
+                    "timestamp": str(getattr(snap, "created_at", "") or ""),
+                    "source": "rewind",
+                    "kind": str(getattr(snap, "trigger", "snapshot") or "snapshot"),
+                    "summary": str(getattr(snap, "label", "") or getattr(snap, "id", "")),
+                    "details": snap.to_dict() if hasattr(snap, "to_dict") else {"id": getattr(snap, "id", "")},
+                }
+            )
+
+        wd = SelfHealingWatchdog(home=self.base_dir)
+        for ev in wd.read_events(limit=limit):
+            counts["watchdog"] += 1
+            items.append(
+                {
+                    "timestamp": str(ev.get("timestamp") or ""),
+                    "source": "watchdog",
+                    "kind": str(ev.get("event_type") or "event"),
+                    "summary": str(ev.get("summary") or ""),
+                    "details": ev,
+                }
+            )
+
+        journal_path = self.base_dir / "improve" / "journal.jsonl"
+        if journal_path.is_file():
+            try:
+                for raw_line in journal_path.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]:
+                    raw_line = raw_line.strip()
+                    if not raw_line:
+                        continue
+                    obj = json.loads(raw_line)
+                    if not isinstance(obj, dict):
+                        continue
+                    counts["self_improve"] += 1
+                    items.append(
+                        {
+                            "timestamp": str(obj.get("timestamp") or obj.get("at") or ""),
+                            "source": "self_improve",
+                            "kind": str(obj.get("decision") or obj.get("kind") or "journal"),
+                            "summary": str(obj.get("title") or obj.get("reason") or obj.get("candidate_id") or ""),
+                            "details": obj,
+                        }
+                    )
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        items.sort(key=lambda x: str(x.get("timestamp") or ""), reverse=True)
+        trimmed = items[: max(int(limit), 1)]
+        return {
+            "ok": True,
+            "count": len(trimmed),
+            "sources": counts,
+            "items": trimmed,
+        }
+
+
 class BreathShellServer:
     """Local HTTP server hosting the live Breath Evolved shell and JSON backend bridge."""
 
@@ -470,6 +591,30 @@ class BreathShellServer:
                     from sios.privacy.receipt import build_weekly_receipt
 
                     self._send_json(200, build_weekly_receipt(bridge.base_dir))
+                    return
+                if path == "/api/watchdog":
+                    try:
+                        self._send_json(200, bridge.get_watchdog_telemetry())
+                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                        self._send_json(500, {"ok": False, "error": str(exc)})
+                    return
+                if path == "/api/privacy/live":
+                    try:
+                        self._send_json(200, bridge.get_privacy_live())
+                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                        self._send_json(500, {"ok": False, "error": str(exc)})
+                    return
+                if path == "/api/activity":
+                    limit = 40
+                    if "limit=" in parsed.query:
+                        try:
+                            limit = max(1, min(200, int(parsed.query.split("limit=", 1)[1].split("&", 1)[0])))
+                        except ValueError:
+                            limit = 40
+                    try:
+                        self._send_json(200, bridge.get_activity_feed(limit=limit))
+                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                        self._send_json(500, {"ok": False, "error": str(exc)})
                     return
                 self._send_json(404, {"error": "not_found"})
 

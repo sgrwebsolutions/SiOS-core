@@ -764,6 +764,38 @@ def cmd_import_files(args: argparse.Namespace) -> int:
     return 0 if res.ok else 1
 
 
+def cmd_watchdog(args: argparse.Namespace) -> int:
+    import json
+
+    from sios.core.watchdog import SelfHealingWatchdog
+
+    action = getattr(args, "watchdog_action", None) or "status"
+    wd = SelfHealingWatchdog()
+    if action == "check":
+        result = wd.check_and_heal(heal=bool(getattr(args, "heal", False)))
+    else:
+        snap = wd.collect_snapshot()
+        result = {"snapshot": snap.to_dict(), "actions": [], "recent_events": wd.read_events(limit=10)}
+
+    if getattr(args, "json", False):
+        _print(json.dumps(result, indent=2))
+        return 0
+
+    snap_d = result["snapshot"]
+    mem = snap_d["memory"]
+    cpu = snap_d["cpu"]
+    _print(f"SiOS Watchdog: {snap_d['overall_status'].upper()}")
+    _print(f"  RAM: {mem['available_mb']} MB available / {mem['total_mb']} MB ({mem['pressure']})")
+    _print(f"  CPU: load {cpu['load_1m']} / {cpu['cores']} cores ({cpu['pressure']})")
+    for d in snap_d["disks"]:
+        _print(f"  Disk [{d['mount_label']}]: {d['free_gb']} GB free ({d['free_percent']}%, {d['pressure']})")
+    if snap_d.get("recommended_model_tier"):
+        _print(f"  Recommended model tier step-down: {snap_d['recommended_model_tier']}")
+    for act in result.get("actions", []):
+        _print(f"  Heal [{act['event_type']}/{act['status']}]: {act['summary']}")
+    return 0
+
+
 def cmd_demo(_: argparse.Namespace) -> int:
     return run_demo()
 
@@ -1333,6 +1365,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     from sios.perf.cli import register_perf_cli
     register_perf_cli(sub)
+
+    p_wd = sub.add_parser("watchdog", help="Inspect live OS health telemetry or run bounded self-healing")
+    wd_sub = p_wd.add_subparsers(dest="watchdog_action")
+    p_wd_st = wd_sub.add_parser("status", help="Show live RAM, disk, CPU/thermal, and service health")
+    p_wd_st.add_argument("--json", action="store_true", help="Output JSON")
+    p_wd_st.set_defaults(func=cmd_watchdog)
+    p_wd_chk = wd_sub.add_parser("check", help="Run health check and optional bounded self-healing")
+    p_wd_chk.add_argument("--heal", action="store_true", help="Execute bounded self-healing actions")
+    p_wd_chk.add_argument("--json", action="store_true", help="Output JSON")
+    p_wd_chk.set_defaults(func=cmd_watchdog)
+    p_wd.add_argument("--json", action="store_true", help="Output JSON")
+    p_wd.set_defaults(func=cmd_watchdog)
 
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)
