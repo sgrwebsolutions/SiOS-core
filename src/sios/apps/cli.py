@@ -137,3 +137,116 @@ def register_apps_cli(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     p.add_argument("--apps-dir", help="Override apps directory")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_apps)
+
+
+def cmd_app(args: argparse.Namespace) -> int:
+    """CLI handler for `sios app create|list|verify|remove`."""
+    from sios.apps.forge import AppForge
+    from sios.security.broker import PermissionBroker
+
+    home = Path(args.home) if getattr(args, "home", None) else None
+    forge = AppForge(home=home)
+    action = getattr(args, "app_action", None) or "list"
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "list":
+        apps = forge.list_apps()
+        if as_json:
+            print(json.dumps({"ok": True, "apps": apps}, indent=2))
+        elif not apps:
+            print('No local forged apps yet. Try: sios app create "Pomodoro focus timer"')
+        else:
+            for item in apps:
+                status = "verified" if item["verified"] else f"UNVERIFIED ({item['verify_reason']})"
+                print(f"  {item['app_id']:28s} [{item['kind']:6s}] {item['title']} — {status}")
+        return 0
+
+    if action == "create":
+        prompt = " ".join(getattr(args, "prompt", []) or []).strip()
+        if not prompt:
+            msg = 'Describe the app to forge: sios app create "Pomodoro focus timer"'
+            print(json.dumps({"ok": False, "error": msg}) if as_json else msg)
+            return 1
+        res = forge.forge_app(
+            prompt,
+            kind=str(getattr(args, "kind", "web") or "web"),
+            title=getattr(args, "title", None),
+            app_id=getattr(args, "app_id", None),
+            use_llm=bool(getattr(args, "llm", False)),
+        )
+        if as_json:
+            print(json.dumps(res.to_dict(), indent=2))
+        elif res.ok:
+            print(f"Forged and verified: {res.title} ({res.app_id}, kind={res.kind}, sandbox={res.sandbox.backend})")
+            print(f"  Location: {res.app_dir}")
+        else:
+            print(f"App forge rejected: {res.error}")
+        return 0 if res.ok else 1
+
+    if action == "verify":
+        app_id = str(getattr(args, "app_id", "") or "").strip()
+        ver = forge.verify_app(app_id)
+        if as_json:
+            print(json.dumps(ver.to_dict(), indent=2))
+        elif ver.ok:
+            print(f"VERIFIED: {ver.app_id} ({ver.files_checked} files, signer={ver.signer_pubkey[:16]}...)")
+        else:
+            print(f"VERIFICATION FAILED for {ver.app_id}: {ver.reason}")
+        return 0 if ver.ok else 1
+
+    if action == "remove":
+        app_id = str(getattr(args, "app_id", "") or "").strip()
+        yes = bool(getattr(args, "yes", False))
+        broker = PermissionBroker(
+            confirm=(lambda _prompt: True) if yes else None,
+            base_dir=forge.home,
+        )
+        res = forge.remove_app(app_id, broker=broker)
+        if as_json:
+            print(json.dumps(res, indent=2))
+        elif res.get("ok"):
+            print(f"Removed {app_id} (rewind snapshot: {res.get('rewind_snapshot_id') or 'none'})")
+        else:
+            print(f"Remove failed for {app_id}: {res.get('error')}")
+        return 0 if res.get("ok") else 1
+
+    print(f"Unknown app action: {action}")
+    return 1
+
+
+def register_app_forge_cli(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Register modular `sios app create|list|verify|remove` subcommands."""
+    p = sub.add_parser("app", help="Sandboxed Local App Forge: create, list, verify, remove")
+    app_sub = p.add_subparsers(dest="app_action")
+
+    p_create = app_sub.add_parser("create", help="Forge, bwrap-verify, sign, and install a local app")
+    p_create.add_argument("prompt", nargs="+", help="Plain-language description of the app")
+    p_create.add_argument("--kind", choices=["web", "python"], default="web")
+    p_create.add_argument("--title", help="Optional display title")
+    p_create.add_argument("--id", dest="app_id", help="Optional explicit app_id")
+    p_create.add_argument("--llm", action="store_true", help="Attempt local Ollama generation before offline builder")
+    p_create.add_argument("--home", help="Override SIOS_HOME")
+    p_create.add_argument("--json", action="store_true")
+    p_create.set_defaults(func=cmd_app)
+
+    p_list = app_sub.add_parser("list", help="List installed forged apps with live verification status")
+    p_list.add_argument("--home", help="Override SIOS_HOME")
+    p_list.add_argument("--json", action="store_true")
+    p_list.set_defaults(func=cmd_app)
+
+    p_verify = app_sub.add_parser("verify", help="Verify Ed25519 signature and file SHA-256 integrity of an app")
+    p_verify.add_argument("app_id", help="App ID to verify")
+    p_verify.add_argument("--home", help="Override SIOS_HOME")
+    p_verify.add_argument("--json", action="store_true")
+    p_verify.set_defaults(func=cmd_app)
+
+    p_rm = app_sub.add_parser("remove", help="Remove an installed app (PermissionBroker + Rewind gated)")
+    p_rm.add_argument("app_id", help="App ID to remove")
+    p_rm.add_argument("--yes", action="store_true", help="Approve removal via PermissionBroker")
+    p_rm.add_argument("--home", help="Override SIOS_HOME")
+    p_rm.add_argument("--json", action="store_true")
+    p_rm.set_defaults(func=cmd_app)
+
+    p.add_argument("--home", help="Override SIOS_HOME")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_app)

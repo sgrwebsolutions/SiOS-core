@@ -15,7 +15,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from sios.paths import sios_home
 
@@ -69,8 +69,9 @@ LOCALIZED_COPY: dict[str, dict[str, str]] = {
 class BreathShellBridge:
     """Real backend bridge wiring every SiOS subsystem to the Breath Evolved shell."""
 
-    def __init__(self, base_dir: Path | None = None) -> None:
+    def __init__(self, base_dir: Path | None = None, *, permission_broker: Any = None) -> None:
         self.base_dir = Path(base_dir) if base_dir is not None else sios_home()
+        self.permission_broker: Any = permission_broker
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.ants_enabled: bool = False  # Strictly OFF by default!
         self.family_profile: str = "owner"
@@ -473,236 +474,355 @@ class BreathShellBridge:
         }
 
 
+
+    # --- Sandboxed Local App Forge (ADR 0077) ---
+    def get_app_forge(self) -> Any:
+        from sios.apps.forge import AppForge
+
+        return AppForge(home=self.base_dir)
+
+    def list_forged_apps(self) -> dict[str, Any]:
+        forge = self.get_app_forge()
+        return {"ok": True, "apps": forge.list_apps()}
+
+    def create_forged_app(
+        self,
+        prompt: str,
+        *,
+        kind: str = "web",
+        title: str | None = None,
+        app_id: str | None = None,
+        use_llm: bool = False,
+    ) -> tuple[int, dict[str, Any]]:
+        clean_prompt = (prompt or "").strip()
+        if not clean_prompt:
+            return 400, {"ok": False, "error": "prompt is required"}
+        forge = self.get_app_forge()
+        res = forge.forge_app(
+            clean_prompt,
+            kind=kind,
+            title=title,
+            app_id=app_id,
+            use_llm=use_llm,
+        )
+        status = 201 if res.ok else 422
+        return status, res.to_dict()
+
+    def remove_forged_app(self, app_id: str) -> tuple[int, dict[str, Any]]:
+        forge = self.get_app_forge()
+        res = forge.remove_app(app_id, broker=self.permission_broker)
+        if res.get("ok"):
+            return 200, res
+        if res.get("denied"):
+            return 403, res
+        if res.get("error") == "app not found":
+            return 404, res
+        return 400, res
+
+
+def _serve_forged_app_request(handler: BaseHTTPRequestHandler, bridge: BreathShellBridge, raw_path: str) -> None:
+    """Verify Ed25519 manifest + file hashes and serve a forged app under strict CSP."""
+    from sios.apps.forge import APP_CSP_HEADER
+
+    decoded = unquote(raw_path)
+    if ".." in raw_path or ".." in decoded or "\x00" in decoded or "\\" in decoded:
+        handler._send_json(400, {"ok": False, "error": "invalid_path"})  # type: ignore[attr-defined]
+        return
+    rest = decoded[len("/apps/"):]
+    if not rest:
+        handler._send_json(404, {"ok": False, "error": "app_not_found"})  # type: ignore[attr-defined]
+        return
+    if "/" in rest:
+        app_id, subpath = rest.split("/", 1)
+    else:
+        app_id, subpath = rest, ""
+
+    forge = bridge.get_app_forge()
+    status, target, reason = forge.resolve_verified_file(app_id, subpath)
+    if status != 200 or target is None:
+        err_code = "app_verification_failed" if status == 403 else "app_error"
+        handler._send_json(status, {"ok": False, "error": err_code, "reason": reason})  # type: ignore[attr-defined]
+        return
+
+    ctype, _ = mimetypes.guess_type(str(target))
+    if target.suffix.lower() in (".html", ".htm"):
+        ctype = "text/html; charset=utf-8"
+    elif target.suffix.lower() == ".svg":
+        ctype = "image/svg+xml"
+    data = target.read_bytes()
+    handler.send_response(200)
+    handler.send_header("Content-Type", ctype or "application/octet-stream")
+    handler.send_header("Content-Security-Policy", APP_CSP_HEADER)
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("Referrer-Policy", "no-referrer")
+    handler.send_header("Content-Length", str(len(data)))
+    handler.end_headers()
+    handler.wfile.write(data)
+
+
+class _BreathRequestHandler(BaseHTTPRequestHandler):
+    bridge: BreathShellBridge
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        return
+
+    def _check_origin_and_host(self) -> bool:
+        host_hdr = (self.headers.get("Host") or "").split(":", 1)[0].lower()
+        if host_hdr and host_hdr not in ("127.0.0.1", "localhost"):
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin and not (origin.startswith("http://127.0.0.1:") or origin.startswith("http://localhost:") or origin in ("http://127.0.0.1", "http://localhost")):
+            return False
+        return True
+
+    def _add_sec_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+
+    def _send_json(self, code: int, obj: Any) -> None:
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self._add_sec_headers()
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict[str, Any] | None:
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return None
+        if n < 0 or n > 262_144:
+            return None
+        raw = self.rfile.read(n) if n > 0 else b"{}"
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+            return parsed if isinstance(parsed, dict) else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/favicon.ico":
+            fav = ASSETS_DIR / "glass" / "home.png"
+            data = fav.read_bytes() if fav.is_file() else b""
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path in ("/", "/index.html"):
+            html_file = WEB_DIR / "index.html"
+            data = html_file.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path.startswith("/assets/"):
+            rel = path[len("/assets/"):].lstrip("/")
+            target = (ASSETS_DIR / rel).resolve()
+            raw_cand = ASSETS_DIR / rel
+            if raw_cand.is_symlink() or not str(target).startswith(str(ASSETS_DIR.resolve())) or not target.is_file():
+                self.send_error(404)
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            if target.suffix.lower() == ".svg":
+                ctype = "image/svg+xml"
+            data = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path == "/api/overview":
+            lang = "en"
+            if "lang=" in parsed.query:
+                lang = parsed.query.split("lang=", 1)[1].split("&", 1)[0]
+            self._send_json(200, self.bridge.get_overview(lang=lang))
+            return
+        if path == "/api/self-improve":
+            self._send_json(200, self.bridge.get_self_improve())
+            return
+        if path == "/api/brain":
+            self._send_json(200, self.bridge.get_brain())
+            return
+        if path == "/api/ants/status":
+            self._send_json(200, self.bridge.get_ants_status())
+            return
+        if path == "/api/ants/verify-privacy":
+            lang = "en"
+            if "lang=" in parsed.query:
+                lang = parsed.query.split("lang=", 1)[1].split("&", 1)[0]
+            self._send_json(200, self.bridge.verify_ants_privacy(lang=lang))
+            return
+        if path == "/api/privacy-receipt":
+            from sios.privacy.receipt import build_weekly_receipt
+
+            self._send_json(200, build_weekly_receipt(self.bridge.base_dir))
+            return
+        if path == "/api/watchdog":
+            try:
+                self._send_json(200, self.bridge.get_watchdog_telemetry())
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/privacy/live":
+            try:
+                self._send_json(200, self.bridge.get_privacy_live())
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/activity":
+            limit = 40
+            if "limit=" in parsed.query:
+                try:
+                    limit = max(1, min(200, int(parsed.query.split("limit=", 1)[1].split("&", 1)[0])))
+                except ValueError:
+                    limit = 40
+            try:
+                self._send_json(200, self.bridge.get_activity_feed(limit=limit))
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+        if path == "/api/apps":
+            try:
+                self._send_json(200, self.bridge.list_forged_apps())
+            except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+        if path.startswith("/apps/"):
+            _serve_forged_app_request(self, self.bridge, path)
+            return
+        self._send_json(404, {"error": "not_found"})
+
+    def do_POST(self) -> None:
+        if not self._check_origin_and_host():
+            self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+            return
+        path = urlparse(self.path).path
+        data = self._read_json()
+        if data is None:
+            self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
+            return
+        if path == "/api/chat":
+            self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
+        elif path == "/api/self-improve/rollback":
+            self._send_json(200, self.bridge.rollback_self_improve())
+        elif path == "/api/brain/upgrade":
+            self._send_json(200, self.bridge.trigger_brain_upgrade())
+        elif path == "/api/games/check":
+            self._send_json(200, self.bridge.check_game(str(data.get("query", "Cyberpunk 2077"))))
+        elif path == "/api/open-anything":
+            self._send_json(200, self.bridge.open_anything(str(data.get("filename", "VLC.dmg"))))
+        elif path == "/api/helper/trigger":
+            self._send_json(200, self.bridge.trigger_helper(str(data.get("target", "report.docx")), lang=str(data.get("lang", "en"))))
+        elif path == "/api/helper/respond":
+            self._send_json(200, self.bridge.respond_helper(str(data.get("reply", "yes"))))
+        elif path == "/api/ants/toggle":
+            self._send_json(200, self.bridge.toggle_ants(bool(data.get("enabled", False))))
+        elif path == "/api/accessibility":
+            for k in ("large_text", "high_contrast", "reduced_motion", "glass_lite"):
+                if k in data:
+                    self.bridge.accessibility[k] = bool(data[k])
+            self._send_json(200, {"ok": True, "accessibility": dict(self.bridge.accessibility)})
+        elif path == "/api/family":
+            prof = str(data.get("profile", "owner"))
+            if prof in ("owner", "family_member", "guest"):
+                self.bridge.family_profile = prof
+            self._send_json(200, {"ok": True, "active_profile": self.bridge.family_profile})
+        elif path == "/api/clipboard":
+            from sios.workspace.clipboard import ClipboardStore
+
+            cb = ClipboardStore(base_dir=self.bridge.base_dir)
+            q = str(data.get("query", ""))
+            self._send_json(200, {"ok": True, "hits": cb.search(q) if q else cb.list_items(), "stats": cb.stats()})
+        elif path == "/api/workspace":
+            from sios.workspace.modes import ModeController, WorkspaceStore
+
+            self._send_json(200, {"ok": True, "mode": ModeController(base_dir=self.bridge.base_dir).current_state(), "workspaces": WorkspaceStore(base_dir=self.bridge.base_dir).list_workspaces()})
+        elif path == "/api/automations":
+            from sios.workspace.automations import AutomationEngine
+
+            self._send_json(200, {"ok": True, "rules": AutomationEngine(base_dir=self.bridge.base_dir).list_rules()})
+        elif path == "/api/files/search":
+            from sios.files.index import LocalFileIndex
+
+            hits = LocalFileIndex(base_dir=self.bridge.base_dir).search(str(data.get("query", "")), limit=int(data.get("limit", 10)))
+            self._send_json(200, {"ok": True, "hits": hits})
+        elif path == "/api/files/clean":
+            from sios.files.organizer import plan_folder_cleanup
+
+            self._send_json(200, plan_folder_cleanup(str(data.get("folder", str(self.bridge.base_dir)))))
+        elif path == "/api/preview":
+            from sios.core.preview import PlannedFileOp, build_file_preview
+
+            raw_ops = data.get("ops") if isinstance(data.get("ops"), list) else []
+            planned = [
+                PlannedFileOp(
+                    op=str(item.get("op", "modify")),  # type: ignore[arg-type]
+                    path=str(item.get("path", "")),
+                    new_content=item.get("new_content"),
+                    destination=item.get("destination"),
+                    reason=str(item.get("reason", "")),
+                )
+                for item in raw_ops
+                if isinstance(item, dict) and item.get("path")
+            ]
+            prev = build_file_preview(
+                planned,
+                title=str(data.get("title") or "Planned file changes"),
+                rewind_base_dir=self.bridge.base_dir,
+            )
+            self._send_json(200, {"ok": True, "preview": prev.to_dict()})
+        elif path == "/api/apps/create":
+            status, payload = self.bridge.create_forged_app(
+                str(data.get("prompt", "")),
+                kind=str(data.get("kind", "web") or "web"),
+                title=(str(data["title"]) if data.get("title") else None),
+                app_id=(str(data["app_id"]) if data.get("app_id") else None),
+                use_llm=bool(data.get("use_llm", False)),
+            )
+            self._send_json(status, payload)
+        elif path == "/api/app-maker":
+            self._send_json(200, {"ok": True, "status": "scaffolded", "app": str(data.get("description", "Quick Note"))})
+        else:
+            self._send_json(404, {"error": "not_found"})
+
+
+    def do_DELETE(self) -> None:
+        if not self._check_origin_and_host():
+            self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+            return
+        path = unquote(urlparse(self.path).path)
+        if path.startswith("/api/apps/"):
+            app_id = path[len("/api/apps/"):].strip("/")
+            status, payload = self.bridge.remove_forged_app(app_id)
+            self._send_json(status, payload)
+            return
+        self._send_json(404, {"ok": False, "error": "not_found"})
+
+
 class BreathShellServer:
     """Local HTTP server hosting the live Breath Evolved shell and JSON backend bridge."""
 
-    def __init__(self, *, host: str = "127.0.0.1", port: int = 0, base_dir: Path | None = None) -> None:
+    def __init__(self, *, host: str = "127.0.0.1", port: int = 0, base_dir: Path | None = None, permission_broker: Any = None) -> None:
         self.host = host
         self.port = port
-        self.bridge = BreathShellBridge(base_dir=base_dir)
+        self.bridge = BreathShellBridge(base_dir=base_dir, permission_broker=permission_broker)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
     def start(self) -> tuple[str, int]:
-        bridge = self.bridge
-
-        class _Handler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: Any) -> None:
-                return
-
-            def _check_origin_and_host(self) -> bool:
-                host_hdr = (self.headers.get("Host") or "").split(":", 1)[0].lower()
-                if host_hdr and host_hdr not in ("127.0.0.1", "localhost"):
-                    return False
-                origin = (self.headers.get("Origin") or "").strip().lower()
-                if origin and not (origin.startswith("http://127.0.0.1:") or origin.startswith("http://localhost:") or origin in ("http://127.0.0.1", "http://localhost")):
-                    return False
-                return True
-
-            def _add_sec_headers(self) -> None:
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("X-Frame-Options", "DENY")
-                self.send_header("Referrer-Policy", "no-referrer")
-
-            def _send_json(self, code: int, obj: Any) -> None:
-                body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self._add_sec_headers()
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def _read_json(self) -> dict[str, Any] | None:
-                try:
-                    n = int(self.headers.get("Content-Length", "0"))
-                except ValueError:
-                    return None
-                if n < 0 or n > 262_144:
-                    return None
-                raw = self.rfile.read(n) if n > 0 else b"{}"
-                try:
-                    parsed = json.loads(raw.decode("utf-8"))
-                    return parsed if isinstance(parsed, dict) else None
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    return None
-
-            def do_GET(self) -> None:
-                parsed = urlparse(self.path)
-                path = parsed.path
-                if path == "/favicon.ico":
-                    fav = ASSETS_DIR / "glass" / "home.png"
-                    data = fav.read_bytes() if fav.is_file() else b""
-                    self.send_response(200)
-                    self.send_header("Content-Type", "image/png")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
-                    return
-                if path in ("/", "/index.html"):
-                    html_file = WEB_DIR / "index.html"
-                    data = html_file.read_bytes()
-                    self.send_response(200)
-                    self.send_header("Content-Type", "text/html; charset=utf-8")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
-                    return
-                if path.startswith("/assets/"):
-                    rel = path[len("/assets/"):].lstrip("/")
-                    target = (ASSETS_DIR / rel).resolve()
-                    raw_cand = ASSETS_DIR / rel
-                    if raw_cand.is_symlink() or not str(target).startswith(str(ASSETS_DIR.resolve())) or not target.is_file():
-                        self.send_error(404)
-                        return
-                    ctype, _ = mimetypes.guess_type(str(target))
-                    if target.suffix.lower() == ".svg":
-                        ctype = "image/svg+xml"
-                    data = target.read_bytes()
-                    self.send_response(200)
-                    self.send_header("Content-Type", ctype or "application/octet-stream")
-                    self.send_header("Cache-Control", "public, max-age=3600")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
-                    return
-                if path == "/api/overview":
-                    lang = "en"
-                    if "lang=" in parsed.query:
-                        lang = parsed.query.split("lang=", 1)[1].split("&", 1)[0]
-                    self._send_json(200, bridge.get_overview(lang=lang))
-                    return
-                if path == "/api/self-improve":
-                    self._send_json(200, bridge.get_self_improve())
-                    return
-                if path == "/api/brain":
-                    self._send_json(200, bridge.get_brain())
-                    return
-                if path == "/api/ants/status":
-                    self._send_json(200, bridge.get_ants_status())
-                    return
-                if path == "/api/ants/verify-privacy":
-                    lang = "en"
-                    if "lang=" in parsed.query:
-                        lang = parsed.query.split("lang=", 1)[1].split("&", 1)[0]
-                    self._send_json(200, bridge.verify_ants_privacy(lang=lang))
-                    return
-                if path == "/api/privacy-receipt":
-                    from sios.privacy.receipt import build_weekly_receipt
-
-                    self._send_json(200, build_weekly_receipt(bridge.base_dir))
-                    return
-                if path == "/api/watchdog":
-                    try:
-                        self._send_json(200, bridge.get_watchdog_telemetry())
-                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                        self._send_json(500, {"ok": False, "error": str(exc)})
-                    return
-                if path == "/api/privacy/live":
-                    try:
-                        self._send_json(200, bridge.get_privacy_live())
-                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                        self._send_json(500, {"ok": False, "error": str(exc)})
-                    return
-                if path == "/api/activity":
-                    limit = 40
-                    if "limit=" in parsed.query:
-                        try:
-                            limit = max(1, min(200, int(parsed.query.split("limit=", 1)[1].split("&", 1)[0])))
-                        except ValueError:
-                            limit = 40
-                    try:
-                        self._send_json(200, bridge.get_activity_feed(limit=limit))
-                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                        self._send_json(500, {"ok": False, "error": str(exc)})
-                    return
-                self._send_json(404, {"error": "not_found"})
-
-            def do_POST(self) -> None:
-                if not self._check_origin_and_host():
-                    self._send_json(403, {"ok": False, "error": "forbidden_origin"})
-                    return
-                path = urlparse(self.path).path
-                data = self._read_json()
-                if data is None:
-                    self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
-                    return
-                if path == "/api/chat":
-                    self._send_json(200, bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
-                elif path == "/api/self-improve/rollback":
-                    self._send_json(200, bridge.rollback_self_improve())
-                elif path == "/api/brain/upgrade":
-                    self._send_json(200, bridge.trigger_brain_upgrade())
-                elif path == "/api/games/check":
-                    self._send_json(200, bridge.check_game(str(data.get("query", "Cyberpunk 2077"))))
-                elif path == "/api/open-anything":
-                    self._send_json(200, bridge.open_anything(str(data.get("filename", "VLC.dmg"))))
-                elif path == "/api/helper/trigger":
-                    self._send_json(200, bridge.trigger_helper(str(data.get("target", "report.docx")), lang=str(data.get("lang", "en"))))
-                elif path == "/api/helper/respond":
-                    self._send_json(200, bridge.respond_helper(str(data.get("reply", "yes"))))
-                elif path == "/api/ants/toggle":
-                    self._send_json(200, bridge.toggle_ants(bool(data.get("enabled", False))))
-                elif path == "/api/accessibility":
-                    for k in ("large_text", "high_contrast", "reduced_motion", "glass_lite"):
-                        if k in data:
-                            bridge.accessibility[k] = bool(data[k])
-                    self._send_json(200, {"ok": True, "accessibility": dict(bridge.accessibility)})
-                elif path == "/api/family":
-                    prof = str(data.get("profile", "owner"))
-                    if prof in ("owner", "family_member", "guest"):
-                        bridge.family_profile = prof
-                    self._send_json(200, {"ok": True, "active_profile": bridge.family_profile})
-                elif path == "/api/clipboard":
-                    from sios.workspace.clipboard import ClipboardStore
-
-                    cb = ClipboardStore(base_dir=bridge.base_dir)
-                    q = str(data.get("query", ""))
-                    self._send_json(200, {"ok": True, "hits": cb.search(q) if q else cb.list_items(), "stats": cb.stats()})
-                elif path == "/api/workspace":
-                    from sios.workspace.modes import ModeController, WorkspaceStore
-
-                    self._send_json(200, {"ok": True, "mode": ModeController(base_dir=bridge.base_dir).current_state(), "workspaces": WorkspaceStore(base_dir=bridge.base_dir).list_workspaces()})
-                elif path == "/api/automations":
-                    from sios.workspace.automations import AutomationEngine
-
-                    self._send_json(200, {"ok": True, "rules": AutomationEngine(base_dir=bridge.base_dir).list_rules()})
-                elif path == "/api/files/search":
-                    from sios.files.index import LocalFileIndex
-
-                    hits = LocalFileIndex(base_dir=bridge.base_dir).search(str(data.get("query", "")), limit=int(data.get("limit", 10)))
-                    self._send_json(200, {"ok": True, "hits": hits})
-                elif path == "/api/files/clean":
-                    from sios.files.organizer import plan_folder_cleanup
-
-                    self._send_json(200, plan_folder_cleanup(str(data.get("folder", str(bridge.base_dir)))))
-                elif path == "/api/preview":
-                    from sios.core.preview import PlannedFileOp, build_file_preview
-
-                    raw_ops = data.get("ops") if isinstance(data.get("ops"), list) else []
-                    planned = [
-                        PlannedFileOp(
-                            op=str(item.get("op", "modify")),  # type: ignore[arg-type]
-                            path=str(item.get("path", "")),
-                            new_content=item.get("new_content"),
-                            destination=item.get("destination"),
-                            reason=str(item.get("reason", "")),
-                        )
-                        for item in raw_ops
-                        if isinstance(item, dict) and item.get("path")
-                    ]
-                    prev = build_file_preview(
-                        planned,
-                        title=str(data.get("title") or "Planned file changes"),
-                        rewind_base_dir=bridge.base_dir,
-                    )
-                    self._send_json(200, {"ok": True, "preview": prev.to_dict()})
-                elif path == "/api/app-maker":
-                    self._send_json(200, {"ok": True, "status": "scaffolded", "app": str(data.get("description", "Quick Note"))})
-                else:
-                    self._send_json(404, {"error": "not_found"})
-
-        self._server = ThreadingHTTPServer((self.host, self.port), _Handler)
+        bound_handler = type("_BoundBreathHandler", (_BreathRequestHandler,), {"bridge": self.bridge})
+        self._server = ThreadingHTTPServer((self.host, self.port), bound_handler)
         self.port = int(self._server.server_address[1])
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()

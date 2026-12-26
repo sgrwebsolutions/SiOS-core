@@ -1338,8 +1338,9 @@ def build_parser() -> argparse.ArgumentParser:
     from sios.rewind.cli import register_rewind_cli
     register_rewind_cli(sub)
 
-    from sios.apps.cli import register_apps_cli
+    from sios.apps.cli import register_app_forge_cli, register_apps_cli
     register_apps_cli(sub)
+    register_app_forge_cli(sub)
 
     from sios.power.cli import register_power_cli
     register_power_cli(sub)
