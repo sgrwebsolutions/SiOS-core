@@ -2070,7 +2070,7 @@
     apps: () => [loadApps()],
     ants: () => [loadAntsLive(), loadPowerLive()],
     files: () => [loadFilesIndexSummary()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue()],
     memory: () => [loadMemoryLive()],
@@ -2530,5 +2530,113 @@
   }
 
   // Expose minimal safe hook for programmatic verification / accessibility
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, refreshAll, refreshActiveTab: refreshAll };
+  // --- Pick Up Where I Left Off (session continuity) ---
+  let resumeLatestId = "";
+
+  const loadResumeLive = async () => {
+    const box = $("cc-resume-list");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/resume/live");
+      const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+      const badgeEl = $("cc-resume-count-badge");
+      if (badgeEl) badgeEl.textContent = String(data.count || 0);
+      const latest = data.latest || null;
+      resumeLatestId = latest ? String(latest.snapshot_id || "") : "";
+      const restoreBtn = $("cc-resume-restore-btn");
+      if (restoreBtn) restoreBtn.disabled = !resumeLatestId;
+      if (!sessions.length) {
+        box.replaceChildren(el("p", "cc-empty", "No saved sessions yet. Use 'Save current session' to record one."));
+        return;
+      }
+      const rows = sessions.map((sn) => {
+        const row = el("div", "cc-item");
+        const left = el("div");
+        const ws = sn.workspace ? " • workspace " + String(sn.workspace) : "";
+        left.appendChild(el("div", "cc-item-title", String(sn.topic || "Working session") + " (" + String(sn.snapshot_id || "") + ")"));
+        left.appendChild(el("div", "cc-meta", String(sn.timestamp || "") + ws + " • " + String(sn.mode || "normal") + " mode"));
+        left.appendChild(el("div", "cc-meta", String(sn.summary || "")));
+        const c = sn.counts || {};
+        left.appendChild(
+          el(
+            "div",
+            "cc-meta",
+            String(c.windows || 0) + " window(s) • " + String(c.documents || 0) + " document(s) • " +
+              String(c.browser_tabs || 0) + " tab(s) • " + String(c.terminals || 0) + " terminal(s) • " +
+              String(c.goals_in_progress || 0) + " task(s)" +
+              (sn.notes ? " • notes: " + String(sn.notes) : "")
+          )
+        );
+        row.appendChild(left);
+        row.appendChild(badge(sn.crash_recovery ? "Crash recovery" : "Saved", sn.crash_recovery ? "warn" : "ok"));
+        return row;
+      });
+      const restored = data.last_restored;
+      if (restored && restored.snapshot_id) {
+        rows.push(el("p", "cc-meta", "Last resumed: " + String(restored.snapshot_id) + " at " + String(restored.restored_at || "")));
+      }
+      box.replaceChildren(...rows);
+    } catch (err) {
+      renderError(box, "Saved sessions unavailable", err);
+    }
+  };
+
+  const captureResumeSession = async () => {
+    showStatus("cc-resume-status", "Saving current session...", false);
+    try {
+      const data = await fetchJson("/api/resume/capture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      showStatus("cc-resume-status", String(data.message || "Session saved."), false);
+      await loadResumeLive();
+    } catch (err) {
+      showStatus("cc-resume-status", "Save failed: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const restoreResumeSession = async () => {
+    const sid = resumeLatestId;
+    if (!sid) {
+      showStatus("cc-resume-status", "No saved session to resume.", false);
+      return;
+    }
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "resume_restore",
+        target: sid,
+        title: "Resume Saved Session",
+        summary: "Resume saved session '" + sid + "'. Nothing is restored until you confirm.",
+      });
+      if (!token) {
+        showStatus("cc-resume-status", "Resume cancelled. Nothing was changed.", false);
+        return;
+      }
+      const data = await fetchJson("/api/resume/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-SiOS-Approval-Token": token },
+        body: JSON.stringify({ snapshot_id: sid, confirmed: true, approval_token: token }),
+      });
+      showStatus("cc-resume-status", String(data.message || "Session resumed."), false);
+      await loadResumeLive();
+    } catch (err) {
+      showStatus("cc-resume-status", "Resume blocked: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const resumeCaptureBtn = $("cc-resume-capture-btn");
+  if (resumeCaptureBtn) resumeCaptureBtn.addEventListener("click", () => captureResumeSession());
+  const resumeRestoreBtn = $("cc-resume-restore-btn");
+  if (resumeRestoreBtn) resumeRestoreBtn.addEventListener("click", () => restoreResumeSession());
+
+  const KNOWN_TABS = new Set(Object.keys(TAB_LOADERS));
+  const openTab = (tabId) => {
+    if (!KNOWN_TABS.has(tabId)) return false;
+    setOpen(true);
+    setTab(tabId);
+    return true;
+  };
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll };
 })();

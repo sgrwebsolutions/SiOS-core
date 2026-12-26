@@ -989,6 +989,29 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_resume_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/resume/capture":
+            from sios.ui.resume_api import capture_resume_snapshot
+
+            status, payload = capture_resume_snapshot(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/resume/restore":
+            from sios.ui.resume_api import restore_resume_snapshot_gated
+
+            raw_id = data.get("snapshot_id")
+            status, payload = restore_resume_snapshot_gated(
+                self.bridge.base_dir,
+                snapshot_id=raw_id if isinstance(raw_id, str) else "",
+                confirmed=(data.get("confirmed") is True),
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _read_json(self) -> dict[str, Any] | None:
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -1207,6 +1230,12 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_games_devices_clipboard_get(path, parsed.query):
             return
+        if path == "/api/resume/live":
+            from sios.ui.resume_api import get_resume_live
+
+            status, payload = get_resume_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
@@ -1236,6 +1265,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_self_improve_updates_post(path, data):
             return
         if self._handle_games_devices_clipboard_post(path, data):
+            return
+        if self._handle_resume_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
