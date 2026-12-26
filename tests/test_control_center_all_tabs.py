@@ -27,7 +27,7 @@ TABS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("rewind", ("/api/workspaces", "/api/rewind/timeline", "/api/automations"), ("cc-workspaces-list", "cc-automations-list")),
     ("models", ("/api/hardware/profile", "/api/models/live", "/api/voice/settings"), ("cc-hw-profile-content", "cc-models-list")),
     ("backup", ("/api/backup/status", "/api/phone/status", "/api/offline/queue", "/api/import/live"), ("cc-backup-status-content", "cc-phone-meta")),
-    ("memory", ("/api/memory/live",), ("cc-memory-items-list",)),
+    ("memory", ("/api/memory/live", "/api/personal/live"), ("cc-memory-items-list",)),
     ("self-improve", ("/api/self-improve/live", "/api/updates/status", "/api/helper/status"), ("cc-si-metrics",)),
     ("games-devices", ("/api/games/live", "/api/peripherals/status", "/api/clipboard/status"), ("cc-games-metrics", "cc-periph-metrics")),
     ("profiles", ("/api/profiles/live",), ("cc-profiles-list",)),

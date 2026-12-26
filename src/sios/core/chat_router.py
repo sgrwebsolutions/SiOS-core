@@ -48,6 +48,7 @@ _TAB_LABELS = {
     "games": "Games & Devices",
     "apps": "Local Apps",
     "profiles": "Profiles & Access",
+    "privacy": "Privacy",
 }
 
 
@@ -625,9 +626,83 @@ def _route_comfort(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     return _result(reply, "resource_comfort_status", "health", {"read_only": True, "mutated": False, "comfort": live})
 
 
+def _route_personal_learning(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bwhat (?:have|did) you learn(?:ed|t)? about me\b|\bwhat do you know about me\b"
+        r"|\bmy learned routines\b|\blearned routines\b|\bmy personal shortcuts\b"
+        r"|\bpersonal shortcuts\b|\bwhat sios learned\b|\bpersonal learning\b",
+        low,
+    ):
+        return None
+    from sios.ui.personal_trust_api import personal_snapshot
+
+    snap = personal_snapshot(base_dir)
+    st = snap.get("settings") or {}
+    learning_on = bool(st.get("enabled")) and not bool(st.get("paused"))
+    routines = snap.get("routines") or []
+    shortcuts = snap.get("shortcuts") or []
+    names = "; ".join(str(r.get("label") or r.get("key")) for r in routines[:5])
+    phrases = "; ".join(f"'{s.get('phrase')}' -> {s.get('label') or s.get('routine_key')}" for s in shortcuts[:5])
+    reply = (
+        f"What SiOS learned (100% local): {len(routines)} routine(s)"
+        + (f" ({names})" if names else "")
+        + f", {len(shortcuts)} personal shortcut(s)"
+        + (f" ({phrases})" if phrases else "")
+        + f". Personal learning is {'on' if learning_on else 'off'}. Nothing was changed."
+    )
+    return _result(reply, "personal_learning_status", "memory", {"read_only": True, "mutated": False, "personal": snap})
+
+
+def _route_trust_verify(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bverify (?:an? |the |this )?(?:artifact|file|download|image|iso)\b|\bcheck (?:the )?provenance\b"
+        r"|\bverify provenance\b|\bprovenance (?:check|verification)\b|\bverify sha-?256\b"
+        r"|\bcheck sha-?256\b|\bartifact trust\b",
+        low,
+    ):
+        return None
+    reply = (
+        "Offline artifact verification computes the file's SHA-256 locally and, when a signed SLSA "
+        "provenance file is provided, checks its Ed25519 signature and that the digest matches the "
+        "artifact. You can also compare against an expected SHA-256. The file is only read, never "
+        "executed, and nothing leaves this computer. Nothing was verified yet: open the Privacy tab, "
+        "enter the artifact path in 'Artifact Trust & Provenance Verifier' and press Verify Artifact."
+    )
+    return _result(reply, "trust_verify_help", "privacy", {"read_only": True, "mutated": False, "verified": False})
+
+
+def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Low-priority read-only lookup of an explicitly bound personal phrase shortcut."""
+    from sios.ui.personal_trust_api import personal_engine
+
+    eng = personal_engine(base_dir)
+    shortcuts = eng.profile().shortcuts
+    if not shortcuts:
+        return None
+    resolved = eng.resolve_personal_phrase(low)
+    if not resolved:
+        return None
+    hit = str(resolved.get("matched_phrase") or "")
+    # Only explicitly bound phrases count; generic fallbacks ("the usual", label words) are ignored.
+    if hit not in shortcuts:
+        return None
+    info = shortcuts[hit]
+    label = str(info.get("label") or info.get("routine_key") or "")
+    goal = str(info.get("goal") or "")
+    reply = (
+        f"Your personal shortcut '{hit}' maps to '{label}'"
+        + (f" (goal: {goal})" if goal and goal != label else "")
+        + ". This is a read-only lookup: nothing was opened or changed."
+    )
+    data = {"read_only": True, "mutated": False, "matched_phrase": hit, "shortcut": dict(info)}
+    return _result(reply, "personal_shortcut_lookup", "memory", data)
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
+    _route_personal_learning,
+    _route_trust_verify,
     _route_old_os_import,
     _route_comfort,
     _route_resume,
@@ -678,6 +753,9 @@ def route_chat_message(
             res = route(raw, low, base)
             if res is not None:
                 return res
+        shortcut = _route_personal_shortcut(raw, low, base)
+        if shortcut is not None:
+            return shortcut
     except _ROUTER_ERRORS as exc:
         return _unhandled("router_error", {"error": f"{type(exc).__name__}: {exc}"})
     return _unhandled()

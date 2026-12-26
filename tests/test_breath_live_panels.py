@@ -42,7 +42,7 @@ def _free_port() -> int:
 class _MinimalCDPClient:
     """Tiny stdlib-only WebSocket client for Chrome DevTools Protocol."""
 
-    def __init__(self, ws_url: str, timeout: float = 30.0) -> None:
+    def __init__(self, ws_url: str, timeout: float = 60.0) -> None:
         assert ws_url.startswith("ws://"), ws_url
         rest = ws_url[len("ws://") :]
         host_port, path = rest.split("/", 1)
@@ -214,7 +214,7 @@ class _MinimalCDPClient:
         self._eval_value(f"window.__siosNavToken = {json.dumps(token)}")
         return token
 
-    def wait_for_navigation(self, token: str, timeout: float = 30.0, expected_url: str = "") -> None:
+    def wait_for_navigation(self, token: str, timeout: float = 60.0, expected_url: str = "") -> None:
         """Block until the tagged document is gone and the requested document finished loading."""
         deadline = time.monotonic() + timeout
         check = (
@@ -265,10 +265,10 @@ def _open_cdp_session(chrome_bin: str, profile_dir: Path) -> tuple[subprocess.Po
         start_new_session=True,
     )
     ws_url = ""
-    deadline = time.monotonic() + 30.0
+    deadline = time.monotonic() + 20.0
     while time.monotonic() < deadline:
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", debug_port, timeout=2.0)
+            conn = http.client.HTTPConnection("127.0.0.1", debug_port, timeout=5.0)
             conn.request("GET", "/json/list")
             resp = conn.getresponse()
             raw = resp.read()

@@ -2273,6 +2273,217 @@
   const importRunBtn = $("cc-import-run-btn");
   if (importRunBtn) importRunBtn.addEventListener("click", runImportCopy);
 
+
+  // --- What SiOS Learned (Memory & Habits tab, ADR 0094) ---
+  const personalAction = async (url, body, okMsg) => {
+    try {
+      const res = await fetchJson(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      renderPersonal(res);
+      setBoxStatus("cc-personal-action-status", String(res.message || okMsg), false);
+      return res;
+    } catch (err) {
+      setBoxStatus("cc-personal-action-status", "Action failed: " + (err && err.message ? err.message : String(err)), true);
+      return null;
+    }
+  };
+
+  const personalRoutineRow = (key, label, meta) => {
+    const row = el("div", "cc-item");
+    row.setAttribute("data-personal-key", key);
+    const left = el("div");
+    left.appendChild(el("div", "cc-item-title", label || key));
+    if (meta) left.appendChild(el("div", "cc-meta", meta));
+    row.appendChild(left);
+    const actions = el("div", "cc-actions-row");
+    const forget = el("button", "mini-btn", "Forget");
+    forget.type = "button";
+    forget.setAttribute("data-personal-forget", key);
+    forget.addEventListener("click", () => personalAction("/api/personal/forget", { mode: "forget", key }, "Forgot."));
+    const dont = el("button", "mini-btn", "Don't Learn");
+    dont.type = "button";
+    dont.setAttribute("data-personal-dont-learn", key);
+    dont.addEventListener("click", () => personalAction("/api/personal/forget", { mode: "dont_learn", key }, "Will not learn."));
+    actions.appendChild(forget);
+    actions.appendChild(dont);
+    row.appendChild(actions);
+    return row;
+  };
+
+  const renderPersonal = (data) => {
+    const st = data.settings || {};
+    const on = Boolean(st.enabled) && !st.paused;
+    const badgeEl = $("cc-personal-badge");
+    if (badgeEl) {
+      badgeEl.textContent = on ? "learning on" : (st.paused ? "paused" : "learning off");
+      badgeEl.className = on ? "badge cc-badge-ok" : "badge off";
+    }
+    const toggle = $("cc-personal-enabled-toggle");
+    if (toggle) toggle.checked = Boolean(st.enabled);
+    const routines = Array.isArray(data.routines) ? data.routines : [];
+    const shortcuts = Array.isArray(data.shortcuts) ? data.shortcuts : [];
+    const summary = $("cc-personal-summary");
+    if (summary) {
+      const pre = data.prewarm || {};
+      summary.replaceChildren(
+        el("p", "cc-meta", "100% local. " + String(routines.length) + " learned routine(s), "
+          + String(shortcuts.length) + " shortcut(s). Learning is " + (on ? "on" : "off") + "."),
+        el("p", "cc-meta", "Pre-warm plan: " + String(pre.reason || "none"))
+      );
+    }
+    const rBox = $("cc-personal-routines");
+    if (rBox) {
+      if (!routines.length) {
+        rBox.replaceChildren(el("p", "cc-empty", "No routines learned yet."));
+      } else {
+        rBox.replaceChildren(...routines.map((r) => personalRoutineRow(
+          String(r.key || ""),
+          String(r.label || r.key || ""),
+          String(r.time_bucket || "") + " • seen " + String(r.count || 0) + "x • confidence "
+            + Math.round(Number(r.confidence || 0) * 100) + "%"
+        )));
+      }
+    }
+    const sBox = $("cc-personal-suggestions");
+    if (sBox) {
+      const sugs = (Array.isArray(data.suggestions) ? data.suggestions : []).filter((x) => x && x.kind !== "gentle_intro");
+      const nodes = [el("p", "cc-meta", "Suggestions")];
+      if (!sugs.length) nodes.push(el("p", "cc-empty", "No suggestions right now."));
+      sugs.forEach((x) => nodes.push(personalRoutineRow(String(x.key || ""), String(x.title || ""), String(x.why || ""))));
+      sBox.replaceChildren(...nodes);
+    }
+    const scBox = $("cc-personal-shortcuts");
+    const scBadge = $("cc-personal-shortcuts-badge");
+    if (scBadge) scBadge.textContent = String(shortcuts.length);
+    if (scBox) {
+      if (!shortcuts.length) {
+        scBox.replaceChildren(el("p", "cc-empty", "No personal shortcuts bound yet."));
+      } else {
+        scBox.replaceChildren(...shortcuts.map((sc) => {
+          const row = el("div", "cc-item");
+          const left = el("div");
+          left.appendChild(el("div", "cc-item-title", "'" + String(sc.phrase || "") + "'"));
+          left.appendChild(el("div", "cc-meta", "→ " + String(sc.label || sc.routine_key || "") + " (" + String(sc.routine_key || "") + ")"));
+          row.appendChild(left);
+          return row;
+        }));
+      }
+    }
+  };
+
+  const loadPersonalLive = async () => {
+    const box = $("cc-personal-summary");
+    if (!box) return;
+    try {
+      renderPersonal(await fetchJson("/api/personal/live"));
+    } catch (err) {
+      renderError(box, "Personal learning unavailable", err);
+    }
+  };
+
+  const personalToggle = $("cc-personal-enabled-toggle");
+  if (personalToggle) {
+    personalToggle.addEventListener("change", () => {
+      personalAction("/api/personal/settings", { enabled: Boolean(personalToggle.checked) }, "Settings saved.");
+    });
+  }
+
+  const personalForm = $("cc-personal-shortcut-form");
+  if (personalForm) {
+    personalForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const phraseEl = $("cc-personal-phrase-input");
+      const keyEl = $("cc-personal-routine-input");
+      const phrase = phraseEl ? phraseEl.value.trim() : "";
+      const routineKey = keyEl ? keyEl.value.trim() : "";
+      if (!phrase || !routineKey) {
+        setBoxStatus("cc-personal-action-status", "Enter both a phrase and a routine key.", true);
+        return;
+      }
+      const res = await personalAction("/api/personal/shortcut", { phrase, routine_key: routineKey }, "Shortcut bound.");
+      if (res && phraseEl) phraseEl.value = "";
+      if (res && keyEl) keyEl.value = "";
+    });
+  }
+
+  const personalResetBtn = $("cc-personal-reset-btn");
+  if (personalResetBtn) {
+    personalResetBtn.addEventListener("click", async () => {
+      personalResetBtn.disabled = true;
+      try {
+        const token = await requestInteractiveConfirmation({
+          action: "personal_reset",
+          target: "all",
+          title: "Confirm Reset of Learned Routines",
+          summary: "Forget all locally learned routines and personal shortcuts. Learning settings are kept.",
+        });
+        if (!token) {
+          setBoxStatus("cc-personal-action-status", "Reset cancelled. Nothing was changed.", false);
+          return;
+        }
+        await personalAction("/api/personal/forget", {
+          mode: "reset", confirmed: true, approval_token: token,
+        }, "Learned routines reset.");
+      } catch (err) {
+        setBoxStatus("cc-personal-action-status", "Reset failed: " + (err && err.message ? err.message : String(err)), true);
+      } finally {
+        personalResetBtn.disabled = false;
+      }
+    });
+  }
+
+  // --- Artifact Trust & Provenance Verifier (Privacy tab, ADR 0094) ---
+  const renderTrust = (data) => {
+    const box = $("cc-trust-result");
+    if (!box) return;
+    const verdict = String(data.verdict || "");
+    const tone = verdict === "verified" ? "ok" : verdict === "mismatch" ? "err" : "warn";
+    const nodes = [
+      el("div", "cc-item-title", String(data.artifact_name || "artifact")),
+      badge(verdict === "verified" ? "VERIFIED" : verdict === "mismatch" ? "NOT VERIFIED" : "DIGEST ONLY", tone),
+      el("div", "cc-meta cc-path-code", "SHA-256: " + String(data.sha256 || "")),
+    ];
+    if (data.expected_match === true) nodes.push(el("div", "cc-meta", "Expected SHA-256: matches"));
+    if (data.expected_match === false) nodes.push(el("div", "cc-meta", "Expected SHA-256: does not match"));
+    if (data.provenance) {
+      nodes.push(el("div", "cc-meta", "Provenance: " + (data.provenance.ok ? "valid" : "invalid") + " — " + String(data.provenance.message || "")));
+    }
+    nodes.push(el("p", "cc-meta", String(data.explanation || "")));
+    nodes.push(el("p", "cc-meta", "Read-only check: the artifact was not executed."));
+    box.replaceChildren(...nodes);
+  };
+
+  const verifyArtifact = async () => {
+    const art = $("cc-trust-artifact-input");
+    const exp = $("cc-trust-expected-input");
+    const prov = $("cc-trust-provenance-input");
+    const artifactPath = art ? art.value.trim() : "";
+    if (!artifactPath) {
+      setBoxStatus("cc-trust-action-status", "Enter the artifact file path first.", true);
+      return;
+    }
+    const body = { artifact_path: artifactPath };
+    if (exp && exp.value.trim()) body.expected_sha256 = exp.value.trim();
+    if (prov && prov.value.trim()) body.provenance_path = prov.value.trim();
+    try {
+      const data = await fetchJson("/api/trust/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      renderTrust(data);
+      setBoxStatus("cc-trust-action-status", "Verification finished (" + String(data.verdict || "") + ").", data.verdict === "mismatch");
+    } catch (err) {
+      setBoxStatus("cc-trust-action-status", "Verification failed: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const trustBtn = $("cc-trust-verify-btn");
+  if (trustBtn) trustBtn.addEventListener("click", verifyArtifact);
+
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadWatchdog(), loadActivity(), loadComfortLive()],
@@ -2283,7 +2494,7 @@
     rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
-    memory: () => [loadMemoryLive()],
+    memory: () => [loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
     "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()],
     profiles: () => [loadProfilesLive(), loadAccessibilityLive()],

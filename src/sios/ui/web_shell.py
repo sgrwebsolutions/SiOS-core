@@ -1091,6 +1091,48 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_personal_trust_get(self, path: str) -> bool:
+        if path == "/api/personal/live":
+            from sios.ui.personal_trust_api import get_personal_live
+
+            status, payload = get_personal_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_personal_trust_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/personal/shortcut":
+            from sios.ui.personal_trust_api import bind_personal_shortcut
+
+            status, payload = bind_personal_shortcut(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/personal/settings":
+            from sios.ui.personal_trust_api import update_personal_settings
+
+            status, payload = update_personal_settings(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/personal/forget":
+            from sios.ui.personal_trust_api import personal_forget
+
+            status, payload = personal_forget(
+                self.bridge.base_dir,
+                data,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/trust/verify":
+            from sios.ui.personal_trust_api import verify_artifact_live
+
+            status, payload = verify_artifact_live(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_voice_speak(self, data: dict[str, Any]) -> None:
         """POST /api/voice/speak — real local audio/wav bytes or honest JSON error."""
         from sios.ui.models_voice_api import speak_text_local
@@ -1329,6 +1371,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_importer_comfort_get(path):
             return
+        if self._handle_personal_trust_get(path):
+            return
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
 
@@ -1376,6 +1420,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_profiles_access_post(path, data):
             return
         if self._handle_importer_comfort_post(path, data):
+            return
+        if self._handle_personal_trust_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

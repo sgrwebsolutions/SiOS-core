@@ -550,6 +550,29 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-privacy-content"><p class="cc-empty">Open to scan /proc/net and sealed keys.</p></div>
       </div>
+      <div class="cc-section" id="cc-trust-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Artifact Trust &amp; Provenance Verifier</h3>
+          <span class="badge cc-badge-ok" id="cc-trust-badge">OFFLINE &middot; READ-ONLY</span>
+        </div>
+        <p class="cc-meta">Computes the file's SHA-256 locally and checks an expected hash or a signed SLSA provenance file. The artifact is never executed.</p>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-trust-artifact-input" class="cc-input" type="text" placeholder="Artifact file path" aria-label="Artifact file path" autocomplete="off">
+          </div>
+          <div class="cc-app-row">
+            <input id="cc-trust-expected-input" class="cc-input" type="text" placeholder="Expected SHA-256 (optional)" aria-label="Expected SHA-256 (optional)" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="cc-app-row">
+            <input id="cc-trust-provenance-input" class="cc-input" type="text" placeholder="Provenance JSON path (optional)" aria-label="Provenance JSON path (optional)" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-trust-verify-btn" class="glass-bar-submit">Verify Artifact</button>
+          </div>
+          <div id="cc-trust-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-trust-result"><p class="cc-empty">Enter an artifact path and press Verify Artifact.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="apps" aria-label="Local Apps" hidden>
@@ -856,6 +879,38 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <button type="button" id="cc-memory-export-btn" class="glass-bar-submit">Export Signed Bundle</button>
           <button type="button" id="cc-memory-clear-btn" class="mini-btn">Clear Memory</button>
         </div>
+      </div>
+
+      <div class="cc-section" id="cc-personal-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">What SiOS Learned (Personal Adaptation)</h3>
+          <span class="badge off" id="cc-personal-badge">learning</span>
+        </div>
+        <div id="cc-personal-summary"><p class="cc-empty">Open to see what SiOS learned locally.</p></div>
+        <div class="cc-actions-row">
+          <label class="cc-toggle-label" for="cc-personal-enabled-toggle">
+            <input type="checkbox" id="cc-personal-enabled-toggle">
+            <span>Personal learning enabled</span>
+          </label>
+        </div>
+        <div id="cc-personal-routines"><p class="cc-empty">Learned routines load with this tab.</p></div>
+        <div id="cc-personal-suggestions"><p class="cc-empty">Suggestions load with this tab.</p></div>
+        <div class="cc-section-head">
+          <h4 class="cc-section-title">Personal Phrase Shortcuts</h4>
+          <span class="badge off" id="cc-personal-shortcuts-badge">0</span>
+        </div>
+        <div id="cc-personal-shortcuts"><p class="cc-empty">No personal shortcuts bound yet.</p></div>
+        <form id="cc-personal-shortcut-form" class="cc-app-form" autocomplete="off">
+          <div class="cc-app-row">
+            <input id="cc-personal-phrase-input" class="cc-input" type="text" maxlength="120" placeholder="Phrase (e.g. the usual)" aria-label="Shortcut phrase">
+            <input id="cc-personal-routine-input" class="cc-input" type="text" maxlength="120" placeholder="Routine key" aria-label="Routine key">
+            <button type="submit" id="cc-personal-bind-btn" class="glass-bar-submit">Bind Shortcut</button>
+          </div>
+        </form>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-personal-reset-btn" class="mini-btn">Reset All Learned Routines</button>
+        </div>
+        <div id="cc-personal-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
       </div>
     </section>
 
