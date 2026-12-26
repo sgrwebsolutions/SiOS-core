@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SiOS — Breath Evolved</title>
 <link rel="icon" type="image/png" href="/assets/glass/home.png">
+<link rel="stylesheet" href="/web/control_center.css">
 <style>
 :root {
   --bg-start: #f8f5f0;
@@ -160,6 +161,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" id="btn-high-contrast" class="pill-btn" aria-pressed="false">Contrast</button>
     <button type="button" id="btn-reduced-motion" class="pill-btn" aria-pressed="false">Still</button>
     <button type="button" id="btn-mode-toggle" class="pill-btn">Use PC manually</button>
+    <button type="button" id="btn-control-center" class="pill-btn" aria-expanded="false" aria-controls="control-center-drawer" title="Control Center (Ctrl+K / Cmd+K)">Control Center</button>
   </nav>
 </header>
 
@@ -377,7 +379,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") $("helper-toast").classList.remove("visible");
-    if (e.code === "Space" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "BUTTON") {
+    if (e.code === "Space" && !["INPUT", "BUTTON", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "") && !$("control-center-drawer")?.classList.contains("open")) {
       e.preventDefault();
       showReply("Push-to-talk listening (local Whisper)...");
     }
@@ -385,5 +387,100 @@ body.reduced-motion .glass-orb-img { animation: none; }
   loadOverview();
 })();
 </script>
+
+<div id="cc-backdrop" class="cc-backdrop" hidden></div>
+<aside id="control-center-drawer" class="cc-drawer" role="dialog" aria-label="SiOS Control Center" aria-hidden="true" hidden>
+  <div class="cc-header">
+    <div class="cc-title-group">
+      <h2 class="cc-title">Control Center</h2>
+      <span class="cc-kbd">Ctrl+K</span>
+    </div>
+    <div class="cc-header-actions">
+      <button type="button" id="cc-refresh" class="mini-btn" aria-label="Refresh live telemetry">Refresh</button>
+      <button type="button" id="cc-close" class="mini-btn" aria-label="Close Control Center">Close</button>
+    </div>
+  </div>
+
+  <div class="cc-tabs" role="tablist" aria-label="Control Center sections">
+    <button type="button" class="cc-tab active" role="tab" aria-selected="true" data-cc-tab="health">Health &amp; Activity</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="privacy">Privacy &amp; Kernel</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="apps">Local Apps</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="ants">Ants &amp; Power</button>
+  </div>
+
+  <div class="cc-body">
+    <section class="cc-panel active" role="tabpanel" data-cc-panel="health" aria-label="Health and Activity">
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">System Watchdog</h3>
+          <span class="badge off" id="cc-watchdog-badge">loading</span>
+        </div>
+        <div id="cc-watchdog-content"><p class="cc-empty">Open to load live watchdog metrics.</p></div>
+      </div>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Recent Activity</h3>
+          <span class="badge" id="cc-activity-badge">0</span>
+        </div>
+        <div id="cc-activity-content"><p class="cc-empty">Open to load recent events.</p></div>
+      </div>
+    </section>
+
+    <section class="cc-panel" role="tabpanel" data-cc-panel="privacy" aria-label="Privacy and Kernel" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Kernel Network &amp; Key Sealing</h3>
+          <span class="badge off" id="cc-privacy-mode-badge">LOCAL</span>
+        </div>
+        <div id="cc-privacy-content"><p class="cc-empty">Open to scan /proc/net and sealed keys.</p></div>
+      </div>
+    </section>
+
+    <section class="cc-panel" role="tabpanel" data-cc-panel="apps" aria-label="Local Apps" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Ask for an App (Offline Forge)</h3>
+          <span class="badge">bwrap</span>
+        </div>
+        <form id="cc-app-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-app-prompt" class="cc-input" type="text" placeholder="e.g. Pomodoro timer or unit converter" aria-label="Describe the local app to build" autocomplete="off">
+            <select id="cc-app-kind" class="cc-select" aria-label="App kind">
+              <option value="web">Web App</option>
+              <option value="python">Python Tool</option>
+            </select>
+            <button type="submit" id="cc-app-submit" class="glass-bar-submit">Forge</button>
+          </div>
+          <div id="cc-app-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </form>
+      </div>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Verified Sandboxed Apps</h3>
+          <span class="badge" id="cc-apps-badge">0</span>
+        </div>
+        <div id="cc-apps-list"><p class="cc-empty">Open to load forged apps.</p></div>
+      </div>
+    </section>
+
+    <section class="cc-panel" role="tabpanel" data-cc-panel="ants" aria-label="Ants and Power" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Ants Hive Sync</h3>
+          <span class="badge off" id="cc-ants-live-badge">OFF</span>
+        </div>
+        <div id="cc-ants-content"><p class="cc-empty">Open to load Ants Hive live state.</p></div>
+      </div>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Borrow Power</h3>
+          <span class="badge off" id="cc-power-live-badge">IDLE</span>
+        </div>
+        <div id="cc-power-content"><p class="cc-empty">Open to load Borrow-Power live state.</p></div>
+      </div>
+    </section>
+  </div>
+</aside>
+<script src="/web/control_center.js" defer></script>
 </body>
 </html>
