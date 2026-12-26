@@ -501,3 +501,45 @@ body.glass-lite .cc-drawer {
   background: rgba(94, 106, 210, 0.14);
   color: var(--text-primary);
 }
+
+/* Live accessibility (ADR 0091): rules apply only when explicitly enabled. */
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+html[data-high-contrast="true"] body {
+  --bg-start: #ffffff;
+  --bg-mid: #ffffff;
+  --bg-end: #ffffff;
+  --glass-bg: #ffffff;
+  --glass-border: #000000;
+  --text-primary: #000000;
+  --text-secondary: #000000;
+  --accent: #0033cc;
+  background: #ffffff;
+  color: #000000;
+}
+html[data-high-contrast="true"] .cc-drawer {
+  background: #ffffff;
+  border-left: 3px solid #000000;
+}
+html[data-high-contrast="true"] .cc-tab,
+html[data-high-contrast="true"] .mini-btn,
+html[data-high-contrast="true"] .pill-btn {
+  border: 2px solid #000000;
+  color: #000000;
+}
+html[data-high-contrast="true"] .cc-tab.active {
+  background: #0033cc;
+  color: #ffffff;
+  border-color: #000000;
+}
+html[data-text-scaled="true"] body {
+  font-size: calc(15px * var(--sios-font-scale, 1));
+}
+.cc-profile-switch-btn {
+  flex: 0 0 auto;
+}

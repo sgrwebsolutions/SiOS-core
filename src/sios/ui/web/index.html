@@ -288,6 +288,8 @@ body.reduced-motion .glass-orb-img { animation: none; }
     "self-improve": ["self-improve", "Self-Improve"],
     "games": ["games-devices", "Games & Devices"],
     "games-devices": ["games-devices", "Games & Devices"],
+    "profiles": ["profiles", "Profiles & Access"],
+    "accessibility": ["profiles", "Profiles & Access"],
   };
   const showChatReply = (msg, suggestedTab) => {
     showReply(msg);
@@ -459,6 +461,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="memory">Memory &amp; Habits</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="self-improve">Self-Improve</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="games-devices">Games &amp; Devices</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="profiles">Profiles &amp; Access</button>
   </div>
 
   <div class="cc-body">
@@ -868,6 +871,36 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-clip-status" class="cc-status-msg" hidden></div>
         <div id="cc-clip-list" class="cc-list" style="margin-top:10px;"></div>
+      </div>
+    </section>
+    <section class="cc-panel" role="tabpanel" data-cc-panel="profiles" aria-label="Local Profiles and Accessibility" hidden>
+      <div class="cc-section" id="cc-profiles-card">
+        <div class="cc-section-head">
+          <h3>Local Profiles</h3>
+          <span class="badge" id="cc-profiles-count-badge">0</span>
+        </div>
+        <p class="cc-meta">Switching a profile needs the two-step confirmation. Kid-safe and guest profiles cannot switch to an owner or member profile.</p>
+        <div id="cc-profiles-list"><p class="cc-empty">Open to load profiles.</p></div>
+        <div id="cc-profiles-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-old-os-import" class="cc-meta" style="margin-top:8px;"></div>
+      </div>
+
+      <div class="cc-section" id="cc-accessibility-card">
+        <div class="cc-section-head">
+          <h3>Accessibility</h3>
+          <span class="cc-meta">Saved locally &middot; defaults keep the Breath Evolved look</span>
+        </div>
+        <div class="cc-btn-row" style="flex-wrap:wrap;">
+          <label class="cc-toggle-label"><input type="checkbox" id="cc-a11y-high-contrast" /> <span>High Contrast</span></label>
+          <label class="cc-toggle-label"><input type="checkbox" id="cc-a11y-reduced-motion" /> <span>Reduced Motion</span></label>
+          <label class="cc-toggle-label"><input type="checkbox" id="cc-a11y-spoken-replies" /> <span>Spoken Replies</span></label>
+        </div>
+        <div class="cc-btn-row" style="margin-top:10px; align-items:center;">
+          <label for="cc-a11y-text-scale">Text Scale</label>
+          <input type="range" id="cc-a11y-text-scale" min="0.9" max="1.4" step="0.05" value="1" aria-label="Text scale" />
+          <span class="cc-meta" id="cc-a11y-text-scale-value">1.00</span>
+        </div>
+        <div id="cc-a11y-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
       </div>
     </section>
   </div>

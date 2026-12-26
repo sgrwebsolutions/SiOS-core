@@ -47,6 +47,7 @@ _TAB_LABELS = {
     "self-improve": "Self-Improve",
     "games": "Games & Devices",
     "apps": "Local Apps",
+    "profiles": "Profiles & Access",
 }
 
 
@@ -523,10 +524,57 @@ def _route_resume(text: str, low: str, base_dir: Path) -> ChatRouteResult | None
     return _result(reply, "resume_status", "rewind", data)
 
 
+def _route_profiles_access(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    wants_profiles = bool(
+        re.search(
+            r"\bshow (?:my |the |user |family )?profiles?\b|\blist (?:my |the )?(?:user |family )?profiles\b"
+            r"|\b(?:user|family) profiles?\b|\bwho is signed in\b|\bswitch (?:my |the )?(?:user )?profile\b"
+            r"|\bkid[- ]safe\b|\bguardian\b",
+            low,
+        )
+    )
+    wants_a11y = bool(
+        re.search(
+            r"\baccessibility(?: settings| options)?\b|\bhigh[- ]contrast\b|\breduced[- ]motion\b"
+            r"|\btext scale\b|\bspoken replies\b",
+            low,
+        )
+    )
+    if not wants_profiles and not wants_a11y:
+        return None
+    from sios.ui.profiles_access_api import get_accessibility_live, get_profiles_live
+
+    _, prof = get_profiles_live(base_dir)
+    _, a11y = get_accessibility_live(base_dir)
+    settings = a11y.get("settings") or {}
+    active = prof.get("active")
+    active_txt = (
+        f"{active['name']} ({active['role']}{', kid-safe' if active['restrictions'].get('kid_safe') else ''})"
+        if active
+        else "none selected"
+    )
+    names = ", ".join(f"{p['name']} ({p['role']})" for p in prof.get("profiles") or []) or "none set up yet"
+    def on_off(v: Any) -> str:
+        return "on" if v else "off"
+
+    reply = (
+        f"Profiles (read-only): {prof.get('count', 0)} local profile(s): {names}. Active: {active_txt}. "
+        f"Accessibility: high contrast {on_off(settings.get('high_contrast'))}, "
+        f"reduced motion {on_off(settings.get('reduced_motion'))}, "
+        f"text scale {settings.get('text_scale', 1.0)}, spoken replies {on_off(settings.get('spoken_replies'))}. "
+        "Nothing was changed. Profiles are only switched from the Profiles & Access tab "
+        "after the two-step confirmation."
+    )
+    data = {"read_only": True, "mutated": False, "profiles": prof, "accessibility": a11y}
+    intent = "accessibility_status" if wants_a11y and not wants_profiles else "profiles_status"
+    return _result(reply, intent, "profiles", data)
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
     _route_resume,
+    _route_profiles_access,
     _route_memory_wipe,
     _route_cleanup,
     _route_rewind,
