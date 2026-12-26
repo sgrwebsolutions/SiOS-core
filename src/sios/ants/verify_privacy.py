@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import getpass
 import json
-import os
 import re
 import socket
 import sys
@@ -101,11 +100,11 @@ def build_privacy_proof_bundle(
 
     try:
         local_user = getpass.getuser()
-    except Exception:
+    except (OSError, KeyError):
         local_user = ""
     try:
         local_host = socket.gethostname()
-    except Exception:
+    except OSError:
         local_host = ""
 
     payload_records: list[dict[str, Any]] = []
@@ -143,7 +142,7 @@ def build_privacy_proof_bundle(
     try:
         settings = load_settings()
         ants_level = getattr(settings, "level", "off")
-    except Exception:
+    except (OSError, ValueError, ImportError):
         ants_level = "off"
 
     clean = chain_ok and len(pii_findings) == 0

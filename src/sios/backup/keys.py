@@ -190,7 +190,7 @@ def save_vault_key(path: Path, master_key: bytes) -> None:
             if path.is_file() and not path.is_symlink():
                 _wipe(path)
             return
-    except Exception:
+    except (OSError, ValueError, RuntimeError):
         pass
     # Sealing unavailable: fall back to a 0600 plaintext file (reported by the privacy receipt).
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,13 +211,13 @@ def load_vault_key(path: Path) -> bytes | None:
             raw_mk = base64.b64decode(data["master_key_b64"])
             if len(raw_mk) == 32:
                 save_vault_key(path, raw_mk)
-        except Exception:
+        except (OSError, ValueError, RuntimeError):
             pass
     else:
         try:
             mgr, name = _vault_seal(path)
             data = json.loads(mgr.unseal_key(name, purpose="backup_master_key").decode("utf-8"))
-        except Exception:
+        except (OSError, ValueError, KeyError, RuntimeError):
             return None
     raw = base64.b64decode(data["master_key_b64"])
     if len(raw) != 32:

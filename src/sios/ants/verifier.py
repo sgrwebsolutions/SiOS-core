@@ -19,7 +19,6 @@ from typing import Any
 
 from sios.ants.packet import check_improvement_body, check_signature
 from sios.ants.scrub import injection_findings, privacy_findings
-from sios.improve import Proposal, run_improvement_cycle
 from sios.paths import project_root
 
 

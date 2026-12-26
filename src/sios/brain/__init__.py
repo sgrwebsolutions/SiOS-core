@@ -66,6 +66,19 @@ from sios.brain.tryout import (
 )
 
 __all__ = [
+    "switch_stt_model",
+    "rollback_stt_model",
+    "brain_privacy_receipt_section",
+    "verify_signed_catalog",
+    "sign_catalog",
+    "refresh_online_catalog",
+    "recommend_model_stack",
+    "ModelStackRecommendation",
+    "TTS_TIERS",
+    "STT_TIERS",
+    "download_candidate_resumable",
+    "check_download_pacing",
+    "DownloadResult",
     "ModelPromptAdapter",
     "detect_model_family",
     "get_prompt_adapter",

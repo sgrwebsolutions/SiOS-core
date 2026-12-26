@@ -685,12 +685,7 @@ def _extract_files(raw: str) -> list[str]:
     return out
 
 
-def _match_single_generic_clause(raw: str, lang: str, inherited_file: str = "") -> GoalIntent | None:
-    """Match a single everyday goal clause onto the generic composable tool graph."""
-    lower = raw.lower().strip()
-    files = _extract_files(raw)
-    primary_file = files[0] if files else inherited_file
-
+def _match_media_clause(raw: str, lower: str, lang: str, primary_file: str, files: list[str], inherited_file: str) -> GoalIntent | None:
     # --- Image operations (ImageMagick / HEIF) ---
     if re.search(
         r"\b(make\s+.*\b(photo|image|pic(?:ture)?)\b.*\bsmaller|shrink\s+.*\b(photo|image)|"
@@ -850,6 +845,10 @@ def _match_single_generic_clause(raw: str, lang: str, inherited_file: str = "") 
             ready_title="Media download complete.",
         )
 
+    return None
+
+
+def _match_file_doc_clause(raw: str, lower: str, lang: str, primary_file: str, files: list[str], inherited_file: str) -> GoalIntent | None:
     # --- Files, Disk & Backups ---
     if re.search(
         r"(what'?s\s+eating\s+my\s+disk|disk\s+(?:usage|space)|eating\s+.*(?:disk|storage)|"
@@ -1017,6 +1016,10 @@ def _match_single_generic_clause(raw: str, lang: str, inherited_file: str = "") 
             ready_title=f"Counted words in {Path(src).name}.",
         )
 
+    return None
+
+
+def _match_system_utility_clause(raw: str, lower: str, lang: str, primary_file: str, files: list[str], inherited_file: str) -> GoalIntent | None:
     # --- System, Network & Hardware ---
     if re.search(r"\b(connect(?:e)?\s+(?:my\s+|mon\s+)?(?:bluetooth|casque\s+bluetooth)|bluetooth\s+(?:headphones|headset|speaker)|подключи\s+bluetooth)\b", lower):
         return GoalIntent(
@@ -1190,6 +1193,12 @@ def _match_single_generic_clause(raw: str, lang: str, inherited_file: str = "") 
                 ready_title=f"Inspected {Path(primary_file).name}.",
             )
 
+    return None
+
+
+def _match_everyday_clause(
+    raw: str, lower: str, lang: str, primary_file: str, files: list[str], inherited_file: str
+) -> GoalIntent | None:
     # --- General Desktop / PC Habits & Accessibility settings (EN/FR/RU) ---
     if re.search(
         r"\b(dark\s+mode|light\s+mode|mode\s+nuit|warm\s+color|"
@@ -1406,6 +1415,18 @@ def _match_single_generic_clause(raw: str, lang: str, inherited_file: str = "") 
         )
 
     return None
+
+
+def _match_single_generic_clause(raw: str, lang: str, inherited_file: str = "") -> GoalIntent | None:
+    """Match a single everyday goal clause onto the generic composable tool graph."""
+    lower = raw.lower().strip()
+    files = _extract_files(raw)
+    primary_file = files[0] if files else inherited_file
+    for matcher in (_match_media_clause, _match_file_doc_clause, _match_system_utility_clause):
+        hit = matcher(raw, lower, lang, primary_file, files, inherited_file)
+        if hit is not None:
+            return hit
+    return _match_everyday_clause(raw, lower, lang, primary_file, files, inherited_file)
 
 
 _SPLIT_RE = re.compile(

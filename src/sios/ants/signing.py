@@ -25,7 +25,7 @@ try:  # optional dependency
     )
 
     HAVE_ED25519 = True
-except Exception:  # pragma: no cover - depends on the environment
+except ImportError:  # pragma: no cover - depends on the environment
     HAVE_ED25519 = False
     InvalidSignature = ValueError  # type: ignore[assignment,misc]
 
@@ -124,7 +124,7 @@ def load_or_create(path: Path) -> Signer:
         if path.is_file() and not path.is_symlink():
             _wipe_plaintext(path)
         return signer
-    except Exception:
+    except (OSError, ValueError, KeyError, RuntimeError):
         pass
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -134,13 +134,13 @@ def load_or_create(path: Path) -> Signer:
             # Confirm the sealed copy round-trips before wiping the plaintext.
             if mgr.unseal_key(key_name, purpose="ants_node_key") == json.dumps(signer.to_dict()).encode("utf-8"):
                 _wipe_plaintext(path)
-        except Exception:
+        except (OSError, ValueError, KeyError, RuntimeError):
             pass
         return signer
     signer = Signer.generate()
     try:
         mgr.seal_key(key_name, json.dumps(signer.to_dict()).encode("utf-8"), purpose="ants_node_key")
-    except Exception:
+    except (OSError, ValueError, RuntimeError):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(signer.to_dict(), indent=2) + "\n", encoding="utf-8")
         try:

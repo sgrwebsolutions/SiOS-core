@@ -27,8 +27,6 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
-import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -54,7 +52,7 @@ from sios.opener.security import (
     format_hexdump_preview,
     scan_file_safety,
 )
-from sios.paths import ensure_home, sios_home
+from sios.paths import ensure_home
 
 ConfirmFn = Callable[[str], bool]
 RunnerFn = Callable[[list[str], dict[str, str], float], tuple[int, str]]

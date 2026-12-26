@@ -34,6 +34,9 @@ def cmd_privacy(args: argparse.Namespace) -> int:
         else:
             print(f"SiOS Weekly Privacy Receipt — Sent: {p['total_bytes_sent']} B ({p['encrypted_pct']}% encrypted) | Blocked: {p['blocked_count']} | Entries: {p['entry_count']}")
             print(f"Merkle root: {p['merkle_root']}")
+            kn = p.get("kernel_network") or {}
+            if kn.get("summary"):
+                print(f"Kernel network: {kn['summary']}")
             for feat, info in sorted((p.get("by_feature") or {}).items()):
                 print(f"  - {feat}: {info['events']} event(s), {info['bytes_sent']} B -> {', '.join(info['destinations'])}")
             if p.get("discrepancies"):

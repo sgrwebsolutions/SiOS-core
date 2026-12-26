@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
-from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,9 @@ from sios.privacy.ledger import (
     read_egress_entries,
     verify_ledger_chain,
 )
-from sios.privacy.observer import EgressDiscrepancy, ObservedEgress, cross_check_egress
+from sios.privacy.observer import ObservedEgress, cross_check_egress
+
+_LOG = logging.getLogger(__name__)
 
 
 def _load_or_create_device_signer(base_dir: Path | None = None) -> Signer:
@@ -50,7 +52,8 @@ def _camera_mic_section() -> dict:
         from sios.hw_autopilot.peripherals import camera_mic_receipt_section
 
         return camera_mic_receipt_section()
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"camera_mic_events": 0, "currently_in_use": {}}
 
 
@@ -60,7 +63,8 @@ def _workspace_and_automations_section(base_dir: Path | None = None) -> dict[str
         from sios.workspace.cli import workspace_receipt_section
 
         return workspace_receipt_section(base_dir)
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"clipboard_local_only": True, "secrets_skipped_count": 0, "active_automations": 0, "cloud_egress_bytes": 0}
 
 
@@ -69,7 +73,8 @@ def _file_intelligence_section(base_dir: Path | None = None) -> dict[str, Any]:
         from sios.files.index import file_intelligence_receipt_section
 
         return file_intelligence_receipt_section(base_dir)
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"indexed_files": 0, "index_local_only": True, "cloud_egress_bytes": 0, "sensitive_dirs_excluded": True}
 
 
@@ -78,7 +83,8 @@ def _key_sealing_section(base_dir: Path | None = None) -> dict[str, Any]:
         from sios.security.key_sealing import key_sealing_receipt_section
 
         return key_sealing_receipt_section(base_dir)
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"backend": "unknown", "sealed_keys_count": 0, "plaintext_keys_remaining": 0, "all_keys_sealed": False}
 
 
@@ -87,7 +93,8 @@ def _ants_privacy_proof_section(base_dir: Path | None = None) -> dict[str, Any]:
         from sios.ants.verify_privacy import ants_privacy_receipt_section
 
         return ants_privacy_receipt_section(base_dir)
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"ants_level": "off", "ants_default_off": True, "pii_clean": True, "outbound_count": 0}
 
 
@@ -96,7 +103,8 @@ def _struggle_helper_section(base_dir: Path | None = None) -> dict[str, Any]:
         from sios.helper.flow import helper_privacy_receipt_section
 
         return helper_privacy_receipt_section(base_dir)
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"local_assists_count": 0, "screen_data_left_pc": False, "in_memory_only": True, "cloud_egress_bytes": 0}
 
 
@@ -105,7 +113,8 @@ def _games_section(base_dir: Path | None = None) -> dict[str, Any]:
         from sios.games.readiness import games_privacy_receipt_section
 
         return games_privacy_receipt_section(base_dir)
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"stores_preinstalled": False, "telemetry_shared": False}
 
 
@@ -114,7 +123,8 @@ def _model_upgrades_section(base_dir: Path | None = None) -> dict[str, Any]:
         from sios.brain.manager import brain_privacy_receipt_section
 
         return brain_privacy_receipt_section(base_dir)
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"upgrades": 0, "rollbacks": 0, "knowledge_kept_local": True}
 
 
@@ -123,7 +133,8 @@ def _self_improvement_section(base_dir: Path | None = None) -> dict:
         from sios.self_improve.journal import self_improvement_privacy_receipt_section
 
         return self_improvement_privacy_receipt_section(base_dir=base_dir)
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"total_events": 0, "counts": {}, "shared_via_ants": 0, "telemetry_redacted_local_only": True}
 
 
@@ -132,14 +143,38 @@ def _backup_section() -> dict:
         from sios.backup.engine import backup_privacy_receipt_section
 
         return backup_privacy_receipt_section()
-    except Exception:
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
         return {"encrypted_client_side": True, "ants_peer_shards_enabled": False}
+
+
+
+
+def _kernel_network_section(proc_root: Path | None = None) -> dict:
+    try:
+        from sios.privacy.kernel_monitor import kernel_network_receipt_section
+
+        return kernel_network_receipt_section(proc_root=proc_root)
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
+        return {
+            "proc_readable": False,
+            "tables_read": [],
+            "active_outbound_remote": [],
+            "listening_sockets": [],
+            "non_loopback_listeners": [],
+            "loopback_listeners_count": 0,
+            "has_non_loopback_outbound": False,
+            "local_mode_clean": False,
+            "summary": "Kernel socket tables unavailable.",
+        }
 
 
 def build_weekly_receipt(
     base_dir: Path | None = None,
     *,
     observed_samples: list[ObservedEgress] | None = None,
+    kernel_proc_root: Path | None = None,
 ) -> dict[str, Any]:
     """Build and device-sign a tamper-evident Weekly Privacy Receipt."""
     discrepancies = cross_check_egress(observed_samples, base_dir=base_dir) if observed_samples else []
@@ -210,6 +245,7 @@ def build_weekly_receipt(
         "key_sealing": _key_sealing_section(base_dir),
         "file_intelligence": _file_intelligence_section(base_dir),
         "workspace_and_automations": _workspace_and_automations_section(base_dir),
+        "kernel_network": _kernel_network_section(kernel_proc_root),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",
         "policy": pol.to_dict(),
@@ -265,6 +301,8 @@ def export_receipt_html(receipt: dict[str, Any]) -> str:
         rows.append(f"<tr><td>{html.escape(feat)}</td><td>{info['events']}</td><td>{info['bytes_sent']} B</td><td>{dests}</td></tr>")
     disc_html = "".join(f"<li class='alert'>{html.escape(d['message'])}</li>" for d in p.get("discrepancies") or [])
     local_html = "".join(f"<li>{html.escape(x)}</li>" for x in p.get("stayed_local") or [])
+    kn = p.get("kernel_network") or {}
+    kn_summary = html.escape(str(kn.get("summary") or "Kernel socket audit unavailable."))
     return (
         "<!doctype html><html><head><meta charset='utf-8'><title>SiOS Weekly Privacy Receipt</title>"
         "<style>body{background:#0b1020;color:#eef2ff;font-family:system-ui,sans-serif;padding:32px;}"
@@ -277,6 +315,7 @@ def export_receipt_html(receipt: dict[str, Any]) -> str:
         "<h2>What Left Your PC</h2><table><tr><th>Feature</th><th>Events</th><th>Sent</th><th>Destinations</th></tr>"
         + ("".join(rows) or "<tr><td colspan='4'>Nothing left your PC this week.</td></tr>") + "</table>"
         + (f"<h2>Observer Discrepancies</h2><ul>{disc_html}</ul>" if disc_html else "<p><b>Observer cross-check:</b> 0 unexplained transfers.</p>")
+        + f"<h2>Kernel Network Monitor</h2><p>{kn_summary}</p>"
         + f"<h2>What Stayed 100% Local</h2><ul>{local_html}</ul></div></body></html>"
     )
 

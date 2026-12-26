@@ -19,7 +19,6 @@ from typing import Any
 from sios import journal
 from sios.hw_autopilot.inventory import (
     DeepHardwareSnapshot,
-    HardwareDiagnosis,
     HardwareIssue,
     diagnose_hardware,
 )

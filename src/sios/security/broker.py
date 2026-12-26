@@ -89,7 +89,7 @@ class PermissionBroker:
             return False
         try:
             return bool(self._confirm(prompt))
-        except Exception:
+        except Exception:  # Crash boundary: fail closed if user confirm callback raises
             return False
 
     def observe_tool_output(self, tool_name: str, output: str) -> tuple[bool, str]:

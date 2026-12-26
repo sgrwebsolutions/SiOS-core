@@ -10,7 +10,7 @@ import os
 import secrets
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,24 @@ from sios.backup._crypto_compat import (
 )
 
 from sios.ants.signing import Signer, load_or_create
+
+
+
+def _wipe_plaintext(path: Path) -> None:
+    """Zero-overwrite and unlink a migrated legacy plaintext key/session file."""
+    try:
+        if path.is_file() and not path.is_symlink():
+            size = path.stat().st_size
+            with path.open("r+b") as fh:
+                fh.write(bytes(max(size, 64)))
+                fh.flush()
+                os.fsync(fh.fileno())
+    except OSError:
+        pass
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def b64u_encode(data: bytes) -> str:
@@ -116,9 +134,9 @@ class PhonePairingManager:
             data = json.loads(mgr.unseal_key(name, purpose="phone_identity").decode("utf-8"))
             raw_priv = b64u_decode(data["priv_b64"])
             if self.keys_path.is_file() and not self.keys_path.is_symlink():
-                self.keys_path.unlink(missing_ok=True)
+                _wipe_plaintext(self.keys_path)
             return raw_priv, x25519_public_from_private(raw_priv)
-        except Exception:
+        except (OSError, ValueError, KeyError, RuntimeError):
             pass
         if self.keys_path.is_file():
             data = json.loads(self.keys_path.read_text(encoding="utf-8"))
@@ -128,8 +146,8 @@ class PhonePairingManager:
                 mgr = self._seal_mgr()
                 mgr.seal_key(name, json.dumps(data).encode("utf-8"), purpose="phone_identity")
                 mgr.unseal_key(name, purpose="phone_identity")
-                self.keys_path.unlink(missing_ok=True)
-            except Exception:
+                _wipe_plaintext(self.keys_path)
+            except (OSError, ValueError, KeyError, RuntimeError):
                 pass
             return raw_priv, pub
         raw_priv, pub = x25519_generate()
@@ -137,7 +155,7 @@ class PhonePairingManager:
         try:
             self._seal_mgr().seal_key(name, blob.encode("utf-8"), purpose="phone_identity")
             return raw_priv, pub
-        except Exception:
+        except (OSError, ValueError, KeyError, RuntimeError):
             pass
         tmp = self.keys_path.with_suffix(".tmp")
         tmp.write_text(blob + "\n", encoding="utf-8")
@@ -154,8 +172,8 @@ class PhonePairingManager:
             raw = json.loads(self._seal_mgr().unseal_key("phone_paired_devices", purpose="phone_sessions").decode("utf-8"))
             sealed_ok = True
             if self.devices_path.is_file() and not self.devices_path.is_symlink():
-                self.devices_path.unlink(missing_ok=True)
-        except Exception:
+                _wipe_plaintext(self.devices_path)
+        except (OSError, ValueError, KeyError, RuntimeError):
             raw = None
         if not sealed_ok and self.devices_path.is_file():
             raw = json.loads(self.devices_path.read_text(encoding="utf-8"))
@@ -164,13 +182,13 @@ class PhonePairingManager:
                 blob = json.dumps(raw, indent=2, sort_keys=True).encode("utf-8")
                 mgr.seal_key("phone_paired_devices", blob, purpose="phone_sessions")
                 mgr.unseal_key("phone_paired_devices", purpose="phone_sessions")
-                self.devices_path.unlink(missing_ok=True)
-            except Exception:
+                _wipe_plaintext(self.devices_path)
+            except (OSError, ValueError, KeyError, RuntimeError):
                 pass
         else:
             try:
                 raw = json.loads(self._seal_mgr().unseal_key("phone_paired_devices", purpose="phone_sessions").decode("utf-8"))
-            except Exception:
+            except (OSError, ValueError, KeyError, RuntimeError):
                 return {}
         if not isinstance(raw, dict):
             return {}
@@ -183,9 +201,9 @@ class PhonePairingManager:
             mgr.seal_key("phone_paired_devices", blob.encode("utf-8"), purpose="phone_sessions")
             mgr.unseal_key("phone_paired_devices", purpose="phone_sessions")
             if self.devices_path.is_file():
-                self.devices_path.unlink(missing_ok=True)
+                _wipe_plaintext(self.devices_path)
             return
-        except Exception:
+        except (OSError, ValueError, KeyError, RuntimeError):
             pass
         tmp = self.devices_path.with_suffix(".tmp")
         tmp.write_text(blob, encoding="utf-8")
@@ -361,7 +379,7 @@ class ApprovalQueue:
             return {}
         try:
             return json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError, TypeError):
             return {}
 
     def _save(self, data: dict[str, dict[str, Any]]) -> None:

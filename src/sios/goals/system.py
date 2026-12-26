@@ -348,11 +348,8 @@ class SimulatedGoalSystem:
 
     # ---- Executors (each returns an undo dict for sios.journal) ----
 
-    def execute_action(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None]:
+    def _sim_exec_pkg_audio_gaming(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None] | None:
         st = self.state
-        rid = str(params.get("_recipe_id") or "")
-        if rid and rid in st.fail_recipes:
-            return False, f"Simulated failure for recipe {rid}.", None
         if action == "apt_install":
             pkgs = list(params.get("packages") or ([params["package"]] if params.get("package") else []))
             added = [p for p in pkgs if p not in st.packages]
@@ -526,6 +523,10 @@ class SimulatedGoalSystem:
             undo = None if was_present else {"type": "goal_step", "sim": True, "op": "remove_game", "appid": appid}
             return True, f"Prepared {name} (AppID {appid}) in Steam with launch options '{launch_options}' (simulated).", undo
 
+        return None
+
+    def _sim_exec_desktop_and_services(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None] | None:
+        st = self.state
         if action == "cups_enable":
             prev = st.cups_running
             added = []
@@ -642,6 +643,10 @@ class SimulatedGoalSystem:
             self.save()
             return True, f"Ran safe command {' '.join(map(str, cmd))} (simulated).", None
 
+        return None
+
+    def _sim_exec_sios_and_files(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None] | None:
+        st = self.state
         if action == "personal_me_execute":
             from sios.personal import PersonalLearningEngine
             mode = str(params.get("mode") or "show")
@@ -806,6 +811,21 @@ class SimulatedGoalSystem:
                 "op": "noop",
             }
 
+        return None
+
+    def execute_action(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None]:
+        st = self.state
+        rid = str(params.get("_recipe_id") or "")
+        if rid and rid in st.fail_recipes:
+            return False, f"Simulated failure for recipe {rid}.", None
+        for handler in (
+            self._sim_exec_pkg_audio_gaming,
+            self._sim_exec_desktop_and_services,
+            self._sim_exec_sios_and_files,
+        ):
+            hit = handler(action, params)
+            if hit is not None:
+                return hit
         return False, f"Unknown goal action: {action}", None
 
 
@@ -1106,7 +1126,7 @@ class RealGoalSystem:
                 samples = _struct.unpack(f"<{len(raw) // 2}h", raw)
                 rms = _math.sqrt(sum(s * s for s in samples) / max(1, len(samples))) / 32768.0
                 return (rms > 0.005 and dur > 0.05), round(rms, 4), round(dur, 3)
-        except Exception:
+        except (OSError, ValueError, TypeError):
             pass
         return False, 0.0, 0.0
 
@@ -1229,7 +1249,7 @@ class RealGoalSystem:
             return True, f"Opened {uri}.", None
         return False, f"Could not open {uri} (no browser or xdg-open found).", None
 
-    def execute_action(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None]:
+    def _real_exec_apt_and_audio(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None] | None:
         if action == "apt_install":
             pkgs = [str(p) for p in (params.get("packages") or []) if str(p).strip()]
             if not pkgs:
@@ -1405,6 +1425,9 @@ class RealGoalSystem:
         if action == "play_local_audio":
             return self._play_local_audio(str(params.get("target") or ""))
 
+        return None
+
+    def _real_exec_apps_and_services(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None] | None:
         if action == "open_anything":
             target = str(params.get("target") or "")
             # Direct audio playback path for local audio files
@@ -1531,6 +1554,9 @@ class RealGoalSystem:
             appid = str(params.get("appid") or "")
             return True, f"Steam is ready. Sign in to Steam to download and launch {name} (AppID {appid}).", None
 
+        return None
+
+    def _real_exec_sios_features(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None] | None:
         if action == "personal_me_execute":
             from sios.personal import PersonalLearningEngine
             mode = str(params.get("mode") or "show")
@@ -1653,6 +1679,9 @@ class RealGoalSystem:
             uri = str(params.get("uri") or "")
             return True, f"Sign-in required for {account} ({uri}). SiOS never stores your password.", None
 
+        return None
+
+    def _real_exec_cups_and_files(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None] | None:
         if action == "cups_enable":
             ok_c, msg_c, undo_c = self.execute_action("apt_install", {"packages": ["cups"]})
             if not ok_c:
@@ -1776,6 +1805,18 @@ class RealGoalSystem:
         if action in ("hardware_advisory", "noop"):
             return True, str(params.get("message") or "Checked."), None
 
+        return None
+
+    def execute_action(self, action: str, params: dict[str, Any]) -> tuple[bool, str, dict[str, Any] | None]:
+        for handler in (
+            self._real_exec_apt_and_audio,
+            self._real_exec_apps_and_services,
+            self._real_exec_sios_features,
+            self._real_exec_cups_and_files,
+        ):
+            hit = handler(action, params)
+            if hit is not None:
+                return hit
         return False, f"Unsupported real action: {action}", None
 
 

@@ -6,7 +6,6 @@ Reliability, rollback, and user control always come before autonomy.
 
 from __future__ import annotations
 
-import json
 import shutil
 import tempfile
 from dataclasses import asdict, dataclass, field

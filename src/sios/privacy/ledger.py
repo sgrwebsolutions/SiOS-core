@@ -66,7 +66,7 @@ def load_privacy_policy(base_dir: Path | None = None) -> PrivacyPolicy:
         return PrivacyPolicy()
     try:
         return PrivacyPolicy.from_dict(json.loads(p.read_text(encoding="utf-8")))
-    except Exception:
+    except (OSError, ValueError, TypeError, KeyError):
         return PrivacyPolicy()
 
 
@@ -149,7 +149,7 @@ def record_egress(
                     last = json.loads(lines[-1])
                     seq = int(last.get("seq", len(lines)))
                     prev = str(last.get("entry_hash", GENESIS_HASH))
-            except Exception:
+            except (OSError, ValueError, TypeError):
                 pass
         body = {
             "seq": seq + 1,
@@ -210,6 +210,6 @@ def verify_ledger_chain(base_dir: Path | None = None) -> tuple[bool, str, str, i
             prev = calc
             hashes.append(calc)
             expected_seq += 1
-    except Exception as exc:
+    except (OSError, ValueError, TypeError, KeyError) as exc:
         return False, f"Corrupted ledger JSON: {exc}", GENESIS_HASH, len(hashes)
     return True, f"Verified {len(hashes)} hash-chained ledger entries", compute_merkle_root(hashes), len(hashes)

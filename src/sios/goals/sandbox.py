@@ -14,7 +14,6 @@ Safety invariants:
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import shutil
 import subprocess
@@ -340,7 +339,7 @@ def run_script_in_sandbox(
                 cmd.insert(2, str(bpf_tf.fileno()))
                 pass_fds = (bpf_tf.fileno(),)
                 seccomp_enabled = True
-        except Exception:
+        except (ImportError, OSError, RuntimeError):
             bpf_tf = None
             pass_fds = ()
             seccomp_enabled = False
@@ -409,6 +408,6 @@ def run_script_in_sandbox(
         if bpf_tf is not None:
             try:
                 bpf_tf.close()
-            except Exception:
+            except OSError:
                 pass
         shutil.rmtree(tmp_root, ignore_errors=True)

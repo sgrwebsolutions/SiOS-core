@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from sios.config import load_config, run_first_boot
+from sios.config import run_first_boot
 from sios.llm import LLMBackend, MockLLM, ToolCall, select_backend
 from sios.security.broker import PermissionBroker
 from sios.tools import TOOLS, describe_action, tool_catalog
@@ -93,7 +93,7 @@ class Agent:
 
             if enforce.enabled():
                 guard = enforce.interactive()
-        except Exception:
+        except (ImportError, OSError, RuntimeError):
             pass
         with guard:
             return self._handle(user_text)
@@ -104,7 +104,7 @@ class Agent:
             from sios.family.intents import handle_family_text
 
             fam = handle_family_text(user_text or "")
-        except Exception:
+        except (ImportError, OSError, ValueError):
             fam = None
         if fam is not None:
             self.history.append({"role": "user", "content": user_text})
@@ -115,7 +115,7 @@ class Agent:
             from sios.backup.intents import handle_backup_text
 
             bkp = handle_backup_text(user_text or "")
-        except Exception:
+        except (ImportError, OSError, ValueError):
             bkp = None
         if bkp is not None:
             self.history.append({"role": "user", "content": user_text})
@@ -132,7 +132,7 @@ class Agent:
                 parsed = parse_peripheral_intent(user_text or "")
                 if parsed and parsed[0] == "print":
                     peripheral = None
-        except Exception:
+        except (ImportError, OSError, ValueError):
             peripheral = None
         if peripheral is not None:
             self.history.append({"role": "user", "content": user_text})
@@ -253,7 +253,7 @@ class Agent:
                 for marker in ("not sure how to help", "that action failed", "i do not have a tool")
             )
             log_task(user, reply, tools, ok=not failed)
-        except Exception:
+        except (ImportError, OSError, ValueError):
             pass
 
     def _run_tool(self, call: ToolCall) -> str:

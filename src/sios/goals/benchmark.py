@@ -13,14 +13,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 import time
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any
 
 from sios.goals.engine import GoalEngine
-from sios.goals.intents import parse_goal_intent
 from sios.goals.system import RealGoalSystem, SimulatedGoalSystem, make_profile
 
 

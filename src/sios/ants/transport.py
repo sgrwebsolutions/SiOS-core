@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from sios.ants import settings
-from sios.ants.log import GENESIS, HiveLog
+from sios.ants.log import HiveLog
 from sios.ants.packet import packet_id
 
 

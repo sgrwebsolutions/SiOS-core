@@ -23,10 +23,8 @@ from sios.improve import read_log, rollback_last, run_improvement_cycle
 from sios.installer import (
     CHOICE_DUAL,
     CHOICE_REPLACE,
-    QUESTION,
     build_plan,
     execute_plan,
-    format_plan,
 )
 from sios.modes import (
     contribute_improvements,
@@ -1038,6 +1036,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="SiOS — talk to your computer. Technical details stay out of the way.",
     )
     parser.add_argument("--version", action="version", version=f"SiOS {__version__}")
+    parser.add_argument("--receipt", action="store_true", help="Print the Weekly Privacy Receipt with live kernel network audit")
     sub = parser.add_subparsers(dest="command")
 
     p_hw = sub.add_parser("hardware", help="Show hardware and the adaptive profile")
@@ -1345,6 +1344,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ensure_home()
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+    if getattr(args, "receipt", False) and not getattr(args, "command", None):
+        from sios.privacy.cli import cmd_privacy
+        return cmd_privacy(argparse.Namespace(privacy_action="receipt", privacy_dir=None, json=False))
     if not getattr(args, "command", None):
         # Default: start chat in the simplest way.
         chat_args = argparse.Namespace(mock=False, yes=False, once=None, voice=False)

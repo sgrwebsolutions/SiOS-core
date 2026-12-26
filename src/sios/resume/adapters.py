@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import urllib.parse
@@ -15,7 +14,6 @@ from typing import Any
 from sios.resume.models import (
     BrowserTab,
     DocumentEntry,
-    GoalProgressEntry,
     TerminalEntry,
     WindowEntry,
     WineSessionEntry,

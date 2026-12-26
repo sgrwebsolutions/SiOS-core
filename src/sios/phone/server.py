@@ -17,7 +17,6 @@ from __future__ import annotations
 import base64
 import hmac
 import json
-import os
 import re
 import ssl
 import threading
@@ -512,7 +511,7 @@ class PhoneCompanionServer:
                     return None
                 try:
                     return json.loads(self.rfile.read(n).decode("utf-8"))
-                except Exception:
+                except (OSError, ValueError, UnicodeDecodeError):
                     return None
 
             def _require_auth(self, *, check_csrf: bool = False) -> PairedDevice | None:
@@ -661,7 +660,7 @@ class PhoneCompanionServer:
                     name = _safe_filename(str(inner.get("name") or "upload.bin"))
                     try:
                         raw = base64.urlsafe_b64decode(str(inner.get("data_b64") or "") + "===")
-                    except Exception:
+                    except (ValueError, TypeError):
                         self._json(400, {"error": "invalid_base64"})
                         return
                     if len(raw) > MAX_UPLOAD_BYTES:

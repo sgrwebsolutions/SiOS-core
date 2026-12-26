@@ -56,7 +56,7 @@ def build_seccomp_bpf_bytes(*, wine_compat: bool = False) -> bytes | None:
             if arch is not None:
                 try:
                     flt.add_arch(arch)
-                except Exception:
+                except (OSError, ValueError, RuntimeError):
                     pass
     syscalls = list(DENIED_SYSCALLS)
     if not wine_compat:
@@ -64,7 +64,7 @@ def build_seccomp_bpf_bytes(*, wine_compat: bool = False) -> bytes | None:
     for name in syscalls:
         try:
             flt.add_rule(_seccomp.ERRNO(errno.EPERM), name)
-        except Exception:
+        except (OSError, ValueError, RuntimeError):
             continue
     with tempfile.TemporaryFile() as tf:
         flt.export_bpf(tf)
