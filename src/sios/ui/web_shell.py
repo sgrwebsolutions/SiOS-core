@@ -1049,6 +1049,22 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_voice_speak(self, data: dict[str, Any]) -> None:
+        """POST /api/voice/speak — real local audio/wav bytes or honest JSON error."""
+        from sios.ui.models_voice_api import speak_text_local
+
+        status, payload, headers = speak_text_local(self.bridge.base_dir, data)
+        if isinstance(payload, bytes):
+            self.send_response(status)
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self._add_sec_headers()
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            _write_body(self, payload)
+            return
+        self._send_json(status, payload)
+
     def _read_json(self) -> dict[str, Any] | None:
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -1269,6 +1285,12 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_profiles_access_get(path):
             return
+        if path == "/api/family":
+            from sios.ui.profiles_access_api import get_family_compat
+
+            status, payload = get_family_compat(self.bridge.base_dir, self.bridge.family_profile)
+            self._send_json(status, payload)
+            return
         if path == "/api/resume/live":
             from sios.ui.resume_api import get_resume_live
 
@@ -1329,10 +1351,18 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                     self.bridge.accessibility[k] = bool(data[k])
             self._send_json(200, {"ok": True, "accessibility": dict(self.bridge.accessibility)})
         elif path == "/api/family":
-            prof = str(data.get("profile", "owner"))
-            if prof in ("owner", "family_member", "guest"):
-                self.bridge.family_profile = prof
-            self._send_json(200, {"ok": True, "active_profile": self.bridge.family_profile})
+            from sios.ui.profiles_access_api import switch_family_compat
+
+            status, payload = switch_family_compat(
+                self.bridge.base_dir,
+                data,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
+        elif path == "/api/voice/speak":
+            self._handle_voice_speak(data)
         elif path == "/api/clipboard":
             from sios.workspace.clipboard import ClipboardStore
 

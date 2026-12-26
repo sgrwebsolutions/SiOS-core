@@ -4,6 +4,8 @@ for Breath Evolved (ADR 0091).
 Endpoints:
 - GET  /api/profiles/live          real profiles from the family store (zero fake profiles)
 - POST /api/profiles/switch        PermissionBroker + WebConfirmationStore gated switch
+- GET  /api/family                 backward-compatible read of the real active profile
+- POST /api/family                 legacy label switch, now fail-closed (ADR 0092)
 - GET  /api/accessibility/live     persisted accessibility settings
 - POST /api/accessibility/settings strict validation + atomic persistence
 
@@ -287,3 +289,69 @@ def update_accessibility_settings(base_dir: Path, data: Any) -> tuple[int, dict[
         "is_default": settings == A11Y_DEFAULTS,
         "message": "Accessibility settings saved.",
     }
+
+
+LEGACY_FAMILY_LABELS = ("owner", "family_member", "guest")
+
+
+def get_family_compat(base_dir: Path, legacy_label: str = "owner") -> tuple[int, dict[str, Any]]:
+    """GET /api/family — read-only legacy view backed by the real family store."""
+    _, live = get_profiles_live(base_dir)
+    profiles = live.get("profiles") or []
+    if profiles:
+        active = str(live.get("active_profile_id") or "")
+        ids = [str(p.get("profile_id") or "") for p in profiles]
+        source = "family_store"
+    else:
+        active = legacy_label if legacy_label in LEGACY_FAMILY_LABELS else "owner"
+        ids = list(LEGACY_FAMILY_LABELS)
+        source = "legacy_label"
+    return 200, {
+        "ok": True,
+        "active_profile": active,
+        "profiles": ids,
+        "source": source,
+        "switch_requires_confirmation": True,
+        "switch_endpoint": "/api/profiles/switch",
+        "profile_details": [
+            {
+                "profile_id": str(p.get("profile_id") or ""),
+                "name": str(p.get("name") or ""),
+                "role": str(p.get("role") or ""),
+                "active": bool(p.get("active")),
+                "restricted": bool((p.get("restrictions") or {}).get("restricted")),
+            }
+            for p in profiles
+        ],
+    }
+
+
+def switch_family_compat(
+    base_dir: Path,
+    data: Any,
+    *,
+    approval_token: str | None = None,
+    confirmation_store: Any = None,
+    permission_broker: Any = None,
+) -> tuple[int, dict[str, Any]]:
+    """POST /api/family — legacy switch routed through the gated profile switch.
+
+    Without a valid single-use profile_switch approval token the request is
+    rejected (HTTP 403) and neither the real profile store nor any label changes.
+    """
+    body = data if isinstance(data, dict) else {}
+    pid = body.get("profile_id", body.get("profile"))
+    status, payload = switch_profile_gated(
+        base_dir,
+        profile_id=pid,
+        confirmed=(body.get("confirmed") is True),
+        approval_token=approval_token,
+        confirmation_store=confirmation_store,
+        permission_broker=permission_broker,
+    )
+    out = dict(payload)
+    if status == 200:
+        out["active_profile"] = str(payload.get("active_profile_id") or "")
+    else:
+        out.setdefault("switch_endpoint", "/api/profiles/switch")
+    return status, out

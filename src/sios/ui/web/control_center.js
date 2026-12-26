@@ -2730,7 +2730,65 @@
       showStatus("cc-profiles-status", "Profile switch blocked: " + (err && err.message ? err.message : String(err)), true);
     }
     await loadProfilesLive();
+    await loadHeaderProfiles();
   };
+
+  // --- Unified header profile switcher (ADR 0092) ---
+  // The Breath Evolved header dropdown lists the real profiles from
+  // GET /api/profiles/live and routes every change through the same
+  // frosted-glass two-step confirmation + POST /api/profiles/switch.
+  const loadHeaderProfiles = async () => {
+    const sel = $("family-select");
+    if (!sel) return;
+    try {
+      // Uses the read-only legacy view so Control Center tab data stays lazy-loaded.
+      const data = await fetchJson("/api/family");
+      const profiles = Array.isArray(data.profile_details) ? data.profile_details : [];
+      const activeId = String(data.active_profile || "");
+      const active = profiles.find((pr) => String(pr.profile_id || "") === activeId) || null;
+      const activeRestricted = Boolean(active && active.restricted);
+      const options = [];
+      if (!profiles.length) {
+        const none = el("option", "", "No profiles");
+        none.value = "";
+        options.push(none);
+      }
+      profiles.forEach((pr) => {
+        const pid = String(pr.profile_id || "");
+        const opt = el("option", "", String(pr.name || pid) + " (" + String(pr.role || "") + ")");
+        opt.value = pid;
+        opt.setAttribute("data-profile-option", pid);
+        const privileged = pr.role === "owner" || pr.role === "member";
+        if (activeRestricted && privileged && pid !== activeId) {
+          opt.disabled = true;
+          opt.title = "Restricted profiles cannot switch to an owner or member profile.";
+        }
+        if (pid === activeId) opt.selected = true;
+        options.push(opt);
+      });
+      sel.replaceChildren(...options);
+      sel.disabled = profiles.length === 0;
+      sel.dataset.activeProfile = activeId;
+      sel.value = activeId;
+    } catch (_err) {
+      sel.disabled = true;
+    }
+  };
+
+  const headerSelect = $("family-select");
+  if (headerSelect) {
+    headerSelect.addEventListener("change", async () => {
+      const pid = String(headerSelect.value || "");
+      const prev = String(headerSelect.dataset.activeProfile || "");
+      const idx = headerSelect.selectedIndex;
+      const label = idx >= 0 && headerSelect.options[idx] ? String(headerSelect.options[idx].textContent || pid) : pid;
+      headerSelect.value = prev;
+      if (!pid || pid === prev) return;
+      await switchProfile(pid, label);
+      headerSelect.value = String(headerSelect.dataset.activeProfile || "");
+    });
+  }
+  loadHeaderProfiles();
 
   const loadProfilesLive = async () => {
     const box = $("cc-profiles-list");
@@ -2798,5 +2856,5 @@
     return true;
   };
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll };
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles };
 })();

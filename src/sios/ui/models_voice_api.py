@@ -20,6 +20,8 @@ from copy import deepcopy
 import json
 import math
 import os
+import subprocess
+import tempfile
 from pathlib import Path
 import threading
 from typing import Any, Iterator
@@ -35,7 +37,7 @@ from sios.core.atomic import write_atomic_json
 from sios.hardware import adapt, detect_hardware
 from sios.security.web_confirm import make_scoped_approval_broker
 from sios.voice.config import PRESETS, VoiceSettings
-from sios.voice.tts import available_tts_engines, select_tts_engine
+from sios.voice.tts import VoiceSynthesizer, available_tts_engines, select_tts_engine
 
 _HOME_LOCK = threading.RLock()
 
@@ -590,3 +592,88 @@ def update_voice_settings(
     code, live = get_voice_settings_live(base_dir)
     live["saved"] = True
     return code, live
+
+
+MAX_SPEAK_CHARS = 1200
+_SPEAK_LOCK = threading.Lock()
+
+
+def _clean_speak_text(raw: Any) -> tuple[str | None, str]:
+    """Validate spoken-reply text: a non-empty string of at most MAX_SPEAK_CHARS characters."""
+    if not isinstance(raw, str):
+        return None, "text must be a string"
+    if len(raw) > MAX_SPEAK_CHARS:
+        return None, f"text must be at most {MAX_SPEAK_CHARS} characters"
+    # Drop control characters (keep newlines/tabs) so the text stays plain speech input.
+    cleaned = "".join(ch for ch in raw if ch in "\n\t" or (ord(ch) >= 32 and ord(ch) != 127))
+    cleaned = cleaned.strip()
+    if not cleaned:
+        return None, "text must be a non-empty string"
+    return cleaned, ""
+
+
+def _is_wav(data: bytes) -> bool:
+    return len(data) > 44 and data[:4] == b"RIFF" and data[8:12] == b"WAVE"
+
+
+def _speak_unavailable(reason: str) -> tuple[int, dict[str, Any] | bytes, dict[str, str]]:
+    return 503, {
+        "ok": False,
+        "error": "tts_unavailable",
+        "reason": reason,
+        "offline": True,
+        "cloud_used": False,
+    }, {"Content-Type": "application/json; charset=utf-8"}
+
+
+def _synthesize_local_wav(text: str, settings: VoiceSettings) -> tuple[bytes | None, str, str]:
+    """Synthesize locally to a temporary WAV that is deleted immediately afterwards."""
+    synth = VoiceSynthesizer(settings)
+    engine = synth.chosen_engine()
+    if engine == "off":
+        return None, "off", "No local text-to-speech engine is installed or voice output is disabled."
+    with tempfile.TemporaryDirectory(prefix="sios-speak-") as tmp_dir:
+        out = Path(tmp_dir) / "reply.wav"
+        try:
+            with _SPEAK_LOCK:
+                res = synth.synthesize_to_wav(text, out)
+        except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError) as exc:
+            return None, engine, f"Local speech synthesis failed: {type(exc).__name__}"
+        if not res.ok or not out.is_file():
+            return None, engine, str(res.message or "Local speech synthesis failed.")
+        data = out.read_bytes()
+    if not _is_wav(data):
+        return None, engine, "Local speech synthesis did not produce a valid WAV file."
+    return data, str(res.engine or engine), str(res.voice_label or "")
+
+
+def speak_text_local(
+    base_dir: Path, payload: Any
+) -> tuple[int, dict[str, Any] | bytes, dict[str, str]]:
+    """POST /api/voice/speak — 100% offline spoken reply as real audio/wav bytes.
+
+    Honors the saved Male/Female persona and speaking speed. Returns an honest
+    JSON 503 when no local TTS engine is installed; audio is never faked.
+    """
+    if not isinstance(payload, dict):
+        return 400, {"ok": False, "error": "invalid_body"}, {"Content-Type": "application/json; charset=utf-8"}
+    text, err = _clean_speak_text(payload.get("text"))
+    if text is None:
+        return 400, {"ok": False, "error": "invalid_text", "reason": err}, {
+            "Content-Type": "application/json; charset=utf-8"
+        }
+    base = Path(base_dir)
+    cfg = _read_base_config(base)
+    settings = VoiceSettings.from_dict(cfg.get("voice")).normalized()
+    with _scoped_sios_home(base):
+        data, engine, label = _synthesize_local_wav(text, settings)
+    if data is None:
+        return _speak_unavailable(label)
+    return 200, data, {
+        "Content-Type": "audio/wav",
+        "Cache-Control": "no-store",
+        "X-SiOS-TTS-Engine": engine,
+        "X-SiOS-Voice-Persona": settings.gender,
+        "X-SiOS-Voice-Speed": f"{float(settings.speed):.2f}",
+        "X-SiOS-Voice-Label": label.encode("ascii", "replace").decode("ascii"),
+    }
