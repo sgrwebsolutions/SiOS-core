@@ -411,6 +411,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="models">Models &amp; Voice</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="backup">Backup &amp; Phone</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="memory">Memory &amp; Habits</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="self-improve">Self-Improve</button>
   </div>
 
   <div class="cc-body">
@@ -705,6 +706,71 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <button type="button" id="cc-memory-export-btn" class="glass-bar-submit">Export Signed Bundle</button>
           <button type="button" id="cc-memory-clear-btn" class="mini-btn">Clear Memory</button>
         </div>
+      </div>
+    </section>
+
+    <section class="cc-panel" role="tabpanel" data-cc-panel="self-improve" aria-label="Self-Improvement Lab, Safe Signed Updates and Manual-Mode Helper" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3>Self-Improvement Lab</h3>
+          <span class="cc-meta">Sandboxed bwrap · Watchdog auto-rollback</span>
+        </div>
+        <div id="cc-si-metrics" class="cc-grid"></div>
+        <div class="cc-btn-row" style="margin-top:10px;flex-wrap:wrap;gap:12px;">
+          <label class="cc-toggle-label">
+            <input type="checkbox" id="cc-si-paused-toggle" />
+            <span>Pause autonomous cycles</span>
+          </label>
+          <label class="cc-toggle-label">
+            <input type="checkbox" id="cc-si-approval-toggle" />
+            <span>Require approval before apply</span>
+          </label>
+          <label class="cc-toggle-label">
+            <input type="checkbox" id="cc-si-ants-toggle" />
+            <span>Share verified improvements via Ants</span>
+          </label>
+        </div>
+        <div class="cc-btn-row" style="margin-top:10px;">
+          <button type="button" id="cc-si-cycle-btn" class="glass-bar-submit">Run sandboxed cycle</button>
+          <button type="button" id="cc-si-rollback-btn" class="mini-btn">Rollback last change</button>
+        </div>
+        <div id="cc-si-status" class="cc-status-msg" hidden></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3>Improvement Ledger</h3>
+          <span class="cc-meta">Audited local history</span>
+        </div>
+        <div id="cc-si-history-list"></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3>Safe Signed Updates</h3>
+          <span class="cc-meta">Ed25519 TUF · Read-only verify</span>
+        </div>
+        <div id="cc-upd-metrics" class="cc-grid"></div>
+        <form id="cc-upd-verify-form" class="cc-inline-form" style="margin-top:10px;">
+          <input type="text" id="cc-upd-bundle-input" class="cc-input" placeholder="Staged bundle path (optional)" aria-label="Update bundle path" />
+          <button type="submit" id="cc-upd-verify-btn" class="mini-btn">Verify Bundle</button>
+        </form>
+        <div id="cc-upd-verify-status" class="cc-status-msg" hidden></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3>Manual-Mode Helper</h3>
+          <span class="cc-meta">100% local · Sensitive windows redacted</span>
+        </div>
+        <div id="cc-helper-metrics" class="cc-grid"></div>
+        <div class="cc-btn-row" style="margin-top:10px;">
+          <label class="cc-toggle-label">
+            <input type="checkbox" id="cc-helper-enabled-toggle" />
+            <span>Enable Manual-Mode Struggle Helper</span>
+          </label>
+        </div>
+        <div id="cc-helper-status" class="cc-status-msg" hidden></div>
       </div>
     </section>
   </div>

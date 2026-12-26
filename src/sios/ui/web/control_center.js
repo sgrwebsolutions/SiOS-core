@@ -1789,6 +1789,96 @@
     }
   };
 
+  const renderSelfImproveHistory = (items) => {
+    const box = $("cc-si-history-list");
+    if (!box) return;
+    if (!Array.isArray(items) || items.length === 0) {
+      box.replaceChildren(el("div", "cc-empty", "No self-improvement cycles recorded yet."));
+      return;
+    }
+    const ul = el("ul", "cc-list");
+    items.slice(0, 12).forEach((entry) => {
+      const li = el("li", "cc-row");
+      const left = el("div");
+      left.appendChild(el("div", "cc-row-title", String(entry.title || entry.id || "Improvement")));
+      const detail = [
+        entry.what_changed || entry.reason || "",
+        entry.timestamp ? shortTs(entry.timestamp) : "",
+      ].filter(Boolean).join(" · ");
+      if (detail) left.appendChild(el("div", "cc-row-sub", detail));
+      const dec = String(entry.decision || "unknown");
+      const tone = dec === "applied" ? "ok" : (dec === "rolled_back" || dec === "deferred" ? "warn" : "err");
+      li.appendChild(left);
+      li.appendChild(badge(dec, tone));
+      ul.appendChild(li);
+    });
+    box.replaceChildren(ul);
+  };
+
+  const loadSelfImproveLive = async () => {
+    const metricsBox = $("cc-si-metrics");
+    if (!metricsBox) return;
+    try {
+      const data = await fetchJson("/api/self-improve/live");
+      const s = data.settings || {};
+      const sb = data.sandbox || {};
+      const cd = data.cooldown || {};
+      metricsBox.replaceChildren(
+        metric("Lab Status", data.active ? "Active" : "Paused", "Mode: " + String(data.mode || "local")),
+        metric("Sandbox", sb.available ? "bwrap ready" : "bwrap missing", "Fail-closed isolation"),
+        metric("Cooldown", cd.allowed ? "Ready" : "Cooling", String(cd.max_cycles_per_hour || 4) + "/hr max"),
+        metric("Rollback", data.rollback_ready ? "Ready" : "None applied", String(data.history_count || 0) + " ledger entries")
+      );
+      const pausedEl = $("cc-si-paused-toggle");
+      if (pausedEl) pausedEl.checked = Boolean(s.paused);
+      const appEl = $("cc-si-approval-toggle");
+      if (appEl) appEl.checked = Boolean(s.approval_required);
+      const antsEl = $("cc-si-ants-toggle");
+      if (antsEl) antsEl.checked = Boolean(s.share_via_ants);
+      renderSelfImproveHistory(data.history || []);
+    } catch (err) {
+      renderError(metricsBox, "Self-Improvement Lab", err);
+    }
+  };
+
+  const loadUpdatesStatus = async () => {
+    const metricsBox = $("cc-upd-metrics");
+    if (!metricsBox) return;
+    try {
+      const data = await fetchJson("/api/updates/status");
+      const trust = data.ed25519_trust || {};
+      const staged = data.staged || {};
+      const rb = data.rollback || {};
+      metricsBox.replaceChildren(
+        metric("Version", String(data.current_version || "unknown"), "Mode: " + String(data.mode || "local")),
+        metric("Ed25519 Trust", trust.ready ? ("Root v" + String(trust.version || 1)) : "No root anchored", String(trust.keys_count || 0) + " key(s)"),
+        metric("Staged Bundles", String(staged.count || 0), data.network_fetch_allowed ? "Connected mode" : "Local mode (offline)"),
+        metric("Rollback", rb.rewind_ready ? "Rewind + A/B" : "Unavailable", String(rb.rewind_snapshots || 0) + " snapshot(s)")
+      );
+    } catch (err) {
+      renderError(metricsBox, "Safe Signed Updates", err);
+    }
+  };
+
+  const loadHelperStatus = async () => {
+    const metricsBox = $("cc-helper-metrics");
+    if (!metricsBox) return;
+    try {
+      const data = await fetchJson("/api/helper/status");
+      const priv = data.privacy || {};
+      metricsBox.replaceChildren(
+        metric("Helper", data.enabled ? "Enabled" : "Disabled", "Opt-in manual mode"),
+        metric("Privacy", priv.in_memory_only ? "In-memory only" : "Local", "0 cloud bytes"),
+        metric("Sensitive Guard", priv.sensitive_windows_redacted ? "Redacted" : "Active", "Passwords excluded"),
+        metric("Assists", String(data.accepted_total || 0), String(data.declined_total || 0) + " declined")
+      );
+      const toggleEl = $("cc-helper-enabled-toggle");
+      if (toggleEl) toggleEl.checked = Boolean(data.enabled);
+    } catch (err) {
+      renderError(metricsBox, "Manual-Mode Helper", err);
+    }
+  };
+
   const refreshAll = async () => {
     await Promise.allSettled([
       loadWatchdog(),
@@ -1808,6 +1898,9 @@
       loadPhoneStatus(),
       loadOfflineQueue(),
       loadMemoryLive(),
+      loadSelfImproveLive(),
+      loadUpdatesStatus(),
+      loadHelperStatus(),
     ]);
   };
 
@@ -2029,6 +2122,171 @@
       setOpen(false);
     }
   });
+
+  const updateSelfImproveSetting = async (patch) => {
+    const statusEl = $("cc-si-status");
+    try {
+      const res = await fetchJson("/api/self-improve/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "cc-status-msg";
+        statusEl.textContent = "Settings updated (" + (res.active ? "Active" : "Paused") + ").";
+      }
+      await loadSelfImproveLive();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "cc-status-msg err";
+        statusEl.textContent = "Setting blocked: " + (err && err.message ? err.message : String(err));
+      }
+      await loadSelfImproveLive();
+    }
+  };
+
+  const siPausedEl = $("cc-si-paused-toggle");
+  if (siPausedEl) {
+    siPausedEl.addEventListener("change", () => {
+      updateSelfImproveSetting({ paused: Boolean(siPausedEl.checked) });
+    });
+  }
+  const siApprovalEl = $("cc-si-approval-toggle");
+  if (siApprovalEl) {
+    siApprovalEl.addEventListener("change", () => {
+      updateSelfImproveSetting({ approval_required: Boolean(siApprovalEl.checked) });
+    });
+  }
+  const siAntsEl = $("cc-si-ants-toggle");
+  if (siAntsEl) {
+    siAntsEl.addEventListener("change", () => {
+      updateSelfImproveSetting({ share_via_ants: Boolean(siAntsEl.checked) });
+    });
+  }
+
+  const siCycleBtn = $("cc-si-cycle-btn");
+  if (siCycleBtn) {
+    siCycleBtn.addEventListener("click", async () => {
+      const statusEl = $("cc-si-status");
+      try {
+        const token = await requestConfirmation({
+          action: "self_improve_cycle",
+          target: "self_improve_lab",
+          title: "Run Sandboxed Self-Improvement Cycle",
+          summary: "Execute one isolated bwrap observe-propose-measure cycle with watchdog auto-rollback.",
+        });
+        if (!token) return;
+        const res = await fetchJson("/api/self-improve/cycle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, approval_token: token }),
+        });
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = "Cycle verdict: " + String(res.status || "done") + (res.reason ? " — " + String(res.reason) : "");
+        }
+        await loadSelfImproveLive();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Cycle failed: " + (err && err.message ? err.message : String(err));
+        }
+      }
+    });
+  }
+
+  const siRollbackBtn = $("cc-si-rollback-btn");
+  if (siRollbackBtn) {
+    siRollbackBtn.addEventListener("click", async () => {
+      const statusEl = $("cc-si-status");
+      try {
+        const token = await requestConfirmation({
+          action: "self_improve_rollback",
+          target: "last_improvement",
+          title: "Roll Back Last Self-Improvement",
+          summary: "Restore the atomic snapshot from before the last applied self-improvement.",
+        });
+        if (!token) return;
+        const res = await fetchJson("/api/self-improve/rollback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, approval_token: token }),
+        });
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = String(res.message || (res.rolled_back ? "Rolled back." : "Nothing to roll back."));
+        }
+        await loadSelfImproveLive();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Rollback failed: " + (err && err.message ? err.message : String(err));
+        }
+      }
+    });
+  }
+
+  const updVerifyForm = $("cc-upd-verify-form");
+  if (updVerifyForm) {
+    updVerifyForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = $("cc-upd-bundle-input");
+      const statusEl = $("cc-upd-verify-status");
+      const bundlePath = inp ? inp.value.trim() : "";
+      try {
+        const res = await fetchJson("/api/updates/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ bundle_path: bundlePath }),
+        });
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = String(res.message || "Update bundle verified.");
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Verification failed: " + (err && err.message ? err.message : String(err));
+        }
+      }
+    });
+  }
+
+  const helperToggleEl = $("cc-helper-enabled-toggle");
+  if (helperToggleEl) {
+    helperToggleEl.addEventListener("change", async () => {
+      const statusEl = $("cc-helper-status");
+      try {
+        const res = await fetchJson("/api/helper/toggle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled: Boolean(helperToggleEl.checked) }),
+        });
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = res.enabled
+            ? "Manual-Mode Struggle Helper enabled (local-only, sensitive windows redacted)."
+            : "Manual-Mode Struggle Helper disabled.";
+        }
+        await loadHelperStatus();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Helper toggle failed: " + (err && err.message ? err.message : String(err));
+        }
+      }
+    });
+  }
 
   // Expose minimal safe hook for programmatic verification / accessibility
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, refreshAll };

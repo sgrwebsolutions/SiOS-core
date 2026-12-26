@@ -1146,14 +1146,7 @@ def cmd_brain(args: argparse.Namespace) -> int:
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="sios",
-        description="SiOS — talk to your computer. Technical details stay out of the way.",
-    )
-    parser.add_argument("--version", action="version", version=f"SiOS {__version__}")
-    parser.add_argument("--receipt", action="store_true", help="Print the Weekly Privacy Receipt with live kernel network audit")
-    sub = parser.add_subparsers(dest="command")
+def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
     p_hw = sub.add_parser("hardware", help="Show hardware and the adaptive profile")
     p_hw.add_argument("--json", action="store_true")
@@ -1259,6 +1252,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem.add_argument("--json", action="store_true")
     p_mem.set_defaults(func=cmd_memory)
 
+
+def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_hist = sub.add_parser("history", help="Show past tasks")
     p_hist.add_argument("--limit", type=int, default=20)
     p_hist.set_defaults(func=cmd_history)
@@ -1390,6 +1385,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ui.add_argument("--comfort", choices=["quiet", "balanced", "turbo"], default="balanced")
     p_ui.set_defaults(func=cmd_ui)
 
+
+def _register_module_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_goal = sub.add_parser("goal", help="Resolve and run any goal (play music, play a game, fix sound, print, video call)")
     p_goal.add_argument("sentence", nargs="+", help="What you want to do, in plain words")
     p_goal.add_argument("--profile", help="Simulation hardware profile (nvidia_gamer, no_browser_muted, low_disk, offline, ...)")
@@ -1470,6 +1467,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_demo = sub.add_parser("demo", help="Run the end-to-end skeleton demo")
     p_demo.set_defaults(func=cmd_demo)
 
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="sios",
+        description="SiOS — talk to your computer. Technical details stay out of the way.",
+    )
+    parser.add_argument("--version", action="version", version=f"SiOS {__version__}")
+    parser.add_argument("--receipt", action="store_true", help="Print the Weekly Privacy Receipt with live kernel network audit")
+    sub = parser.add_subparsers(dest="command")
+
+    _register_core_subparsers(sub)
+    _register_runtime_subparsers(sub)
+    _register_module_subparsers(sub)
     return parser
 
 
