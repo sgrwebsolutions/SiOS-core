@@ -330,6 +330,236 @@
     }
   };
 
+
+  // --- Tab 5: Smart Files & Open Anything ---
+  const formatBytes = (n) => {
+    const num = Number(n || 0);
+    if (!Number.isFinite(num) || num <= 0) return "0 B";
+    if (num < 1024) return num + " B";
+    if (num < 1024 * 1024) return (num / 1024).toFixed(1) + " KB";
+    return (num / (1024 * 1024)).toFixed(2) + " MB";
+  };
+
+  let lastCleanupDir = "";
+  let lastUndoToken = "";
+
+  const loadFilesIndexSummary = async () => {
+    const b = $("cc-files-indexed-badge");
+    if (!b) return;
+    try {
+      const data = await fetchJson("/api/files/search?q=&limit=1");
+      b.textContent = String(data.total_indexed || 0) + " indexed";
+    } catch (_err) {
+      b.textContent = "local";
+    }
+  };
+
+  const runOpenInspect = async (filePath) => {
+    const box = $("cc-open-inspect-result");
+    const statusBadge = $("cc-open-inspect-badge");
+    if (!box) return;
+    const trimmed = String(filePath || "").trim();
+    if (!trimmed) return;
+    box.replaceChildren(el("p", "cc-empty", "Inspecting magic bytes..."));
+    try {
+      const data = await fetchJson("/api/files/open-inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: trimmed }),
+      });
+      const safety = data.safety || {};
+      const action = String(safety.action || "allow");
+      const tone = action === "refuse" ? "err" : action === "sandbox" ? "warn" : "ok";
+      if (statusBadge) {
+        statusBadge.textContent = String(data.detected_kind || "unknown");
+        statusBadge.className = tone === "ok" ? "badge cc-badge-ok" : tone === "warn" ? "badge cc-badge-warn" : "badge cc-badge-err";
+      }
+
+      const wrap = el("div", "cc-list");
+      const card = el("div", "cc-list-item");
+      const head = el("div", "cc-list-row");
+      head.appendChild(el("strong", "", String(data.name || trimmed)));
+      head.appendChild(badge(action + " • " + String(safety.risk_level || "low"), tone));
+      card.appendChild(head);
+      card.appendChild(el("div", "cc-meta", "Detected: " + String(data.detected_kind || "unknown")
+        + " • Strategy: " + String(data.strategy || "inspect")
+        + " • Size: " + formatBytes(data.size)
+        + " • Archive safe: " + (safety.archive_safe === false ? "NO" : "yes")));
+      card.appendChild(el("div", "", String(data.recommended_action || "")));
+      if (Array.isArray(safety.reasons) && safety.reasons.length > 0) {
+        card.appendChild(el("div", "cc-meta", "Safety notes: " + safety.reasons.join(" | ")));
+      }
+      if (Array.isArray(data.alternatives) && data.alternatives.length > 0) {
+        card.appendChild(el("div", "cc-meta", "Options: " + data.alternatives.join(" • ")));
+      }
+      wrap.appendChild(card);
+      box.replaceChildren(wrap);
+    } catch (err) {
+      if (statusBadge) {
+        statusBadge.textContent = "blocked";
+        statusBadge.className = "badge cc-badge-err";
+      }
+      renderError(box, "Inspect failed", err);
+    }
+  };
+
+  const runFileSearch = async (query) => {
+    const box = $("cc-files-search-results");
+    const countBadge = $("cc-files-indexed-badge");
+    if (!box) return;
+    const q = String(query || "").trim();
+    if (!q) {
+      box.replaceChildren(el("p", "cc-empty", "Enter a filename or keyword to search the local FTS5 index."));
+      return;
+    }
+    try {
+      const data = await fetchJson("/api/files/search?q=" + encodeURIComponent(q) + "&limit=20");
+      if (countBadge) countBadge.textContent = String(data.total_indexed || 0) + " indexed";
+      const hits = Array.isArray(data.hits) ? data.hits : [];
+      if (hits.length === 0) {
+        box.replaceChildren(el("p", "cc-empty", "No indexed files matched '" + q + "'."));
+        return;
+      }
+      const list = el("ul", "cc-list");
+      hits.forEach((h) => {
+        const li = el("li", "cc-list-item");
+        const row = el("div", "cc-list-row");
+        row.appendChild(el("strong", "", String(h.name || "file")));
+        const right = el("div", "cc-actions-row");
+        right.appendChild(badge(String(h.category || "other"), "off"));
+        const inspBtn = el("button", "mini-btn", "Inspect");
+        inspBtn.type = "button";
+        inspBtn.addEventListener("click", () => {
+          const inp = $("cc-open-inspect-input");
+          if (inp) inp.value = String(h.path || "");
+          runOpenInspect(String(h.path || ""));
+        });
+        right.appendChild(inspBtn);
+        row.appendChild(right);
+        li.appendChild(row);
+        li.appendChild(el("div", "cc-path-code", String(h.path || "")));
+        li.appendChild(el("div", "cc-meta", formatBytes(h.size) + (h.ext ? " • " + String(h.ext) : "")));
+        if (h.snippet) li.appendChild(el("div", "cc-meta", String(h.snippet)));
+        list.appendChild(li);
+      });
+      box.replaceChildren(list);
+    } catch (err) {
+      renderError(box, "Search failed", err);
+    }
+  };
+
+  const runCleanupPreview = async () => {
+    const dirInput = $("cc-cleanup-dir-input");
+    const box = $("cc-cleanup-result");
+    const statusBox = $("cc-cleanup-status");
+    const badgeEl = $("cc-cleanup-badge");
+    const applyBtn = $("cc-cleanup-apply-btn");
+    if (!box) return;
+    const rawDir = dirInput ? dirInput.value.trim() : "";
+    if (statusBox) statusBox.hidden = true;
+    try {
+      const payload = rawDir ? { dir: rawDir } : {};
+      const data = await fetchJson("/api/files/cleanup-preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      lastCleanupDir = String(data.dir || rawDir);
+      const moves = Array.isArray(data.moves) ? data.moves : [];
+      if (badgeEl) {
+        badgeEl.textContent = moves.length + " planned";
+        badgeEl.className = moves.length > 0 ? "badge cc-badge-warn" : "badge cc-badge-ok";
+      }
+      if (applyBtn) applyBtn.disabled = moves.length === 0;
+
+      const wrap = el("div", "cc-list");
+      const grid = el("div", "cc-metrics-grid");
+      grid.appendChild(metric("Planned Moves", String(data.move_count || 0), data.rewind_ready ? "Rewind ready" : "Rewind unavailable"));
+      grid.appendChild(metric("Duplicates", String(data.duplicate_count || 0), formatBytes(data.byte_savings) + " savings"));
+      wrap.appendChild(grid);
+
+      if (moves.length === 0) {
+        wrap.appendChild(el("p", "cc-empty", "Folder is already organized (" + lastCleanupDir + ")."));
+      } else {
+        const list = el("ul", "cc-list");
+        moves.slice(0, 12).forEach((m) => {
+          const li = el("li", "cc-list-item");
+          const srcName = String(m.src || "").split("/").pop() || String(m.src || "");
+          const row = el("div", "cc-list-row");
+          row.appendChild(el("strong", "", srcName));
+          row.appendChild(badge(String(m.category || "other"), "ok"));
+          li.appendChild(row);
+          li.appendChild(el("div", "cc-diff-arrow", "-> " + String(m.category || "other") + "/" + srcName));
+          list.appendChild(li);
+        });
+        wrap.appendChild(list);
+      }
+      box.replaceChildren(wrap);
+    } catch (err) {
+      if (applyBtn) applyBtn.disabled = true;
+      renderError(box, "Cleanup preview failed", err);
+    }
+  };
+
+  const runCleanupApply = async () => {
+    const dirInput = $("cc-cleanup-dir-input");
+    const statusBox = $("cc-cleanup-status");
+    const undoBtn = $("cc-cleanup-undo-btn");
+    const applyBtn = $("cc-cleanup-apply-btn");
+    const targetDir = (dirInput && dirInput.value.trim()) || lastCleanupDir;
+    if (applyBtn) applyBtn.disabled = true;
+    try {
+      const payload = targetDir ? { dir: targetDir, confirmed: true } : { confirmed: true };
+      const data = await fetchJson("/api/files/cleanup-apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      lastUndoToken = String(data.undo_token || "");
+      if (undoBtn) undoBtn.disabled = !lastUndoToken;
+      if (statusBox) {
+        statusBox.hidden = false;
+        statusBox.className = "cc-status-msg";
+        statusBox.textContent = "Organized " + String(data.moved || 0) + " file(s) • Rewind " + String(data.rewind_snapshot_id || "ready");
+      }
+      await runCleanupPreview();
+    } catch (err) {
+      if (statusBox) {
+        statusBox.hidden = false;
+        statusBox.className = "cc-status-msg err";
+        statusBox.textContent = "Cleanup blocked: " + (err && err.message ? err.message : String(err));
+      }
+    }
+  };
+
+  const runCleanupUndo = async () => {
+    const statusBox = $("cc-cleanup-status");
+    const undoBtn = $("cc-cleanup-undo-btn");
+    if (!lastUndoToken) return;
+    if (undoBtn) undoBtn.disabled = true;
+    try {
+      const data = await fetchJson("/api/files/cleanup-undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ undo_token: lastUndoToken, confirmed: true }),
+      });
+      lastUndoToken = "";
+      if (statusBox) {
+        statusBox.hidden = false;
+        statusBox.className = "cc-status-msg";
+        statusBox.textContent = "Restored " + String(data.files_restored || 0) + " file(s) via Rewind.";
+      }
+      await runCleanupPreview();
+    } catch (err) {
+      if (undoBtn) undoBtn.disabled = false;
+      if (statusBox) {
+        statusBox.hidden = false;
+        statusBox.className = "cc-status-msg err";
+        statusBox.textContent = "Undo failed: " + (err && err.message ? err.message : String(err));
+      }
+    }
+  };
+
   const refreshAll = async () => {
     await Promise.allSettled([
       loadWatchdog(),
@@ -338,6 +568,7 @@
       loadApps(),
       loadAntsLive(),
       loadPowerLive(),
+      loadFilesIndexSummary(),
     ]);
   };
 
@@ -426,6 +657,29 @@
       }
     });
   }
+
+  const filesSearchForm = $("cc-files-search-form");
+  if (filesSearchForm) {
+    filesSearchForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = $("cc-files-search-input");
+      runFileSearch(inp ? inp.value : "");
+    });
+  }
+  const openInspectForm = $("cc-open-inspect-form");
+  if (openInspectForm) {
+    openInspectForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = $("cc-open-inspect-input");
+      runOpenInspect(inp ? inp.value : "");
+    });
+  }
+  const cleanupPreviewBtn = $("cc-cleanup-preview-btn");
+  if (cleanupPreviewBtn) cleanupPreviewBtn.addEventListener("click", runCleanupPreview);
+  const cleanupApplyBtn = $("cc-cleanup-apply-btn");
+  if (cleanupApplyBtn) cleanupApplyBtn.addEventListener("click", runCleanupApply);
+  const cleanupUndoBtn = $("cc-cleanup-undo-btn");
+  if (cleanupUndoBtn) cleanupUndoBtn.addEventListener("click", runCleanupUndo);
 
   // Keyboard shortcuts: Ctrl+K / Cmd+K toggles drawer; Esc closes
   document.addEventListener("keydown", (e) => {

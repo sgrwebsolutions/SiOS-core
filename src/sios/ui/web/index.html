@@ -406,6 +406,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="privacy">Privacy &amp; Kernel</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="apps">Local Apps</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="ants">Ants &amp; Power</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="files">Files</button>
   </div>
 
   <div class="cc-body">
@@ -477,6 +478,55 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <span class="badge off" id="cc-power-live-badge">IDLE</span>
         </div>
         <div id="cc-power-content"><p class="cc-empty">Open to load Borrow-Power live state.</p></div>
+      </div>
+    </section>
+
+    <section class="cc-panel" role="tabpanel" data-cc-panel="files" aria-label="Smart Files and Open Anything" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Local FTS5 File Search</h3>
+          <span class="badge" id="cc-files-indexed-badge">0 indexed</span>
+        </div>
+        <form id="cc-files-search-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-files-search-input" class="cc-input" type="text" placeholder="Search local files by name or content..." aria-label="Search local files" autocomplete="off">
+            <button type="submit" id="cc-files-search-btn" class="glass-bar-submit">Search</button>
+          </div>
+        </form>
+        <div id="cc-files-search-results"><p class="cc-empty">100% local SQLite FTS5 index (secret folders excluded).</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Open Anything (Magic-Byte Inspector)</h3>
+          <span class="badge off" id="cc-open-inspect-badge">ready</span>
+        </div>
+        <form id="cc-open-inspect-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-open-inspect-input" class="cc-input" type="text" placeholder="File path to inspect (.exe, .dmg, .AppImage, .zip, .pdf...)" aria-label="File path to inspect" autocomplete="off">
+            <button type="submit" id="cc-open-inspect-btn" class="glass-bar-submit">Inspect</button>
+          </div>
+        </form>
+        <div id="cc-open-inspect-result"><p class="cc-empty">Inspects real magic bytes &amp; archive safety without executing.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Downloads Cleanup &amp; Rewind</h3>
+          <span class="badge off" id="cc-cleanup-badge">dry-run</span>
+        </div>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-cleanup-dir-input" class="cc-input" type="text" placeholder="Folder path (blank = Downloads)" aria-label="Folder path for cleanup" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-cleanup-preview-btn" class="mini-btn">Preview changes</button>
+            <button type="button" id="cc-cleanup-apply-btn" class="glass-bar-submit" disabled>Apply (with Rewind)</button>
+            <button type="button" id="cc-cleanup-undo-btn" class="mini-btn" disabled>Undo</button>
+          </div>
+          <div id="cc-cleanup-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-cleanup-result"><p class="cc-empty">Preview shows exact moves and duplicate savings before touching disk.</p></div>
       </div>
     </section>
   </div>

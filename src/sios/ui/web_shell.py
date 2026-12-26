@@ -15,7 +15,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from sios.paths import sios_home
 
@@ -739,6 +739,18 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
             return
+        if path == "/api/files/search":
+            from sios.ui.files_api import search_indexed_files
+
+            qs = parse_qs(parsed.query)
+            q = (qs.get("q") or qs.get("query") or [""])[0]
+            try:
+                limit = int((qs.get("limit") or ["20"])[0])
+            except ValueError:
+                limit = 20
+            status, payload = search_indexed_files(self.bridge.base_dir, query=q, limit=limit)
+            self._send_json(status, payload)
+            return
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
@@ -800,14 +812,61 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             self._send_json(200, {"ok": True, "rules": AutomationEngine(base_dir=self.bridge.base_dir).list_rules()})
         elif path == "/api/files/search":
-            from sios.files.index import LocalFileIndex
+            from sios.ui.files_api import search_indexed_files
 
-            hits = LocalFileIndex(base_dir=self.bridge.base_dir).search(str(data.get("query", "")), limit=int(data.get("limit", 10)))
-            self._send_json(200, {"ok": True, "hits": hits})
+            q = str(data.get("q") or data.get("query") or "")
+            try:
+                limit = int(data.get("limit", 20))
+            except (TypeError, ValueError):
+                limit = 20
+            status, payload = search_indexed_files(self.bridge.base_dir, query=q, limit=limit)
+            self._send_json(status, payload)
+        elif path == "/api/files/open-inspect":
+            from sios.ui.files_api import inspect_file_open_anything
+
+            status, payload = inspect_file_open_anything(
+                self.bridge.base_dir,
+                raw_path=str(data.get("path", "")),
+            )
+            self._send_json(status, payload)
+        elif path == "/api/files/cleanup-preview":
+            from sios.ui.files_api import preview_folder_cleanup
+
+            raw_dir = data.get("dir") if "dir" in data else data.get("folder")
+            status, payload = preview_folder_cleanup(
+                self.bridge.base_dir,
+                raw_dir=(str(raw_dir) if raw_dir is not None else None),
+            )
+            self._send_json(status, payload)
+        elif path == "/api/files/cleanup-apply":
+            from sios.ui.files_api import apply_folder_cleanup_gated
+
+            raw_dir = data.get("dir") if "dir" in data else data.get("folder")
+            status, payload = apply_folder_cleanup_gated(
+                self.bridge.base_dir,
+                raw_dir=(str(raw_dir) if raw_dir is not None else None),
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
+        elif path == "/api/files/cleanup-undo":
+            from sios.ui.files_api import undo_folder_cleanup_gated
+
+            status, payload = undo_folder_cleanup_gated(
+                self.bridge.base_dir,
+                undo_token=str(data.get("undo_token", "")),
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
         elif path == "/api/files/clean":
-            from sios.files.organizer import plan_folder_cleanup
+            from sios.ui.files_api import preview_folder_cleanup
 
-            self._send_json(200, plan_folder_cleanup(str(data.get("folder", str(self.bridge.base_dir)))))
+            status, payload = preview_folder_cleanup(
+                self.bridge.base_dir,
+                raw_dir=str(data.get("folder", str(self.bridge.base_dir))),
+            )
+            self._send_json(status, payload)
         elif path == "/api/preview":
             from sios.core.preview import PlannedFileOp, build_file_preview
 

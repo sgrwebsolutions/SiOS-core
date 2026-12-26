@@ -275,3 +275,25 @@ body.glass-lite .cc-drawer {
     padding-right: 12px;
   }
 }
+
+.cc-actions-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.cc-actions-row button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cc-path-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78em;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+.cc-diff-arrow {
+  font-size: 0.78em;
+  color: var(--text-secondary);
+  word-break: break-all;
+}
