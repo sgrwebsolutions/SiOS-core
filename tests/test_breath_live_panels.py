@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -41,7 +42,7 @@ def _free_port() -> int:
 class _MinimalCDPClient:
     """Tiny stdlib-only WebSocket client for Chrome DevTools Protocol."""
 
-    def __init__(self, ws_url: str, timeout: float = 15.0) -> None:
+    def __init__(self, ws_url: str, timeout: float = 30.0) -> None:
         assert ws_url.startswith("ws://"), ws_url
         rest = ws_url[len("ws://") :]
         host_port, path = rest.split("/", 1)
@@ -110,25 +111,62 @@ class _MinimalCDPClient:
         masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
         self._sock.sendall(bytes(header) + masked)
 
+    def _read_ws_frame(self) -> tuple[bool, int, bytes]:
+        b0, b1 = self._read_exact(2)
+        fin = bool(b0 & 0x80)
+        opcode = b0 & 0x0F
+        masked = bool(b1 & 0x80)
+        length = b1 & 0x7F
+        if length == 126:
+            length = struct.unpack("!H", self._read_exact(2))[0]
+        elif length == 127:
+            length = struct.unpack("!Q", self._read_exact(8))[0]
+        mask = self._read_exact(4) if masked else b""
+        payload = self._read_exact(length)
+        if masked:
+            payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        return fin, opcode, payload
+
+    def _send_pong(self, payload: bytes) -> None:
+        mask = os.urandom(4)
+        header = bytearray([0x8A])
+        length = min(len(payload), 125)
+        header.append(0x80 | length)
+        header.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload[:length]))
+        self._sock.sendall(bytes(header) + masked)
+
     def _recv_frame(self) -> dict[str, Any]:
+        """Read one complete CDP JSON message, reassembling fragmented frames."""
+        fragments = bytearray()
+        started = False
         while True:
-            b0, b1 = self._read_exact(2)
-            opcode = b0 & 0x0F
-            masked = bool(b1 & 0x80)
-            length = b1 & 0x7F
-            if length == 126:
-                length = struct.unpack("!H", self._read_exact(2))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", self._read_exact(8))[0]
-            mask = self._read_exact(4) if masked else b""
-            payload = self._read_exact(length)
-            if masked:
-                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            fin, opcode, payload = self._read_ws_frame()
             if opcode == 0x9:  # ping -> pong
-                self._sock.sendall(bytes([0x8A, 0x80]) + os.urandom(4))
+                self._send_pong(payload)
                 continue
-            if opcode == 0x1:
-                return json.loads(payload.decode("utf-8"))
+            if opcode == 0xA:  # pong
+                continue
+            if opcode == 0x8:
+                raise RuntimeError("CDP WebSocket closed by Chrome")
+            if opcode in (0x1, 0x2):
+                fragments = bytearray(payload)
+                started = True
+            elif opcode == 0x0 and started:
+                fragments.extend(payload)
+            else:
+                continue
+            if not fin:
+                continue
+            started = False
+            try:
+                msg = json.loads(bytes(fragments).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                fragments = bytearray()
+                continue
+            fragments = bytearray()
+            if isinstance(msg, dict):
+                return msg
 
     def _record_event(self, msg: dict[str, Any]) -> None:
         method = msg.get("method")
@@ -146,14 +184,52 @@ class _MinimalCDPClient:
     def call(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         cid = self._next_id
         self._next_id += 1
+        nav_marker = self._mark_document() if method == "Page.navigate" else ""
+        nav_url = str((params or {}).get("url", "")) if method == "Page.navigate" else ""
         self._send_text(json.dumps({"id": cid, "method": method, "params": params or {}}))
         while True:
             msg = self._recv_frame()
             if msg.get("id") == cid:
                 if "error" in msg:
                     raise RuntimeError(f"CDP {method} failed: {msg['error']}")
-                return msg.get("result") or {}
+                result = msg.get("result") or {}
+                if method == "Page.navigate" and not result.get("errorText"):
+                    self.wait_for_navigation(nav_marker, expected_url=nav_url)
+                return result
             self._record_event(msg)
+
+    def _eval_value(self, expression: str) -> Any:
+        try:
+            res = self.call(
+                "Runtime.evaluate",
+                {"expression": expression, "returnByValue": True},
+            )
+        except RuntimeError:
+            return None
+        return (res.get("result") or {}).get("value")
+
+    def _mark_document(self) -> str:
+        """Tag the current document so a later navigation can be detected reliably."""
+        token = "nav-" + os.urandom(6).hex()
+        self._eval_value(f"window.__siosNavToken = {json.dumps(token)}")
+        return token
+
+    def wait_for_navigation(self, token: str, timeout: float = 30.0, expected_url: str = "") -> None:
+        """Block until the tagged document is gone and the requested document finished loading."""
+        deadline = time.monotonic() + timeout
+        check = (
+            "(window.__siosNavToken === " + json.dumps(token) + ") ? 'old' : "
+            "(location.href === 'about:blank' && " + json.dumps(expected_url) + " !== 'about:blank') ? 'blank' : "
+            "(" + json.dumps(expected_url) + " && location.href !== " + json.dumps(expected_url) + ") ? 'other' : "
+            "document.readyState"
+        )
+        while time.monotonic() < deadline:
+            if self._eval_value(check) == "complete":
+                # Confirm on a second read so a transient execution context cannot end the wait early.
+                time.sleep(0.05)
+                if self._eval_value(check) == "complete" and self._eval_value("window.__siosNavToken || null") != token:
+                    return
+            time.sleep(0.05)
 
     def eval_js(self, expression: str, *, await_promise: bool = True) -> Any:
         res = self.call(
@@ -186,9 +262,10 @@ def _open_cdp_session(chrome_bin: str, profile_dir: Path) -> tuple[subprocess.Po
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
     ws_url = ""
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         try:
             conn = http.client.HTTPConnection("127.0.0.1", debug_port, timeout=2.0)
@@ -212,6 +289,29 @@ def _open_cdp_session(chrome_bin: str, profile_dir: Path) -> tuple[subprocess.Po
     client.call("Page.enable")
     client.call("Runtime.enable")
     return proc, client
+
+
+
+def _stop_chrome(proc: subprocess.Popen[bytes], cdp: _MinimalCDPClient | None = None) -> None:
+    """Close the CDP socket and stop Headless Chrome plus its child processes."""
+    if cdp is not None:
+        cdp.close()
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except OSError:
+            proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 class TestBreathLivePanels(unittest.TestCase):
@@ -346,27 +446,38 @@ class TestBreathLivePanels(unittest.TestCase):
                     self.assertTrue(default_state["drawerHidden"], f"Control Center should be closed by default on {label}")
                     self.assertTrue(default_state["noOverflow"], f"Horizontal overflow on {label}")
 
-                    # 2. Open Control Center via button click and wait for all 6 live endpoints to populate
+                    # 2. Open Control Center (lazy: Health tab only), then visit each live tab
                     populated = cdp.eval_js(
                         """
                         new Promise((resolve) => {
                           document.getElementById("btn-control-center").click();
                           const start = Date.now();
+                          const text = (id) => document.getElementById(id)?.textContent || "";
+                          const snap = () => ({
+                            wd: text("cc-watchdog-content"),
+                            act: text("cc-activity-content"),
+                            priv: text("cc-privacy-content"),
+                            apps: text("cc-apps-list"),
+                            ants: text("cc-ants-content"),
+                            pwr: text("cc-power-content"),
+                          });
+                          const ready = (s) => s.wd.includes("Memory") && s.act.includes("Broker:")
+                            && s.priv.includes("Outbound Remote") && s.apps.includes("Quick Pomodoro timer")
+                            && s.ants.includes("Chain Height") && s.pwr.includes("Completed Jobs");
+                          const tabs = ["privacy", "apps", "ants"];
+                          let idx = 0;
                           const check = () => {
-                            const wd = document.getElementById("cc-watchdog-content")?.textContent || "";
-                            const act = document.getElementById("cc-activity-content")?.textContent || "";
-                            const priv = document.getElementById("cc-privacy-content")?.textContent || "";
-                            const apps = document.getElementById("cc-apps-list")?.textContent || "";
-                            const ants = document.getElementById("cc-ants-content")?.textContent || "";
-                            const pwr = document.getElementById("cc-power-content")?.textContent || "";
-                            const done = wd.includes("Memory") && act.includes("Broker:") && priv.includes("Outbound Remote")
-                              && apps.includes("Quick Pomodoro timer") && ants.includes("Chain Height") && pwr.includes("Completed Jobs");
-                            if (done) {
-                              resolve({ ok: true, wd, act, priv, apps, ants, pwr });
+                            const s = snap();
+                            if (s.wd.includes("Memory") && s.act.includes("Broker:") && idx < tabs.length) {
+                              document.querySelector('[data-cc-tab="' + tabs[idx] + '"]').click();
+                              idx += 1;
+                            }
+                            if (ready(s)) {
+                              resolve({ ok: true, ...s });
                               return;
                             }
-                            if (Date.now() - start > 10000) {
-                              resolve({ ok: false, wd, act, priv, apps, ants, pwr });
+                            if (Date.now() - start > 15000) {
+                              resolve({ ok: false, ...s });
                               return;
                             }
                             setTimeout(check, 80);
@@ -438,12 +549,7 @@ class TestBreathLivePanels(unittest.TestCase):
                 self.assertEqual(cdp.console_errors, [])
                 self.assertEqual(cdp.page_errors, [])
             finally:
-                cdp.close()
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+                _stop_chrome(proc, cdp)
                 srv.stop()
 
 

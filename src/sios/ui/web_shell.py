@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import re
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,6 +19,34 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from sios.paths import sios_home
+
+# A browser that cancels or closes a socket mid-response is normal, not a server fault.
+_CLIENT_DISCONNECT: tuple[type[BaseException], ...] = (
+    BrokenPipeError,
+    ConnectionResetError,
+    ConnectionAbortedError,
+)
+
+
+def _write_body(handler: BaseHTTPRequestHandler, data: bytes) -> None:
+    """Write a response body, quietly dropping clients that disconnected mid-response."""
+    try:
+        handler.wfile.write(data)
+    except _CLIENT_DISCONNECT:
+        handler.close_connection = True
+
+
+class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that does not print tracebacks for client disconnects."""
+
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, _CLIENT_DISCONNECT):
+            return
+        super().handle_error(request, client_address)
+
 
 UI_ROOT = Path(__file__).resolve().parent
 ASSETS_DIR = UI_ROOT / "assets"
@@ -597,7 +626,7 @@ def _serve_forged_app_request(handler: BaseHTTPRequestHandler, bridge: BreathShe
     handler.send_header("Referrer-Policy", "no-referrer")
     handler.send_header("Content-Length", str(len(data)))
     handler.end_headers()
-    handler.wfile.write(data)
+    _write_body(handler, data)
 
 
 class _BreathRequestHandler(BaseHTTPRequestHandler):
@@ -627,7 +656,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         self._add_sec_headers()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        _write_body(self, body)
 
     def _extract_approval_token(self, data: dict[str, Any] | None = None) -> str:
         hdr = (self.headers.get("X-SiOS-Approval-Token") or "").strip()
@@ -957,7 +986,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            _write_body(self, data)
             return
         if path in ("/", "/index.html"):
             html_file = WEB_DIR / "index.html"
@@ -967,7 +996,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self._add_sec_headers()
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            _write_body(self, data)
             return
         if path.startswith("/web/"):
             rel = path[len("/web/"):].lstrip("/")
@@ -991,7 +1020,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            _write_body(self, data)
             return
         if path.startswith("/assets/"):
             rel = path[len("/assets/"):].lstrip("/")
@@ -1009,7 +1038,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "public, max-age=3600")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            _write_body(self, data)
             return
         if path == "/api/overview":
             lang = "en"
@@ -1456,12 +1485,12 @@ class BreathShellServer:
             permission_broker=permission_broker,
             user_root=user_root,
         )
-        self._server: ThreadingHTTPServer | None = None
+        self._server: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
     def start(self) -> tuple[str, int]:
         bound_handler = type("_BoundBreathHandler", (_BreathRequestHandler,), {"bridge": self.bridge})
-        self._server = ThreadingHTTPServer((self.host, self.port), bound_handler)
+        self._server = _QuietThreadingHTTPServer((self.host, self.port), bound_handler)
         self.port = int(self._server.server_address[1])
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()

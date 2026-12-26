@@ -432,7 +432,7 @@ class TestBackupPhoneOfflineHeadlessChrome(unittest.TestCase):
                               const waitBackup = () => {
                                 const snaps = document.querySelectorAll("#cc-backup-snapshots .cc-row");
                                 const st = (document.getElementById("cc-backup-action-status")?.textContent || "").trim();
-                                if (modal.hidden && snaps.length >= 1 && st.length > 0) {
+                                if (modal.hidden && snaps.length >= 1 && st.startsWith("Backed up")) {
                                   document.getElementById("cc-backup-verify-btn").click();
                                   const waitVerify = () => {
                                     const vst = (document.getElementById("cc-backup-action-status")?.textContent || "").trim();
