@@ -69,9 +69,16 @@ LOCALIZED_COPY: dict[str, dict[str, str]] = {
 class BreathShellBridge:
     """Real backend bridge wiring every SiOS subsystem to the Breath Evolved shell."""
 
-    def __init__(self, base_dir: Path | None = None, *, permission_broker: Any = None) -> None:
+    def __init__(
+        self,
+        base_dir: Path | None = None,
+        *,
+        permission_broker: Any = None,
+        user_root: Path | None = None,
+    ) -> None:
         self.base_dir = Path(base_dir) if base_dir is not None else sios_home()
         self.permission_broker: Any = permission_broker
+        self.user_root: Path | None = Path(user_root) if user_root is not None else None
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.ants_enabled: bool = False  # Strictly OFF by default!
         self.family_profile: str = "owner"
@@ -751,6 +758,27 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = search_indexed_files(self.bridge.base_dir, query=q, limit=limit)
             self._send_json(status, payload)
             return
+        if path == "/api/rewind/timeline":
+            from sios.ui.rewind_workspace_api import get_rewind_timeline
+
+            status, payload = get_rewind_timeline(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return
+        if path == "/api/workspaces":
+            from sios.ui.rewind_workspace_api import get_workspaces_state
+
+            status, payload = get_workspaces_state(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return
+        if path == "/api/automations":
+            from sios.ui.rewind_workspace_api import get_automations_list
+
+            status, payload = get_automations_list(
+                self.bridge.base_dir,
+                user_root=self.bridge.user_root,
+            )
+            self._send_json(status, payload)
+            return
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
@@ -808,9 +836,55 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             self._send_json(200, {"ok": True, "mode": ModeController(base_dir=self.bridge.base_dir).current_state(), "workspaces": WorkspaceStore(base_dir=self.bridge.base_dir).list_workspaces()})
         elif path == "/api/automations":
-            from sios.workspace.automations import AutomationEngine
+            from sios.ui.rewind_workspace_api import get_automations_list
 
-            self._send_json(200, {"ok": True, "rules": AutomationEngine(base_dir=self.bridge.base_dir).list_rules()})
+            status, payload = get_automations_list(
+                self.bridge.base_dir,
+                user_root=self.bridge.user_root,
+            )
+            self._send_json(status, payload)
+        elif path == "/api/automations/run":
+            from sios.ui.rewind_workspace_api import run_automation_gated
+
+            status, payload = run_automation_gated(
+                self.bridge.base_dir,
+                automation_id=str(data.get("automation_id") or data.get("rule_id") or ""),
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                user_root=self.bridge.user_root,
+            )
+            self._send_json(status, payload)
+        elif path == "/api/workspaces/switch":
+            from sios.ui.rewind_workspace_api import switch_workspace_or_mode
+
+            dur_raw = data.get("duration_minutes")
+            status, payload = switch_workspace_or_mode(
+                self.bridge.base_dir,
+                workspace=(str(data["workspace"]) if "workspace" in data and data["workspace"] is not None else None),
+                mode=(str(data["mode"]) if "mode" in data and data["mode"] is not None else None),
+                duration_minutes=dur_raw,
+            )
+            self._send_json(status, payload)
+        elif path == "/api/rewind/preview":
+            from sios.ui.rewind_workspace_api import preview_rewind_checkpoint
+
+            status, payload = preview_rewind_checkpoint(
+                self.bridge.base_dir,
+                checkpoint_id=str(data.get("checkpoint_id", "")),
+                keep_newer_files=bool(data.get("keep_newer_files", True)),
+            )
+            self._send_json(status, payload)
+        elif path == "/api/rewind/restore":
+            from sios.ui.rewind_workspace_api import restore_rewind_checkpoint_gated
+
+            status, payload = restore_rewind_checkpoint_gated(
+                self.bridge.base_dir,
+                checkpoint_id=str(data.get("checkpoint_id", "")),
+                confirmed=(data.get("confirmed") is True),
+                keep_newer_files=bool(data.get("keep_newer_files", True)),
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
         elif path == "/api/files/search":
             from sios.ui.files_api import search_indexed_files
 
@@ -919,10 +993,22 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 class BreathShellServer:
     """Local HTTP server hosting the live Breath Evolved shell and JSON backend bridge."""
 
-    def __init__(self, *, host: str = "127.0.0.1", port: int = 0, base_dir: Path | None = None, permission_broker: Any = None) -> None:
+    def __init__(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        base_dir: Path | None = None,
+        permission_broker: Any = None,
+        user_root: Path | None = None,
+    ) -> None:
         self.host = host
         self.port = port
-        self.bridge = BreathShellBridge(base_dir=base_dir, permission_broker=permission_broker)
+        self.bridge = BreathShellBridge(
+            base_dir=base_dir,
+            permission_broker=permission_broker,
+            user_root=user_root,
+        )
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
