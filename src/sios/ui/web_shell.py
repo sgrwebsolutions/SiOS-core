@@ -90,6 +90,9 @@ class BreathShellBridge:
         }
         self._helper_session: Any = None
         self._helper_lang: str = "en"
+        from sios.security.web_confirm import WebConfirmationStore
+
+        self.confirmation_store = WebConfirmationStore(base_dir=self.base_dir)
 
     # --- Self-Improvement ---
     def get_self_improve(self) -> dict[str, Any]:
@@ -525,9 +528,29 @@ class BreathShellBridge:
         status = 201 if res.ok else 422
         return status, res.to_dict()
 
-    def remove_forged_app(self, app_id: str) -> tuple[int, dict[str, Any]]:
+    def remove_forged_app(
+        self,
+        app_id: str,
+        *,
+        approval_token: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        tok = (approval_token or "").strip()
+        broker = self.permission_broker
+        if tok:
+            from sios.security.web_confirm import make_scoped_approval_broker
+
+            if not self.confirmation_store.consume_approval(tok, "app_remove", (app_id or "").strip()):
+                return 403, {
+                    "ok": False,
+                    "app_id": app_id,
+                    "error": "invalid_approval_token",
+                    "reason": "Approval token is invalid, expired, already used, or bound to a different action/target.",
+                    "denied": True,
+                    "requires_confirm": True,
+                }
+            broker = make_scoped_approval_broker(self.base_dir, base_broker=self.permission_broker)
         forge = self.get_app_forge()
-        res = forge.remove_app(app_id, broker=self.permission_broker)
+        res = forge.remove_app(app_id, broker=broker)
         if res.get("ok"):
             return 200, res
         if res.get("denied"):
@@ -605,6 +628,70 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _extract_approval_token(self, data: dict[str, Any] | None = None) -> str:
+        hdr = (self.headers.get("X-SiOS-Approval-Token") or "").strip()
+        if hdr:
+            return hdr
+        if isinstance(data, dict) and data.get("approval_token"):
+            return str(data.get("approval_token") or "").strip()
+        return ""
+
+    def _handle_confirm_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/confirm/challenge":
+            action = str(data.get("action") or "").strip()
+            target = str(data.get("target") or "").strip()
+            summary = str(data.get("summary") or "").strip()
+            if not action or len(action) > 64 or not all(c.isalnum() or c in "_.:-" for c in action):
+                self._send_json(400, {"ok": False, "error": "invalid_action"})
+                return True
+            if not target or len(target) > 512:
+                self._send_json(400, {"ok": False, "error": "invalid_target"})
+                return True
+            ttl_raw = data.get("ttl_seconds", 60.0)
+            try:
+                ch = self.bridge.confirmation_store.issue_challenge(
+                    action=action,
+                    target=target,
+                    summary=summary,
+                    ttl_seconds=float(ttl_raw),
+                )
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": "invalid_challenge", "reason": str(exc)})
+                return True
+            self._send_json(200, {"ok": True, **ch.to_public_dict()})
+            return True
+        if path == "/api/confirm/approve":
+            if (self.headers.get("X-SiOS-Confirm") or "").strip() != "1":
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "error": "missing_confirm_header",
+                        "reason": "Explicit X-SiOS-Confirm: 1 header is required.",
+                    },
+                )
+                return True
+            cid = str(data.get("challenge_id") or "").strip()
+            if not cid:
+                self._send_json(400, {"ok": False, "error": "missing_challenge_id"})
+                return True
+            try:
+                details = self.bridge.confirmation_store.approve_challenge_details(cid)
+            except ValueError as exc:
+                self._send_json(
+                    403,
+                    {"ok": False, "error": "invalid_or_expired_challenge", "reason": str(exc)},
+                )
+                return True
+            self._send_json(200, {"ok": True, **details})
+            return True
+        if path == "/api/confirm/deny":
+            cid = str(data.get("challenge_id") or "").strip()
+            self.bridge.confirmation_store.deny_challenge(cid)
+            self._send_json(200, {"ok": True, "denied": True, "challenge_id": cid})
+            return True
+        return False
 
     def _read_json(self) -> dict[str, Any] | None:
         try:
@@ -799,6 +886,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if data is None:
             self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
             return
+        if self._handle_confirm_post(path, data):
+            return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
         elif path == "/api/self-improve/rollback":
@@ -852,6 +941,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 confirmed=(data.get("confirmed") is True),
                 permission_broker=self.bridge.permission_broker,
                 user_root=self.bridge.user_root,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
         elif path == "/api/workspaces/switch":
@@ -883,6 +974,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 confirmed=(data.get("confirmed") is True),
                 keep_newer_files=bool(data.get("keep_newer_files", True)),
                 permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
         elif path == "/api/files/search":
@@ -921,6 +1014,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 raw_dir=(str(raw_dir) if raw_dir is not None else None),
                 confirmed=(data.get("confirmed") is True),
                 permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
         elif path == "/api/files/cleanup-undo":
@@ -931,6 +1026,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 undo_token=str(data.get("undo_token", "")),
                 confirmed=(data.get("confirmed") is True),
                 permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
         elif path == "/api/files/clean":
@@ -984,7 +1081,12 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         path = unquote(urlparse(self.path).path)
         if path.startswith("/api/apps/"):
             app_id = path[len("/api/apps/"):].strip("/")
-            status, payload = self.bridge.remove_forged_app(app_id)
+            body_data = self._read_json()
+            if body_data is None:
+                self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
+                return
+            tok = self._extract_approval_token(body_data)
+            status, payload = self.bridge.remove_forged_app(app_id, approval_token=tok)
             self._send_json(status, payload)
             return
         self._send_json(404, {"ok": False, "error": "not_found"})

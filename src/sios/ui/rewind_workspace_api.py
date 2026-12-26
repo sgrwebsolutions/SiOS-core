@@ -172,13 +172,16 @@ def restore_rewind_checkpoint_gated(
     confirmed: bool = False,
     keep_newer_files: bool = True,
     permission_broker: Any = None,
+    approval_token: str | None = None,
+    confirmation_store: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """Fail-closed PermissionBroker-gated Rewind restore with pre-restore safety snapshot."""
     cid = (checkpoint_id or "").strip()
     if not cid:
         return 400, {"ok": False, "error": "missing_checkpoint_id"}
 
-    if not confirmed:
+    tok = (approval_token or "").strip()
+    if not tok and not confirmed:
         return 403, {
             "ok": False,
             "error": "permission_denied",
@@ -195,7 +198,21 @@ def restore_rewind_checkpoint_gated(
     if snap is None:
         return 404, {"ok": False, "error": "checkpoint_not_found", "checkpoint_id": cid}
 
-    broker = _get_broker(base_dir, permission_broker)
+    if tok:
+        from sios.security.web_confirm import make_scoped_approval_broker
+
+        if confirmation_store is None or not confirmation_store.consume_approval(
+            tok, "rewind_restore", cid
+        ):
+            return 403, {
+                "ok": False,
+                "error": "invalid_approval_token",
+                "reason": "Approval token is invalid, expired, already used, or bound to a different action/target.",
+                "requires_confirm": True,
+            }
+        broker = make_scoped_approval_broker(base_dir, base_broker=permission_broker)
+    else:
+        broker = _get_broker(base_dir, permission_broker)
     decision = broker.authorize(
         "rewind_restore",
         "confirm",
@@ -347,13 +364,16 @@ def run_automation_gated(
     confirmed: bool = False,
     permission_broker: Any = None,
     user_root: Path | None = None,
+    approval_token: str | None = None,
+    confirmation_store: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """Fail-closed PermissionBroker-gated local automation execution."""
     aid = (automation_id or "").strip()
     if not aid:
         return 400, {"ok": False, "error": "missing_automation_id"}
 
-    if not confirmed:
+    tok = (approval_token or "").strip()
+    if not tok and not confirmed:
         return 403, {
             "ok": False,
             "error": "permission_denied",
@@ -367,7 +387,21 @@ def run_automation_gated(
     if target is None:
         return 404, {"ok": False, "error": "automation_not_found", "automation_id": aid}
 
-    broker = _get_broker(base_dir, permission_broker)
+    if tok:
+        from sios.security.web_confirm import make_scoped_approval_broker
+
+        if confirmation_store is None or not confirmation_store.consume_approval(
+            tok, "automation_run", aid
+        ):
+            return 403, {
+                "ok": False,
+                "error": "invalid_approval_token",
+                "reason": "Approval token is invalid, expired, already used, or bound to a different action/target.",
+                "requires_confirm": True,
+            }
+        broker = make_scoped_approval_broker(base_dir, base_broker=permission_broker)
+    else:
+        broker = _get_broker(base_dir, permission_broker)
     decision = broker.authorize(
         "automation_run",
         "confirm",

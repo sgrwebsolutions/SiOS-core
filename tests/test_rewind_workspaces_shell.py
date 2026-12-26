@@ -373,10 +373,14 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
                                 const previewText = document.getElementById("cc-rewind-preview-box").textContent;
 
                                 document.querySelector('[data-cc-rewind-restore={json.dumps(snap.id)}]').click();
+                                await new Promise((r) => setTimeout(r, 250));
+                                document.getElementById("cc-confirm-approve-btn").click();
                                 await new Promise((r) => setTimeout(r, 450));
                                 const restoreStatus = document.getElementById("cc-rewind-status").textContent;
 
                                 document.querySelector('[data-cc-auto-run={json.dumps(rule_id)}]').click();
+                                await new Promise((r) => setTimeout(r, 250));
+                                document.getElementById("cc-confirm-approve-btn").click();
                                 await new Promise((r) => setTimeout(r, 450));
                                 const autoStatus = document.getElementById("cc-automations-status").textContent;
 

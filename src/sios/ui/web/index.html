@@ -567,6 +567,23 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </section>
   </div>
 </aside>
+<div id="cc-confirm-backdrop" class="cc-confirm-backdrop" hidden></div>
+<div id="cc-confirm-modal" class="cc-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="cc-confirm-title" aria-describedby="cc-confirm-summary" hidden>
+  <div class="cc-confirm-head">
+    <h3 id="cc-confirm-title" class="cc-confirm-title">Confirm Protected Action</h3>
+    <span id="cc-confirm-action-badge" class="badge off">confirm</span>
+  </div>
+  <div class="cc-confirm-body">
+    <div id="cc-confirm-target" class="cc-path-code"></div>
+    <p id="cc-confirm-summary" class="cc-confirm-summary"></p>
+    <div id="cc-confirm-note" class="cc-meta">Single-use, action-bound token • Audited by PermissionBroker</div>
+    <div id="cc-confirm-error" class="cc-status-msg err" role="alert" hidden></div>
+  </div>
+  <div class="cc-confirm-actions">
+    <button type="button" id="cc-confirm-cancel-btn" class="mini-btn">Cancel</button>
+    <button type="button" id="cc-confirm-approve-btn" class="glass-bar-submit">Confirm</button>
+  </div>
+</div>
 <script src="/web/control_center.js" defer></script>
 </body>
 </html>

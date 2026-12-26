@@ -368,10 +368,14 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
                                 const prevText = document.getElementById("cc-cleanup-result").textContent;
                                 const applyDisabled = document.getElementById("cc-cleanup-apply-btn").disabled;
                                 document.getElementById("cc-cleanup-apply-btn").click();
+                                await new Promise((r) => setTimeout(r, 250));
+                                document.getElementById("cc-confirm-approve-btn").click();
                                 await new Promise((r) => setTimeout(r, 450));
                                 const applyStatus = document.getElementById("cc-cleanup-status").textContent;
                                 const undoDisabled = document.getElementById("cc-cleanup-undo-btn").disabled;
                                 document.getElementById("cc-cleanup-undo-btn").click();
+                                await new Promise((r) => setTimeout(r, 250));
+                                document.getElementById("cc-confirm-approve-btn").click();
                                 await new Promise((r) => setTimeout(r, 450));
                                 const undoStatus = document.getElementById("cc-cleanup-status").textContent;
                                 return {{ prevText, applyDisabled, applyStatus, undoDisabled, undoStatus }};
