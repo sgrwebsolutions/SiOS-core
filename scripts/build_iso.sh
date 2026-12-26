@@ -65,7 +65,7 @@ mount -t sysfs sys "$ROOTFS/sys"
 chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps \
+apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps \
   labwc gir1.2-gtk-4.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot alsa-utils libdrm2
 
 # Ensure btrfs is in initramfs for booting installed Btrfs @ subvolume
@@ -83,10 +83,46 @@ cat > /usr/local/libexec/sios-priv-helper <<'HELPER_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 case "${1:-}" in
-  apt-update) exec /usr/bin/apt-get update -qq ;;
-  timedatectl-set) exec /usr/bin/timedatectl set-timezone -- "${2:?missing timezone}" ;;
-  nmcli-status) exec /usr/bin/nmcli general status ;;
-  *) echo "Denied: unallowlisted privileged operation" >&2; exit 1 ;;
+  apt-update)
+    exec /usr/bin/apt-get update -qq
+    ;;
+  apt-install)
+    pkg="${2:?missing package}"
+    [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name" >&2; exit 1; }
+    exec /usr/bin/apt-get install -y --no-install-recommends -- "$pkg"
+    ;;
+  apt-remove)
+    pkg="${2:?missing package}"
+    [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name" >&2; exit 1; }
+    exec /usr/bin/apt-get remove -y -- "$pkg"
+    ;;
+  useradd-family)
+    uname="${2:?missing username}"
+    [[ "$uname" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "Invalid username" >&2; exit 1; }
+    exec /usr/sbin/useradd -m -s /usr/sbin/nologin -- "$uname"
+    ;;
+  set-sios-password)
+    IFS= read -r newpw
+    [ -n "$newpw" ] || { echo "Empty password rejected" >&2; exit 1; }
+    printf 'sios:%s\n' "$newpw" | /usr/sbin/chpasswd
+    /usr/bin/passwd -u sios >/dev/null 2>&1 || true
+    ;;
+  timedatectl-set)
+    tz="${2:?missing timezone}"
+    [[ "$tz" =~ ^[A-Za-z0-9_/+.-]{1,64}$ ]] || { echo "Invalid timezone" >&2; exit 1; }
+    exec /usr/bin/timedatectl set-timezone -- "$tz"
+    ;;
+  nmcli-status)
+    exec /usr/bin/nmcli general status
+    ;;
+  install-disk)
+    shift
+    exec /usr/local/bin/sios installer "$@"
+    ;;
+  *)
+    echo "Denied: unallowlisted privileged operation" >&2
+    exit 1
+    ;;
 esac
 HELPER_EOF
 chown root:root /usr/local/libexec/sios-priv-helper
@@ -134,14 +170,31 @@ for vf in en_US-joe-medium.onnx en_US-joe-medium.onnx.json en_US-kristin-medium.
   fi
 done
 
-# Auto-start Breath evolved graphical session on tty1 (with automatic fallback to TTY sios chat)
-cat > "$ROOTFS/root/.bash_profile" <<'EOF'
+# Auto-start Breath evolved graphical session on tty1 for unprivileged sios user (never /root)
+mkdir -p "$ROOTFS/home/sios/.sios"
+cat > "$ROOTFS/home/sios/.bash_profile" <<'EOF'
+# First-boot admin password setup so sios is not left permanently locked
+if [ ! -f "$HOME/.sios/admin_password_set" ] && [ -t 0 ] && [ -x /usr/local/libexec/sios-priv-helper ]; then
+  echo "Welcome to SiOS! Please choose an account password for 'sios':"
+  read -r -s -p "New password: " _sios_pw1; echo
+  read -r -s -p "Confirm password: " _sios_pw2; echo
+  if [ -n "$_sios_pw1" ] && [ "$_sios_pw1" = "$_sios_pw2" ]; then
+    if printf '%s\n' "$_sios_pw1" | sudo -n /usr/local/libexec/sios-priv-helper set-sios-password; then
+      mkdir -p "$HOME/.sios"
+      touch "$HOME/.sios/admin_password_set"
+      echo "Password set for user 'sios'."
+    fi
+  fi
+  unset _sios_pw1 _sios_pw2
+fi
 if [ "$(tty 2>/dev/null || true)" = "/dev/tty1" ] && [ -z "${SIOS_NO_UI:-}" ]; then
   exec /usr/local/bin/sios-session
 fi
 EOF
-# Create standard user folders for Manual Mode
-mkdir -p "$ROOTFS/root/Documents" "$ROOTFS/root/Pictures" "$ROOTFS/root/Music" "$ROOTFS/root/Downloads" "$ROOTFS/root/Videos" "$ROOTFS/root/Games"
+cp -a "$ROOTFS/home/sios/.bash_profile" "$ROOTFS/home/sios/.profile"
+# Create standard user folders for Manual Mode under /home/sios
+mkdir -p "$ROOTFS/home/sios/Documents" "$ROOTFS/home/sios/Pictures" "$ROOTFS/home/sios/Music" "$ROOTFS/home/sios/Downloads" "$ROOTFS/home/sios/Videos" "$ROOTFS/home/sios/Games"
+chroot "$ROOTFS" bash -c 'chown -R sios /home/sios && chgrp -R sios /home/sios'
 
 # Copy Ollama binary + CPU/Vulkan libraries (skip 2.5 GB CUDA dirs!)
 cp -a /usr/local/bin/ollama "$ROOTFS/usr/local/bin/ollama"

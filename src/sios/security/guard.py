@@ -93,7 +93,7 @@ SENSITIVE_ACTION_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-_SECRET_DIR_PARTS = frozenset({".ssh", ".gnupg", ".aws", ".kube", "sealed_keys"})
+_SECRET_DIR_PARTS = frozenset({".ssh", ".gnupg", ".aws", ".kube", ".docker", "sealed_keys"})
 _SECRET_FILENAMES = frozenset(
     {
         "id_rsa",
@@ -105,45 +105,106 @@ _SECRET_FILENAMES = frozenset(
         "gshadow",
         "credentials",
         ".netrc",
+        ".git-credentials",
+        ".bash_history",
+        ".zsh_history",
+        ".fish_history",
+        ".sh_history",
+        ".python_history",
+        "fish_history",
+        "logins.json",
+        "key4.db",
+        "cookies.sqlite",
+        "login data",
+        "cookies",
+        "local state",
     }
 )
 _SECRET_EXTENSIONS = frozenset({".pem", ".key", ".p12", ".pfx"})
+_BROWSER_PROFILE_SUBPATHS = (
+    (".mozilla", "firefox"),
+    (".config", "google-chrome"),
+    (".config", "chromium"),
+    (".config", "bravesoftware"),
+    (".config", "microsoft-edge"),
+)
 
 
-def is_secret_read_path(path: Path | str) -> tuple[bool, str]:
-    """Resolve symlinks with os.path.realpath and hard-deny secret/credential paths."""
-    try:
-        real = Path(os.path.realpath(os.path.expanduser(str(path))))
-    except OSError:
-        return True, "unresolvable path"
-    sreal = str(real)
-    parts = set(real.parts)
+def _check_single_secret_path(cand: Path) -> tuple[bool, str]:
+    scand = str(cand)
+    parts = set(cand.parts)
+    low_parts = tuple(p.lower() for p in cand.parts)
 
-    if sreal in ("/etc/shadow", "/etc/gshadow", "/etc/sudoers") or sreal.startswith("/etc/sudoers.d/"):
-        return True, f"Blocked secret system file: {real.name}"
+    if scand in ("/etc/shadow", "/etc/gshadow", "/etc/sudoers") or scand.startswith("/etc/sudoers.d/"):
+        return True, f"Blocked secret system file: {cand.name}"
     if parts & _SECRET_DIR_PARTS:
         return True, "Blocked secret credential directory"
-    if ".config" in real.parts and "gh" in real.parts:
+    if ".config" in low_parts and "gh" in low_parts:
         return True, "Blocked GitHub CLI credential directory"
 
+    for seg_a, seg_b in _BROWSER_PROFILE_SUBPATHS:
+        for i in range(len(low_parts) - 1):
+            if low_parts[i] == seg_a and low_parts[i + 1] == seg_b:
+                return True, f"Blocked browser credential/profile directory ({seg_b})"
+
+    sios_roots: list[Path] = []
     try:
-        shome = Path(os.path.realpath(str(sios_home())))
-        for sub in ("keys", "sealed_keys"):
-            kdir = shome / sub
-            try:
-                real.relative_to(kdir)
-                return True, f"Blocked SiOS key store: {sub}"
-            except ValueError:
-                pass
+        sios_roots.append(Path(os.path.realpath(str(sios_home()))))
+        sios_roots.append(Path(os.path.expanduser(str(sios_home()))))
+    except (OSError, ValueError):
+        pass
+    try:
+        home_sios = Path(os.path.expanduser("~/.sios"))
+        sios_roots.append(home_sios)
+        sios_roots.append(Path(os.path.realpath(str(home_sios))))
     except (OSError, ValueError):
         pass
 
-    low_name = real.name.lower()
+    for sroot in sios_roots:
+        for sub in ("security", "keys", "sealed_keys"):
+            kdir = sroot / sub
+            try:
+                cand.relative_to(kdir)
+                return True, f"Blocked SiOS security store: {sub}"
+            except ValueError:
+                pass
+
+    low_name = cand.name.lower()
+    if low_name == ".env" or low_name.startswith(".env."):
+        return True, f"Blocked environment secret file: {cand.name}"
     if low_name in _SECRET_FILENAMES or low_name.startswith("id_rsa") or low_name.startswith("id_ed25519"):
-        return True, f"Blocked secret key file: {real.name}"
-    if real.suffix.lower() in _SECRET_EXTENSIONS:
-        return True, f"Blocked private key extension: {real.suffix}"
+        return True, f"Blocked secret/credential file: {cand.name}"
+    if cand.suffix.lower() in _SECRET_EXTENSIONS:
+        return True, f"Blocked private key extension: {cand.suffix}"
     return False, "ok"
+
+
+def is_secret_path(path: Path | str) -> tuple[bool, str]:
+    """Unified secret-path guard: resolves symlinks and checks both raw and resolved paths."""
+    try:
+        raw_expanded = Path(os.path.expanduser(str(path)))
+        resolved = raw_expanded.resolve(strict=False)
+        real = Path(os.path.realpath(str(raw_expanded)))
+    except OSError:
+        return True, "unresolvable path"
+    for cand in (raw_expanded, resolved, real):
+        blocked, why = _check_single_secret_path(cand)
+        if blocked:
+            return True, why
+    return False, "ok"
+
+
+def check_secret_path(path: Path | str) -> str | None:
+    """Return a refusal message if path is a secret/credential path, else None."""
+    blocked, why = is_secret_path(path)
+    if blocked:
+        return f"Refused: {why}."
+    return None
+
+
+def is_secret_read_path(path: Path | str) -> tuple[bool, str]:
+    """Backward-compatible alias for the unified secret-path guard."""
+    return is_secret_path(path)
 
 
 _SANDBOX_PROXY_NET = ipaddress.ip_network("198.18.0.0/15")

@@ -14,12 +14,17 @@ from sios.ui.web_shell import BreathShellServer
 class BreathShellIntegrationTests(unittest.TestCase):
     def _req(self, host: str, port: int, method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
         conn = http.client.HTTPConnection(host, port, timeout=5)
+        from tests.helpers import fetch_session_token
         try:
+            hdrs: dict[str, str] = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}"}
+            if path.startswith("/api/"):
+                hdrs["X-SiOS-Token"] = fetch_session_token(host, port)
             if body is not None:
                 raw = json.dumps(body).encode("utf-8")
-                conn.request(method, path, body=raw, headers={"Content-Type": "application/json"})
+                hdrs["Content-Type"] = "application/json"
+                conn.request(method, path, body=raw, headers=hdrs)
             else:
-                conn.request(method, path)
+                conn.request(method, path, headers=hdrs)
             resp = conn.getresponse()
             return resp.status, resp.read()
         finally:

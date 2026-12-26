@@ -123,11 +123,16 @@ def sandbox_retest(packet: dict[str, Any], root: Path | None = None) -> dict[str
         ])
         from sios.security.seccomp_bpf import open_seccomp_bpf_temp
         bpf_tf = open_seccomp_bpf_temp(wine_compat=False)
-        pass_fds: tuple[int, ...] = ()
-        if bpf_tf is not None:
-            cmd.insert(1, "--seccomp")
-            cmd.insert(2, str(bpf_tf.fileno()))
-            pass_fds = (bpf_tf.fileno(),)
+        if bpf_tf is None:
+            return {
+                "verdict": "fail",
+                "reason": "seccomp_unavailable_fail_closed: Refused to verify untrusted patch without seccomp-BPF filter.",
+                "stage": "sandbox",
+                "executed": False,
+            }
+        cmd.insert(1, "--seccomp")
+        cmd.insert(2, str(bpf_tf.fileno()))
+        pass_fds: tuple[int, ...] = (bpf_tf.fileno(),)
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False, pass_fds=pass_fds)
         finally:

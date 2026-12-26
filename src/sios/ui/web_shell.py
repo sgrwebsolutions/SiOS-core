@@ -8,11 +8,14 @@ to every real SiOS backend subsystem with zero dead stubs.
 
 from __future__ import annotations
 
+import hmac
 import json
 import mimetypes
 import re
+import secrets
 import sys
 import threading
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -662,6 +665,26 @@ def _serve_forged_app_request(handler: BaseHTTPRequestHandler, bridge: BreathShe
 
 class _BreathRequestHandler(BaseHTTPRequestHandler):
     bridge: BreathShellBridge
+    session_token: str = ""
+
+    def _check_session_token(self) -> bool:
+        expected = getattr(self, "session_token", "") or ""
+        if not expected:
+            return False
+        hdr = (self.headers.get("X-SiOS-Token") or "").strip()
+        if hdr and hmac.compare_digest(hdr, expected):
+            return True
+        raw_cookie = self.headers.get("Cookie") or ""
+        if raw_cookie:
+            jar = SimpleCookie()
+            try:
+                jar.load(raw_cookie)
+            except Exception:
+                return False
+            morsel = jar.get("sios_session")
+            if morsel is not None and hmac.compare_digest(morsel.value, expected):
+                return True
+        return False
 
     def log_message(self, fmt: str, *args: Any) -> None:
         return
@@ -1038,6 +1061,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = switch_profile_gated(
                 self.bridge.base_dir,
                 profile_id=data.get("profile_id"),
+                pin=data.get("pin"),
                 confirmed=(data.get("confirmed") is True),
                 approval_token=self._extract_approval_token(data),
                 confirmation_store=self.bridge.confirmation_store,
@@ -1311,6 +1335,28 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
 
+    def _serve_index_html(self) -> None:
+        if not self._check_origin_and_host():
+            self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+            return
+        html_file = WEB_DIR / "index.html"
+        tok = getattr(self, "session_token", "") or ""
+        html_text = html_file.read_text(encoding="utf-8")
+        meta_tag = f'<meta name="sios-token" content="{tok}">'
+        if "</head>" in html_text:
+            html_text = html_text.replace("</head>", f"{meta_tag}\n</head>", 1)
+        else:
+            html_text = meta_tag + html_text
+        data = html_text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        if tok:
+            self.send_header("Set-Cookie", f"sios_session={tok}; HttpOnly; SameSite=Strict; Path=/")
+        self._add_sec_headers()
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        _write_body(self, data)
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
@@ -1324,14 +1370,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             _write_body(self, data)
             return
         if path in ("/", "/index.html"):
-            html_file = WEB_DIR / "index.html"
-            data = html_file.read_bytes()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self._add_sec_headers()
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            _write_body(self, data)
+            self._serve_index_html()
             return
         if path.startswith("/web/"):
             rel = path[len("/web/"):].lstrip("/")
@@ -1375,6 +1414,13 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             _write_body(self, data)
             return
+        if path.startswith("/api/"):
+            if not self._check_origin_and_host():
+                self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+                return
+            if not self._check_session_token():
+                self._send_json(403, {"ok": False, "error": "missing_or_invalid_session_token"})
+                return
         if path == "/api/overview":
             lang = "en"
             if "lang=" in parsed.query:
@@ -1555,6 +1601,9 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._check_origin_and_host():
             self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+            return
+        if not self._check_session_token():
+            self._send_json(403, {"ok": False, "error": "missing_or_invalid_session_token"})
             return
         path = urlparse(self.path).path
         data = self._read_json()
@@ -1801,6 +1850,9 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if not self._check_origin_and_host():
             self._send_json(403, {"ok": False, "error": "forbidden_origin"})
             return
+        if not self._check_session_token():
+            self._send_json(403, {"ok": False, "error": "missing_or_invalid_session_token"})
+            return
         path = unquote(urlparse(self.path).path)
         if path.startswith("/api/apps/"):
             app_id = path[len("/api/apps/"):].strip("/")
@@ -1870,11 +1922,16 @@ class BreathShellServer:
             permission_broker=permission_broker,
             user_root=user_root,
         )
+        self.session_token: str = secrets.token_urlsafe(32)
         self._server: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
     def start(self) -> tuple[str, int]:
-        bound_handler = type("_BoundBreathHandler", (_BreathRequestHandler,), {"bridge": self.bridge})
+        bound_handler = type(
+            "_BoundBreathHandler",
+            (_BreathRequestHandler,),
+            {"bridge": self.bridge, "session_token": self.session_token},
+        )
         self._server = _QuietThreadingHTTPServer((self.host, self.port), bound_handler)
         self.port = int(self._server.server_address[1])
         self.bridge.chat_lan_url = f"http://{self.host}:{self.port}"

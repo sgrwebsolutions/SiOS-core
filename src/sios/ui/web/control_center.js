@@ -33,8 +33,17 @@
     const s = String(ts);
     return s.length > 19 ? s.slice(0, 19).replace("T", " ") : s;
   };
+  const getSessionToken = () => {
+    const m = document.querySelector('meta[name="sios-token"]');
+    return m ? (m.getAttribute("content") || "") : "";
+  };
   const fetchJson = async (url, opts) => {
-    const res = await fetch(url, opts);
+    const mergedOpts = Object.assign({ credentials: "same-origin" }, opts || {});
+    const hdrs = Object.assign({}, mergedOpts.headers || {});
+    const tok = getSessionToken();
+    if (tok && !hdrs["X-SiOS-Token"]) hdrs["X-SiOS-Token"] = tok;
+    mergedOpts.headers = hdrs;
+    const res = await fetch(url, mergedOpts);
     let data = null;
     try {
       data = await res.json();
@@ -87,7 +96,40 @@
     current.resolve(null);
   };
 
-  const requestInteractiveConfirmation = async ({ action, target, summary, title }) => {
+  let lastConfirmPin = "";
+  const ensureConfirmPinRow = (modal, show) => {
+    if (!modal) return null;
+    let wrap = $("cc-confirm-pin-wrap");
+    if (!wrap) {
+      wrap = el("div", "cc-confirm-pin-wrap");
+      wrap.id = "cc-confirm-pin-wrap";
+      wrap.style.marginTop = "10px";
+      const lbl = el("label", "", "Profile PIN: ");
+      lbl.htmlFor = "cc-confirm-pin";
+      const inp = document.createElement("input");
+      inp.id = "cc-confirm-pin";
+      inp.type = "password";
+      inp.inputMode = "numeric";
+      inp.autocomplete = "off";
+      inp.placeholder = "Enter PIN";
+      inp.style.marginLeft = "6px";
+      inp.style.padding = "4px 8px";
+      inp.style.borderRadius = "8px";
+      inp.style.border = "1px solid rgba(24,26,36,0.22)";
+      wrap.appendChild(lbl);
+      wrap.appendChild(inp);
+      const errEl = $("cc-confirm-error");
+      if (errEl && errEl.parentNode) errEl.parentNode.insertBefore(wrap, errEl);
+      else modal.appendChild(wrap);
+    }
+    const pinInput = $("cc-confirm-pin");
+    if (pinInput) pinInput.value = "";
+    wrap.hidden = !show;
+    return pinInput;
+  };
+
+  const requestInteractiveConfirmation = async ({ action, target, summary, title, requirePin }) => {
+    lastConfirmPin = "";
     if (activeConfirm) {
       await cancelActiveConfirm();
     }
@@ -120,9 +162,11 @@
     }
     if (approveBtn) approveBtn.disabled = false;
     if (cancelBtn) cancelBtn.disabled = false;
+    const pinInput = ensureConfirmPinRow(modal, Boolean(requirePin));
     if (backdropEl) backdropEl.hidden = false;
     if (modal) modal.hidden = false;
-    if (approveBtn) approveBtn.focus();
+    if (requirePin && pinInput) pinInput.focus();
+    else if (approveBtn) approveBtn.focus();
 
     return new Promise((resolve) => {
       activeConfirm = {
@@ -140,7 +184,9 @@
       const errEl = $("cc-confirm-error");
       confirmApproveBtn.disabled = true;
       try {
-        const res = await fetchJson("/api/confirm/approve", {
+        const pinEl = $("cc-confirm-pin");
+      lastConfirmPin = pinEl ? String(pinEl.value || "") : "";
+      const res = await fetchJson("/api/confirm/approve", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -3860,6 +3906,7 @@
         target: pid,
         title: "Switch Profile",
         summary: "Switch the active profile to '" + name + "'. Nothing changes until you confirm.",
+        requirePin: true,
       });
       if (!token) {
         showStatus("cc-profiles-status", "Profile switch cancelled. Nothing was changed.", false);
@@ -3868,7 +3915,7 @@
       const data = await fetchJson("/api/profiles/switch", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-SiOS-Approval-Token": token },
-        body: JSON.stringify({ profile_id: pid, confirmed: true, approval_token: token }),
+        body: JSON.stringify({ profile_id: pid, pin: lastConfirmPin, confirmed: true, approval_token: token }),
       });
       showStatus("cc-profiles-status", String(data.message || "Profile switched."), false);
     } catch (err) {

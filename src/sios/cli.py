@@ -450,6 +450,33 @@ def cmd_installer(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_web(args: argparse.Namespace) -> int:
+    """Launch the local Breath Evolved web shell."""
+    import time
+    import webbrowser
+    from sios.ui.web_shell import BreathShellServer
+
+    host = str(getattr(args, "host", "127.0.0.1") or "127.0.0.1")
+    port = int(getattr(args, "port", 7860) or 7860)
+    srv = BreathShellServer(host=host, port=port)
+    bound_host, bound_port = srv.start()
+    url = f"http://{bound_host}:{bound_port}"
+    _print(f"SiOS Breath Evolved web shell running at {url} (Ctrl+C to stop)")
+    if not getattr(args, "no_browser", False):
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.stop()
+    return 0
+
+
 def cmd_status(_: argparse.Namespace) -> int:
     cfg = run_first_boot()
     _print(f"SiOS {__version__}")
@@ -1165,6 +1192,12 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_fb.set_defaults(func=cmd_first_boot)
     p_redo = sub.add_parser("redo-setup", help="Run first-run setup again")
     p_redo.set_defaults(func=cmd_redo_setup)
+
+    p_web = sub.add_parser("web", help="Launch the Breath Evolved web shell")
+    p_web.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    p_web.add_argument("--port", type=int, default=7860, help="Bind port (default: 7860)")
+    p_web.add_argument("--no-browser", action="store_true", help="Do not open a browser automatically")
+    p_web.set_defaults(func=cmd_web)
 
     p_chat = sub.add_parser("chat", help="Talk to SiOS")
     p_chat.add_argument("--mock", action="store_true", help="Use the no-model fallback")

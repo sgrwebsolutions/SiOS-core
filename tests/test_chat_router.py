@@ -35,10 +35,16 @@ def _tree_digest(root: Path) -> str:
 
 
 def _post_chat(host: str, port: int, text: str) -> dict[str, Any]:
+    from tests.helpers import fetch_session_token
+
     req = urllib.request.Request(
         f"http://{host}:{port}/api/chat",
         data=json.dumps({"text": text, "lang": "en"}).encode(),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Origin": f"http://{host}:{port}",
+            "X-SiOS-Token": fetch_session_token(host, port),
+        },
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=30) as resp:

@@ -30,7 +30,8 @@ def _http_json(
 ) -> tuple[int, dict[str, Any]]:
     conn = http.client.HTTPConnection(host, port, timeout=15)
     try:
-        headers: dict[str, str] = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}"}
+        from tests.helpers import fetch_session_token
+        headers: dict[str, str] = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}", "X-SiOS-Token": fetch_session_token(host, port)}
         if extra_headers:
             headers.update(extra_headers)
         payload = None
@@ -148,7 +149,7 @@ class TestProfilesLiveHTTP(_ServerCase):
         tok = _two_step_token(self.host, self.port, "profile_switch", "robin")
         st, ok = _http_json(
             self.host, self.port, "POST", "/api/profiles/switch",
-            {"profile_id": "robin", "confirmed": True, "approval_token": tok},
+            {"profile_id": "robin", "pin": "2345", "confirmed": True, "approval_token": tok},
         )
         self.assertEqual(st, 200, ok)
         self.assertEqual(ok["active_profile_id"], "robin")

@@ -31,7 +31,7 @@ UNTRUSTED_SOURCE_TOOLS = frozenset(
         "browse",
         "web_search",
         "list_dir",
-        "search_files",
+        "find_files",
         "file_info",
     }
 )
@@ -43,6 +43,9 @@ TAINT_GATED_TOOLS = frozenset(
         "delete_file",
         "move_file",
         "copy_file",
+        "organize_folder",
+        "make_folder",
+        "remember",
         "change_setting",
         "run_goal",
         "hive_control",
@@ -51,9 +54,11 @@ TAINT_GATED_TOOLS = frozenset(
         "open_anything",
         "improve_self",
         "rollback",
-        "switch_mode",
+        "set_mode",
     }
 )
+
+ALWAYS_CONFIRM_TOOLS = frozenset({"set_mode"})
 
 LOCKED_SETTINGS = frozenset(
     {
@@ -195,7 +200,7 @@ class PermissionBroker:
                     ),
                 )
 
-        needs_confirm = (risk == "confirm")
+        needs_confirm = (risk == "confirm") or (tool_name in ALWAYS_CONFIRM_TOOLS)
 
         # Hive sharing-level changes ALWAYS require explicit confirmation
         if tool_name == "hive_control":

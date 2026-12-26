@@ -112,9 +112,17 @@ def tool_hardware_info(_: dict[str, Any]) -> str:
 
 
 def tool_list_dir(args: dict[str, Any]) -> str:
+    from sios.security.guard import is_secret_path
     from sios.toolkit import resolve_path
 
-    path = resolve_path(str(args.get("path") or "."))
+    raw_p = str(args.get("path") or ".")
+    blocked_sec, why_sec = is_secret_path(raw_p)
+    if blocked_sec:
+        return f"Refused: {why_sec}."
+    path = resolve_path(raw_p)
+    blocked_res, why_res = is_secret_path(path)
+    if blocked_res:
+        return f"Refused: {why_res}."
     if is_system_protected(path) and str(path) not in {"/"}:
         # Listing /usr is noisy but not destructive; still keep boot paths closed.
         if str(path).startswith("/boot") or str(path).startswith("/etc/shadow"):
@@ -124,7 +132,7 @@ def tool_list_dir(args: dict[str, Any]) -> str:
     if not path.is_dir():
         return f"{path} is not a folder."
     try:
-        names = sorted(os.listdir(path))
+        names = [n for n in sorted(os.listdir(path)) if not is_secret_path(path / n)[0]]
     except OSError as exc:
         return f"I could not list {path}: {exc}"
     if not names:
@@ -135,12 +143,15 @@ def tool_list_dir(args: dict[str, Any]) -> str:
 
 
 def tool_read_file(args: dict[str, Any]) -> str:
-    from sios.security.guard import is_secret_read_path
+    from sios.security.guard import is_secret_path
     raw_p = str(args.get("path") or "")
-    blocked_sec, why_sec = is_secret_read_path(raw_p)
+    blocked_sec, why_sec = is_secret_path(raw_p)
     if blocked_sec:
         return f"I will not read that file: {why_sec}."
     path = _resolve_user_path(raw_p)
+    blocked_res, why_res = is_secret_path(path)
+    if blocked_res:
+        return f"I will not read that file: {why_res}."
     if not path.is_file():
         return f"{path} is not a readable file."
     if is_system_protected(path) and path.name in {"shadow", "sudoers"}:
@@ -155,7 +166,15 @@ def tool_read_file(args: dict[str, Any]) -> str:
 
 
 def tool_write_file(args: dict[str, Any]) -> str:
-    path = _resolve_user_path(str(args.get("path") or ""))
+    from sios.security.guard import is_secret_path
+    raw_p = str(args.get("path") or "")
+    blocked_sec, why_sec = is_secret_path(raw_p)
+    if blocked_sec:
+        return f"Refused: {why_sec}."
+    path = _resolve_user_path(raw_p)
+    blocked_res, why_res = is_secret_path(path)
+    if blocked_res:
+        return f"Refused: {why_res}."
     allowed, reason = agent_may_write(path)
     if not allowed:
         return f"I will not write that file: {reason}."
@@ -320,10 +339,14 @@ def tool_run_goal(args: dict[str, Any]) -> str:
 
 def tool_open_anything(args: dict[str, Any]) -> str:
     from sios.opener.resolve import open_anything
+    from sios.security.guard import is_secret_path
 
     target = str(args.get("target") or args.get("path") or args.get("app") or "").strip()
     if not target:
         return "What should I open?"
+    blocked_sec, why_sec = is_secret_path(target)
+    if blocked_sec:
+        return f"Refused: {why_sec}."
     return open_anything(target, confirm=OPEN_CONFIRM).reply
 
 
@@ -509,7 +532,7 @@ TOOLS: dict[str, ToolSpec] = {
         ToolSpec("settings", "Show simple SiOS settings.", "safe", tool_settings),
         ToolSpec("change_setting", "Change a SiOS setting.", "safe", tk.tool_change_setting,
                  _S("Setting.", name="!model", value="!new value")),
-        ToolSpec("set_mode", "Switch local or connected improvement mode.", "safe", tool_set_mode,
+        ToolSpec("set_mode", "Switch local or connected improvement mode.", "confirm", tool_set_mode,
                  _S("Mode.", mode="!local or connected")),
         ToolSpec("mode_status", "Show the current improvement mode.", "safe", tool_mode_status),
         ToolSpec("remember", "Save a fact or preference about the user for later.", "safe", tk.tool_remember,

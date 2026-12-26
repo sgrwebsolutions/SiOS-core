@@ -301,7 +301,8 @@ class TestLiveTelemetryAndKeySealing(unittest.TestCase):
         s_host, s_port = shell.start()
         url = f"http://{s_host}:{s_port}"
         try:
-            with urllib.request.urlopen(f"{url}/api/ants/live", timeout=5) as r:
+            req_a = urllib.request.Request(f"{url}/api/ants/live", headers={"X-SiOS-Token": shell.session_token})
+            with urllib.request.urlopen(req_a, timeout=5) as r:
                 self.assertEqual(r.status, 200)
                 ants_live = json.loads(r.read().decode("utf-8"))
             self.assertTrue(ants_live["ok"])
@@ -310,7 +311,8 @@ class TestLiveTelemetryAndKeySealing(unittest.TestCase):
             self.assertEqual(ants_live["sync_cursor"]["height"], 2)
             self.assertEqual(ants_live["quarantined_peers_count"], 0)
 
-            with urllib.request.urlopen(f"{url}/api/power/live", timeout=5) as r:
+            req_p = urllib.request.Request(f"{url}/api/power/live", headers={"X-SiOS-Token": shell.session_token})
+            with urllib.request.urlopen(req_p, timeout=5) as r:
                 self.assertEqual(r.status, 200)
                 power_live = json.loads(r.read().decode("utf-8"))
             self.assertTrue(power_live["ok"])

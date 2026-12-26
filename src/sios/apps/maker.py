@@ -353,11 +353,21 @@ def verify_app_in_sandbox(app_py: str, test_py: str, permissions: AppPermissions
                 cmd.append("--unshare-net")
             from sios.security.seccomp_bpf import open_seccomp_bpf_temp
             bpf_tf = open_seccomp_bpf_temp(wine_compat=False)
-            pass_fds = ()
-            if bpf_tf is not None:
-                cmd.insert(1, "--seccomp")
-                cmd.insert(2, str(bpf_tf.fileno()))
-                pass_fds = (bpf_tf.fileno(),)
+            if bpf_tf is None:
+                return SandboxVerifyResult(
+                    ok=False,
+                    backend="unavailable",
+                    safety_ok=False,
+                    compile_ok=False,
+                    tests_ok=False,
+                    smoke_ok=False,
+                    smoke_output="",
+                    error="seccomp_unavailable_fail_closed: Refused to verify untrusted app without seccomp-BPF filter.",
+                    duration_ms=round((time.monotonic() - t0) * 1000.0, 2),
+                )
+            cmd.insert(1, "--seccomp")
+            cmd.insert(2, str(bpf_tf.fileno()))
+            pass_fds = (bpf_tf.fileno(),)
             cmd.extend(["/bin/sh", "-c", runner_cmd])
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25, check=False, pass_fds=pass_fds)

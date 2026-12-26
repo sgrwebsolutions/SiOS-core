@@ -116,8 +116,18 @@ def _check_write(path: Path) -> str | None:
 
 
 def tool_find_files(args: dict[str, Any]) -> str:
+    from sios.security.guard import is_secret_path
+
     query = str(args.get("query") or args.get("name") or args.get("pattern") or "").strip()
-    root = resolve_path(args.get("path"), default=str(user_home()) if "path" not in args else ".")
+    raw_root = args.get("path")
+    if raw_root:
+        blocked_raw, why_raw = is_secret_path(str(raw_root))
+        if blocked_raw:
+            return f"Refused: {why_raw}."
+    root = resolve_path(raw_root, default=str(user_home()) if "path" not in args else ".")
+    blocked_root, why_root = is_secret_path(root)
+    if blocked_root:
+        return f"Refused: {why_root}."
     if not query:
         return "What file name should I look for?"
     if not root.is_dir():
@@ -126,11 +136,18 @@ def tool_find_files(args: dict[str, Any]) -> str:
     matches: list[Path] = []
     scanned = 0
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in {"node_modules", "__pycache__"}]
+        dirnames[:] = [
+            d for d in dirnames
+            if not d.startswith(".")
+            and d not in {"node_modules", "__pycache__"}
+            and not is_secret_path(Path(dirpath) / d)[0]
+        ]
         for name in filenames + dirnames:
             scanned += 1
             if fnmatch.fnmatch(name.lower(), pattern.lower()):
-                matches.append(Path(dirpath) / name)
+                cand = Path(dirpath) / name
+                if not is_secret_path(cand)[0]:
+                    matches.append(cand)
         if scanned > 200_000 or len(matches) >= 200:
             break
     if not matches:
@@ -148,7 +165,17 @@ def tool_find_files(args: dict[str, Any]) -> str:
 
 
 def tool_file_info(args: dict[str, Any]) -> str:
-    path = resolve_path(args.get("path"))
+    from sios.security.guard import is_secret_path
+
+    raw_p = args.get("path")
+    if raw_p:
+        blocked_raw, why_raw = is_secret_path(str(raw_p))
+        if blocked_raw:
+            return f"Refused: {why_raw}."
+    path = resolve_path(raw_p)
+    blocked_res, why_res = is_secret_path(path)
+    if blocked_res:
+        return f"Refused: {why_res}."
     if not path.exists():
         return f"{path} does not exist."
     from datetime import datetime
@@ -236,12 +263,28 @@ def tool_make_folder(args: dict[str, Any]) -> str:
 
 
 def tool_move_file(args: dict[str, Any]) -> str:
-    src = resolve_path(args.get("source") or args.get("src") or args.get("from"))
-    dst = resolve_path(args.get("destination") or args.get("dst") or args.get("to"))
+    from sios.security.guard import is_secret_path
+
+    raw_src = args.get("source") or args.get("src") or args.get("from")
+    raw_dst = args.get("destination") or args.get("dst") or args.get("to")
+    for raw_p in (raw_src, raw_dst):
+        if raw_p:
+            blocked_raw, why_raw = is_secret_path(str(raw_p))
+            if blocked_raw:
+                return f"Refused: {why_raw}."
+    src = resolve_path(raw_src)
+    dst = resolve_path(raw_dst)
+    for p in (src, dst):
+        blocked_p, why_p = is_secret_path(p)
+        if blocked_p:
+            return f"Refused: {why_p}."
     if not src.exists():
         return f"I can't find {src}."
     if dst.is_dir():
         dst = dst / src.name
+    blocked_dst, why_dst = is_secret_path(dst)
+    if blocked_dst:
+        return f"Refused: {why_dst}."
     for p in (src, dst):
         problem = _check_write(p)
         if problem:
@@ -274,12 +317,28 @@ def tool_move_file(args: dict[str, Any]) -> str:
 
 
 def tool_copy_file(args: dict[str, Any]) -> str:
-    src = resolve_path(args.get("source") or args.get("src"))
-    dst = resolve_path(args.get("destination") or args.get("dst"))
+    from sios.security.guard import is_secret_path
+
+    raw_src = args.get("source") or args.get("src")
+    raw_dst = args.get("destination") or args.get("dst")
+    for raw_p in (raw_src, raw_dst):
+        if raw_p:
+            blocked_raw, why_raw = is_secret_path(str(raw_p))
+            if blocked_raw:
+                return f"Refused: {why_raw}."
+    src = resolve_path(raw_src)
+    dst = resolve_path(raw_dst)
+    for p in (src, dst):
+        blocked_p, why_p = is_secret_path(p)
+        if blocked_p:
+            return f"Refused: {why_p}."
     if not src.exists():
         return f"I can't find {src}."
     if dst.is_dir():
         dst = dst / src.name
+    blocked_dst, why_dst = is_secret_path(dst)
+    if blocked_dst:
+        return f"Refused: {why_dst}."
     problem = _check_write(dst)
     if problem:
         return problem
@@ -302,7 +361,17 @@ def tool_copy_file(args: dict[str, Any]) -> str:
 
 
 def tool_delete_file(args: dict[str, Any]) -> str:
-    path = resolve_path(args.get("path"))
+    from sios.security.guard import is_secret_path
+
+    raw_p = args.get("path")
+    if raw_p:
+        blocked_raw, why_raw = is_secret_path(str(raw_p))
+        if blocked_raw:
+            return f"Refused: {why_raw}."
+    path = resolve_path(raw_p)
+    blocked_res, why_res = is_secret_path(path)
+    if blocked_res:
+        return f"Refused: {why_res}."
     if not path.exists():
         return f"I can't find {path}."
     problem = _check_write(path)
@@ -330,7 +399,17 @@ def _category(path: Path) -> str:
 
 
 def tool_organize_folder(args: dict[str, Any]) -> str:
-    root = resolve_path(args.get("path"), default="Downloads")
+    from sios.security.guard import is_secret_path
+
+    raw_root = args.get("path")
+    if raw_root:
+        blocked_raw, why_raw = is_secret_path(str(raw_root))
+        if blocked_raw:
+            return f"Refused: {why_raw}."
+    root = resolve_path(raw_root, default="Downloads")
+    blocked_root, why_root = is_secret_path(root)
+    if blocked_root:
+        return f"Refused: {why_root}."
     if not root.is_dir():
         return f"I can't find the folder {root}."
     problem = _check_write(root)
@@ -341,6 +420,8 @@ def tool_organize_folder(args: dict[str, Any]) -> str:
     counts: dict[str, int] = {}
     for child in sorted(root.iterdir()):
         if not child.is_file() or child.name.startswith("."):
+            continue
+        if is_secret_path(child)[0]:
             continue
         if child.name.endswith((".part", ".crdownload", ".tmp")):
             continue  # unfinished downloads
@@ -421,6 +502,15 @@ def _valid_package(pkg: str) -> bool:
 
 
 def _apt(args: list[str], timeout: int = 900) -> subprocess.CompletedProcess[str]:
+    from sios.security.priv_helper import has_priv_helper, run_priv_helper
+
+    if os.geteuid() != 0 and has_priv_helper() and args and args[0] == "apt-get":
+        if "install" in args and len(args) >= 3:
+            return run_priv_helper("apt-install", args[-1], timeout=timeout)
+        if "remove" in args and len(args) >= 3:
+            return run_priv_helper("apt-remove", args[-1], timeout=timeout)
+        if "update" in args:
+            return run_priv_helper("apt-update", timeout=timeout)
     prefix = [] if os.geteuid() == 0 else ["sudo", "-n"]
     env = os.environ.copy()
     env["DEBIAN_FRONTEND"] = "noninteractive"

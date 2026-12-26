@@ -27,7 +27,8 @@ def _request(host: str, port: int, method: str, path: str, body: dict[str, Any] 
              extra: dict[str, str] | None = None) -> tuple[int, dict[str, Any]]:
     conn = http.client.HTTPConnection(host, port, timeout=60)
     try:
-        headers = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}"}
+        from tests.helpers import fetch_session_token
+        headers = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}", "X-SiOS-Token": fetch_session_token(host, port)}
         if extra:
             headers.update(extra)
         payload = None

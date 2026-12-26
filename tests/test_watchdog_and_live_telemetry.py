@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from sios.agent import Agent
 from sios.core.preview import PlannedFileOp
@@ -287,7 +287,7 @@ class LiveShellTelemetryHttpTests(unittest.TestCase):
             server = BreathShellServer(host="127.0.0.1", port=0, base_dir=base)
             host, port = server.start()
             try:
-                with urlopen(f"http://{host}:{port}/api/watchdog", timeout=5) as resp:
+                with urlopen(Request(f"http://{host}:{port}/api/watchdog", headers={"X-SiOS-Token": server.session_token}), timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     wd_data = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(wd_data["ok"])
@@ -296,7 +296,7 @@ class LiveShellTelemetryHttpTests(unittest.TestCase):
                 self.assertTrue(len(wd_data["snapshot"]["disks"]) >= 1)
                 self.assertTrue(len(wd_data["recent_events"]) >= 1)
 
-                with urlopen(f"http://{host}:{port}/api/privacy/live", timeout=5) as resp:
+                with urlopen(Request(f"http://{host}:{port}/api/privacy/live", headers={"X-SiOS-Token": server.session_token}), timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     priv_data = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(priv_data["ok"])
@@ -305,7 +305,7 @@ class LiveShellTelemetryHttpTests(unittest.TestCase):
                 self.assertEqual(priv_data["key_sealing"]["sealed_envelopes"], 1)
                 self.assertEqual(priv_data["key_sealing"]["legacy_plaintext_keys"], 0)
 
-                with urlopen(f"http://{host}:{port}/api/activity?limit=20", timeout=5) as resp:
+                with urlopen(Request(f"http://{host}:{port}/api/activity?limit=20", headers={"X-SiOS-Token": server.session_token}), timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     act_data = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(act_data["ok"])

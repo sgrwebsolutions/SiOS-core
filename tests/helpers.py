@@ -54,3 +54,29 @@ def copy_project() -> Path:
     )
     os.environ["SIOS_ROOT"] = str(dest)
     return dest
+
+
+_SESSION_TOKENS: dict[tuple[str, int], str] = {}
+
+
+def fetch_session_token(host: str, port: int) -> str:
+    """Fetch and cache the BreathShellServer session token from GET / for test helpers."""
+    import http.client
+    import re
+
+    key = (host, int(port))
+    cached = _SESSION_TOKENS.get(key)
+    if cached:
+        return cached
+    conn = http.client.HTTPConnection(host, port, timeout=15)
+    try:
+        conn.request("GET", "/", headers={"Host": f"{host}:{port}"})
+        resp = conn.getresponse()
+        body = resp.read().decode("utf-8", errors="replace")
+    finally:
+        conn.close()
+    m = re.search(r'<meta\s+name="sios-token"\s+content="([^"]+)"', body)
+    tok = m.group(1) if m else ""
+    if tok:
+        _SESSION_TOKENS[key] = tok
+    return tok

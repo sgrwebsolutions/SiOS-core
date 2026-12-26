@@ -73,6 +73,25 @@ class Agent:
 
     # ------------------------------------------------------------ context
 
+    def _sync_broker_taint_from_history(self) -> None:
+        """Keep untrusted-content taint active as long as any untrusted tool output remains in history."""
+        from sios.security.broker import UNTRUSTED_SOURCE_TOOLS
+
+        self.broker._confirm = self.confirm
+        has_untrusted = False
+        for msg in self.history:
+            if msg.get("role") == "tool" and msg.get("name") in UNTRUSTED_SOURCE_TOOLS:
+                has_untrusted = True
+                if not self.broker.untrusted_seen:
+                    self.broker.observe_tool_output(str(msg.get("name") or ""), str(msg.get("content") or ""))
+        if not has_untrusted:
+            self.broker.reset_turn()
+
+    def reset_history(self) -> None:
+        """Explicitly clear conversation history and reset untrusted-content taint."""
+        self.history.clear()
+        self.broker.reset_turn()
+
     def _context(self) -> list[dict[str, Any]]:
         history = self.history[-MAX_HISTORY:]
         # Never start the window in the middle of a tool exchange.
@@ -194,7 +213,7 @@ class Agent:
             self._log(user_text, reply, ["undo"])
             return AgentTurn(user_text, reply, [reply], getattr(self.backend, "name", "unknown"), ["undo"])
 
-        self.broker = PermissionBroker(confirm=self.confirm)
+        self._sync_broker_taint_from_history()
         self.history.append({"role": "user", "content": user_text})
         native = bool(getattr(self.backend, "supports_native_tools", False))
         tool_results: list[str] = []

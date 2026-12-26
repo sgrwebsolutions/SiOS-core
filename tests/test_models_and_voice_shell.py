@@ -27,9 +27,11 @@ def _http_json(
 ) -> tuple[int, dict[str, Any]]:
     conn = http.client.HTTPConnection(host, port, timeout=15)
     try:
+        from tests.helpers import fetch_session_token
         headers: dict[str, str] = {
             "Host": f"{host}:{port}",
             "Origin": f"http://{host}:{port}",
+            "X-SiOS-Token": fetch_session_token(host, port),
         }
         if extra_headers:
             headers.update(extra_headers)

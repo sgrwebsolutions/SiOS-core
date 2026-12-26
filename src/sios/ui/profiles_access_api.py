@@ -106,6 +106,7 @@ def get_profiles_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
             "role": p.role,
             "unix_user": p.unix_user,
             "restrictions": _restrictions(p.role, p.screen_time_minutes),
+            "pin_protected": bool(p.pin_hash),
             "active": bool(active_name) and p.name.lower() == active_name.lower(),
         }
         if item["active"]:
@@ -140,6 +141,7 @@ def switch_profile_gated(
     base_dir: Path,
     *,
     profile_id: Any,
+    pin: Any = None,
     confirmed: bool = False,
     approval_token: str | None = None,
     confirmation_store: Any = None,
@@ -195,6 +197,17 @@ def switch_profile_gated(
             "active_profile_id": _profile_id(current.name),
             "requested_profile_id": _profile_id(target.name),
         }
+
+    if target.pin_hash:
+        pin_str = str(pin) if pin is not None else ""
+        if not pin_str or not store.verify_pin(target.name, pin_str):
+            return 403, {
+                "ok": False,
+                "error": "invalid_or_missing_pin",
+                "reason": f"A valid PIN is required to switch to profile '{target.name}'.",
+                "requires_pin": True,
+                "requested_profile_id": _profile_id(target.name),
+            }
 
     write_atomic_json(
         store.active_path,

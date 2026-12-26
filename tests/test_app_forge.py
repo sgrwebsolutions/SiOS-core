@@ -157,7 +157,10 @@ class TestAppForgeHttpAndCli(unittest.TestCase):
         body: dict[str, object] | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
         conn = http.client.HTTPConnection(host, port, timeout=10)
-        headers: dict[str, str] = {"Host": f"{host}:{port}"}
+        from tests.helpers import fetch_session_token
+        headers: dict[str, str] = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}"}
+        if path.startswith("/api/"):
+            headers["X-SiOS-Token"] = fetch_session_token(host, port)
         raw: bytes | None = None
         if body is not None:
             raw = json.dumps(body).encode("utf-8")

@@ -2540,10 +2540,14 @@ def scenario_ak_breath_shell_integration(sys_real: Path) -> dict[str, Any]:
         def _req(method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:
             conn = http.client.HTTPConnection(host, port, timeout=5)
             try:
+                hdrs: dict[str, str] = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}"}
+                if path.startswith("/api/"):
+                    hdrs["X-SiOS-Token"] = srv.session_token
                 if body is not None:
-                    conn.request(method, path, body=json.dumps(body).encode("utf-8"), headers={"Content-Type": "application/json"})
+                    hdrs["Content-Type"] = "application/json"
+                    conn.request(method, path, body=json.dumps(body).encode("utf-8"), headers=hdrs)
                 else:
-                    conn.request(method, path)
+                    conn.request(method, path, headers=hdrs)
                 resp = conn.getresponse()
                 return resp.status, resp.read()
             finally:

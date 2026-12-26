@@ -333,16 +333,38 @@ def run_script_in_sandbox(
         try:
             from sios.security.seccomp_bpf import open_seccomp_bpf_temp
 
-            bpf_tf = open_seccomp_bpf_temp(wine_compat=False)
+            bpf_tf = open_seccomp_bpf_temp(wine_compat=False, fail_closed=True)
             if bpf_tf is not None:
                 cmd.insert(1, "--seccomp")
                 cmd.insert(2, str(bpf_tf.fileno()))
                 pass_fds = (bpf_tf.fileno(),)
                 seccomp_enabled = True
-        except (ImportError, OSError, RuntimeError):
-            bpf_tf = None
-            pass_fds = ()
-            seccomp_enabled = False
+        except (ImportError, OSError, RuntimeError) as exc:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            return SandboxResult(
+                ok=False,
+                exit_code=-1,
+                stdout="",
+                stderr=f"seccomp_unavailable_fail_closed: Refused to run untrusted script without seccomp-BPF filter ({exc}).",
+                timed_out=False,
+                sandbox_backend="unavailable",
+                allow_network=allow_network,
+                duration_s=0.0,
+                seccomp_enabled=False,
+            )
+        if not seccomp_enabled or bpf_tf is None:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            return SandboxResult(
+                ok=False,
+                exit_code=-1,
+                stdout="",
+                stderr="seccomp_unavailable_fail_closed: Refused to run untrusted script without seccomp-BPF filter.",
+                timed_out=False,
+                sandbox_backend="unavailable",
+                allow_network=allow_network,
+                duration_s=0.0,
+                seccomp_enabled=False,
+            )
         if not allow_network:
             cmd.append("--unshare-net")
         cmd.append("--")

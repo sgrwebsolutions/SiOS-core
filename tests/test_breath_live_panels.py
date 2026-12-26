@@ -316,13 +316,20 @@ def _stop_chrome(proc: subprocess.Popen[bytes], cdp: _MinimalCDPClient | None = 
 
 class TestBreathLivePanels(unittest.TestCase):
     def _req(self, host: str, port: int, method: str, path: str, body: dict[str, Any] | None = None) -> tuple[int, bytes]:
+        from tests.helpers import fetch_session_token
+
         conn = http.client.HTTPConnection(host, port, timeout=15)
         try:
+            hdrs: dict[str, str] = {"Host": f"{host}:{port}"}
+            if path.startswith("/api/"):
+                hdrs["X-SiOS-Token"] = fetch_session_token(host, port)
+                hdrs["Origin"] = f"http://{host}:{port}"
             if body is not None:
                 raw = json.dumps(body).encode("utf-8")
-                conn.request(method, path, body=raw, headers={"Content-Type": "application/json"})
+                hdrs["Content-Type"] = "application/json"
+                conn.request(method, path, body=raw, headers=hdrs)
             else:
-                conn.request(method, path)
+                conn.request(method, path, headers=hdrs)
             resp = conn.getresponse()
             return resp.status, resp.read()
         finally:

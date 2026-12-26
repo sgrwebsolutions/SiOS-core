@@ -31,7 +31,8 @@ def _request(
 ) -> tuple[int, str, bytes]:
     conn = http.client.HTTPConnection(host, port, timeout=90)
     try:
-        headers: dict[str, str] = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}"}
+        from tests.helpers import fetch_session_token
+        headers: dict[str, str] = {"Host": f"{host}:{port}", "Origin": f"http://{host}:{port}", "X-SiOS-Token": fetch_session_token(host, port)}
         if extra_headers:
             headers.update(extra_headers)
         payload = None
@@ -64,6 +65,7 @@ def _two_step_token(host: str, port: int, action: str, target: str) -> str:
                 "Origin": f"http://{host}:{port}",
                 "Content-Type": "application/json",
                 "X-SiOS-Confirm": "1",
+                "X-SiOS-Token": __import__("tests.helpers", fromlist=["fetch_session_token"]).fetch_session_token(host, port),
             },
         )
         resp = conn.getresponse()
@@ -142,7 +144,12 @@ class TestVoiceSpeakHTTP(_ServerCase):
             conn = http.client.HTTPConnection(self.host, self.port, timeout=90)
             conn.request(
                 "POST", "/api/voice/speak", body=json.dumps({"text": "Persona check."}).encode("utf-8"),
-                headers={"Host": f"{self.host}:{self.port}", "Content-Type": "application/json"},
+                headers={
+                    "Host": f"{self.host}:{self.port}",
+                    "Origin": f"http://{self.host}:{self.port}",
+                    "Content-Type": "application/json",
+                    "X-SiOS-Token": __import__("tests.helpers", fromlist=["fetch_session_token"]).fetch_session_token(self.host, self.port),
+                },
             )
             resp = conn.getresponse()
             resp.read()
@@ -227,7 +234,7 @@ class TestUnifiedProfilesHTTP(_ServerCase):
         tok = _two_step_token(self.host, self.port, "profile_switch", "sam")
         st, data = _json(
             self.host, self.port, "POST", "/api/profiles/switch",
-            {"profile_id": "sam", "confirmed": True, "approval_token": tok},
+            {"profile_id": "sam", "pin": "3456", "confirmed": True, "approval_token": tok},
         )
         self.assertEqual(st, 200, data)
         self.assertEqual(_active(self.base), "Sam")
@@ -314,6 +321,8 @@ def _modal_finish_js(approve: bool) -> str:
     btn = "cc-confirm-approve-btn" if approve else "cc-confirm-cancel-btn"
     return f"""
 new Promise((resolve) => {{
+  const pinEl = document.getElementById("cc-confirm-pin");
+  if (pinEl && {'true' if approve else 'false'}) {{ pinEl.value = "3456"; }}
   document.getElementById({json.dumps(btn)}).click();
   const start = Date.now();
   const tick = () => {{

@@ -72,10 +72,21 @@ def build_seccomp_bpf_bytes(*, wine_compat: bool = False) -> bytes | None:
         return tf.read()
 
 
-def open_seccomp_bpf_temp(*, wine_compat: bool = False):
-    """Return an open, seeked-to-0 TemporaryFile containing compiled BPF bytes (or None)."""
+class SeccompUnavailableError(RuntimeError):
+    """Raised when seccomp-BPF filter compilation is unavailable and fail-closed mode is enforced."""
+
+
+def open_seccomp_bpf_temp(*, wine_compat: bool = False, fail_closed: bool = False):
+    """Return an open, seeked-to-0 TemporaryFile containing compiled BPF bytes.
+
+    When fail_closed=True, raises SeccompUnavailableError instead of returning None.
+    """
     data = build_seccomp_bpf_bytes(wine_compat=wine_compat)
     if not data:
+        if fail_closed:
+            raise SeccompUnavailableError(
+                "seccomp_unavailable_fail_closed: python3-seccomp is unavailable; refusing to execute untrusted code unfiltered."
+            )
         return None
     tf = tempfile.TemporaryFile()
     tf.write(data)

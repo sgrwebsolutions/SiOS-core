@@ -45,13 +45,19 @@ def _unique_dest(dest: Path) -> Path:
 
 def plan_folder_cleanup(folder: Path | str) -> dict[str, Any]:
     """Dry-run plan categorizing top-level files in folder by type (symlink-safe)."""
+    from sios.security.guard import is_secret_path
+
+    if is_secret_path(folder)[0]:
+        return {"ok": False, "error": "secret_path_blocked", "moves": [], "categories": {}}
     root = Path(folder).resolve()
-    if not root.is_dir():
+    if not root.is_dir() or is_secret_path(root)[0]:
         return {"ok": False, "moves": [], "categories": {}}
     moves: list[dict[str, str]] = []
     cats: dict[str, int] = {}
     for item in sorted(root.iterdir()):
         if item.is_symlink() or not item.is_file() or item.name.startswith("."):
+            continue
+        if is_secret_path(item)[0]:
             continue
         cat = _classify_ext(item.suffix)
         target = root / cat / item.name

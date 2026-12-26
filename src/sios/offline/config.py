@@ -140,7 +140,7 @@ def prepare_offline_plan(
         ReadinessItem("updates", "Pending signed security & system updates", 42.0, required=True),
         ReadinessItem("packages", "Local package cache (drivers, media codecs, common apps)", 115.0, required=True),
         ReadinessItem("models", "Verify local AI brain (qwen2.5:3b) & offline templates cached", 18.0, required=True, cached=True),
-        ReadinessItem("docs_zim", f"Offline Kiwix ZIM docs/wiki pack ({", ".join(topic_list)})", 95.0, required=False),
+        ReadinessItem("docs_zim", "Offline Kiwix ZIM docs/wiki pack (" + ", ".join(topic_list) + ")", 95.0, required=False),
     ]
     if include_maps:
         items.append(ReadinessItem("maps", "Offline regional systems/road maps", 180.0, required=False))

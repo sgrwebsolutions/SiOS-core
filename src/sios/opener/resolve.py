@@ -85,6 +85,12 @@ class Opener:
             if newest is None:
                 return Result("Which file should I open? Tell me its name.", False, target=target)
             target = detect(str(newest))
+        if target.path:
+            from sios.security.guard import is_secret_path
+
+            blocked_sec, why_sec = is_secret_path(target.path)
+            if blocked_sec:
+                return Result(f"Refused: {why_sec}.", False, target=target)
         if target.path and target.path.is_file():
             from sios.opener.security import scan_file_safety
             _verdict = scan_file_safety(target.path, detected_kind=target.kind)
