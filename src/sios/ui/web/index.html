@@ -410,6 +410,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="rewind">Rewind &amp; Focus</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="models">Models &amp; Voice</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="backup">Backup &amp; Phone</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="memory">Memory &amp; Habits</button>
   </div>
 
   <div class="cc-body">
@@ -668,6 +669,42 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-offline-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-offline-queue-list"><p class="cc-empty">No queued offline tasks.</p></div>
+      </div>
+    </section>
+
+    <section class="cc-panel" data-cc-panel="memory" role="tabpanel" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Adaptive Local Memory</h3>
+          <span class="badge cc-badge-ok" id="cc-memory-local-badge">100% LOCAL</span>
+        </div>
+        <div id="cc-memory-metrics"><p class="cc-empty">Open to load local adaptive memory.</p></div>
+        <form id="cc-memory-search-form" class="cc-form-row" autocomplete="off">
+          <input type="text" id="cc-memory-search-input" class="glass-bar-input" placeholder="Search learned preferences &amp; workflows (FTS5)..." aria-label="Search adaptive memory">
+          <button type="submit" id="cc-memory-search-btn" class="glass-bar-submit">Search</button>
+        </form>
+        <div id="cc-memory-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-memory-items-list"><p class="cc-empty">No adaptive memory items recorded yet.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Detected Habits</h3>
+          <span class="badge off" id="cc-memory-habits-badge">0 habits</span>
+        </div>
+        <div id="cc-memory-habits-list"><p class="cc-empty">SiOS will detect repeated routines locally after a few days of use.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Signed Knowledge Transfer</h3>
+          <span class="badge cc-badge-ok" id="cc-memory-transfer-badge">Ed25519</span>
+        </div>
+        <div id="cc-memory-transfer-meta"><p class="cc-empty">Model-agnostic signed bundles preserve everything you taught SiOS when local AI models upgrade.</p></div>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-memory-export-btn" class="glass-bar-submit">Export Signed Bundle</button>
+          <button type="button" id="cc-memory-clear-btn" class="mini-btn">Clear Memory</button>
+        </div>
       </div>
     </section>
   </div>

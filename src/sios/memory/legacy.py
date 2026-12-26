@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -94,7 +95,12 @@ def recall(query: str = "") -> str:
     if not prefs and not facts:
         return "I don't have anything saved about that yet." if q else "I don't have anything saved about you yet."
     lines = [f"{k}: {v}" for k, v in prefs.items()]
-    lines += [f for f in facts if f.lower() not in {f"{k}: {v}".lower() for k, v in prefs.items()} and not any(f.lower().startswith("my " + k) for k in prefs)]
+    lines += [
+        f
+        for f in facts
+        if f.lower() not in {f"{k}: {v}".lower() for k, v in prefs.items()}
+        and not any(f.lower().startswith("my " + k) for k in prefs)
+    ]
     return "Here's what I remember:\n" + "\n".join(f"- {line}" for line in lines)
 
 
@@ -124,7 +130,7 @@ def read_history(limit: int = 20) -> list[dict[str, Any]]:
 
 
 def memory_context(max_chars: int = 1200) -> str:
-    """Short text block injected into the model's context."""
+    """Short read-only text block injected into the model's context."""
     data = load_memory()
     parts: list[str] = []
     if data["preferences"]:
@@ -134,5 +140,16 @@ def memory_context(max_chars: int = 1200) -> str:
     hist = read_history(5)
     if hist:
         parts.append("Recent requests: " + " | ".join(h.get("user", "") for h in hist))
+    try:
+        from sios.memory.adaptive import AdaptiveMemoryStore
+
+        db_file = sios_home() / "adaptive_memory.db"
+        if db_file.is_file():
+            store = AdaptiveMemoryStore(base_dir=sios_home())
+            adaptive_block = store.context_summary(max_chars=max(200, max_chars // 2))
+            if adaptive_block:
+                parts.append(adaptive_block)
+    except (ImportError, OSError, sqlite3.Error, ValueError):
+        pass
     text = "\n".join(parts)
     return text[:max_chars]

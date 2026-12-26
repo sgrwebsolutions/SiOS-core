@@ -101,6 +101,59 @@ def _scoped_sios_home(base_dir: Path) -> Iterator[Path]:
                 os.environ["SIOS_HOME"] = prev
 
 
+def _adaptive_memory_continuity_status(base_dir: Path) -> dict[str, Any]:
+    """Read-only summary of local adaptive memory & signed transfer readiness."""
+    try:
+        from sios.memory.adaptive import AdaptiveMemoryStore, HabitLearner, KnowledgeTransfer
+
+        store = AdaptiveMemoryStore(base_dir=base_dir)
+        st = store.stats()
+        habits = HabitLearner(store).detect()
+        kt = KnowledgeTransfer(base_dir=base_dir)
+        return {
+            "ready": True,
+            "item_count": int(st.get("total_items", 0)),
+            "event_count": int(st.get("total_events", 0)),
+            "habit_count": len(habits),
+            "key_status": kt.key_status(),
+        }
+    except (ImportError, OSError, ValueError):
+        return {"ready": False, "item_count": 0, "event_count": 0, "habit_count": 0}
+
+
+def _export_and_verify_continuity_bundle(
+    base_dir: Path,
+    *,
+    source_model: str,
+    target_model: str,
+) -> dict[str, Any]:
+    """Export & fail-closed verify an Ed25519-signed adaptive memory bundle across model switch."""
+    try:
+        from sios.memory.adaptive import AdaptiveMemoryStore, KnowledgeTransfer
+
+        store = AdaptiveMemoryStore(base_dir=base_dir)
+        kt = KnowledgeTransfer(base_dir=base_dir)
+        bundle_path = Path(base_dir).resolve() / "memory_bundles" / "last_model_switch.sios-knowledge.json"
+        exported = kt.export_bundle(store, bundle_path, source_model=source_model or target_model)
+        verified = kt.verify_bundle(bundle_path, require_local_key=True)
+        if verified.get("verified"):
+            store.record_event(
+                "model_transfer",
+                target_model,
+                metadata={"from": source_model, "sha256": exported["content_sha256"][:16]},
+            )
+        return {
+            "verified": bool(verified.get("verified")),
+            "content_sha256": str(exported.get("content_sha256") or ""),
+            "item_count": int(exported.get("item_count", 0)),
+            "habit_count": int(exported.get("habit_count", 0)),
+            "bundle_path": str(bundle_path),
+            "key_backend": str(exported.get("key_backend") or ""),
+        }
+    except (ImportError, OSError, ValueError) as exc:
+        return {"verified": False, "reason": str(exc)}
+
+
 def _map_hardware_tier(stack_tier: str) -> str:
     return _STACK_TO_HARDWARE_TIER.get(str(stack_tier or "").strip().lower(), "mid")
 
@@ -301,6 +354,7 @@ def get_models_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
             "index_entries_count": inv.index_entries_count,
             "embedding_model": inv.index_embedding_model,
             "store_digests": inv.store_digests,
+            "adaptive_memory": _adaptive_memory_continuity_status(base_dir),
         },
     }
 
@@ -392,6 +446,15 @@ def switch_model_gated(
 
     status = str(result.get("status") or "")
     ok = status in ("switched", "already_active")
+    adaptive_transfer = (
+        _export_and_verify_continuity_bundle(
+            base_dir,
+            source_model=str(result.get("previous_model") or ""),
+            target_model=str(result.get("active_model") or clean_model),
+        )
+        if ok
+        else None
+    )
     http_code = 200 if ok else 409
     return http_code, {
         "ok": ok,
@@ -402,6 +465,7 @@ def switch_model_gated(
         "knowledge_preserved": bool(result.get("knowledge_preserved", True)),
         "rewind_snapshot_id": result.get("rewind_snapshot_id", ""),
         "transfer_verification": result.get("transfer_verification"),
+        "adaptive_memory_transfer": adaptive_transfer,
         "message": result.get("message", ""),
     }
 
