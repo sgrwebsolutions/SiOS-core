@@ -90,6 +90,13 @@ body.reduced-motion .glass-orb-img { animation: none; }
   display: none;
 }
 .reply-banner.visible { display: block; }
+.reply-deeplinks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chat-deeplink-pill {
+  background: rgba(255, 255, 255, 0.55); border: 1px solid var(--glass-border); border-radius: 999px;
+  padding: 4px 12px; font-size: 0.86em; font-weight: 600; color: var(--text-primary); cursor: pointer;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.chat-deeplink-pill:hover, .chat-deeplink-pill:focus-visible { background: rgba(255, 255, 255, 0.8); }
 .quick-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 780px; }
 .cards-grid {
   width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
@@ -267,6 +274,45 @@ body.reduced-motion .glass-orb-img { animation: none; }
     el.textContent = msg;
     el.classList.add("visible");
   };
+  // Explicit allowlist of real Control Center tab ids (plus router aliases).
+  const CHAT_TAB_LINKS = {
+    "health": ["health", "Health & Activity"],
+    "privacy": ["privacy", "Privacy & Kernel"],
+    "apps": ["apps", "Local Apps"],
+    "ants": ["ants", "Ants & Power"],
+    "files": ["files", "Files"],
+    "rewind": ["rewind", "Rewind & Focus"],
+    "models": ["models", "Models & Voice"],
+    "backup": ["backup", "Backup & Phone"],
+    "memory": ["memory", "Memory & Habits"],
+    "self-improve": ["self-improve", "Self-Improve"],
+    "games": ["games-devices", "Games & Devices"],
+    "games-devices": ["games-devices", "Games & Devices"],
+  };
+  const showChatReply = (msg, suggestedTab) => {
+    showReply(msg);
+    const key = typeof suggestedTab === "string" ? suggestedTab.trim().toLowerCase() : "";
+    if (!Object.prototype.hasOwnProperty.call(CHAT_TAB_LINKS, key)) return;
+    const [tabId, label] = CHAT_TAB_LINKS[key];
+    const banner = $("reply-banner");
+    const text = document.createElement("span");
+    text.className = "reply-text";
+    text.textContent = msg;
+    const row = document.createElement("div");
+    row.className = "reply-deeplinks";
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "chat-deeplink-pill";
+    pill.setAttribute("data-deeplink-tab", tabId);
+    pill.textContent = "Open " + label;
+    pill.addEventListener("click", () => {
+      const cc = window.__siosControlCenter;
+      if (!cc) return;
+      cc.openTab(tabId);
+    });
+    row.appendChild(pill);
+    banner.replaceChildren(text, row);
+  };
   const setMode = (manual) => {
     $("breath-stage").classList.toggle("hidden", manual);
     $("manual-desktop").classList.toggle("active", manual);
@@ -303,7 +349,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     });
     const d = await res.json();
     $("glass-orb").src = "/assets/glass/ready.png";
-    showReply(d.reply || "");
+    showChatReply(d.reply || "", d.suggested_tab);
     if (d.action === "switch_manual") setMode(true);
     if (d.action === "switch_breath") setMode(false);
     if (d.card === "games" && d.data) $("games-text").textContent = `${d.data.game}: ${d.data.prompt}`;
@@ -568,6 +614,19 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-automations-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-automations-list"><p class="cc-empty">Open to load local automations.</p></div>
+      </div>
+
+      <div class="cc-section" id="cc-resume-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Pick Up Where I Left Off</h3>
+          <span class="badge" id="cc-resume-count-badge">0</span>
+        </div>
+        <div class="cc-mode-pills" role="group" aria-label="Session continuity actions">
+          <button type="button" class="mini-btn" id="cc-resume-capture-btn">Save current session</button>
+          <button type="button" class="mini-btn" id="cc-resume-restore-btn" disabled>Resume session</button>
+        </div>
+        <div id="cc-resume-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-resume-list"><p class="cc-empty">Open to load saved sessions.</p></div>
       </div>
     </section>
 

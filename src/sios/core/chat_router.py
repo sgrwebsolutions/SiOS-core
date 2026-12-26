@@ -475,9 +475,58 @@ def _route_self_improve(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     return _result(reply, "self_improve_status", "self-improve", live)
 
 
+def _route_resume(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bpick up where i left off\b|\bwhat was i (?:working|doing) on\b|\bresume (?:my )?(?:last |previous )?session\b"
+        r"|\bwhere did i leave off\b|\bcontinue (?:my )?(?:last |previous )?(?:session|work)\b",
+        low,
+    ):
+        return None
+    from sios.ui.resume_api import get_resume_live
+
+    _, live = get_resume_live(base_dir)
+    latest = live.get("latest")
+    data: dict[str, Any] = {"read_only": True, "mutated": False, "resume": live}
+    if not latest:
+        reply = (
+            "Pick up where you left off: no saved sessions yet. "
+            "Use 'Save current session' in the Rewind & Focus tab to record one. Nothing was changed."
+        )
+        return _result(reply, "resume_status", "rewind", data)
+    counts = latest.get("counts") or {}
+    bits = [
+        f"{int(counts.get(k, 0) or 0)} {label}"
+        for k, label in (
+            ("windows", "window(s)"),
+            ("documents", "document(s)"),
+            ("browser_tabs", "tab(s)"),
+            ("terminals", "terminal(s)"),
+            ("goals_in_progress", "task(s)"),
+        )
+        if int(counts.get(k, 0) or 0)
+    ]
+    where = []
+    if latest.get("workspace"):
+        where.append(f"workspace {latest['workspace']}")
+    where.append(f"{live.get('active_mode') or 'normal'} mode")
+    reply = (
+        f"Pick up where you left off (read-only): {live.get('count', 0)} saved session(s). "
+        f"Latest {latest.get('snapshot_id')} at {latest.get('timestamp')} "
+        f"('{latest.get('topic')}', {', '.join(where)}): {latest.get('summary')}"
+    )
+    if bits:
+        reply += " Saved: " + ", ".join(bits) + "."
+    reply += (
+        " Nothing was restored. To resume it, open the Rewind & Focus tab and complete "
+        "the two-step confirmation on 'Resume session'."
+    )
+    return _result(reply, "resume_status", "rewind", data)
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
+    _route_resume,
     _route_memory_wipe,
     _route_cleanup,
     _route_rewind,
