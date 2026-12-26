@@ -888,6 +888,51 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_games_devices_clipboard_get(self, path: str, query: str) -> bool:
+        if path == "/api/games/live":
+            from sios.ui.games_clipboard_api import get_games_live
+
+            status, payload = get_games_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/games/check":
+            from sios.ui.games_clipboard_api import check_game_compat_live
+
+            qs = parse_qs(query)
+            q = (qs.get("q") or qs.get("query") or [""])[0]
+            status, payload = check_game_compat_live(self.bridge.base_dir, q)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/peripherals/status":
+            from sios.ui.games_clipboard_api import get_peripherals_status
+
+            status, payload = get_peripherals_status(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/clipboard/status":
+            from sios.ui.games_clipboard_api import get_clipboard_status
+
+            status, payload = get_clipboard_status(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_games_devices_clipboard_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/clipboard/clear":
+            from sios.ui.games_clipboard_api import clear_clipboard_gated
+
+            status, payload = clear_clipboard_gated(
+                self.bridge.base_dir,
+                confirmed=(data.get("confirmed") is True),
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                permission_broker=self.bridge.permission_broker,
+                include_pinned=bool(data.get("include_pinned", False)),
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _read_json(self) -> dict[str, Any] | None:
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -1104,6 +1149,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_self_improve_updates_get(path):
             return
+        if self._handle_games_devices_clipboard_get(path, parsed.query):
+            return
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
@@ -1131,6 +1178,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_memory_post(path, data):
             return
         if self._handle_self_improve_updates_post(path, data):
+            return
+        if self._handle_games_devices_clipboard_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

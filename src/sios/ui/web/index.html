@@ -412,6 +412,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="backup">Backup &amp; Phone</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="memory">Memory &amp; Habits</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="self-improve">Self-Improve</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="games-devices">Games &amp; Devices</button>
   </div>
 
   <div class="cc-body">
@@ -771,6 +772,43 @@ body.reduced-motion .glass-orb-img { animation: none; }
           </label>
         </div>
         <div id="cc-helper-status" class="cc-status-msg" hidden></div>
+      </div>
+    </section>
+    <section class="cc-panel" role="tabpanel" data-cc-panel="games-devices" aria-label="Games Compatibility Hub, Linux Peripherals and Secret-Safe Clipboard" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3>Games Compatibility Hub</h3>
+          <span class="cc-meta">Signed ProtonDB · Stores never pre-installed</span>
+        </div>
+        <div id="cc-games-metrics" class="cc-grid"></div>
+        <form id="cc-games-check-form" class="cc-inline-form" style="margin-top:10px;">
+          <input type="text" id="cc-games-query" class="cc-input" placeholder="Check any game (e.g. Cyberpunk 2077, Valorant)" aria-label="Game title to check" />
+          <button type="submit" id="cc-games-check-btn" class="mini-btn">Check Compatibility</button>
+        </form>
+        <div id="cc-games-check-result" class="cc-preview-card" style="margin-top:10px;" hidden></div>
+        <div id="cc-games-recipes" class="cc-list" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3>Linux Peripherals</h3>
+          <span class="cc-meta">Live sysfs / proc / dev probe</span>
+        </div>
+        <div id="cc-periph-metrics" class="cc-grid"></div>
+        <div id="cc-periph-list" class="cc-list" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3>Secret-Safe Clipboard</h3>
+          <span class="cc-meta">100% local · Secrets excluded &amp; never leaked</span>
+        </div>
+        <div id="cc-clip-metrics" class="cc-grid"></div>
+        <div class="cc-btn-row" style="margin-top:10px;">
+          <button type="button" id="cc-clip-clear-btn" class="mini-btn cc-danger-btn">Clear clipboard history</button>
+        </div>
+        <div id="cc-clip-status" class="cc-status-msg" hidden></div>
+        <div id="cc-clip-list" class="cc-list" style="margin-top:10px;"></div>
       </div>
     </section>
   </div>
