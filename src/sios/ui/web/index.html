@@ -540,6 +540,46 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-comfort-hw"><p class="cc-empty">Hardware Autopilot summary loads with this tab.</p></div>
         <div id="cc-comfort-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
       </div>
+
+      <div class="cc-section" id="cc-perf-diet-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Performance Diet &amp; Diagnostics</h3>
+          <span class="badge off" id="cc-perf-tier-badge">loading</span>
+        </div>
+        <p class="cc-meta">Weak-PC performance diet: the live hardware tier, its budgets and diet settings. Read-only, no benchmarks.</p>
+        <div class="cc-mode-pills" id="cc-perf-diet-pills" role="group" aria-label="Diet settings">
+          <span class="badge" id="cc-perf-anim-pill">Animations: &ndash;</span>
+          <span class="badge" id="cc-perf-workers-pill">Workers: &ndash;</span>
+          <span class="badge" id="cc-perf-ram-pill">RAM ceiling: &ndash;</span>
+          <span class="badge" id="cc-perf-model-pill">Model: &ndash;</span>
+        </div>
+        <div id="cc-perf-diet-content"><p class="cc-empty">Open to load the live performance tier.</p></div>
+        <div class="cc-actions-row">
+          <button type="button" class="mini-btn" id="cc-perf-diagnostics-btn">Generate Scrubbed Diagnostics</button>
+        </div>
+        <pre id="cc-perf-diagnostics-output" class="cc-diag-output" aria-label="Scrubbed diagnostics" hidden></pre>
+        <div id="cc-perf-diagnostics-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+      </div>
+
+      <div class="cc-section" id="cc-safe-recovery-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Safe Recovery &amp; Protected Core</h3>
+          <span class="badge off" id="cc-recovery-health-badge">loading</span>
+        </div>
+        <p class="cc-meta">Protected core files that keep chat and recovery working. Rolling back the last change needs the two-step confirmation.</p>
+        <div class="cc-mode-pills" id="cc-recovery-pills" role="group" aria-label="Recovery summary">
+          <span class="badge" id="cc-recovery-paths-pill">Protected paths: &ndash;</span>
+          <span class="badge" id="cc-recovery-snapshots-pill">Checkpoints: &ndash;</span>
+          <span class="badge" id="cc-recovery-ready-pill">Recovery: &ndash;</span>
+        </div>
+        <div id="cc-recovery-content"><p class="cc-empty">Open to load protected core status.</p></div>
+        <div id="cc-recovery-verify-result"><p class="cc-empty">Integrity has not been verified yet.</p></div>
+        <div class="cc-actions-row">
+          <button type="button" class="mini-btn" id="cc-recovery-verify-btn">Verify Core Integrity</button>
+          <button type="button" class="mini-btn" id="cc-recovery-rollback-btn">Rollback Last Change</button>
+        </div>
+        <div id="cc-recovery-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="privacy" aria-label="Privacy and Kernel" hidden>

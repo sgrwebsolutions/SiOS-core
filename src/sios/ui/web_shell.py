@@ -1133,6 +1133,47 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_perf_recovery_get(self, path: str) -> bool:
+        if path == "/api/perf/live":
+            from sios.ui.perf_recovery_api import get_perf_live
+
+            status, payload = get_perf_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/recovery/live":
+            from sios.ui.perf_recovery_api import get_recovery_live
+
+            status, payload = get_recovery_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_perf_recovery_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/perf/diagnostics":
+            from sios.ui.perf_recovery_api import post_perf_diagnostics
+
+            status, payload = post_perf_diagnostics(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/recovery/verify":
+            from sios.ui.perf_recovery_api import post_recovery_verify
+
+            status, payload = post_recovery_verify(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/recovery/rollback":
+            from sios.ui.perf_recovery_api import post_recovery_rollback
+
+            status, payload = post_recovery_rollback(
+                self.bridge.base_dir,
+                data,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_helper_recipes_get(self, path: str) -> bool:
         if path == "/api/helper/live":
             from sios.ui.helper_recipes_api import get_helper_live
@@ -1466,6 +1507,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_helper_recipes_get(path):
             return
+        if self._handle_perf_recovery_get(path):
+            return
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
 
@@ -1519,6 +1562,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_quick_journal_post(path, data):
             return
         if self._handle_helper_recipes_post(path, data):
+            return
+        if self._handle_perf_recovery_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

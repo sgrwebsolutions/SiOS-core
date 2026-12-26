@@ -2912,9 +2912,197 @@
     });
   }
 
+  // --- Performance Diet & Diagnostics (Health tab, ADR 0097) ---
+  const setTxt = (id, text) => {
+    const n = $(id);
+    if (n) n.textContent = String(text);
+  };
+
+  const renderPerfDiet = (data) => {
+    const diet = (data && data.diet) || {};
+    const proc = (data && data.process) || {};
+    const hw = (data && data.hardware) || {};
+    const budgets = (data && data.budgets) || {};
+    const badge = $("cc-perf-tier-badge");
+    if (badge) {
+      badge.textContent = String(data.tier_label || data.tier || "unknown");
+      badge.className = "badge cc-badge-ok";
+    }
+    setTxt("cc-perf-anim-pill", "Animations: " + String(diet.animations || "-"));
+    setTxt("cc-perf-workers-pill", "Workers: " + String(diet.worker_concurrency != null ? diet.worker_concurrency : "-"));
+    setTxt("cc-perf-ram-pill", "RAM ceiling: " + String(diet.ram_ceiling_mb != null ? diet.ram_ceiling_mb : "-") + " MB");
+    setTxt("cc-perf-model-pill", "Model: " + String(diet.model_tier_guidance || "-"));
+    const box = $("cc-perf-diet-content");
+    if (!box) return;
+    const wrap = el("div", "cc-item");
+    wrap.appendChild(el("div", "cc-item-title", "Tier " + String(data.tier_label || data.tier) + " · "
+      + String(hw.ram_gb != null ? hw.ram_gb : "?") + " GB RAM · " + String(hw.cores != null ? hw.cores : "?") + " core(s)"));
+    wrap.appendChild(el("div", "cc-meta", "Live process RSS: " + String(proc.rss_mb != null ? proc.rss_mb : "?") + " MB"
+      + (proc.within_ram_ceiling === false ? " (above the idle ceiling)" : "")));
+    wrap.appendChild(el("div", "cc-meta", "Budgets: CLI import <= " + String(budgets.max_cli_import_ms) + " ms · first reply <= "
+      + String(budgets.max_first_reply_ms) + " ms · UI style " + String(diet.ui_style || "-")));
+    wrap.appendChild(el("div", "cc-meta", "Python " + String(proc.python_version || "?") + " · " + String(proc.os || "")));
+    box.replaceChildren(wrap);
+  };
+
+  const loadPerfDietLive = async () => {
+    if (!$("cc-perf-diet-card")) return;
+    try {
+      renderPerfDiet(await fetchJson("/api/perf/live"));
+    } catch (err) {
+      const box = $("cc-perf-diet-content");
+      if (box) box.replaceChildren(el("p", "cc-error", "Performance diet unavailable: " + (err && err.message ? err.message : String(err))));
+    }
+  };
+
+  const diagBtn = $("cc-perf-diagnostics-btn");
+  if (diagBtn) {
+    diagBtn.addEventListener("click", async () => {
+      const out = $("cc-perf-diagnostics-output");
+      diagBtn.disabled = true;
+      try {
+        const res = await fetchJson("/api/perf/diagnostics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (out) {
+          out.textContent = JSON.stringify(res, null, 2);
+          out.hidden = false;
+        }
+        setBoxStatus("cc-perf-diagnostics-status",
+          res.privacy_scrubbed ? "Scrubbed diagnostics ready. Nothing was uploaded or changed." : "Diagnostics returned without the scrub flag.",
+          !res.privacy_scrubbed);
+      } catch (err) {
+        setBoxStatus("cc-perf-diagnostics-status", "Diagnostics failed: " + (err && err.message ? err.message : String(err)), true);
+      } finally {
+        diagBtn.disabled = false;
+      }
+    });
+  }
+
+  // --- Safe Recovery & Protected Core (Health tab, ADR 0097) ---
+  const renderRecovery = (data) => {
+    const badge = $("cc-recovery-health-badge");
+    if (badge) {
+      badge.textContent = data.protected_core_healthy ? "Protected core healthy" : "Protected core needs attention";
+      badge.className = data.protected_core_healthy ? "badge cc-badge-ok" : "badge cc-badge-warn";
+    }
+    setTxt("cc-recovery-paths-pill", "Protected paths: " + String(data.paths_ok || 0) + "/" + String(data.paths_total || 0));
+    setTxt("cc-recovery-snapshots-pill", "Checkpoints: " + String(data.snapshots_count || 0));
+    setTxt("cc-recovery-ready-pill", "Recovery: " + (data.recovery_ready ? "ready" : "unavailable"));
+    const box = $("cc-recovery-content");
+    if (!box) return;
+    const wrap = el("div", "cc-item");
+    wrap.appendChild(el("div", "cc-item-title", data.rollback_ready
+      ? "Latest checkpoint: " + String(data.latest_snapshot || "")
+      : "No recovery checkpoint available"));
+    const snaps = Array.isArray(data.snapshots) ? data.snapshots : [];
+    if (snaps.length) {
+      const ul = el("ul", "cc-recovery-snapshots");
+      snaps.slice(0, 5).forEach((sn) => ul.appendChild(el("li", "", String(sn.id || "") + " · " + String(sn.kind || "checkpoint"))));
+      wrap.appendChild(ul);
+    }
+    wrap.appendChild(el("p", "cc-meta", String(data.note || "")));
+    box.replaceChildren(wrap);
+  };
+
+  const loadRecoveryLive = async () => {
+    if (!$("cc-safe-recovery-card")) return;
+    try {
+      renderRecovery(await fetchJson("/api/recovery/live"));
+    } catch (err) {
+      const box = $("cc-recovery-content");
+      if (box) box.replaceChildren(el("p", "cc-error", "Recovery status unavailable: " + (err && err.message ? err.message : String(err))));
+    }
+  };
+
+  const renderVerify = (res) => {
+    const box = $("cc-recovery-verify-result");
+    if (!box) return;
+    const wrap = el("div", "cc-item cc-recovery-verify");
+    wrap.appendChild(el("div", "cc-item-title", res.healthy ? "Integrity check: healthy" : "Integrity check: problems found"));
+    const ul = el("ul", "cc-recovery-paths");
+    (Array.isArray(res.paths) ? res.paths : []).forEach((pth) => {
+      ul.appendChild(el("li", "", String(pth.path || "") + ": " + String(pth.status || "")));
+    });
+    wrap.appendChild(ul);
+    wrap.appendChild(el("p", "cc-meta", String(res.paths_ok || 0) + " of " + String(res.paths_total || 0) + " protected paths ok. Read-only check."));
+    box.replaceChildren(wrap);
+  };
+
+  const verifyBtn = $("cc-recovery-verify-btn");
+  if (verifyBtn) {
+    verifyBtn.addEventListener("click", async () => {
+      verifyBtn.disabled = true;
+      try {
+        const res = await fetchJson("/api/recovery/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        renderVerify(res);
+        setBoxStatus("cc-recovery-status", res.healthy
+          ? "Core integrity verified: all protected paths are ok."
+          : "Core integrity check found missing or unreadable protected paths.", !res.healthy);
+      } catch (err) {
+        setBoxStatus("cc-recovery-status", "Verify failed: " + (err && err.message ? err.message : String(err)), true);
+      } finally {
+        verifyBtn.disabled = false;
+      }
+    });
+  }
+
+  let rollbackBusy = false;
+  const rollbackBtn = $("cc-recovery-rollback-btn");
+  if (rollbackBtn) {
+    rollbackBtn.addEventListener("click", async () => {
+      if (rollbackBusy) return;
+      rollbackBusy = true;
+      try {
+        // First call without a token: the server answers 409 with a confirmation challenge.
+        let challengeSeen = false;
+        try {
+          await fetchJson("/api/recovery/rollback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+        } catch (_err) {
+          challengeSeen = true;
+        }
+        if (!challengeSeen) {
+          setBoxStatus("cc-recovery-status", "Unexpected response; nothing was rolled back.", true);
+          return;
+        }
+        const token = await requestInteractiveConfirmation({
+          action: "recovery.rollback",
+          target: "last_change",
+          title: "Rollback Last Change",
+          summary: "Roll back the last change? SiOS restores the most recent recovery checkpoint.",
+        });
+        if (!token) {
+          setBoxStatus("cc-recovery-status", "Rollback cancelled. Nothing was changed.", false);
+          return;
+        }
+        const res = await fetchJson("/api/recovery/rollback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: token }),
+        });
+        renderRecovery(res);
+        setBoxStatus("cc-recovery-status", String(res.message || "Rollback finished."), false);
+      } catch (err) {
+        setBoxStatus("cc-recovery-status", "Rollback failed: " + (err && err.message ? err.message : String(err)), true);
+      } finally {
+        rollbackBusy = false;
+      }
+    });
+  }
+
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
-    health: () => [loadWatchdog(), loadActivity(), loadComfortLive()],
+    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive()],
     privacy: () => [loadPrivacyLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive()],

@@ -767,6 +767,56 @@ def _route_goal_recipes(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     return _result(reply, "goal_recipes_status", "apps", data)
 
 
+def _route_perf_diet(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bperformance tier\b|\bhardware diet\b|\bweak[- ]pc diet\b|\bperformance diet\b"
+        r"|\bdiagnostic reports?\b|\bsystem diagnostics\b|\bscrubbed diagnostics\b",
+        low,
+    ):
+        return None
+    from sios.ui.perf_recovery_api import perf_live_snapshot
+
+    snap = perf_live_snapshot()
+    diet = snap.get("diet") or {}
+    budgets = snap.get("budgets") or {}
+    proc = snap.get("process") or {}
+    hw = snap.get("hardware") or {}
+    reply = (
+        f"Performance diet (read-only): tier {snap.get('tier_label')} "
+        f"({hw.get('ram_gb')} GB RAM, {hw.get('cores')} core(s)). "
+        f"Animations {diet.get('animations')}, worker concurrency {diet.get('worker_concurrency')}, "
+        f"idle RAM ceiling {diet.get('ram_ceiling_mb')} MB, model guidance {diet.get('model_tier_guidance')}. "
+        f"Budgets: CLI import <= {budgets.get('max_cli_import_ms')} ms, first reply <= "
+        f"{budgets.get('max_first_reply_ms')} ms. Live process RSS {proc.get('rss_mb')} MB. "
+        "A scrubbed diagnostic report is available in Health & Activity. Nothing was changed."
+    )
+    data = {"read_only": True, "mutated": False, "perf": snap}
+    return _result(reply, "performance_diet_status", "health", data)
+
+
+def _route_safe_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\brecovery status\b|\bsafe mode\b|\bprotected files\b|\bprotected core\b"
+        r"|\bcan sios recover\b|\bsafe recovery\b",
+        low,
+    ):
+        return None
+    from sios.ui.perf_recovery_api import recovery_live_snapshot
+
+    snap = recovery_live_snapshot(base_dir)
+    health = "healthy" if snap.get("protected_core_healthy") else "needs attention"
+    reply = (
+        f"Safe recovery (read-only): protected core is {health}, "
+        f"{snap.get('paths_ok', 0)} of {snap.get('paths_total', 0)} protected paths verified. "
+        f"{snap.get('snapshots_count', 0)} recovery checkpoint(s) available. "
+        + ("Recovery is ready. " if snap.get("recovery_ready") else "Recovery entry points are unavailable. ")
+        + "Rolling back the last change needs the two-step confirmation in Health & Activity. "
+        "Nothing was rolled back or changed."
+    )
+    data = {"read_only": True, "mutated": False, "recovery": snap}
+    return _result(reply, "safe_recovery_status", "health", data)
+
+
 def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Low-priority read-only lookup of an explicitly bound personal phrase shortcut."""
     from sios.ui.personal_trust_api import personal_engine
@@ -797,6 +847,8 @@ def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteRe
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
+    _route_perf_diet,
+    _route_safe_recovery,
     _route_manual_helper,
     _route_goal_recipes,
     _route_action_journal,
