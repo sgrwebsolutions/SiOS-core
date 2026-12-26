@@ -186,6 +186,9 @@
       panel.classList.toggle("active", on);
       panel.hidden = !on;
     });
+    if (tabName === "games-devices" && isOpen) {
+      Promise.allSettled([loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()]);
+    }
   };
 
   const renderError = (container, prefix, err) => {
@@ -1879,6 +1882,183 @@
     }
   };
 
+  const renderGameCheckResult = (data) => {
+    const box = $("cc-games-check-result");
+    if (!box) return;
+    box.hidden = false;
+    const nodes = [];
+    const titleText = data.known
+      ? String(data.name || data.query || "Game") + " — ProtonDB: " + String(data.protondb_tier || "unknown").toUpperCase()
+      : String(data.query || "Unknown title") + " — Not in local ProtonDB dataset";
+    nodes.push(el("strong", "", titleText));
+
+    const ac = data.anti_cheat || {};
+    const acSummary = ac.blocked
+      ? "Anti-Cheat: BLOCKED (" + String(ac.anti_cheat_name || ac.anti_cheat || "kernel") + ")"
+      : "Anti-Cheat: " + String(ac.anti_cheat_name || ac.anti_cheat || "none");
+    nodes.push(el("div", "cc-meta", acSummary));
+
+    if (data.compat_layer && data.compat_layer.proton_version) {
+      nodes.push(
+        el(
+          "div",
+          "cc-meta",
+          "Runner: " + String(data.compat_layer.proton_version) + (data.recipe && data.recipe.launch_args ? " • Flags: " + String(data.recipe.launch_args) : "")
+        )
+      );
+    }
+
+    const plan = Array.isArray(data.dry_run_plan) ? data.dry_run_plan : [];
+    for (const step of plan) {
+      nodes.push(el("div", "cc-meta", "• " + String(step)));
+    }
+    box.replaceChildren(...nodes);
+  };
+
+  const loadGamesLive = async () => {
+    const grid = $("cc-games-metrics");
+    const list = $("cc-games-recipes");
+    if (!grid) return;
+    try {
+      const data = await fetchJson("/api/games/live");
+      const rt = data.runtimes || {};
+      const ds = data.dataset || {};
+      const gpu = data.gpu || {};
+      const storeVal =
+        Number(data.installed_store_count || 0) > 0
+          ? (data.installed_stores || []).join(", ")
+          : "None installed (on-demand)";
+      grid.replaceChildren(
+        metric("Proton / Wine", rt.proton_installed ? "Proton ready" : (rt.wine_installed ? "Wine installed" : "On-demand"), rt.vulkan_ready ? "Vulkan ready" : "No Vulkan ICD"),
+        metric("Game Stores", storeVal, data.stores_never_preinstalled ? "Never pre-installed" : "Check policy"),
+        metric("ProtonDB Dataset", ds.verified ? "Verified" : "Unverified", String(ds.entry_count || 0) + " titles • " + String(ds.mode || "local")),
+        metric("GPU & Drivers", String(gpu.name || "None detected"), gpu.driver_ok ? "Driver OK" : String(gpu.driver_detail || "Headless / CPU"))
+      );
+      if (list) {
+        const recipes = Array.isArray(data.recipes) ? data.recipes.slice(0, 6) : [];
+        if (!recipes.length) {
+          list.replaceChildren(el("div", "cc-empty", "No per-game recipes loaded."));
+        } else {
+          const items = recipes.map((r) => {
+            const row = el("div", "cc-item");
+            const left = el("div");
+            left.appendChild(el("div", "cc-item-title", String(r.name || r.slug || "Game")));
+            left.appendChild(
+              el(
+                "div",
+                "cc-meta",
+                "Runner: " + String(r.preferred_proton || "Proton Experimental") +
+                  (r.protondb_tier ? " • Tier: " + String(r.protondb_tier).toUpperCase() : "") +
+                  (r.anti_cheat && r.anti_cheat !== "none" ? " • AC: " + String(r.anti_cheat) : "")
+              )
+            );
+            const badge = el("span", "badge " + (r.linux_supported === false ? "off" : "on"), r.linux_supported === false ? "Blocked" : String(r.protondb_tier || "Recipe"));
+            row.appendChild(left);
+            row.appendChild(badge);
+            return row;
+          });
+          list.replaceChildren(...items);
+        }
+      }
+    } catch (err) {
+      grid.replaceChildren(el("div", "cc-empty", "Games hub unavailable: " + String(err.message || err)));
+    }
+  };
+
+  const loadPeripheralsStatus = async () => {
+    const grid = $("cc-periph-metrics");
+    const list = $("cc-periph-list");
+    if (!grid) return;
+    try {
+      const data = await fetchJson("/api/peripherals/status");
+      const audio = data.audio || {};
+      const input = data.input || {};
+      const displays = data.displays || {};
+      const usb = data.usb || {};
+      const printers = data.printers || {};
+      const bt = data.bluetooth || {};
+      grid.replaceChildren(
+        metric("Displays", String(displays.count || 0), data.headless ? "Headless mode" : "Connected"),
+        metric("Audio & Capture", String(audio.card_count || 0) + " cards", String((audio.mics || []).length) + " mics • " + String((audio.cameras || []).length) + " cams"),
+        metric("Input & USB", String(input.count || 0) + " input", String(usb.count || 0) + " USB devices"),
+        metric("Printers & BT", String(printers.count || 0) + " printers", bt.adapter_present ? String(bt.device_count || 0) + " BT devices" : "No BT adapter")
+      );
+      if (list) {
+        const rows = [];
+        for (const d of (displays.connected || []).slice(0, 3)) {
+          rows.push({ title: String(d.name || "Display"), meta: "Display • " + String(d.status || "connected") });
+        }
+        for (const c of (audio.cards || []).slice(0, 3)) {
+          rows.push({ title: String(c.description || c.id || "Audio Card"), meta: "ALSA card #" + String(c.index || "0") });
+        }
+        for (const u of (usb.devices || []).slice(0, 4)) {
+          rows.push({ title: String(u.product || u.bus_id || "USB Device"), meta: "USB " + String(u.vendor_id || "") + ":" + String(u.product_id || "") });
+        }
+        if (!rows.length) {
+          list.replaceChildren(el("div", "cc-empty", "No external peripherals detected (headless / minimal Linux environment)."));
+        } else {
+          list.replaceChildren(
+            ...rows.map((r) => {
+              const row = el("div", "cc-item");
+              const left = el("div");
+              left.appendChild(el("div", "cc-item-title", r.title));
+              left.appendChild(el("div", "cc-meta", r.meta));
+              row.appendChild(left);
+              return row;
+            })
+          );
+        }
+      }
+    } catch (err) {
+      grid.replaceChildren(el("div", "cc-empty", "Peripherals probe unavailable: " + String(err.message || err)));
+    }
+  };
+
+  const loadClipboardStatus = async () => {
+    const grid = $("cc-clip-metrics");
+    const list = $("cc-clip-list");
+    if (!grid) return;
+    try {
+      const data = await fetchJson("/api/clipboard/status");
+      const st = data.stats || {};
+      grid.replaceChildren(
+        metric("Stored Entries", String(st.item_count || 0), String(st.pinned_count || 0) + " pinned"),
+        metric("Secrets Blocked", String(st.secrets_skipped_count || 0), "Never stored or exposed"),
+        metric("Storage", st.sealed ? "Sealed local" : "Local only", "Cloud egress: 0 B")
+      );
+      if (list) {
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (!items.length) {
+          list.replaceChildren(el("div", "cc-empty", "Clipboard history is empty."));
+        } else {
+          list.replaceChildren(
+            ...items.slice(0, 10).map((it) => {
+              const row = el("div", "cc-item");
+              const left = el("div");
+              left.appendChild(el("div", "cc-item-title", String(it.preview || "")));
+              left.appendChild(
+                el(
+                  "div",
+                  "cc-meta",
+                  String(it.kind || "text") +
+                    (it.source_app ? " • " + String(it.source_app) : "") +
+                    " • " + String(it.char_count || 0) + " chars" +
+                    (it.pinned ? " • Pinned" : "")
+                )
+              );
+              const badge = el("span", "badge " + (it.redacted ? "off" : "on"), it.redacted ? "Redacted" : "Safe");
+              row.appendChild(left);
+              row.appendChild(badge);
+              return row;
+            })
+          );
+        }
+      }
+    } catch (err) {
+      grid.replaceChildren(el("div", "cc-empty", "Clipboard status unavailable: " + String(err.message || err)));
+    }
+  };
+
   const refreshAll = async () => {
     await Promise.allSettled([
       loadWatchdog(),
@@ -1901,6 +2081,7 @@
       loadSelfImproveLive(),
       loadUpdatesStatus(),
       loadHelperStatus(),
+      ...(activeTab === "games-devices" ? [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()] : []),
     ]);
   };
 
@@ -2283,6 +2464,63 @@
           statusEl.hidden = false;
           statusEl.className = "cc-status-msg err";
           statusEl.textContent = "Helper toggle failed: " + (err && err.message ? err.message : String(err));
+        }
+      }
+    });
+  }
+
+  const gamesForm = $("cc-games-check-form");
+  if (gamesForm) {
+    gamesForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = $("cc-games-query");
+      const box = $("cc-games-check-result");
+      const q = (input ? input.value : "").trim();
+      if (!q) return;
+      if (box) {
+        box.hidden = false;
+        box.replaceChildren(el("div", "cc-meta", "Checking signed ProtonDB dataset..."));
+      }
+      try {
+        const res = await fetchJson("/api/games/check?q=" + encodeURIComponent(q));
+        renderGameCheckResult(res);
+      } catch (err) {
+        if (box) {
+          box.hidden = false;
+          box.replaceChildren(el("div", "cc-status-msg err", "Check failed: " + String(err.message || err)));
+        }
+      }
+    });
+  }
+
+  const clipClearBtn = $("cc-clip-clear-btn");
+  if (clipClearBtn) {
+    clipClearBtn.addEventListener("click", async () => {
+      const statusEl = $("cc-clip-status");
+      try {
+        const token = await requestInteractiveConfirmation({
+          action: "clipboard_clear",
+          target: "clipboard_history",
+          title: "Clear Clipboard History",
+          summary: "Wipe local Secret-Safe Clipboard history entries on this machine.",
+        });
+        if (!token) return;
+        const res = await fetchJson("/api/clipboard/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, approval_token: token }),
+        });
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = "Cleared " + String(res.cleared || 0) + " clipboard entries (" + String(res.remaining || 0) + " remaining).";
+        }
+        await loadClipboardStatus();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Clear failed: " + String(err.message || err);
         }
       }
     });
