@@ -146,24 +146,79 @@ def format_recovery_card(master_key: bytes) -> str:
     return "\n".join(lines)
 
 
-def save_vault_key(path: Path, master_key: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _vault_seal(path: Path):
+    """KeySealManager + sealed name for a backup vault key file."""
+    from sios.security.key_sealing import KeySealManager
+
+    path = Path(path)
+    base = path.parent.parent if path.parent.name in ("backup", "ants", "hive", "phone", "keys", "privacy") else path.parent
+    return KeySealManager(base_dir=base), f"backup_vault_{path.stem}"
+
+
+def _wipe(path: Path) -> None:
+    try:
+        size = path.stat().st_size
+        with open(path, "r+b") as fh:
+            fh.write(b"\x00" * size)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        pass
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _vault_payload(master_key: bytes) -> bytes:
     payload = {
         "version": 1,
         "key_id": derive_subkeys(master_key).key_id,
         "master_key_b64": base64.b64encode(master_key).decode("ascii"),
     }
+    return (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+
+
+def save_vault_key(path: Path, master_key: bytes) -> None:
+    """Store the backup master key sealed at rest via KeySealManager (no plaintext vault file)."""
+    path = Path(path)
+    raw = _vault_payload(master_key)
+    try:
+        mgr, name = _vault_seal(path)
+        mgr.seal_key(name, raw, purpose="backup_master_key")
+        if mgr.unseal_key(name, purpose="backup_master_key") == raw:
+            if path.is_file() and not path.is_symlink():
+                _wipe(path)
+            return
+    except Exception:
+        pass
+    # Sealing unavailable: fall back to a 0600 plaintext file (reported by the privacy receipt).
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp.write_bytes(raw)
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
     os.chmod(path, 0o600)
 
 
 def load_vault_key(path: Path) -> bytes | None:
-    if not path.is_file():
-        return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    path = Path(path)
+    data = None
+    if path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        # Migrate legacy plaintext vault into the sealed store.
+        try:
+            raw_mk = base64.b64decode(data["master_key_b64"])
+            if len(raw_mk) == 32:
+                save_vault_key(path, raw_mk)
+        except Exception:
+            pass
+    else:
+        try:
+            mgr, name = _vault_seal(path)
+            data = json.loads(mgr.unseal_key(name, purpose="backup_master_key").decode("utf-8"))
+        except Exception:
+            return None
     raw = base64.b64decode(data["master_key_b64"])
     if len(raw) != 32:
         raise ValueError("Corrupt backup vault key")

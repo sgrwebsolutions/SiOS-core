@@ -298,7 +298,7 @@ class TestVADBargeInSuppressionConfirmPrivacy(unittest.TestCase):
             ):
                 p = subprocess.run(
                     ["python3", "-m", "sios", "voice", *args],
-                    cwd="/workspace/sios",
+                    cwd=str(Path(__file__).resolve().parents[1]),
                     env=env,
                     capture_output=True,
                     text=True,

@@ -451,7 +451,7 @@ class SafeSignedUpdatesTests(unittest.TestCase):
         key_out = self.root / "maint1.key.json"
         proc = subprocess.run(
             [sys.executable, "-m", "sios", "release", "keygen", "--out", str(key_out), "--label", "test-m1"],
-            cwd="/workspace/sios", env=env, capture_output=True, text=True, check=False,
+            cwd=str(Path(__file__).resolve().parents[1]), env=env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(key_out.is_file())

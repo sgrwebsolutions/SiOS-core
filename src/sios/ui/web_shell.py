@@ -113,56 +113,69 @@ class BreathShellBridge:
     # --- Model Scout & Brain ---
     def get_brain(self) -> dict[str, Any]:
         try:
-            from sios.models.scout import ModelScout
+            from sios.brain.manager import brain_status
 
-            scout = ModelScout(self.base_dir)
-            st = scout.status()
+            st = dict(brain_status())
+            st.setdefault("tier", st.get("hardware_class", "unknown"))
             return {"ok": True, **st}
-        except Exception:
+        except Exception as exc:
+            from sios.config import load_config
+
+            cfg = load_config()
+            ad = cfg.get("adaptive") or {}
             return {
-                "ok": True,
-                "tier": "mid",
-                "active_model": "qwen2.5-7b-instruct-q4",
+                "ok": False,
+                "tier": str(ad.get("tier") or "unknown"),
+                "active_model": str(cfg.get("llm_model") or "unconfigured"),
                 "upgrade_available": False,
-                "message": "Local brain ready (mid tier).",
+                "error": str(exc),
+                "message": f"Brain status unavailable: {exc}",
             }
 
     def trigger_brain_upgrade(self) -> dict[str, Any]:
         try:
-            from sios.models.scout import ModelScout
+            from sios.brain.manager import scout_models
 
-            scout = ModelScout(self.base_dir)
-            cands = scout.check_for_upgrades()
-            return {"ok": True, "candidates": len(cands) if isinstance(cands, list) else 0, "message": "Model Scout checked for better local models."}
+            res = scout_models()
+            cands = res.get("candidates") if isinstance(res, dict) else res
+            count = len(cands) if isinstance(cands, list) else 0
+            return {"ok": True, "candidates": count, "message": f"Model Scout found {count} local model candidate(s)."}
         except Exception as exc:
-            return {"ok": True, "candidates": 0, "message": f"Model Scout up to date ({exc})."}
+            return {"ok": False, "candidates": 0, "error": str(exc), "message": f"Model Scout failed: {exc}"}
 
     # --- Proton Games & Readiness ---
     def check_game(self, query: str) -> dict[str, Any]:
         try:
-            from sios.games.compat import analyze_game_request
+            from sios.games.readiness import check_game_readiness
 
-            rep = analyze_game_request(query)
+            rep = check_game_readiness(query)
+            ac = rep.anti_cheat if isinstance(rep.anti_cheat, dict) else {}
+            blocked = bool(ac.get("blocked"))
+            summary = str(rep.ready_prompt or "")
+            from sios.games.readiness import READY_PROMPTS
+
+            ready = bool(rep.ok) and not blocked and summary in set(READY_PROMPTS.values())
             return {
-                "ok": True,
-                "game": rep.game_name,
-                "store": rep.store,
-                "anti_cheat_status": rep.anti_cheat_status,
-                "ready": rep.ready,
-                "prompt": "Everything is ready. You wanna play now?" if rep.ready else rep.summary,
-                "summary": rep.summary,
+                "ok": bool(rep.ok),
+                "game": str(rep.game_name or query),
+                "store": str(rep.store or "unknown"),
+                "anti_cheat_status": "blocked" if blocked else str(ac.get("anti_cheat") or "none"),
+                "ready": ready,
+                "prompt": summary or "Compatibility check required.",
+                "summary": summary,
                 "stores": ["Steam", "Epic / Heroic", "GOG", "Local .exe"],
             }
-        except Exception:
-            game = query.strip() or "Cyberpunk 2077"
+        except Exception as exc:
+            game = query.strip() or "unknown"
             return {
-                "ok": True,
+                "ok": False,
                 "game": game,
-                "store": "Steam (Proton)",
-                "anti_cheat_status": "compatible",
-                "ready": True,
-                "prompt": "Everything is ready. You wanna play now?",
-                "summary": f"{game} is ready to run via Proton.",
+                "store": "unknown",
+                "anti_cheat_status": "unknown",
+                "ready": False,
+                "error": str(exc),
+                "prompt": f"Game readiness check failed: {exc}",
+                "summary": f"Could not verify {game}: {exc}",
                 "stores": ["Steam", "Epic / Heroic", "GOG", "Local .exe"],
             }
 
@@ -235,14 +248,29 @@ class BreathShellBridge:
 
     # --- Ants Hive & Verifiable Privacy Proof ---
     def get_ants_status(self) -> dict[str, Any]:
+        peers = 0
+        blocks = 0
+        if self.ants_enabled:
+            try:
+                from sios.ants.seeds import PeerCache
+
+                peers = len(PeerCache().load())
+            except Exception:
+                peers = 0
+            try:
+                from sios.ants.blockchain import AntsBlockchain
+
+                blocks = len(AntsBlockchain(base_dir=self.base_dir).chain)
+            except Exception:
+                blocks = 0
         return {
             "ok": True,
             "enabled": self.ants_enabled,
             "default_off": True,
             "kill_switch_ready": True,
-            "peers": 5 if self.ants_enabled else 0,
-            "blocks": 3 if self.ants_enabled else 0,
-            "status_text": "Ants Hive active (5 peers, 3 blocks)" if self.ants_enabled else "Ants Hive is OFF by default (opt-in only)",
+            "peers": peers,
+            "blocks": blocks,
+            "status_text": f"Ants Hive active ({peers} peers, {blocks} blocks)" if self.ants_enabled else "Ants Hive is OFF by default (opt-in only)",
         }
 
     def toggle_ants(self, enabled: bool) -> dict[str, Any]:
@@ -318,7 +346,11 @@ class BreathShellBridge:
             fname = m.group(1) if m else raw
             oa = self.open_anything(fname)
             return {"ok": True, "action": "show_card", "card": "open_anything", "reply": str(oa.get("recommended_action") or oa.get("message") or "Ready to open."), "data": oa}
-        return {"ok": True, "action": "reply", "reply": f"Got it — working locally on: {raw}"}
+        from sios.agent import Agent
+
+        agent = Agent(confirm=lambda _p: False, use_memory=False)
+        turn = agent.handle(raw)
+        return {"ok": True, "action": "reply", "reply": turn.reply, "tools_used": turn.tools_used, "backend": turn.backend}
 
 
 class BreathShellServer:

@@ -279,6 +279,7 @@ class PhoneCompanionSecurityTests(unittest.TestCase):
         ch = self.srv.pairing.create_pairing_challenge(self.srv.url)
         self.assertIn("<svg", ch["qr_svg"])
         paired = _pair_client(self.srv, ch, name="Pixel 9")
+        device_id = paired["device_id"]
 
         # Single-use nonce replay is rejected
         code, _ = _http(
@@ -303,19 +304,31 @@ class PhoneCompanionSecurityTests(unittest.TestCase):
         )
         self.assertEqual(code, 403)
 
-        # Valid chat works
-        code, resp = _http(self.srv.url + "/api/chat", method="POST", headers=auth_csrf, body={"text": "backup status"})
+        # Plaintext chat is rejected once paired (E2EE required!)
+        code, plain_err = _http(self.srv.url + "/api/chat", method="POST", headers=auth_csrf, body={"text": "backup status"})
+        self.assertEqual(code, 400)
+        self.assertEqual(plain_err.get("error"), "e2ee_required")
+
+        # Valid E2EE-encrypted chat works
+        enc_chat = self.srv.pairing.encrypt_envelope(device_id, {"text": "backup status"})
+        code, resp_env = _http(self.srv.url + "/api/chat", method="POST", headers=auth_csrf, body=enc_chat)
         self.assertEqual(code, 200)
+        _, resp = self.srv.pairing.decrypt_envelope(resp_env)
         self.assertIn("Backups:", resp["reply"])
 
-        # File drop phone -> PC and PC -> phone + path traversal blocked
-        code, up = _http(
+        # File drop phone -> PC (E2EE) and PC -> phone + path traversal blocked
+        enc_up = self.srv.pairing.encrypt_envelope(
+            device_id,
+            {"name": "../../holiday.jpg", "data_b64": b64u_encode(b"JPEGDATA")},
+        )
+        code, up_env = _http(
             self.srv.url + "/api/files/upload",
             method="POST",
             headers=auth_csrf,
-            body={"name": "../../holiday.jpg", "data_b64": b64u_encode(b"JPEGDATA")},
+            body=enc_up,
         )
         self.assertEqual(code, 200)
+        _, up = self.srv.pairing.decrypt_envelope(up_env)
         self.assertEqual(up["name"], "holiday.jpg")
         self.assertEqual((self.srv.inbox_dir / "holiday.jpg").read_bytes(), b"JPEGDATA")
 
@@ -326,15 +339,17 @@ class PhoneCompanionSecurityTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("%PDF-1.4", dl["raw"])
 
-        # Approvals from phone
+        # Approvals from phone (E2EE)
         req_item = self.srv.approvals.request_approval("Install Steam", "Needs apt install")
-        code, dec = _http(
+        enc_dec = self.srv.pairing.encrypt_envelope(device_id, {"id": req_item["id"], "approve": True})
+        code, dec_env = _http(
             self.srv.url + "/api/approvals/decide",
             method="POST",
             headers=auth_csrf,
-            body={"id": req_item["id"], "approve": True},
+            body=enc_dec,
         )
         self.assertEqual(code, 200)
+        _, dec = self.srv.pairing.decrypt_envelope(dec_env)
         self.assertEqual(dec["item"]["status"], "approved")
 
         # Revocation immediately kills access

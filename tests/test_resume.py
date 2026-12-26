@@ -140,7 +140,7 @@ class TestResumeSession(unittest.TestCase):
             assert s1 is not None
             store.record_snapshot(
                 timestamp="2026-12-24T09:30:00+00:00",
-                terminals=[TerminalEntry(cwd="/workspace/sios", shell="bash")],
+                terminals=[TerminalEntry(cwd=str(Path(__file__).resolve().parents[1]), shell="bash")],
                 windows=[WindowEntry(app_id="vscode", title="pytest — SiOS")],
             )
 

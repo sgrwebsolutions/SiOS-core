@@ -31,9 +31,13 @@ func VerifyImageSignature(sha256Hex, sigHex, pubKeyHex string) error {
 	return nil
 }
 
-// VerifyImageBeforeWrite enforces both SHA-256 digest equality and (when sigPath
-// or a pinned release key is present) Ed25519 detached signature verification.
-// It refuses to allow writing on any mismatch.
+// AllowUnsignedDev must remain false in production. Only an explicit
+// --allow-unsigned-dev flag enables unsigned local development images.
+var AllowUnsignedDev = false
+
+// VerifyImageBeforeWrite enforces both SHA-256 digest equality and Ed25519
+// detached signature verification against a non-empty trusted signing key.
+// It fails closed when no signing key is configured unless AllowUnsignedDev is true.
 func VerifyImageBeforeWrite(imagePath, expectedSHA256, sigPath, pubKeyHex string) (string, error) {
 	actualSHA, _, err := ComputeFileSHA256(imagePath, nil)
 	if err != nil {
@@ -49,20 +53,67 @@ func VerifyImageBeforeWrite(imagePath, expectedSHA256, sigPath, pubKeyHex string
 	if effectivePub == "" {
 		effectivePub = strings.TrimSpace(ReleaseImagePubKeyHex)
 	}
-	if sigPath != "" || effectivePub != "" {
+	if effectivePub == "" {
+		if !AllowUnsignedDev {
+			return actualSHA, fmt.Errorf("refusing to write image: no release signing public key is configured (pass --pubkey or --allow-unsigned-dev for local dev)")
+		}
 		if sigPath == "" {
-			return actualSHA, fmt.Errorf("refusing to write image: release key is pinned but no detached signature file was provided")
+			return actualSHA, nil
 		}
-		if effectivePub == "" {
-			return actualSHA, fmt.Errorf("refusing to write image: signature provided but no trusted public key is configured")
-		}
-		rawSig, err := os.ReadFile(sigPath)
-		if err != nil {
-			return actualSHA, fmt.Errorf("read detached signature %s: %w", sigPath, err)
-		}
-		if err := VerifyImageSignature(actualSHA, string(rawSig), effectivePub); err != nil {
-			return actualSHA, fmt.Errorf("refusing to write image: %w", err)
-		}
+		return actualSHA, fmt.Errorf("refusing to write image: signature provided but no trusted public key is configured")
+	}
+	if sigPath == "" {
+		return actualSHA, fmt.Errorf("refusing to write image: trusted signing key is required but no detached signature file was provided")
+	}
+	rawSig, err := os.ReadFile(sigPath)
+	if err != nil {
+		return actualSHA, fmt.Errorf("read detached signature %s: %w", sigPath, err)
+	}
+	if err := VerifyImageSignature(actualSHA, string(rawSig), effectivePub); err != nil {
+		return actualSHA, fmt.Errorf("refusing to write image: %w", err)
 	}
 	return actualSHA, nil
+}
+
+// FindDetachedSignature returns the sidecar detached signature path for an ISO
+// (<iso>.sig or <iso>.minisig) if one exists next to it, else "".
+func FindDetachedSignature(isoPath string) string {
+	for _, suffix := range []string{".sig", ".minisig"} {
+		cand := isoPath + suffix
+		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
+			return cand
+		}
+	}
+	return ""
+}
+
+// EnforceSignedImageBeforeWrite is the single fail-closed gate used by every write
+// path (CLI local ISO, CLI download, web UI, elevated write helper). It picks up a
+// sidecar signature automatically. SIOS_USB_ALLOW_UNSIGNED_DEV=1 is honoured only so
+// the explicit --allow-unsigned-dev opt-in survives process elevation.
+func EnforceSignedImageBeforeWrite(isoPath, expectedSHA256 string) error {
+	return EnforceSignedImageWithKey(isoPath, expectedSHA256, "", "")
+}
+
+// EnforceSignedImageWithKey is EnforceSignedImageBeforeWrite with optional explicit
+// detached signature path and trusted public key (CLI --sig / --pubkey).
+func EnforceSignedImageWithKey(isoPath, expectedSHA256, sigPath, pubKeyHex string) error {
+	if os.Getenv("SIOS_USB_ALLOW_UNSIGNED_DEV") == "1" {
+		AllowUnsignedDev = true
+	}
+	if sigPath == "" {
+		sigPath = FindDetachedSignature(isoPath)
+	}
+	_, err := VerifyImageBeforeWrite(isoPath, expectedSHA256, sigPath, pubKeyHex)
+	return err
+}
+
+// FetchDetachedSignature downloads a release's detached signature next to the ISO
+// so the fail-closed signature gate can verify it. Missing signatures are not an
+// error here: the gate itself refuses unsigned images.
+func FetchDetachedSignature(sigURL, token, isoPath string) {
+	if strings.TrimSpace(sigURL) == "" {
+		return
+	}
+	_, _ = DownloadFile(sigURL, token, isoPath+".sig", nil)
 }

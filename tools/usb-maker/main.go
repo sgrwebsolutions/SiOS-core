@@ -21,12 +21,17 @@ func main() {
 	tokenFlag := flag.String("token", os.Getenv("GITHUB_TOKEN"), "Optional GitHub token (for private repo)")
 	shaFlag := flag.String("sha256", "", "Expected SHA-256 hex digest of ISO")
 	sigFlag := flag.String("sig", "", "Optional detached Ed25519 signature file (.sig) for ISO")
+	allowUnsignedFlag := flag.Bool("allow-unsigned-dev", false, "Allow unsigned local development images (INSECURE — never use for releases)")
 	pubKeyFlag := flag.String("pubkey", "", "Optional hex Ed25519 public key to verify --sig")
 	verifyOnlyFlag := flag.Bool("verify-only", false, "Verify ISO hash/signature and exit without writing")
 	yesFlag := flag.Bool("yes", false, "Skip interactive confirmation prompt in CLI mode")
 	allowLoopFlag := flag.Bool("allow-loop", false, "Linux testing only: allow writing to /dev/loop* devices")
 	noOpenFlag := flag.Bool("no-browser", false, "Do not auto-open browser in web UI mode")
 	flag.Parse()
+	AllowUnsignedDev = *allowUnsignedFlag
+	if AllowUnsignedDev {
+		_ = os.Setenv("SIOS_USB_ALLOW_UNSIGNED_DEV", "1")
+	}
 
 	if *verifyOnlyFlag {
 		if *isoFlag == "" {
@@ -71,13 +76,7 @@ func main() {
 	}
 
 	if *writeFlag {
-		if *isoFlag != "" && (*shaFlag != "" || *sigFlag != "" || *pubKeyFlag != "" || ReleaseImagePubKeyHex != "") {
-			if _, verr := VerifyImageBeforeWrite(*isoFlag, *shaFlag, *sigFlag, *pubKeyFlag); verr != nil {
-				fmt.Fprintf(os.Stderr, "Verification refused write: %v\n", verr)
-				os.Exit(1)
-			}
-		}
-		if err := runCLIWrite(*deviceFlag, *isoFlag, *urlFlag, *repoFlag, *tokenFlag, *shaFlag, *yesFlag, *allowLoopFlag); err != nil {
+		if err := runCLIWrite(*deviceFlag, *isoFlag, *urlFlag, *repoFlag, *tokenFlag, *shaFlag, *yesFlag, *allowLoopFlag, *sigFlag, *pubKeyFlag); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
@@ -92,6 +91,10 @@ func main() {
 }
 
 func runWriteHelper(isoPath, devicePath, expectedSHA string, allowLoop bool) error {
+	// Fail closed on unsigned images even when invoked directly as the elevated helper.
+	if err := EnforceSignedImageBeforeWrite(isoPath, expectedSHA); err != nil {
+		return err
+	}
 	drives, err := ListUSBDrives()
 	if err != nil && !allowLoop {
 		return err
@@ -124,7 +127,7 @@ func runWriteHelper(isoPath, devicePath, expectedSHA string, allowLoop bool) err
 	return nil
 }
 
-func runCLIWrite(device, isoPath, urlStr, repo, token, expectedSHA string, yes, allowLoop bool) error {
+func runCLIWrite(device, isoPath, urlStr, repo, token, expectedSHA string, yes, allowLoop bool, sigPath, pubKeyHex string) error {
 	drives, err := ListUSBDrives()
 	if err != nil && !allowLoop {
 		return err
@@ -160,6 +163,7 @@ func runCLIWrite(device, isoPath, urlStr, repo, token, expectedSHA string, yes, 
 			}
 			isoPath = filepath.Join(cacheDir, rel.ISOName)
 			fmt.Printf("Downloading %s (%s)...\n", rel.ISOName, formatBytes(uint64(rel.ISOSize)))
+			FetchDetachedSignature(rel.SigURL, token, isoPath)
 			gotSHA, err := DownloadFile(rel.ISOURL, token, isoPath, nil)
 			if err != nil {
 				return err
@@ -195,6 +199,10 @@ func runCLIWrite(device, isoPath, urlStr, repo, token, expectedSHA string, yes, 
 		if ans != "YES" {
 			return fmt.Errorf("cancelled by user")
 		}
+	}
+
+	if err := EnforceSignedImageWithKey(isoPath, "", sigPath, pubKeyHex); err != nil {
+		return err
 	}
 
 	fmt.Printf("Writing to %s and verifying read-back...\n", device)

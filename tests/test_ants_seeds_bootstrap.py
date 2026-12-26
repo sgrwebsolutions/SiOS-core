@@ -25,7 +25,7 @@ from sios.hive.signing import Signer
 
 def _run_cli(*args: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
-    env["PYTHONPATH"] = "/workspace/sios/src"
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     if env_extra:
         env.update(env_extra)
     return subprocess.run(

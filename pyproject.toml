@@ -10,10 +10,14 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "SiOS contributors" }]
-dependencies = []
+dependencies = [
+  "cryptography>=41.0.0",
+]
 
 [project.optional-dependencies]
-dev = []
+dev = [
+  "pytest>=7.0",
+]
 
 [project.scripts]
 sios = "sios.cli:main"
@@ -22,4 +26,13 @@ sios = "sios.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-sios = ["py.typed", "models_manifest.json", "ui/assets/icons/*.svg"]
+sios = [
+  "py.typed",
+  "models_manifest.json",
+  "backup/_cdc.c",
+  "phone/*.js",
+  "phone/*.html",
+  "ui/web/*",
+  "ui/assets/icons/*.svg",
+  "ui/assets/**/*",
+]

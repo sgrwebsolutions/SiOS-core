@@ -118,8 +118,9 @@ class Bee:
             raise RuntimeError(out)
 
     def signer(self) -> Signer:
-        data = json.loads((self.home / "hive" / "identity.json").read_text(encoding="utf-8"))
-        return Signer.from_dict(data)
+        from sios.ants.signing import load_or_create
+
+        return load_or_create(self.home / "hive" / "identity.json")
 
     def lab_text(self) -> str:
         return (self.tree / LAB).read_text(encoding="utf-8")

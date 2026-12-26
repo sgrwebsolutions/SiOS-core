@@ -19,6 +19,7 @@ import hmac
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import urllib.parse
@@ -260,9 +261,9 @@ window.__siosE2eeSend = e2eeSend;
 window.__siosPairWithCode = pairWithCode;
 
 async function refreshAll() {
-  const st = await fetch('/api/status', { headers: await apiHeaders(false) }).then(r => r.json());
+  const st = await e2eeSend('status', {});
   document.getElementById('privacy-status').textContent = JSON.stringify(st, null, 2);
-  const ap = await fetch('/api/approvals', { headers: await apiHeaders(false) }).then(r => r.json());
+  const ap = await e2eeSend('approvals_list', {});
   const box = document.getElementById('approvals-list');
   if (!ap.items || !ap.items.length) {
     box.textContent = 'No pending approvals.';
@@ -277,20 +278,14 @@ async function refreshAll() {
         b1.textContent = 'Approve';
         b1.dataset.approveId = item.id;
         b1.onclick = async () => {
-          await fetch('/api/approvals/decide', {
-            method: 'POST', headers: await apiHeaders(true),
-            body: JSON.stringify({ id: item.id, approve: true })
-          });
+          await e2eeSend('approvals_decide', { id: item.id, approve: true });
           await refreshAll();
         };
         const b2 = document.createElement('button');
         b2.textContent = 'Deny';
         b2.className = 'deny';
         b2.onclick = async () => {
-          await fetch('/api/approvals/decide', {
-            method: 'POST', headers: await apiHeaders(true),
-            body: JSON.stringify({ id: item.id, approve: false })
-          });
+          await e2eeSend('approvals_decide', { id: item.id, approve: false });
           await refreshAll();
         };
         div.appendChild(b1);
@@ -312,10 +307,12 @@ document.getElementById('btn-pair').onclick = async () => {
 
 document.getElementById('btn-chat').onclick = async () => {
   const txt = document.getElementById('chat-input').value;
-  const r = await fetch('/api/chat', {
-    method: 'POST', headers: await apiHeaders(true),
-    body: JSON.stringify({ text: txt })
-  }).then(x => x.json());
+  let r;
+  try {
+    r = await e2eeSend('chat', { text: txt });
+  } catch (e) {
+    r = { reply: 'Encrypted request failed: ' + String(e) };
+  }
   document.getElementById('chat-reply').textContent = r.reply || JSON.stringify(r);
 };
 
@@ -323,10 +320,12 @@ document.getElementById('btn-upload').onclick = async () => {
   const f = document.getElementById('file-input').files[0];
   if (!f) return;
   const buf = await f.arrayBuffer();
-  const r = await fetch('/api/files/upload', {
-    method: 'POST', headers: await apiHeaders(true),
-    body: JSON.stringify({ name: f.name, data_b64: b64uEnc(buf) })
-  }).then(x => x.json());
+  let r;
+  try {
+    r = await e2eeSend('upload', { name: f.name, data_b64: b64uEnc(buf) });
+  } catch (e) {
+    r = { ok: false, error: String(e) };
+  }
   document.getElementById('file-log').textContent = r.ok ? ('Saved ' + r.name) : (r.error || 'Upload failed');
 };
 
@@ -387,6 +386,9 @@ class PhoneCompanionServer:
         chat_handler: Callable[[str], str] | None = None,
         pair_rate_limit: int = 5,
         api_rate_limit: int = 120,
+        require_e2ee: bool = True,
+        tls_certfile: str | None = None,
+        tls_keyfile: str | None = None,
     ) -> None:
         self.host = host
         self.port = port
@@ -399,6 +401,9 @@ class PhoneCompanionServer:
         self.approvals = ApprovalQueue(self.root)
         self.backup = backup_engine or BackupEngine()
         self.chat_handler = chat_handler
+        self.require_e2ee = bool(require_e2ee)
+        self.tls_certfile = tls_certfile
+        self.tls_keyfile = tls_keyfile
         self._pair_limiter = _WindowRateLimiter(limit=pair_rate_limit, window_s=60.0)
         self._api_limiter = _WindowRateLimiter(limit=api_rate_limit, window_s=60.0)
         self._httpd: ThreadingHTTPServer | None = None
@@ -409,7 +414,8 @@ class PhoneCompanionServer:
     def url(self) -> str:
         assert self._httpd is not None
         h, p = self._httpd.server_address
-        return f"http://{h}:{p}"
+        scheme = "https" if (self.tls_certfile and self.tls_keyfile) else "http"
+        return f"{scheme}://{h}:{p}"
 
     def _run_chat(self, text: str) -> str:
         if self.chat_handler is not None:
@@ -622,14 +628,39 @@ class PhoneCompanionServer:
                     self._json(400, {"error": "invalid_json"})
                     return
 
+                def _unwrap_e2ee(raw_body: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+                    is_env = all(k in raw_body for k in ("nonce_b64", "ciphertext_b64"))
+                    if srv.require_e2ee and not is_env:
+                        self._json(400, {"error": "e2ee_required", "message": "Encrypted AEAD envelope required after pairing."})
+                        return None, False
+                    if is_env:
+                        try:
+                            env = dict(raw_body)
+                            env.setdefault("device_id", dev.device_id)
+                            env_dev, dec = srv.pairing.decrypt_envelope(env)
+                            if env_dev.device_id != dev.device_id:
+                                raise PermissionError("Envelope device_id mismatch")
+                            return dec, True
+                        except Exception as exc:
+                            self._json(403, {"error": f"e2ee_decrypt_failed: {exc}"})
+                            return None, False
+                    return raw_body, False
+
                 if path == "/api/chat":
-                    reply = srv._run_chat(str(body.get("text") or ""))
-                    self._json(200, {"ok": True, "reply": reply})
+                    inner, was_enc = _unwrap_e2ee(body)
+                    if inner is None:
+                        return
+                    reply = srv._run_chat(str(inner.get("text") or ""))
+                    out = {"ok": True, "reply": reply}
+                    self._json(200, srv.pairing.encrypt_envelope(dev.device_id, out) if was_enc else out)
                     return
                 if path == "/api/files/upload":
-                    name = _safe_filename(str(body.get("name") or "upload.bin"))
+                    inner, was_enc = _unwrap_e2ee(body)
+                    if inner is None:
+                        return
+                    name = _safe_filename(str(inner.get("name") or "upload.bin"))
                     try:
-                        raw = base64.urlsafe_b64decode(str(body.get("data_b64") or "") + "===")
+                        raw = base64.urlsafe_b64decode(str(inner.get("data_b64") or "") + "===")
                     except Exception:
                         self._json(400, {"error": "invalid_base64"})
                         return
@@ -637,19 +668,24 @@ class PhoneCompanionServer:
                         self._json(413, {"error": "file_too_large"})
                         return
                     (srv.inbox_dir / name).write_bytes(raw)
-                    self._json(200, {"ok": True, "name": name, "bytes": len(raw)})
+                    out = {"ok": True, "name": name, "bytes": len(raw)}
+                    self._json(200, srv.pairing.encrypt_envelope(dev.device_id, out) if was_enc else out)
                     return
                 if path == "/api/approvals/decide":
+                    inner, was_enc = _unwrap_e2ee(body)
+                    if inner is None:
+                        return
                     try:
                         item = srv.approvals.decide(
-                            str(body.get("id") or ""),
-                            approve=bool(body.get("approve")),
+                            str(inner.get("id") or ""),
+                            approve=bool(inner.get("approve")),
                             device_id=dev.device_id,
                         )
                     except (KeyError, ValueError) as exc:
                         self._json(400, {"error": str(exc)})
                         return
-                    self._json(200, {"ok": True, "item": item})
+                    out = {"ok": True, "item": item}
+                    self._json(200, srv.pairing.encrypt_envelope(dev.device_id, out) if was_enc else out)
                     return
                 if path == "/api/e2ee":
                     try:
@@ -663,6 +699,10 @@ class PhoneCompanionServer:
                 self._json(404, {"error": "not_found"})
 
         self._httpd = ThreadingHTTPServer((self.host, self.port), Handler)
+        if self.tls_certfile and self.tls_keyfile:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(certfile=self.tls_certfile, keyfile=self.tls_keyfile)
+            self._httpd.socket = ctx.wrap_socket(self._httpd.socket, server_side=True)
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
         return self.url
