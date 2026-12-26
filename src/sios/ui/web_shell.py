@@ -630,6 +630,31 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             data = html_file.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self._add_sec_headers()
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path.startswith("/web/"):
+            rel = path[len("/web/"):].lstrip("/")
+            if not rel or ".." in rel or "\x00" in rel or "\\" in rel:
+                self.send_error(400)
+                return
+            raw_cand = WEB_DIR / rel
+            target = raw_cand.resolve()
+            if raw_cand.is_symlink() or not str(target).startswith(str(WEB_DIR.resolve())) or not target.is_file():
+                self.send_error(404)
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            if target.suffix.lower() == ".js":
+                ctype = "application/javascript; charset=utf-8"
+            elif target.suffix.lower() == ".css":
+                ctype = "text/css; charset=utf-8"
+            data = target.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self._add_sec_headers()
+            self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

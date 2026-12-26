@@ -1,0 +1,444 @@
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+  const badge = (text, tone) => {
+    const cls = tone === "ok"
+      ? "badge cc-badge-ok"
+      : tone === "warn"
+        ? "badge cc-badge-warn"
+        : tone === "err"
+          ? "badge cc-badge-err"
+          : "badge off";
+    return el("span", cls, text);
+  };
+  const metric = (label, value, sub) => {
+    const box = el("div", "cc-metric");
+    box.appendChild(el("div", "cc-metric-label", label));
+    box.appendChild(el("div", "cc-metric-value", value));
+    if (sub) box.appendChild(el("div", "cc-metric-sub", sub));
+    return box;
+  };
+  const safeAppUrl = (raw) => {
+    if (typeof raw !== "string") return null;
+    if (!raw.startsWith("/apps/") || raw.includes("..") || raw.includes("\\")) return null;
+    return raw;
+  };
+  const shortTs = (ts) => {
+    if (!ts) return "";
+    const s = String(ts);
+    return s.length > 19 ? s.slice(0, 19).replace("T", " ") : s;
+  };
+  const fetchJson = async (url, opts) => {
+    const res = await fetch(url, opts);
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (_err) {
+      data = null;
+    }
+    if (!res.ok) {
+      const msg = (data && (data.error || data.reason)) || ("HTTP " + res.status);
+      throw new Error(String(msg));
+    }
+    return data;
+  };
+
+  let isOpen = false;
+  let activeTab = "health";
+
+  const setTab = (tabName) => {
+    activeTab = tabName;
+    document.querySelectorAll(".cc-tab").forEach((btn) => {
+      const on = btn.getAttribute("data-cc-tab") === tabName;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", String(on));
+    });
+    document.querySelectorAll(".cc-panel").forEach((panel) => {
+      const on = panel.getAttribute("data-cc-panel") === tabName;
+      panel.classList.toggle("active", on);
+      panel.hidden = !on;
+    });
+  };
+
+  const renderError = (container, prefix, err) => {
+    container.replaceChildren(el("div", "cc-error", prefix + ": " + (err && err.message ? err.message : String(err))));
+  };
+
+  // --- Tab 1: Health & Activity ---
+  const loadWatchdog = async () => {
+    const box = $("cc-watchdog-content");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/watchdog");
+      const snap = data.snapshot || {};
+      const mem = snap.memory || {};
+      const cpu = snap.cpu || {};
+      const disks = Array.isArray(snap.disks) ? snap.disks : [];
+      const services = Array.isArray(snap.services) ? snap.services : [];
+
+      const overall = String(snap.overall_status || "unknown");
+      const tone = overall === "healthy" ? "ok" : overall === "degraded" ? "warn" : "err";
+      const statusBadge = $("cc-watchdog-badge");
+      if (statusBadge) {
+        statusBadge.textContent = overall;
+        statusBadge.className = tone === "ok" ? "badge cc-badge-ok" : tone === "warn" ? "badge cc-badge-warn" : "badge cc-badge-err";
+      }
+
+      const grid = el("div", "cc-metrics-grid");
+      const ramPct = mem.used_percent !== undefined ? mem.used_percent + "%" : "n/a";
+      const ramSub = mem.available_mb !== undefined && mem.total_mb !== undefined
+        ? Math.round(mem.available_mb) + " / " + Math.round(mem.total_mb) + " MB free"
+        : String(mem.pressure || "");
+      grid.appendChild(metric("Memory", ramPct, ramSub));
+
+      const primaryDisk = disks[0] || {};
+      const diskPct = primaryDisk.free_percent !== undefined ? primaryDisk.free_percent + "% free" : "n/a";
+      const diskSub = primaryDisk.free_gb !== undefined && primaryDisk.total_gb !== undefined
+        ? primaryDisk.free_gb + " / " + primaryDisk.total_gb + " GB (" + (primaryDisk.mount_label || "disk") + ")"
+        : "";
+      grid.appendChild(metric("Disk", diskPct, diskSub));
+
+      const loadVal = cpu.load_1m !== undefined ? String(cpu.load_1m) : "n/a";
+      const cpuSub = (cpu.cores ? cpu.cores + " cores" : "") + (cpu.max_temp_c !== null && cpu.max_temp_c !== undefined ? " • " + cpu.max_temp_c + "°C" : " • no thermal sensor");
+      grid.appendChild(metric("CPU Load (1m)", loadVal, cpuSub.trim()));
+
+      const svcList = el("ul", "cc-list");
+      services.forEach((svc) => {
+        const li = el("li", "cc-list-item");
+        const row = el("div", "cc-list-row");
+        row.appendChild(el("strong", "", svc.name || "service"));
+        row.appendChild(badge(svc.healthy ? "healthy" : "offline", svc.healthy ? "ok" : "warn"));
+        li.appendChild(row);
+        li.appendChild(el("div", "cc-meta", (svc.detail || "") + (svc.latency_ms !== undefined ? " (" + svc.latency_ms + " ms)" : "")));
+        svcList.appendChild(li);
+      });
+
+      const frag = document.createDocumentFragment();
+      frag.appendChild(grid);
+      if (services.length > 0) {
+        const subTitle = el("div", "cc-meta", "Probed services");
+        subTitle.style.margin = "10px 0 4px";
+        frag.appendChild(subTitle);
+        frag.appendChild(svcList);
+      }
+      box.replaceChildren(frag);
+    } catch (err) {
+      renderError(box, "Watchdog unavailable", err);
+    }
+  };
+
+  const loadActivity = async () => {
+    const box = $("cc-activity-content");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/activity?limit=20");
+      const items = Array.isArray(data.items) ? data.items : [];
+      const sources = data.sources || {};
+      const countEl = $("cc-activity-badge");
+      if (countEl) countEl.textContent = String(data.count || items.length);
+
+      const frag = document.createDocumentFragment();
+      const srcSummary = "Broker: " + (sources.broker || 0)
+        + " • Rewind: " + (sources.rewind || 0)
+        + " • Watchdog: " + (sources.watchdog || 0)
+        + " • Self-Improve: " + (sources.self_improve || 0);
+      frag.appendChild(el("div", "cc-meta", srcSummary));
+
+      if (items.length === 0) {
+        frag.appendChild(el("p", "cc-empty", "No recent system events recorded yet."));
+      } else {
+        const ul = el("ul", "cc-list");
+        ul.style.marginTop = "8px";
+        items.slice(0, 15).forEach((item) => {
+          const li = el("li", "cc-list-item");
+          const row = el("div", "cc-list-row");
+          row.appendChild(el("strong", "", (item.source || "event") + " / " + (item.kind || "")));
+          row.appendChild(el("span", "cc-meta", shortTs(item.timestamp)));
+          li.appendChild(row);
+          if (item.summary) li.appendChild(el("div", "", item.summary));
+          ul.appendChild(li);
+        });
+        frag.appendChild(ul);
+      }
+      box.replaceChildren(frag);
+    } catch (err) {
+      renderError(box, "Activity feed unavailable", err);
+    }
+  };
+
+  // --- Tab 2: Privacy & Kernel ---
+  const loadPrivacyLive = async () => {
+    const box = $("cc-privacy-content");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/privacy/live");
+      const mode = String(data.mode || "local");
+      const kn = data.kernel_network || {};
+      const ks = data.key_sealing || {};
+      const outbound = Array.isArray(kn.active_outbound_remote) ? kn.active_outbound_remote : [];
+      const nonLoopListeners = Array.isArray(kn.non_loopback_listeners) ? kn.non_loopback_listeners : [];
+      const allListeners = Array.isArray(kn.listening_sockets) ? kn.listening_sockets : [];
+
+      const modeBadge = $("cc-privacy-mode-badge");
+      if (modeBadge) {
+        modeBadge.textContent = mode.toUpperCase();
+        modeBadge.className = mode === "local" ? "badge cc-badge-ok" : "badge cc-badge-warn";
+      }
+
+      const grid = el("div", "cc-metrics-grid");
+      grid.appendChild(metric("Outbound Remote", String(outbound.length), kn.proc_readable ? "live /proc/net scan" : "/proc/net unreadable"));
+      grid.appendChild(metric("Listeners", String(allListeners.length), (kn.loopback_listeners_count || 0) + " loopback • " + nonLoopListeners.length + " external"));
+      grid.appendChild(metric("Sealed Keys", String(ks.sealed_envelopes || 0), String(ks.backend || "unknown") + (ks.tpm2_available ? " (TPM2)" : "")));
+      grid.appendChild(metric("Plaintext Keys", String(ks.legacy_plaintext_keys || 0), (ks.legacy_plaintext_keys || 0) === 0 ? "clean" : "needs migration"));
+
+      const frag = document.createDocumentFragment();
+      frag.appendChild(grid);
+      if (kn.summary) {
+        const sumEl = el("div", "cc-meta", kn.summary);
+        sumEl.style.marginTop = "8px";
+        frag.appendChild(sumEl);
+      }
+
+      if (outbound.length > 0) {
+        const outHead = el("div", "cc-meta", "Active non-loopback outbound sockets (up to 8 shown)");
+        outHead.style.margin = "10px 0 4px";
+        frag.appendChild(outHead);
+        const ul = el("ul", "cc-list");
+        outbound.slice(0, 8).forEach((s) => {
+          const li = el("li", "cc-list-item");
+          const row = el("div", "cc-list-row");
+          row.appendChild(el("strong", "", (s.proto || "tcp").toUpperCase() + " → " + (s.remote_ip || "?") + ":" + (s.remote_port ?? "?")));
+          row.appendChild(badge(s.state || "ACTIVE", "warn"));
+          li.appendChild(row);
+          const procLabel = s.process ? s.process + (s.pid ? " (pid " + s.pid + ")" : "") : "unattributed socket";
+          li.appendChild(el("div", "cc-meta", "local " + (s.local_ip || "?") + ":" + (s.local_port ?? "?") + " • " + procLabel));
+          ul.appendChild(li);
+        });
+        frag.appendChild(ul);
+      } else {
+        frag.appendChild(el("p", "cc-empty", "Zero active non-loopback outbound sockets detected in /proc/net."));
+      }
+      box.replaceChildren(frag);
+    } catch (err) {
+      renderError(box, "Kernel privacy monitor unavailable", err);
+    }
+  };
+
+  // --- Tab 3: Local Apps (App Forge) ---
+  const loadApps = async () => {
+    const box = $("cc-apps-list");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/apps");
+      const apps = Array.isArray(data.apps) ? data.apps : [];
+      const badgeEl = $("cc-apps-badge");
+      if (badgeEl) badgeEl.textContent = String(apps.length);
+
+      if (apps.length === 0) {
+        box.replaceChildren(el("p", "cc-empty", "No local apps forged yet. Ask for one above to build and verify it offline."));
+        return;
+      }
+      const ul = el("ul", "cc-list");
+      apps.forEach((app) => {
+        const li = el("li", "cc-list-item");
+        const row = el("div", "cc-list-row");
+        row.appendChild(el("strong", "", app.title || app.app_id || "App"));
+        const right = el("div", "cc-list-row");
+        right.appendChild(badge(app.verified ? "verified" : (app.verify_reason || "unverified"), app.verified ? "ok" : "err"));
+        const href = safeAppUrl(app.url || (app.app_id ? "/apps/" + app.app_id + "/" : ""));
+        if (href && app.kind === "web" && app.verified) {
+          const link = el("a", "cc-launch-link", "Launch");
+          link.setAttribute("href", href);
+          link.setAttribute("target", "_blank");
+          link.setAttribute("rel", "noopener noreferrer");
+          right.appendChild(link);
+        }
+        row.appendChild(right);
+        li.appendChild(row);
+        li.appendChild(el("div", "cc-meta", (app.app_id || "") + " • " + (app.kind || "web") + (app.created_at ? " • " + shortTs(app.created_at) : "")));
+        ul.appendChild(li);
+      });
+      box.replaceChildren(ul);
+    } catch (err) {
+      renderError(box, "Local App Forge list unavailable", err);
+    }
+  };
+
+  // --- Tab 4: Ants & Power ---
+  const loadAntsLive = async () => {
+    const box = $("cc-ants-content");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/ants/live");
+      const badgeEl = $("cc-ants-live-badge");
+      const enabled = Boolean(data.ants_enabled);
+      if (badgeEl) {
+        badgeEl.textContent = enabled ? String(data.ants_level || "ON").toUpperCase() : "OFF";
+        badgeEl.className = enabled ? "badge cc-badge-ok" : "badge off";
+      }
+      const grid = el("div", "cc-metrics-grid");
+      grid.appendChild(metric("Chain Height", String(data.chain_height ?? 0), (data.block_count ?? 0) + " block(s)"));
+      grid.appendChild(metric("Known Peers", String(data.known_peers_count ?? 0), data.sync_allowed ? "sync allowed" : "sync paused"));
+      grid.appendChild(metric("Quarantined", String(data.quarantined_peers_count ?? 0), "poison-peer guard"));
+      const cursor = data.sync_cursor || {};
+      grid.appendChild(metric("Synced Blocks", String(cursor.total_blocks_synced ?? 0), data.tip_hash ? "tip " + String(data.tip_hash).slice(0, 12) + "…" : "genesis"));
+
+      const frag = document.createDocumentFragment();
+      frag.appendChild(grid);
+      if (data.transport) {
+        const tr = el("div", "cc-meta", "Transport: " + data.transport);
+        tr.style.marginTop = "8px";
+        frag.appendChild(tr);
+      }
+      box.replaceChildren(frag);
+    } catch (err) {
+      renderError(box, "Ants Hive live status unavailable", err);
+    }
+  };
+
+  const loadPowerLive = async () => {
+    const box = $("cc-power-content");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/power/live");
+      const badgeEl = $("cc-power-live-badge");
+      const active = Boolean(data.borrow_enabled || data.lend_enabled);
+      if (badgeEl) {
+        badgeEl.textContent = active ? "ACTIVE" : "IDLE";
+        badgeEl.className = active ? "badge cc-badge-ok" : "badge off";
+      }
+      const att = data.active_worker_attestation || {};
+      const grid = el("div", "cc-metrics-grid");
+      grid.appendChild(metric("Completed Jobs", String(data.completed_jobs ?? 0), (data.rejected_jobs ?? 0) + " rejected"));
+      grid.appendChild(metric("Credits", String(data.credit_balance ?? 0), (data.verified_credits ?? 0) + " verified"));
+      grid.appendChild(metric("Quarantined", String(data.quarantined_workers_count ?? 0), "cheating-worker guard"));
+      grid.appendChild(metric("Attestation", att.verified ? "verified" : "none", att.worker_id ? att.worker_id : (data.sandbox_required || "bwrap")));
+
+      const frag = document.createDocumentFragment();
+      frag.appendChild(grid);
+      const detail = el("div", "cc-meta", "Sandbox: " + (data.sandbox_required || "bwrap --unshare-net") + " • Borrow: " + (data.borrow_enabled ? "on" : "off") + " • Lend: " + (data.lend_enabled ? "on" : "off"));
+      detail.style.marginTop = "8px";
+      frag.appendChild(detail);
+      box.replaceChildren(frag);
+    } catch (err) {
+      renderError(box, "Borrow-Power live status unavailable", err);
+    }
+  };
+
+  const refreshAll = async () => {
+    await Promise.allSettled([
+      loadWatchdog(),
+      loadActivity(),
+      loadPrivacyLive(),
+      loadApps(),
+      loadAntsLive(),
+      loadPowerLive(),
+    ]);
+  };
+
+  const setOpen = (open) => {
+    isOpen = Boolean(open);
+    const drawer = $("control-center-drawer");
+    const backdrop = $("cc-backdrop");
+    const btn = $("btn-control-center");
+    if (drawer) {
+      drawer.classList.toggle("open", isOpen);
+      drawer.hidden = !isOpen;
+      drawer.setAttribute("aria-hidden", String(!isOpen));
+    }
+    if (backdrop) {
+      backdrop.classList.toggle("open", isOpen);
+      backdrop.hidden = !isOpen;
+    }
+    if (btn) {
+      btn.setAttribute("aria-expanded", String(isOpen));
+      btn.classList.toggle("active", isOpen);
+    }
+    if (isOpen) {
+      refreshAll();
+    }
+  };
+
+  // Wire buttons & tabs
+  const toggleBtn = $("btn-control-center");
+  if (toggleBtn) toggleBtn.addEventListener("click", () => setOpen(!isOpen));
+  const closeBtn = $("cc-close");
+  if (closeBtn) closeBtn.addEventListener("click", () => setOpen(false));
+  const backdrop = $("cc-backdrop");
+  if (backdrop) backdrop.addEventListener("click", () => setOpen(false));
+  const refreshBtn = $("cc-refresh");
+  if (refreshBtn) refreshBtn.addEventListener("click", () => refreshAll());
+
+  document.querySelectorAll(".cc-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-cc-tab");
+      if (target) setTab(target);
+    });
+  });
+
+  // Wire inline "Ask for an app" form
+  const appForm = $("cc-app-form");
+  if (appForm) {
+    appForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = $("cc-app-prompt");
+      const kindSel = $("cc-app-kind");
+      const statusBox = $("cc-app-status");
+      const submitBtn = $("cc-app-submit");
+      const prompt = (input ? input.value : "").trim();
+      const kind = kindSel ? kindSel.value : "web";
+      if (!prompt) return;
+
+      if (submitBtn) submitBtn.disabled = true;
+      if (statusBox) {
+        statusBox.hidden = false;
+        statusBox.className = "cc-status-msg";
+        statusBox.textContent = "Forging and verifying in Bubblewrap sandbox...";
+      }
+      try {
+        const res = await fetchJson("/api/apps/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, kind }),
+        });
+        const sb = res.sandbox || {};
+        const msg = "Forged '" + (res.title || res.app_id) + "' • verified in "
+          + (sb.backend || "sandbox") + (sb.duration_ms ? " (" + sb.duration_ms + " ms)" : "")
+          + (res.rewind_snapshot_id ? " • Rewind " + res.rewind_snapshot_id : "");
+        if (statusBox) {
+          statusBox.className = "cc-status-msg";
+          statusBox.textContent = msg;
+        }
+        if (input) input.value = "";
+        await loadApps();
+      } catch (err) {
+        if (statusBox) {
+          statusBox.className = "cc-status-msg err";
+          statusBox.textContent = "Forge failed: " + (err && err.message ? err.message : String(err));
+        }
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  // Keyboard shortcuts: Ctrl+K / Cmd+K toggles drawer; Esc closes
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      setOpen(!isOpen);
+      return;
+    }
+    if (e.key === "Escape" && isOpen) {
+      setOpen(false);
+    }
+  });
+
+  // Expose minimal safe hook for programmatic verification / accessibility
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, refreshAll };
+})();
