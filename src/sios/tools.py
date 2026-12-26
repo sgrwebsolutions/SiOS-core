@@ -240,20 +240,6 @@ def tool_install_software(args: dict[str, Any]) -> str:
     from sios.toolkit import tool_install_software as _install
 
     return _install(args)
-    if os.environ.get("SIOS_ALLOW_INSTALL") == "1":
-        proc = subprocess.run(
-            ["sudo", "-n", "apt-get", "install", "-y", package],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode == 0:
-            return f"Installed {package}."
-        return f"Install failed: {(proc.stderr or proc.stdout).strip()}"
-    return (
-        f"I would install '{package}' with the system package manager. "
-        "This skeleton stays in dry-run unless SIOS_ALLOW_INSTALL=1."
-    )
 
 
 def tool_set_mode(args: dict[str, Any]) -> str:

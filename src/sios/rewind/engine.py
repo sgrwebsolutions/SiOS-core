@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -34,7 +33,6 @@ from sios.rewind.store import (
 )
 from sios.rewind.timeline import (
     ParsedRewindRequest,
-    build_timeline,
     parse_rewind_request,
     resolve_target_snapshot,
 )
@@ -125,7 +123,7 @@ class RewindBootWatchdog:
             return None
         try:
             return StagedBootRewind.from_dict(json.loads(self.state_path.read_text(encoding="utf-8")))
-        except Exception:
+        except (OSError, ValueError, RuntimeError):
             return None
 
     def save(self, st: StagedBootRewind) -> Path:
@@ -184,7 +182,7 @@ def _parse_journal_epoch(entry: dict[str, Any]) -> float:
         if dt.tzinfo is None:
             dt = dt.astimezone()
         return dt.timestamp()
-    except Exception:
+    except (ValueError, TypeError, OverflowError):
         return 0.0
 
 
@@ -413,7 +411,7 @@ class RewindEngine:
                 try:
                     cur_cfg = json.loads(self.settings_file.read_text(encoding="utf-8"))
                     settings_changed = _diff_settings(cur_cfg, snap_cfg)
-                except Exception:
+                except (OSError, ValueError, RuntimeError):
                     pass
 
         # Journal entries after snapshot epoch (for apps / sios_actions / settings / whole_system)
@@ -572,7 +570,7 @@ class RewindEngine:
                 ok_u, _msg = sios_journal.undo_entry(jid)
                 if ok_u:
                     journal_undone += 1
-            except Exception:
+            except (OSError, ValueError, KeyError):
                 pass
 
         # Step 6: Stage boot watchdog for whole-system rewinds touching boot
@@ -656,5 +654,5 @@ def auto_snapshot_hook(
             return None
         eng = RewindEngine()
         return eng.snapshot(trigger=trigger, label=label, extra=extra, auto_prune=False)
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError):
         return None

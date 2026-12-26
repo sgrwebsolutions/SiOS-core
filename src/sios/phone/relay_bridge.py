@@ -94,7 +94,7 @@ class PhoneAntsRelay:
                 relay.observed_payloads.append(raw_text)
                 try:
                     data = json.loads(raw_text)
-                except Exception:
+                except (ValueError, TypeError):
                     self._json(400, {"error": "invalid_json"})
                     return
 
@@ -274,7 +274,7 @@ class PhoneRelayBridgeClient:
                                     self._handle_items(data.get("items", []))
                             buf = b""
                 continue
-            except Exception:
+            except OSError:
                 pass
             try:
                 poll_req = urllib.request.Request(
@@ -295,6 +295,6 @@ class PhoneRelayBridgeClient:
                     )
                     with urllib.request.urlopen(req, timeout=3.0):
                         pass
-            except Exception:
+            except OSError:
                 pass
             self._stop.wait(self.poll_interval_s)

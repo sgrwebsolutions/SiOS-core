@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -29,12 +28,9 @@ from typing import Any, Callable
 
 from sios.ants.scrub import injection_findings
 from sios.paths import ensure_home
-from sios.protected import is_core_path, is_system_protected
+from sios.protected import is_system_protected
 from sios.updates.chain import AntsChain, Attestation, validate_attestations
 from sios.updates.governance import (
-    ANTS_PRIMARY,
-    HYBRID,
-    MOTHER_ONLY,
     GovernanceStateMachine,
 )
 from sios.updates.tlog import SignedTreeHead, verify_inclusion
@@ -132,7 +128,7 @@ class UpdateEngine:
         if p.is_file():
             try:
                 return UpdatePreferences.from_dict(json.loads(p.read_text(encoding="utf-8")))
-            except Exception:
+            except (OSError, ValueError, TypeError):
                 pass
         return UpdatePreferences()
 
@@ -144,7 +140,7 @@ class UpdateEngine:
         if p.is_file():
             try:
                 return json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
+            except (ImportError, OSError, RuntimeError):
                 pass
         return {}
 
@@ -186,7 +182,7 @@ class UpdateEngine:
         try:
             from sios.rewind.engine import auto_snapshot_hook
             auto_snapshot_hook("pre_update", label=f"Before update: {unit.unit_id}")
-        except Exception:
+        except (OSError, ValueError, KeyError, TypeError):
             pass
         mode = self.governance.mode
 

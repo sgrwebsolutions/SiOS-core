@@ -11,7 +11,6 @@ import socket
 import subprocess
 import tempfile
 import threading
-import time
 import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path

@@ -12,7 +12,6 @@ import socket
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from sios.privacy.ledger import check_egress_allowed, record_egress
 

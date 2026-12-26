@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -30,7 +29,6 @@ from sios.install.checks import (
     check_ext4_state,
     check_ntfs_state,
     check_power,
-    detect_esp_bootloaders,
     detect_old_os_boot,
 )
 from sios.install.grub import generate_grub_cfg, generate_grub_theme_txt, parse_menu_entries
@@ -40,7 +38,6 @@ from sios.install.planner import (
     DEFAULT_MIN_SIOS_BYTES,
     MIB,
     PartitionInfo,
-    SmartPlan,
     build_smart_plan,
 )
 from sios.install.snapshots import create_snapshot

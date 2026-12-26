@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
-from pathlib import Path
 from typing import Any
 
 from sios.ui.glassform import ASSET_DIR, SPRITES

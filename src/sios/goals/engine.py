@@ -261,6 +261,256 @@ class GoalEngine:
             download_heads_up=heads_up,
         )
 
+    def _execute_single_step(
+        self,
+        plan: GoalPlan,
+        idx: int,
+        total: int,
+        goal_run_id: str,
+        executed: list[dict[str, Any]],
+        journal_ids: list[str],
+        composed_map: dict[str, Any],
+        *,
+        confirm: ConfirmFn | None,
+        on_progress: ProgressFn | None,
+        cancel_check: CancelCheckFn | None,
+        wait_for_signin: SignInWaitFn | None,
+        dry_run: bool,
+        allow_reboot_pause: bool,
+    ) -> GoalExecutionResult | None:
+        intent = plan.intent
+        step = plan.steps[idx]
+        step_num = idx + 1
+
+        # Clean midway cancellation check
+        if cancel_check is not None and cancel_check():
+            if not dry_run:
+                save_goal_run(
+                    goal_run_id,
+                    plan,
+                    next_step_index=idx,
+                    status="cancelled",
+                    steps_executed=executed,
+                    journal_ids=journal_ids,
+                )
+                try:
+                    from sios.self_improve.observe import record_signal
+
+                    record_signal("user_cancel", f"goal.{plan.intent.goal_id}", ok=False)
+                except (ImportError, OSError, RuntimeError):
+                    pass
+            return GoalExecutionResult(
+                ok=False,
+                goal_id=intent.goal_id,
+                target=intent.target,
+                end_state_reached=False,
+                summary="Cancelled cleanly. You can undo earlier steps anytime.",
+                steps_executed=executed,
+                journal_ids=journal_ids,
+                warnings=list(plan.warnings),
+                cancelled=True,
+                goal_run_id=goal_run_id,
+            )
+
+        if step.requires_confirmation:
+            prompt = f"{step.title}. {step.confirmation_reason}".strip()
+            approved = confirm(prompt) if confirm is not None else False
+            if not approved:
+                return GoalExecutionResult(
+                    ok=False,
+                    goal_id=intent.goal_id,
+                    target=intent.target,
+                    end_state_reached=False,
+                    summary=f"Stopped before '{step.title}' because confirmation was declined.",
+                    steps_executed=executed,
+                    journal_ids=journal_ids,
+                    warnings=list(plan.warnings),
+                    blockers=[f"Declined confirmation for: {step.title}"],
+                    ready_title=intent.ready_title,
+                    ready_primary_label=intent.ready_primary_label,
+                    ready_secondary_label=intent.ready_secondary_label,
+                    goal_run_id=goal_run_id,
+                )
+
+        if on_progress is not None:
+            on_progress(step_num, total, step.working_text, round(step_num / total, 2))
+
+        if dry_run:
+            executed.append({"step_id": step.id, "title": step.title, "ok": True, "detail": "dry-run"})
+            return None
+
+        # Execute primary provider, then try fallback_recipes if it fails ("Never a dead end")
+        ok, detail, undo = self.system.execute_action(
+            step.action, {**step.params, "_recipe_id": step.recipe_id}
+        )
+        used_title = step.title
+        if not ok and step.fallback_recipes:
+            for fb in step.fallback_recipes:
+                fb_ok, fb_detail, fb_undo = self.system.execute_action(
+                    str(fb["action"]), {**dict(fb.get("params") or {}), "_recipe_id": str(fb.get("id", ""))}
+                )
+                if fb_ok:
+                    ok, detail, undo = fb_ok, fb_detail, fb_undo
+                    used_title = str(fb.get("title") or step.title)
+                    break
+
+        # Account handoff: after opening official sign-in, wait via probe polling or user button
+        if ok and step.action == "account_signin":
+            account = str(step.params.get("account") or "")
+            uri = str(step.params.get("uri") or "")
+            signed_in = self.system.is_account_signed_in(account)
+            if not signed_in and wait_for_signin is not None:
+                signed_in = bool(wait_for_signin(account, uri))
+                if signed_in:
+                    self.system.mark_account_signed_in(account)
+            if not signed_in:
+                # Poll briefly in case sign-in completes asynchronously
+                for _ in range(3):
+                    if self.system.is_account_signed_in(account):
+                        signed_in = True
+                        break
+                    time.sleep(0.01)
+            if not signed_in:
+                handoff_msg = (
+                    f"{account.title()} is installed and ready. Please sign in to {account.title()} "
+                    f"in the official window ({uri}) — SiOS never stores your password. "
+                    f"Once you're signed in, SiOS will continue."
+                )
+                executed.append(
+                    {
+                        "step_id": step.id,
+                        "title": used_title,
+                        "ok": True,
+                        "detail": handoff_msg,
+                        "reprobed_satisfied": False,
+                        "awaiting_signin": True,
+                    }
+                )
+                save_goal_run(
+                    goal_run_id,
+                    plan,
+                    next_step_index=idx,
+                    status="awaiting_signin",
+                    steps_executed=executed,
+                    journal_ids=journal_ids,
+                )
+                return GoalExecutionResult(
+                    ok=True,
+                    goal_id=intent.goal_id,
+                    target=intent.target,
+                    end_state_reached=False,
+                    summary=handoff_msg,
+                    steps_executed=executed,
+                    journal_ids=journal_ids,
+                    warnings=list(plan.warnings),
+                    ready_title=f"Sign in to {account.title()} to continue.",
+                    ready_primary_label=f"Open {account.title()}",
+                    ready_secondary_label="Later",
+                    goal_run_id=goal_run_id,
+                    awaiting_signin=True,
+                )
+            ok = True
+
+        if ok and undo is not None:
+            entry = journal.record(
+                f"goal:{step.action}",
+                used_title,
+                undo,
+                request=intent.raw_text,
+                meta={
+                    "goal_run_id": goal_run_id,
+                    "goal_id": intent.goal_id,
+                    "goal_target": intent.target,
+                },
+            )
+            journal_ids.append(entry["id"])
+
+        reprobe, _, _, _ = probe_and_select(step.capability, intent, self.system, {}, {})
+        executed.append(
+            {
+                "step_id": step.id,
+                "title": used_title,
+                "ok": ok,
+                "detail": detail,
+                "reprobed_satisfied": reprobe.satisfied,
+            }
+        )
+
+        if not ok:
+            plain_msg, alts = _plain_alternatives(intent, step.title)
+            save_goal_run(
+                goal_run_id,
+                plan,
+                next_step_index=idx,
+                status="failed",
+                steps_executed=executed,
+                journal_ids=journal_ids,
+            )
+            try:
+                from sios.self_improve.observe import record_signal
+
+                record_signal("goal_failure", f"goal.{plan.intent.goal_id}", ok=False, error_code=str(plain_msg)[:120])
+            except (ImportError, OSError, ValueError):
+                pass
+            return GoalExecutionResult(
+                ok=False,
+                goal_id=intent.goal_id,
+                target=intent.target,
+                end_state_reached=False,
+                summary=plain_msg,
+                steps_executed=executed,
+                journal_ids=journal_ids,
+                warnings=list(plan.warnings),
+                blockers=[plain_msg],
+                ready_title=intent.ready_title,
+                ready_primary_label=intent.ready_primary_label,
+                ready_secondary_label=intent.ready_secondary_label,
+                goal_run_id=goal_run_id,
+                alternatives=alts,
+            )
+
+        # If this was a composed recipe and the end-state probe passed, keep it as a learned recipe!
+        if step.recipe_id in composed_map and (reprobe.satisfied or ok):
+            rec = CapabilityRecipe.from_dict(composed_map[step.recipe_id])
+            save_learned_recipe(rec)
+            register_recipe(rec)
+
+        # Persist progress after every step
+        if step.requires_reboot and allow_reboot_pause and (idx + 1) < len(plan.steps):
+            save_goal_run(
+                goal_run_id,
+                plan,
+                next_step_index=idx + 1,
+                status="awaiting_reboot",
+                steps_executed=executed,
+                journal_ids=journal_ids,
+            )
+            return GoalExecutionResult(
+                ok=True,
+                goal_id=intent.goal_id,
+                target=intent.target,
+                end_state_reached=False,
+                summary=f"Restart needed after '{used_title}'. SiOS will resume automatically after reboot.",
+                steps_executed=executed,
+                journal_ids=journal_ids,
+                warnings=list(plan.warnings),
+                ready_title="Restart to continue setup.",
+                ready_primary_label="Restart now",
+                ready_secondary_label="Later",
+                goal_run_id=goal_run_id,
+                awaiting_reboot=True,
+            )
+
+        save_goal_run(
+            goal_run_id,
+            plan,
+            next_step_index=idx + 1,
+            status="running",
+            steps_executed=executed,
+            journal_ids=journal_ids,
+        )
+        return None
+
     def execute(
         self,
         plan: GoalPlan,
@@ -338,239 +588,17 @@ class GoalEngine:
             from sios.rewind.engine import auto_snapshot_hook
             if intent.goal_id != "rewind_system":
                 auto_snapshot_hook("pre_action", label=f"Before goal: {intent.raw_text[:60]}")
-        except Exception:
+        except (ImportError, OSError, ValueError):
             pass
         for idx in range(start_index, len(plan.steps)):
-            step = plan.steps[idx]
-            step_num = idx + 1
-
-            # Clean midway cancellation check
-            if cancel_check is not None and cancel_check():
-                if not dry_run:
-                    save_goal_run(
-                        goal_run_id,
-                        plan,
-                        next_step_index=idx,
-                        status="cancelled",
-                        steps_executed=executed,
-                        journal_ids=journal_ids,
-                    )
-                    try:
-                        from sios.self_improve.observe import record_signal
-
-                        record_signal("user_cancel", f"goal.{plan.intent.goal_id}", ok=False)
-                    except Exception:
-                        pass
-                return GoalExecutionResult(
-                    ok=False,
-                    goal_id=intent.goal_id,
-                    target=intent.target,
-                    end_state_reached=False,
-                    summary="Cancelled cleanly. You can undo earlier steps anytime.",
-                    steps_executed=executed,
-                    journal_ids=journal_ids,
-                    warnings=list(plan.warnings),
-                    cancelled=True,
-                    goal_run_id=goal_run_id,
-                )
-
-            if step.requires_confirmation:
-                prompt = f"{step.title}. {step.confirmation_reason}".strip()
-                approved = confirm(prompt) if confirm is not None else False
-                if not approved:
-                    return GoalExecutionResult(
-                        ok=False,
-                        goal_id=intent.goal_id,
-                        target=intent.target,
-                        end_state_reached=False,
-                        summary=f"Stopped before '{step.title}' because confirmation was declined.",
-                        steps_executed=executed,
-                        journal_ids=journal_ids,
-                        warnings=list(plan.warnings),
-                        blockers=[f"Declined confirmation for: {step.title}"],
-                        ready_title=intent.ready_title,
-                        ready_primary_label=intent.ready_primary_label,
-                        ready_secondary_label=intent.ready_secondary_label,
-                        goal_run_id=goal_run_id,
-                    )
-
-            if on_progress is not None:
-                on_progress(step_num, total, step.working_text, round(step_num / total, 2))
-
-            if dry_run:
-                executed.append({"step_id": step.id, "title": step.title, "ok": True, "detail": "dry-run"})
-                continue
-
-            # Execute primary provider, then try fallback_recipes if it fails ("Never a dead end")
-            ok, detail, undo = self.system.execute_action(
-                step.action, {**step.params, "_recipe_id": step.recipe_id}
+            early = self._execute_single_step(
+                plan, idx, total, goal_run_id, executed, journal_ids, composed_map,
+                confirm=confirm, on_progress=on_progress, cancel_check=cancel_check,
+                wait_for_signin=wait_for_signin, dry_run=dry_run,
+                allow_reboot_pause=allow_reboot_pause,
             )
-            used_title = step.title
-            if not ok and step.fallback_recipes:
-                for fb in step.fallback_recipes:
-                    fb_ok, fb_detail, fb_undo = self.system.execute_action(
-                        str(fb["action"]), {**dict(fb.get("params") or {}), "_recipe_id": str(fb.get("id", ""))}
-                    )
-                    if fb_ok:
-                        ok, detail, undo = fb_ok, fb_detail, fb_undo
-                        used_title = str(fb.get("title") or step.title)
-                        break
-
-            # Account handoff: after opening official sign-in, wait via probe polling or user button
-            if ok and step.action == "account_signin":
-                account = str(step.params.get("account") or "")
-                uri = str(step.params.get("uri") or "")
-                signed_in = self.system.is_account_signed_in(account)
-                if not signed_in and wait_for_signin is not None:
-                    signed_in = bool(wait_for_signin(account, uri))
-                    if signed_in:
-                        self.system.mark_account_signed_in(account)
-                if not signed_in:
-                    # Poll briefly in case sign-in completes asynchronously
-                    for _ in range(3):
-                        if self.system.is_account_signed_in(account):
-                            signed_in = True
-                            break
-                        time.sleep(0.01)
-                if not signed_in:
-                    handoff_msg = (
-                        f"{account.title()} is installed and ready. Please sign in to {account.title()} "
-                        f"in the official window ({uri}) — SiOS never stores your password. "
-                        f"Once you're signed in, SiOS will continue."
-                    )
-                    executed.append(
-                        {
-                            "step_id": step.id,
-                            "title": used_title,
-                            "ok": True,
-                            "detail": handoff_msg,
-                            "reprobed_satisfied": False,
-                            "awaiting_signin": True,
-                        }
-                    )
-                    save_goal_run(
-                        goal_run_id,
-                        plan,
-                        next_step_index=idx,
-                        status="awaiting_signin",
-                        steps_executed=executed,
-                        journal_ids=journal_ids,
-                    )
-                    return GoalExecutionResult(
-                        ok=True,
-                        goal_id=intent.goal_id,
-                        target=intent.target,
-                        end_state_reached=False,
-                        summary=handoff_msg,
-                        steps_executed=executed,
-                        journal_ids=journal_ids,
-                        warnings=list(plan.warnings),
-                        ready_title=f"Sign in to {account.title()} to continue.",
-                        ready_primary_label=f"Open {account.title()}",
-                        ready_secondary_label="Later",
-                        goal_run_id=goal_run_id,
-                        awaiting_signin=True,
-                    )
-                ok = True
-
-            if ok and undo is not None:
-                entry = journal.record(
-                    f"goal:{step.action}",
-                    used_title,
-                    undo,
-                    request=intent.raw_text,
-                    meta={
-                        "goal_run_id": goal_run_id,
-                        "goal_id": intent.goal_id,
-                        "goal_target": intent.target,
-                    },
-                )
-                journal_ids.append(entry["id"])
-
-            reprobe, _, _, _ = probe_and_select(step.capability, intent, self.system, {}, {})
-            executed.append(
-                {
-                    "step_id": step.id,
-                    "title": used_title,
-                    "ok": ok,
-                    "detail": detail,
-                    "reprobed_satisfied": reprobe.satisfied,
-                }
-            )
-
-            if not ok:
-                plain_msg, alts = _plain_alternatives(intent, step.title)
-                save_goal_run(
-                    goal_run_id,
-                    plan,
-                    next_step_index=idx,
-                    status="failed",
-                    steps_executed=executed,
-                    journal_ids=journal_ids,
-                )
-                try:
-                    from sios.self_improve.observe import record_signal
-
-                    record_signal("goal_failure", f"goal.{plan.intent.goal_id}", ok=False, error_code=str(msg)[:120])
-                except Exception:
-                    pass
-                return GoalExecutionResult(
-                    ok=False,
-                    goal_id=intent.goal_id,
-                    target=intent.target,
-                    end_state_reached=False,
-                    summary=plain_msg,
-                    steps_executed=executed,
-                    journal_ids=journal_ids,
-                    warnings=list(plan.warnings),
-                    blockers=[plain_msg],
-                    ready_title=intent.ready_title,
-                    ready_primary_label=intent.ready_primary_label,
-                    ready_secondary_label=intent.ready_secondary_label,
-                    goal_run_id=goal_run_id,
-                    alternatives=alts,
-                )
-
-            # If this was a composed recipe and the end-state probe passed, keep it as a learned recipe!
-            if step.recipe_id in composed_map and (reprobe.satisfied or ok):
-                rec = CapabilityRecipe.from_dict(composed_map[step.recipe_id])
-                save_learned_recipe(rec)
-                register_recipe(rec)
-
-            # Persist progress after every step
-            if step.requires_reboot and allow_reboot_pause and (idx + 1) < len(plan.steps):
-                save_goal_run(
-                    goal_run_id,
-                    plan,
-                    next_step_index=idx + 1,
-                    status="awaiting_reboot",
-                    steps_executed=executed,
-                    journal_ids=journal_ids,
-                )
-                return GoalExecutionResult(
-                    ok=True,
-                    goal_id=intent.goal_id,
-                    target=intent.target,
-                    end_state_reached=False,
-                    summary=f"Restart needed after '{used_title}'. SiOS will resume automatically after reboot.",
-                    steps_executed=executed,
-                    journal_ids=journal_ids,
-                    warnings=list(plan.warnings),
-                    ready_title="Restart to continue setup.",
-                    ready_primary_label="Restart now",
-                    ready_secondary_label="Later",
-                    goal_run_id=goal_run_id,
-                    awaiting_reboot=True,
-                )
-
-            save_goal_run(
-                goal_run_id,
-                plan,
-                next_step_index=idx + 1,
-                status="running",
-                steps_executed=executed,
-                journal_ids=journal_ids,
-            )
+            if early is not None:
+                return early
 
         if not dry_run:
             save_goal_run(

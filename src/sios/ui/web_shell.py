@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import mimetypes
-import os
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -532,6 +531,27 @@ class BreathShellServer:
                     from sios.files.organizer import plan_folder_cleanup
 
                     self._send_json(200, plan_folder_cleanup(str(data.get("folder", str(bridge.base_dir)))))
+                elif path == "/api/preview":
+                    from sios.core.preview import PlannedFileOp, build_file_preview
+
+                    raw_ops = data.get("ops") if isinstance(data.get("ops"), list) else []
+                    planned = [
+                        PlannedFileOp(
+                            op=str(item.get("op", "modify")),  # type: ignore[arg-type]
+                            path=str(item.get("path", "")),
+                            new_content=item.get("new_content"),
+                            destination=item.get("destination"),
+                            reason=str(item.get("reason", "")),
+                        )
+                        for item in raw_ops
+                        if isinstance(item, dict) and item.get("path")
+                    ]
+                    prev = build_file_preview(
+                        planned,
+                        title=str(data.get("title") or "Planned file changes"),
+                        rewind_base_dir=bridge.base_dir,
+                    )
+                    self._send_json(200, {"ok": True, "preview": prev.to_dict()})
                 elif path == "/api/app-maker":
                     self._send_json(200, {"ok": True, "status": "scaffolded", "app": str(data.get("description", "Quick Note"))})
                 else:

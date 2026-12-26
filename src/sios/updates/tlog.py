@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from sios.ants.packet import canonical
-from sios.ants.signing import Signer, verify_signature
+from sios.ants.signing import Signer
 from sios.updates.tuf import iso_utc, utc_now
 
 

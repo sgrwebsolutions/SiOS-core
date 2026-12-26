@@ -118,7 +118,7 @@ class PrivacyLedger:
                     self._seq = int(rec.get("seq", self._seq))
                     self._last_hash = str(rec.get("entry_hash", self._last_hash))
                     self._total_bytes += int(rec.get("bytes_sent", 0))
-        except Exception:
+        except (ValueError, TypeError, KeyError):
             pass
 
     def record_outgoing(

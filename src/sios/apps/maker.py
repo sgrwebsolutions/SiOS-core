@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from sios import journal as sios_journal
-from sios.goals.sandbox import check_script_safety, run_script_in_sandbox
+from sios.goals.sandbox import check_script_safety
 from sios.paths import ensure_home, sios_home
-from sios.apps.finder import AppDiscoveryResult, discover_apps, detect_template, detect_template_with_confidence
+from sios.apps.finder import detect_template, detect_template_with_confidence
 from sios.apps.templates import ACCENT_COLORS, SUPPORTED_TEMPLATES, render_app_files
 
 

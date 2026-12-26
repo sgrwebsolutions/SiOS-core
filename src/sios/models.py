@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import tempfile
@@ -189,7 +188,7 @@ def pick_model_for_hardware(
                 best_id = ranked[0][0].id
                 if best_id in specs:
                     return specs[best_id]
-        except Exception:
+        except (ImportError, OSError, ValueError):
             pass
 
     # Fallback mapping for explicit tier/ram overrides and legacy manifests
@@ -230,7 +229,7 @@ def _default_comfort_allows() -> bool:
 
         budget = compute(sample())
         return bool(budget.allow_background)
-    except Exception:
+    except (ImportError, OSError, ValueError):
         return True
 
 
@@ -239,7 +238,7 @@ def is_online(url: str = "https://huggingface.co", timeout: float = 4.0) -> bool
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return 200 <= resp.status < 500
-    except Exception:
+    except (OSError, ValueError, TimeoutError):
         return False
 
 
@@ -371,7 +370,7 @@ def _log_to_journal(action: str, summary: str, details: dict[str, Any]) -> None:
         from sios.journal import record
 
         record(action=action, summary=summary, undo=None, details=details)
-    except Exception:
+    except (ImportError, OSError, ValueError):
         pass
 
 
@@ -398,7 +397,7 @@ def fetch_first_boot_model(
             from sios.llm import ollama_models
 
             installed_models = ollama_models() or []
-        except Exception:
+        except (OSError, ValueError, RuntimeError):
             installed_models = []
 
     if spec.name in installed_models:

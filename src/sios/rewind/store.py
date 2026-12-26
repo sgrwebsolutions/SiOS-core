@@ -112,7 +112,7 @@ def detect_filesystem(path: Path) -> str:
             fs = proc.stdout.strip().lower()
             if fs:
                 return fs
-    except Exception:
+    except (OSError, ValueError):
         pass
     # Fallback: parse /proc/mounts for longest prefix match
     try:
@@ -128,7 +128,7 @@ def detect_filesystem(path: Path) -> str:
                         best_len = len(mp)
                         best_fs = fstype.lower()
         return best_fs
-    except Exception:
+    except (OSError, ValueError):
         return "unknown"
 
 
@@ -231,7 +231,7 @@ class RewindStore:
             return {"roots": {}, "files": {}, "skipped_private": []}
         try:
             return json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError, TypeError):
             return {"roots": {}, "files": {}, "skipped_private": []}
 
     def blob_path(self, sha256: str) -> Path:
@@ -271,7 +271,7 @@ class RewindStore:
             return None
         try:
             return json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError, TypeError):
             return None
 
     def create_snapshot(

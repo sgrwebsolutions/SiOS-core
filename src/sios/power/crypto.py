@@ -9,9 +9,7 @@ Both modes enforce `WIRE_MAGIC = b"SPW1"`, reject plaintext downgrade, and rejec
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
-import os
 import secrets
 import socket
 import struct

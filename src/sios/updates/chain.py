@@ -15,7 +15,7 @@ Zero-mining, zero-energy-waste consensus between SiOS peers:
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from sios.ants import TIERS

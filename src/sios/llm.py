@@ -575,7 +575,7 @@ class OllamaLLM:
                 from sios.config import load_config
 
                 tier = (load_config().get("adaptive") or {}).get("tier")
-            except Exception:
+            except (ImportError, OSError, ValueError):
                 tier = None
             installed = ollama_models(self.base) or [self.model]
             placement = choose(
@@ -599,7 +599,7 @@ class OllamaLLM:
             self.last_budget = budget.to_dict()
             self.last_placement = placement.to_dict()
             enforce.tune_ollama(budget, self.base)
-        except Exception:
+        except (ImportError, OSError, RuntimeError):
             pass
         return options, keep_alive
 
@@ -626,7 +626,7 @@ class OllamaLLM:
                 from sios.comfort.toolpick import pick
 
                 tools = pick(convo, tools)
-            except Exception:
+            except (ImportError, OSError, ValueError):
                 pass
         options, keep_alive = self._plan()
         if max_tokens is not None:
@@ -713,7 +713,7 @@ class OllamaLLM:
             from sios.brain.adapters import clean_model_output
 
             content = clean_model_output(content, self.model, json_mode=json_mode)
-        except Exception:
+        except (ImportError, OSError, ValueError):
             pass
         if not calls and content.startswith("{") and "tool_calls" in content:
             return _parse_model_json(content, self.name)
@@ -751,7 +751,7 @@ def select_backend(force: str | None = None) -> LLMBackend:
             if brain_state_path().is_file():
                 bstate = load_brain_state()
                 model = str(bstate.get("pinned_model") or bstate.get("active_model") or "")
-        except Exception:
+        except (ImportError, OSError, ValueError):
             pass
     ollama_base = base_url.removesuffix("/v1") if base_url and choice == "ollama" else OLLAMA_BASE
 
@@ -796,7 +796,7 @@ def select_backend(force: str | None = None) -> LLMBackend:
             from sios.hardware import adapt, detect_hardware
 
             adaptive = adapt(detect_hardware()).to_dict()
-        except Exception:
+        except (ImportError, OSError, ValueError):
             adaptive = {}
     backend = ollama_backend(require_enabled=True)
     if backend:

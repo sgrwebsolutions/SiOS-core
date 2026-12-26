@@ -31,7 +31,6 @@ from sios.ants.signing import Signer, load_or_create, verify_signature
 from sios.backup.erasure import Shard, decode_shards, encode_shards
 from sios.backup.keys import (
     BackupKeyMaterial,
-    RECOVERY_WARNING,
     decode_recovery_phrase,
     derive_subkeys,
     encode_recovery_phrase,
@@ -452,7 +451,7 @@ class BackupEngine:
             return None
         try:
             return decode_shards(shards)
-        except Exception:
+        except (ValueError, KeyError, OSError):
             return None
 
     # ---------------------------------------------------------------- backup
@@ -758,7 +757,7 @@ class BackupEngine:
                 if blob is not None:
                     try:
                         plain = self._decrypt_chunk(cid, blob)
-                    except Exception:
+                    except (InvalidTag, ValueError, OSError):
                         plain = None
                 if plain is None and allow_ants_fallback and cfg.get("ants_peers_enabled"):
                     recovered_blob = self._load_chunk_from_ants_peers(cid, cfg)

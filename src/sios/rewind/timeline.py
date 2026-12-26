@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
 
 from sios import journal as sios_journal
@@ -77,7 +77,7 @@ def _parse_iso_epoch(ts: str) -> float:
         if dt.tzinfo is None:
             dt = dt.astimezone()
         return dt.timestamp()
-    except Exception:
+    except (ValueError, TypeError, OverflowError):
         return 0.0
 
 

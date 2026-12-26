@@ -135,7 +135,7 @@ def is_secret_read_path(path: Path | str) -> tuple[bool, str]:
                 return True, f"Blocked SiOS key store: {sub}"
             except ValueError:
                 pass
-    except Exception:
+    except (OSError, ValueError):
         pass
 
     low_name = real.name.lower()

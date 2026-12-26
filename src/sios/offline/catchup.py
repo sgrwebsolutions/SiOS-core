@@ -9,7 +9,6 @@ from typing import Any, Callable
 
 from sios.offline.config import (
     ConnectionProfile,
-    OfflineSettings,
     load_offline_settings,
     save_offline_settings,
 )

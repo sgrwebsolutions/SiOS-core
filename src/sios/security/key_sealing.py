@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -226,7 +225,7 @@ class KeySealManager:
             salt = base64.b64decode(envelope["kdf"]["salt_b64"])
             nonce = base64.b64decode(envelope["nonce_b64"])
             ct = base64.b64decode(envelope["ciphertext_b64"])
-        except Exception as exc:
+        except (KeyError, ValueError, TypeError) as exc:
             raise KeyUnsealError("Corrupted sealed key envelope") from exc
 
         kek = self._derive_kek(salt)
@@ -285,7 +284,7 @@ class KeySealManager:
                 label=f"Key rotation: {key_name}",
             )
             rewind_id = snap.id
-        except Exception:
+        except (OSError, ImportError, RuntimeError):
             pass
         env = self.seal_key(key_name, new_raw_key, purpose=purpose)
         return {"ok": True, "sealed_path": str(env), "rewind_snapshot_id": rewind_id, "backend": self.backend_name}

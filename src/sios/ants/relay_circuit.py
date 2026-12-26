@@ -176,7 +176,7 @@ class RelayCircuitManager:
             return None, "sender not a member of circuit"
         try:
             raw = base64.b64decode(frame_b64.encode("ascii"), validate=True)
-        except Exception:
+        except (ValueError, TypeError):
             return None, "invalid base64 frame"
         if len(raw) > MAX_RELAY_FRAME_BYTES:
             return None, "frame exceeds relay limit"

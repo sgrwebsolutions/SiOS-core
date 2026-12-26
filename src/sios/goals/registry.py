@@ -272,19 +272,14 @@ def _pref(key: str, answers: dict[str, str]) -> str | None:
     return get_preference(key)
 
 
-def probe_and_select(
+def _probe_audio_and_web(
     capability: str,
     intent: GoalIntent,
     system: Any,
     answers: dict[str, str],
     ctx: dict[str, Any],
-) -> tuple[ProbeResult, PlanStep | None, list[str], PreferenceQuestion | None]:
-    """Probe one capability.
-
-    Returns (probe_result, optional_step, required_sub_capabilities, optional_preference_question).
-    """
-    hw = system.hardware_profile()
-
+    hw: Any,
+) -> tuple[ProbeResult, PlanStep | None, list[str], PreferenceQuestion | None] | None:
     # ---- Audio stack ----
     if capability == "audio_ready":
         st = system.audio_status()
@@ -480,6 +475,17 @@ def probe_and_select(
         )
         return ProbeResult("web_launch", False, "Ready to open URL"), step, ["browser"], None
 
+    return None
+
+
+def _probe_gaming_and_hw(
+    capability: str,
+    intent: GoalIntent,
+    system: Any,
+    answers: dict[str, str],
+    ctx: dict[str, Any],
+    hw: Any,
+) -> tuple[ProbeResult, PlanStep | None, list[str], PreferenceQuestion | None] | None:
     # ---- Gaming autopilot capabilities ----
     if capability == "disk_space":
         game = _ensure_game_context(intent, system, ctx, answers)
@@ -695,6 +701,17 @@ def probe_and_select(
         )
         return ProbeResult("hw_peripheral_ready", False, f"{sub} autopilot check"), step, [], None
 
+    return None
+
+
+def _probe_peripherals_and_comms(
+    capability: str,
+    intent: GoalIntent,
+    system: Any,
+    answers: dict[str, str],
+    ctx: dict[str, Any],
+    hw: Any,
+) -> tuple[ProbeResult, PlanStep | None, list[str], PreferenceQuestion | None] | None:
     # ---- Printing ----
     if capability == "cups_service":
         st = system.printer_status()
@@ -817,6 +834,17 @@ def probe_and_select(
         ctx["alternatives"] = alts
         return ProbeResult("impossible_check", False, reason, blocker=reason), None, [], None
 
+    return None
+
+
+def _probe_docs_and_sios_features(
+    capability: str,
+    intent: GoalIntent,
+    system: Any,
+    answers: dict[str, str],
+    ctx: dict[str, Any],
+    hw: Any,
+) -> tuple[ProbeResult, PlanStep | None, list[str], PreferenceQuestion | None] | None:
     # ---- DOCX document viewer & opener ----
     if capability == "docx_viewer":
         found = system.has_any_package(["docx2txt", "pandoc", "libreoffice-writer"])
@@ -1018,7 +1046,7 @@ def probe_and_select(
                 pv = eng.preview(raw_req, scope=scope, scope_target=scope_target, keep_newer_files=keep_newer)
                 preview_note = pv.summary
                 big = pv.requires_confirmation
-        except Exception:
+        except (ImportError, OSError, ValueError):
             pass
         step_title = (
             "Undo the last rewind"
@@ -1045,6 +1073,17 @@ def probe_and_select(
         )
         return ProbeResult("rewind_state", False, preview_note or f"Ready to rewind {scope}"), step, [], None
 
+    return None
+
+
+def _probe_media_archive_and_fallback(
+    capability: str,
+    intent: GoalIntent,
+    system: Any,
+    answers: dict[str, str],
+    ctx: dict[str, Any],
+    hw: Any,
+) -> tuple[ProbeResult, PlanStep | None, list[str], PreferenceQuestion | None] | None:
     if capability == "video_convert":
         src = str(intent.params.get("source") or intent.target)
         dst = str(intent.params.get("output") or str(Path(src).with_suffix(".mp4")))
@@ -1120,6 +1159,29 @@ def probe_and_select(
         if rec.capability == capability:
             return ProbeResult(capability, False, f"Using learned recipe {rec.id}"), _step_from_recipe(rec), list(rec.requires), None
     return ProbeResult(capability, False, f"No built-in recipe for capability '{capability}'"), None, [], None
+
+
+def probe_and_select(
+    capability: str,
+    intent: GoalIntent,
+    system: Any,
+    answers: dict[str, str],
+    ctx: dict[str, Any],
+) -> tuple[ProbeResult, PlanStep | None, list[str], PreferenceQuestion | None]:
+    """Probe one capability across domain probers."""
+    hw = system.hardware_profile()
+    for prober in (
+        _probe_audio_and_web,
+        _probe_gaming_and_hw,
+        _probe_peripherals_and_comms,
+        _probe_docs_and_sios_features,
+    ):
+        hit = prober(capability, intent, system, answers, ctx, hw)
+        if hit is not None:
+            return hit
+    res = _probe_media_archive_and_fallback(capability, intent, system, answers, ctx, hw)
+    assert res is not None
+    return res
 
 
 def _step_from_recipe(

@@ -13,7 +13,7 @@ try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 
     HAVE_CRYPTOGRAPHY = True
-except Exception:  # pragma: no cover - minimal minbase chroot without python3-cryptography
+except ImportError:  # pragma: no cover - minimal minbase chroot without python3-cryptography
     HAVE_CRYPTOGRAPHY = False
     InvalidTag = ValueError  # type: ignore[assignment,misc]
     X25519PrivateKey = None  # type: ignore[assignment,misc]

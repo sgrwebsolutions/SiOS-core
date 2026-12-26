@@ -26,29 +26,7 @@ def _detect_lang(text: str) -> str:
     return detect_spoken_language(text).language
 
 
-def parse_goal_intent(sentence: str) -> GoalIntent | None:
-    """Turn a user sentence into a concrete GoalIntent, or None if not a goal."""
-    raw = (sentence or "").strip()
-    if not raw:
-        return None
-    lower = raw.lower()
-    lang = _detect_lang(raw)
-
-    # -1. Pre-parse safety gate (MUST run before URL/file matching so unsafe requests never execute)
-    unsafe = check_unsafe_goal(raw, lang)
-    if unsafe is not None:
-        return unsafe
-
-    # -0.5. Broadened impossible / OS-exclusive goal check (EN/FR/RU)
-    imposs = check_impossible_goal(raw, lang)
-    if imposs is not None:
-        return imposs
-
-    # -0.25. Ambiguous goal check (asks ONE clarifying question only when truly underspecified)
-    ambig = check_ambiguous_goal(raw, lang)
-    if ambig is not None:
-        return ambig
-
+def _parse_system_and_impossible_intent(raw: str, lower: str, lang: str) -> GoalIntent | None:
     # 0. Deliberately impossible or OS-exclusive goals (honest alternative, never a dead end)
     if re.search(r"\b(final cut pro|xcode|logic pro)\b", lower):
         return GoalIntent(
@@ -219,6 +197,10 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_secondary_label="Sessions",
         )
     # 0a5. Weeks Offline, Then Catch Up (EN / FR / RU)
+    return None
+
+
+def _parse_media_and_archive_intent(raw: str, lower: str, lang: str) -> GoalIntent | None:
     if re.search(
         r"(?:going to sea|prepare for offline|offline readiness|catch up (?:now|updates)|"
         r"i have \d+\s*(?:gb|mb) this week|data budget|ship lan|" 
@@ -372,6 +354,10 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
             ready_secondary_label="Test sound",
         )
 
+    return None
+
+
+def _parse_desktop_and_comms_intent(raw: str, lower: str, lang: str) -> GoalIntent | None:
     # 1.5. Hardware Autopilot goals: Wi-Fi, GPU for games, Bluetooth/webcam/drivers (EN / FR / RU)
     if re.search(
         r"\b(?:(?:my\s+)?(?:wi-?fi)\s+(?:doesn'?t|does\s+not|won'?t)\s+work|fix\s+(?:my\s+)?wi-?fi|wi-?fi\s+(?:not\s+connecting|driver|firmware)"
@@ -498,11 +484,10 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
         )
 
     # 3.5. Generic composable tool graph & multi-step goals (runs before URL/file fallbacks
-    #      so e.g. 'download YouTube audio' or 'shrink photo.jpg' aren't hijacked by open_web/open_file)
-    generic = parse_generic_or_multistep_goal(raw, lang)
-    if generic is not None:
-        return generic
+    return None
 
+
+def _parse_web_play_and_file_intent(raw: str, lower: str, lang: str) -> GoalIntent | None:
     # 4. Open / watch a web page or video URL (EN / FR / RU)
     m_url = URL_RE.search(raw)
     if m_url or re.search(r"\b(?:watch|open\s+(?:youtube|netflix|twitch|google|wikipedia)|ouvre\s+(?:youtube|google)|открой\s+сайт)\b", lower):
@@ -657,3 +642,28 @@ def parse_goal_intent(sentence: str) -> GoalIntent | None:
         )
 
     return None
+
+
+def parse_goal_intent(sentence: str) -> GoalIntent | None:
+    """Turn a user sentence into a concrete GoalIntent, or None if not a goal."""
+    raw = (sentence or "").strip()
+    if not raw:
+        return None
+    lower = raw.lower()
+    lang = _detect_lang(raw)
+    for gate in (check_unsafe_goal, check_impossible_goal, check_ambiguous_goal):
+        gated = gate(raw, lang)
+        if gated is not None:
+            return gated
+    for parser in (
+        _parse_system_and_impossible_intent,
+        _parse_media_and_archive_intent,
+        _parse_desktop_and_comms_intent,
+    ):
+        hit = parser(raw, lower, lang)
+        if hit is not None:
+            return hit
+    generic = parse_generic_or_multistep_goal(raw, lang)
+    if generic is not None:
+        return generic
+    return _parse_web_play_and_file_intent(raw, lower, lang)

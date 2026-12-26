@@ -347,7 +347,7 @@ def _validate_body(op: str, body: dict[str, Any]) -> tuple[bool, str]:
             return False, "RELAY_DATA.frame_b64 invalid"
         try:
             raw_f = base64.b64decode(fb.encode("ascii"), validate=True)
-        except Exception:
+        except (ValueError, TypeError):
             return False, "RELAY_DATA.frame_b64 not valid base64"
         if not raw_f.startswith(b"ANT3"):
             return False, "RELAY_DATA.frame_b64 must contain an ANT3 encrypted frame"
@@ -408,7 +408,7 @@ def decode_wire_message(
         return None, f"frame size {len(raw)} outside 1..{MAX_UDP_FRAME_BYTES}"
     try:
         msg = json.loads(raw.decode("utf-8"))
-    except Exception:
+    except (ValueError, UnicodeDecodeError, TypeError):
         return None, "frame is not valid UTF-8 JSON"
     ok, why = validate_wire_message(msg, direction="in", check_sig=check_sig, check_time=check_time, now=now)
     if not ok:
