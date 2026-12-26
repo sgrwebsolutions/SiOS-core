@@ -751,6 +751,67 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_memory_get(self, path: str, parsed_query: str) -> bool:
+        if path == "/api/memory/live":
+            from sios.ui.memory_api import get_memory_live
+
+            status, payload = get_memory_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/memory/search":
+            from sios.ui.memory_api import search_memory_live
+
+            qs = parse_qs(parsed_query)
+            query = str((qs.get("q") or [""])[0])
+            kind = str((qs.get("kind") or [""])[0]) or None
+            try:
+                limit = int((qs.get("limit") or ["25"])[0])
+            except ValueError:
+                limit = 25
+            status, payload = search_memory_live(self.bridge.base_dir, query, kind=kind, limit=limit)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_memory_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/memory/export":
+            from sios.ui.memory_api import export_memory_bundle
+
+            status, payload = export_memory_bundle(
+                self.bridge.base_dir,
+                source_model=str(data.get("source_model") or ""),
+                filename=str(data.get("filename") or ""),
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/memory/import":
+            from sios.ui.memory_api import import_memory_bundle_gated
+
+            status, payload = import_memory_bundle_gated(
+                self.bridge.base_dir,
+                bundle_path=str(data.get("bundle_path") or ""),
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                target_model=str(data.get("target_model") or ""),
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/memory/clear":
+            from sios.ui.memory_api import clear_memory_gated
+
+            status, payload = clear_memory_gated(
+                self.bridge.base_dir,
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _read_json(self) -> dict[str, Any] | None:
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -963,6 +1024,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = get_offline_queue(self.bridge.base_dir)
             self._send_json(status, payload)
             return
+        if self._handle_memory_get(path, parsed.query):
+            return
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
@@ -986,6 +1049,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_confirm_post(path, data):
             return
         if self._handle_backup_phone_offline_post(path, data):
+            return
+        if self._handle_memory_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
@@ -1217,6 +1282,24 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = revoke_phone_device_gated(
                 self.bridge.base_dir,
                 device_id=device_id,
+                confirmed=(body_data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(body_data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return
+        if path.startswith("/api/memory/item/"):
+            from sios.ui.memory_api import delete_memory_item_gated
+
+            item_id = path[len("/api/memory/item/"):].strip("/")
+            body_data = self._read_json()
+            if body_data is None:
+                self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
+                return
+            status, payload = delete_memory_item_gated(
+                self.bridge.base_dir,
+                item_id=item_id,
                 confirmed=(body_data.get("confirmed") is True),
                 permission_broker=self.bridge.permission_broker,
                 approval_token=self._extract_approval_token(body_data),

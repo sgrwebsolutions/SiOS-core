@@ -475,7 +475,91 @@ def cmd_changes(args: argparse.Namespace) -> int:
 
 
 def cmd_memory(args: argparse.Namespace) -> int:
-    from sios.memory import forget, recall, remember
+    from sios.memory import (
+        AdaptiveMemoryStore,
+        BundleVerificationError,
+        HabitLearner,
+        KnowledgeTransfer,
+        forget,
+        recall,
+        remember,
+    )
+
+    action = getattr(args, "action", None)
+    target = getattr(args, "target", None)
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "status":
+        store = AdaptiveMemoryStore()
+        st = store.stats()
+        habits = HabitLearner(store).detect()
+        kt = KnowledgeTransfer()
+        payload = {"stats": st, "habit_count": len(habits), "key_status": kt.key_status()}
+        if as_json:
+            _print(json.dumps(payload, indent=2))
+        else:
+            _print(f"Adaptive Memory: {st['total_items']} items, {st['total_events']} events, {len(habits)} habits")
+            _print(f"  DB: {st['db_path']} ({st['db_bytes']} bytes)")
+            _print(f"  Signed transfer key: {payload['key_status']['backend']} (sealed={payload['key_status']['sealed']})")
+        return 0
+
+    if action == "search":
+        q = (target or "").strip()
+        store = AdaptiveMemoryStore()
+        matches = [m.to_dict() for m in store.search(q)]
+        if as_json:
+            _print(json.dumps({"query": q, "count": len(matches), "items": matches}, indent=2))
+        elif not matches:
+            _print(f"No adaptive memory matches for '{q}'.")
+        else:
+            for m in matches:
+                _print(f"[{m['kind']}] {m['title']}: {m['content']} (id={m['id']})")
+        return 0
+
+    if action == "habits":
+        store = AdaptiveMemoryStore()
+        habits = [h.to_dict() for h in HabitLearner(store).detect()]
+        if as_json:
+            _print(json.dumps({"count": len(habits), "habits": habits}, indent=2))
+        elif not habits:
+            _print("No repeated habits detected yet.")
+        else:
+            for h in habits:
+                _print(f"- {h['title']} ({h['occurrences']}x, conf {h['confidence']}): {h['suggestion']}")
+        return 0
+
+    if action == "export":
+        if not target:
+            _print("Usage: sios memory export <path>")
+            return 2
+        store = AdaptiveMemoryStore()
+        kt = KnowledgeTransfer()
+        res = kt.export_bundle(store, target, source_model=str(getattr(args, "model", "") or ""))
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(f"Exported signed knowledge bundle: {res['bundle_path']} (sha256={res['content_sha256'][:16]}...)")
+        return 0
+
+    if action == "import":
+        if not target:
+            _print("Usage: sios memory import <path>")
+            return 2
+        store = AdaptiveMemoryStore()
+        kt = KnowledgeTransfer()
+        try:
+            res = kt.import_bundle(store, target, target_model=str(getattr(args, "model", "") or ""))
+        except BundleVerificationError as exc:
+            if as_json:
+                _print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+            else:
+                _print(f"Bundle verification failed: {exc}")
+            return 1
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(f"Imported {res['imported_items']} verified items (sha256={res['content_sha256'][:16]}...).")
+        return 0
 
     if args.forget:
         _print(forget(args.forget))
@@ -1166,9 +1250,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_changes.add_argument("--limit", type=int, default=10)
     p_changes.set_defaults(func=cmd_changes)
 
-    p_mem = sub.add_parser("memory", help="Show, add, or forget what SiOS remembers about you")
+    p_mem = sub.add_parser("memory", help="Show, search, or transfer local adaptive memory and habits")
+    p_mem.add_argument("action", nargs="?", choices=["status", "search", "habits", "export", "import"])
+    p_mem.add_argument("target", nargs="?", help="Search query or bundle file path")
     p_mem.add_argument("--remember")
     p_mem.add_argument("--forget")
+    p_mem.add_argument("--model", default="", help="Optional source/target model id for knowledge transfer")
+    p_mem.add_argument("--json", action="store_true")
     p_mem.set_defaults(func=cmd_memory)
 
     p_hist = sub.add_parser("history", help="Show past tasks")

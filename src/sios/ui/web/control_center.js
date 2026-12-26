@@ -1668,6 +1668,127 @@
   const offlineSyncBtn = $("cc-offline-sync-btn");
   if (offlineSyncBtn) offlineSyncBtn.addEventListener("click", runOfflineCatchup);
 
+  // --- Tab 9: Memory & Habits ---
+  const renderMemoryItems = (items) => {
+    const box = $("cc-memory-items-list");
+    if (!box) return;
+    const list = Array.isArray(items) ? items : [];
+    if (!list.length) {
+      box.replaceChildren(el("p", "cc-empty", "No matching adaptive memory items."));
+      return;
+    }
+    const ul = el("ul", "cc-list");
+    list.forEach((item) => {
+      const li = el("li", "cc-list-item");
+      const row = el("div", "cc-list-row");
+      const left = el("div", "");
+      left.appendChild(el("strong", "", String(item.title || item.key || item.id || "item")));
+      left.appendChild(document.createTextNode(" "));
+      left.appendChild(badge(String(item.kind || "fact"), "ok"));
+      row.appendChild(left);
+
+      const forgetBtn = el("button", "mini-btn", "Forget");
+      forgetBtn.type = "button";
+      forgetBtn.setAttribute("data-memory-forget-id", String(item.id || ""));
+      forgetBtn.addEventListener("click", async () => {
+        const statusEl = $("cc-memory-action-status");
+        try {
+          const tok = await requestTwoStepApproval({
+            action: "memory_delete",
+            target: String(item.id || ""),
+            title: "Forget Memory Item",
+            summary: "Remove '" + String(item.title || item.id) + "' from local adaptive memory (a Rewind checkpoint will be created first).",
+          });
+          if (!tok) return;
+          const res = await fetchJson("/api/memory/item/" + encodeURIComponent(String(item.id || "")), {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ confirmed: true, approval_token: tok }),
+          });
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.className = "cc-status-msg";
+            statusEl.textContent = "Forgot item " + String(res.item_id || item.id)
+              + (res.rewind_snapshot_id ? " • Rewind " + String(res.rewind_snapshot_id) : "");
+          }
+          await loadMemoryLive();
+        } catch (err) {
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.className = "cc-status-msg err";
+            statusEl.textContent = "Forget failed: " + (err && err.message ? err.message : String(err));
+          }
+        }
+      });
+      row.appendChild(forgetBtn);
+      li.appendChild(row);
+      li.appendChild(el("div", "cc-meta", String(item.content || "")));
+      ul.appendChild(li);
+    });
+    box.replaceChildren(ul);
+  };
+
+  const loadMemoryLive = async () => {
+    const metricsBox = $("cc-memory-metrics");
+    const habitsBox = $("cc-memory-habits-list");
+    const transferBox = $("cc-memory-transfer-meta");
+    if (!metricsBox) return;
+    try {
+      const data = await fetchJson("/api/memory/live");
+      const stats = data.stats || {};
+      const byKind = stats.by_kind || {};
+      const habits = Array.isArray(data.habits) ? data.habits : [];
+      const kt = data.knowledge_transfer || {};
+      const keyStatus = kt.key_status || {};
+
+      const grid = el("div", "cc-metrics-grid");
+      grid.appendChild(metric("Memory Items", String(stats.total_items || 0), (byKind.preference || 0) + " prefs • " + (byKind.workflow || 0) + " workflows"));
+      grid.appendChild(metric("Usage Events", String(stats.total_events || 0), "100% local SQLite FTS5"));
+      grid.appendChild(metric("Detected Habits", String(habits.length), "Requires approval"));
+      metricsBox.replaceChildren(grid);
+
+      renderMemoryItems(data.items || []);
+
+      const habitsBadge = $("cc-memory-habits-badge");
+      if (habitsBadge) {
+        habitsBadge.textContent = habits.length + (habits.length === 1 ? " habit" : " habits");
+        habitsBadge.className = habits.length ? "badge cc-badge-ok" : "badge off";
+      }
+      if (habitsBox) {
+        if (!habits.length) {
+          habitsBox.replaceChildren(el("p", "cc-empty", "No repeated habits detected yet."));
+        } else {
+          const ul = el("ul", "cc-list");
+          habits.forEach((h) => {
+            const li = el("li", "cc-list-item");
+            const row = el("div", "cc-list-row");
+            row.appendChild(el("strong", "", String(h.title || "Habit")));
+            row.appendChild(badge(String(h.occurrences || 0) + "x • " + Math.round(Number(h.confidence || 0) * 100) + "%", "ok"));
+            li.appendChild(row);
+            li.appendChild(el("div", "cc-meta", String(h.explanation || "")));
+            li.appendChild(el("div", "cc-meta", "Suggestion: " + String(h.suggestion || "")));
+            ul.appendChild(li);
+          });
+          habitsBox.replaceChildren(ul);
+        }
+      }
+
+      if (transferBox) {
+        const wrap = el("div", "");
+        wrap.appendChild(el("div", "cc-meta", "Signing key: " + String(keyStatus.backend || "sealed") + (keyStatus.sealed ? " (sealed)" : " (ready on first export)")));
+        if (kt.last_bundle) {
+          const lb = kt.last_bundle;
+          wrap.appendChild(el("div", "cc-meta", "Latest bundle: " + String(lb.filename || "") + " • sha256 " + String(lb.content_sha256 || "").slice(0, 16) + "... (" + (lb.verified ? "verified" : "unverified") + ")"));
+        } else {
+          wrap.appendChild(el("div", "cc-meta", "No signed bundles exported yet. Export creates an Ed25519-signed model-agnostic bundle."));
+        }
+        transferBox.replaceChildren(wrap);
+      }
+    } catch (err) {
+      renderError(metricsBox, "Adaptive memory", err);
+    }
+  };
+
   const refreshAll = async () => {
     await Promise.allSettled([
       loadWatchdog(),
@@ -1686,6 +1807,7 @@
       loadBackupStatus(),
       loadPhoneStatus(),
       loadOfflineQueue(),
+      loadMemoryLive(),
     ]);
   };
 
@@ -1771,6 +1893,99 @@
         }
       } finally {
         if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  // Wire Memory & Habits search, export, and two-step confirmed clear
+  const memSearchForm = $("cc-memory-search-form");
+  if (memSearchForm) {
+    memSearchForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = $("cc-memory-search-input");
+      const statusEl = $("cc-memory-action-status");
+      const q = (input ? input.value : "").trim();
+      try {
+        const res = await fetchJson("/api/memory/search?q=" + encodeURIComponent(q));
+        renderMemoryItems(res.items || []);
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = q
+            ? "Found " + String(res.count || 0) + " local match(es) for '" + q + "'."
+            : "Showing " + String(res.count || 0) + " recent adaptive memory item(s).";
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Search failed: " + (err && err.message ? err.message : String(err));
+        }
+      }
+    });
+  }
+
+  const memExportBtn = $("cc-memory-export-btn");
+  if (memExportBtn) {
+    memExportBtn.addEventListener("click", async () => {
+      const statusEl = $("cc-memory-action-status");
+      memExportBtn.disabled = true;
+      try {
+        const res = await fetchJson("/api/memory/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = "Exported signed bundle " + String(res.filename || "")
+            + " • sha256 " + String(res.content_sha256 || "").slice(0, 16) + "... • Ed25519 verified";
+        }
+        await loadMemoryLive();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Export failed: " + (err && err.message ? err.message : String(err));
+        }
+      } finally {
+        memExportBtn.disabled = false;
+      }
+    });
+  }
+
+  const memClearBtn = $("cc-memory-clear-btn");
+  if (memClearBtn) {
+    memClearBtn.addEventListener("click", async () => {
+      const statusEl = $("cc-memory-action-status");
+      try {
+        const tok = await requestTwoStepApproval({
+          action: "memory_clear",
+          target: "adaptive_memory",
+          title: "Clear Adaptive Memory",
+          summary: "Clear all local adaptive memory items and usage events. A Rewind checkpoint will be created first.",
+        });
+        if (!tok) return;
+        const res = await fetchJson("/api/memory/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirmed: true, approval_token: tok }),
+        });
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = "Cleared " + String(res.items_cleared || 0) + " item(s) and "
+            + String(res.events_cleared || 0) + " event(s)"
+            + (res.rewind_snapshot_id ? " • Rewind " + String(res.rewind_snapshot_id) : "");
+        }
+        await loadMemoryLive();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Clear failed: " + (err && err.message ? err.message : String(err));
+        }
       }
     });
   }
