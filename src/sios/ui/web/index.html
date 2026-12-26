@@ -600,6 +600,36 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-apps-list"><p class="cc-empty">Open to load forged apps.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-recipes-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Goal Recipes &amp; Capabilities</h3>
+          <span class="badge" id="cc-recipes-total-badge">0</span>
+        </div>
+        <p class="cc-meta">Built-in recipes and recipes SiOS wrote for itself. Removing a self-written recipe needs the two-step confirmation.</p>
+        <div class="cc-mode-pills" id="cc-recipes-summary" role="group" aria-label="Recipe summary">
+          <span class="badge" id="cc-recipes-builtin-pill">Built-in: 0</span>
+          <span class="badge" id="cc-recipes-custom-pill">Self-written: 0</span>
+          <span class="badge" id="cc-recipes-caps-pill">Capabilities: 0</span>
+        </div>
+        <div class="cc-btn-row" style="margin-top:6px; align-items:center; flex-wrap:wrap;">
+          <input id="cc-recipes-search" class="cc-input" type="search" placeholder="Search recipes..." aria-label="Search recipes" autocomplete="off">
+          <select id="cc-recipes-filter" class="cc-select" aria-label="Filter recipes by source">
+            <option value="all">All recipes</option>
+            <option value="built-in">Built-in</option>
+            <option value="self-written">Self-written</option>
+          </select>
+        </div>
+        <div id="cc-recipes-list"><p class="cc-empty">Open to load goal recipes.</p></div>
+        <form id="cc-recipes-preview-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-recipes-goal" class="cc-input" type="text" placeholder="Preview how SiOS would handle a goal, e.g. connect my bluetooth headphones" aria-label="Goal to preview" autocomplete="off">
+            <button type="submit" id="cc-recipes-preview-btn" class="glass-bar-submit">Preview</button>
+          </div>
+        </form>
+        <div id="cc-recipes-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-recipes-preview-box" hidden></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="ants" aria-label="Ants and Power" hidden>
@@ -727,6 +757,33 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-journal-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-journal-list"><p class="cc-empty">Open to load the action journal.</p></div>
+      </div>
+
+      <div class="cc-section" id="cc-manual-helper-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Manual Mode Helper</h3>
+          <span class="badge on" id="cc-helper-privacy-badge">100% local &mdash; never uploads screenshots</span>
+        </div>
+        <p class="cc-meta" id="cc-manual-helper-note">When you get stuck using the PC manually, SiOS asks &ldquo;Do you want some help?&rdquo; and then checks what you wanted to do.</p>
+        <div class="cc-btn-row" style="margin-top:6px; align-items:center; flex-wrap:wrap;">
+          <label class="cc-toggle-label"><input type="checkbox" id="cc-manual-helper-enabled" /> <span>Helper enabled</span></label>
+          <label for="cc-manual-helper-sensitivity">Sensitivity</label>
+          <select id="cc-manual-helper-sensitivity" class="cc-select" aria-label="Helper sensitivity">
+            <option value="gentle">Gentle</option>
+            <option value="balanced">Balanced</option>
+            <option value="proactive">Proactive</option>
+          </select>
+          <label class="cc-toggle-label"><input type="checkbox" id="cc-manual-helper-quiet" /> <span>Quiet hours</span></label>
+        </div>
+        <p class="cc-meta" id="cc-manual-helper-nudges">Open to load recent helper nudges.</p>
+        <form id="cc-manual-helper-preview-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-manual-helper-situation" class="cc-input" type="text" placeholder="Test what the helper would suggest, e.g. setup.exe failed to launch" aria-label="Describe a struggle to preview the helper" autocomplete="off">
+            <button type="submit" id="cc-manual-helper-preview-btn" class="glass-bar-submit">Preview</button>
+          </div>
+        </form>
+        <div id="cc-manual-helper-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-manual-helper-preview-box" hidden></div>
       </div>
     </section>
 

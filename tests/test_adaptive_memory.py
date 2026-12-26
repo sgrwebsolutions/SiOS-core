@@ -409,7 +409,18 @@ class TestAdaptiveMemoryHeadlessChrome(unittest.TestCase):
 
                     res = cdp.eval_js(
                         """new Promise((resolve) => {
+                          // Bounded wait: resolve with whatever is on screen after 30s instead of hanging.
+                          const deadline = Date.now() + 30000;
+                          const expired = () => Date.now() > deadline;
+                          const snapshot = () => ({
+                            itemCount: document.querySelectorAll("#cc-memory-items-list .cc-list-item").length,
+                            habitCount: document.querySelectorAll("#cc-memory-habits-list .cc-list-item").length,
+                            exportStatus: (document.getElementById("cc-memory-action-status")?.textContent || "").trim(),
+                            overflow: document.documentElement.scrollWidth - window.innerWidth,
+                            timedOut: true,
+                          });
                           const waitLoad = () => {
+                            if (expired()) { resolve(snapshot()); return; }
                             const items = document.querySelectorAll("#cc-memory-items-list .cc-list-item");
                             const habits = document.querySelectorAll("#cc-memory-habits-list .cc-list-item");
                             if (items.length >= 1 && habits.length >= 1) {
@@ -417,10 +428,12 @@ class TestAdaptiveMemoryHeadlessChrome(unittest.TestCase):
                               inp.value = "Neovim";
                               document.getElementById("cc-memory-search-btn").click();
                               const waitSearch = () => {
+                                if (expired()) { resolve(snapshot()); return; }
                                 const st = (document.getElementById("cc-memory-action-status")?.textContent || "").trim();
                                 if (st.includes("Neovim")) {
                                   document.getElementById("cc-memory-export-btn").click();
                                   const waitExport = () => {
+                                if (expired()) { resolve(snapshot()); return; }
                                     const est = (document.getElementById("cc-memory-action-status")?.textContent || "").trim();
                                     if (est.includes("Ed25519 verified")) {
                                       resolve({

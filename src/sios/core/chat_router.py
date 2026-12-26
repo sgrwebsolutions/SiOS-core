@@ -725,6 +725,48 @@ def _route_quick_settings(text: str, low: str, base_dir: Path) -> ChatRouteResul
     return _result(reply, "quick_settings_status", "games", {"read_only": True, "mutated": False, "quick_settings": snap})
 
 
+def _route_manual_helper(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\bi (?:wanna|want to)\b", low):
+        return None
+    if not re.search(
+        r"\b(?:manual mode|screen|manual) helper\b|\bis the screen helper on\b|\bhelper nudges\b",
+        low,
+    ):
+        return None
+    from sios.ui.helper_recipes_api import helper_live_snapshot
+
+    snap = helper_live_snapshot(base_dir)
+    state = "on" if snap.get("enabled") else "off"
+    quiet = "on" if snap.get("quiet_hours") else "off"
+    reply = (
+        f"Manual Mode Helper (read-only): {state}, sensitivity {snap.get('sensitivity')}, quiet hours {quiet}. "
+        f"{snap.get('nudge_count', 0)} recent nudge(s), {snap.get('dismissal_count', 0)} dismissal(s). "
+        "It is 100% local and never uploads screenshots. Nothing was changed."
+    )
+    data = {"read_only": True, "mutated": False, "helper": snap}
+    return _result(reply, "manual_helper_status", "rewind", data)
+
+
+def _route_goal_recipes(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bgoal recipes\b|\blist (?:my |the )?recipes\b|\bself-written recipes\b"
+        r"|\bwhat capabilities (?:do you have|are available)\b|\bmy recipes\b|\brecipe library\b",
+        low,
+    ):
+        return None
+    from sios.ui.helper_recipes_api import recipes_snapshot
+
+    snap = recipes_snapshot(base_dir)
+    sm = snap.get("summary") or {}
+    reply = (
+        f"Goal recipes (read-only): {sm.get('total', 0)} recipe(s), {sm.get('built_in', 0)} built-in and "
+        f"{sm.get('self_written', 0)} self-written, with {sm.get('capabilities_count', 0)} local capabilities. "
+        "Nothing was executed, installed or changed."
+    )
+    data = {"read_only": True, "mutated": False, "recipes": snap.get("summary")}
+    return _result(reply, "goal_recipes_status", "apps", data)
+
+
 def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Low-priority read-only lookup of an explicitly bound personal phrase shortcut."""
     from sios.ui.personal_trust_api import personal_engine
@@ -755,6 +797,8 @@ def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteRe
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
+    _route_manual_helper,
+    _route_goal_recipes,
     _route_action_journal,
     _route_quick_settings,
     _route_personal_learning,

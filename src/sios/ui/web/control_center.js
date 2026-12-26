@@ -2670,14 +2670,256 @@
     }
   });
 
+  // --- Manual Mode Helper (Rewind & Focus tab, ADR 0096) ---
+  const renderManualHelper = (data) => {
+    const st = (data && data.settings) || {};
+    const en = $("cc-manual-helper-enabled");
+    if (en) en.checked = Boolean(st.enabled);
+    const sens = $("cc-manual-helper-sensitivity");
+    if (sens && st.sensitivity) sens.value = String(st.sensitivity);
+    const quiet = $("cc-manual-helper-quiet");
+    if (quiet) quiet.checked = Boolean(st.quiet_hours);
+    const nud = $("cc-manual-helper-nudges");
+    if (nud) {
+      nud.textContent = "Recent nudges: " + String(data.nudge_count || 0) + " · dismissals: " + String(data.dismissal_count || 0)
+        + " · helper is " + (st.enabled ? "on" : "off");
+    }
+    const pb = $("cc-helper-privacy-badge");
+    if (pb && data.local_only) pb.textContent = "100% local — never uploads screenshots";
+  };
+
+  const loadManualHelperLive = async () => {
+    if (!$("cc-manual-helper-card")) return;
+    try {
+      renderManualHelper(await fetchJson("/api/helper/live"));
+    } catch (err) {
+      setBoxStatus("cc-manual-helper-status", "Helper status unavailable: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const saveManualHelper = async (patch) => {
+    try {
+      const res = await fetchJson("/api/helper/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      renderManualHelper(res);
+      setBoxStatus("cc-manual-helper-status", String(res.message || "Helper settings saved."), false);
+    } catch (err) {
+      setBoxStatus("cc-manual-helper-status", "Could not save helper settings: " + (err && err.message ? err.message : String(err)), true);
+      await loadManualHelperLive();
+    }
+  };
+
+  const mhEnabled = $("cc-manual-helper-enabled");
+  if (mhEnabled) mhEnabled.addEventListener("change", () => saveManualHelper({ enabled: Boolean(mhEnabled.checked) }));
+  const mhSens = $("cc-manual-helper-sensitivity");
+  if (mhSens) mhSens.addEventListener("change", () => saveManualHelper({ sensitivity: String(mhSens.value) }));
+  const mhQuiet = $("cc-manual-helper-quiet");
+  if (mhQuiet) mhQuiet.addEventListener("change", () => saveManualHelper({ quiet_hours: Boolean(mhQuiet.checked) }));
+
+  const renderHelperPreview = (data) => {
+    const box = $("cc-manual-helper-preview-box");
+    if (!box) return;
+    const wrap = el("div", "cc-item cc-helper-preview");
+    wrap.appendChild(el("div", "cc-item-title", "1. " + String(data.offer_prompt || "Do you want some help?")));
+    wrap.appendChild(el("div", "cc-item-title", "2. " + String(data.confirm_prompt || "")));
+    wrap.appendChild(el("div", "cc-meta", "Confidence: " + String(Math.round(Number(data.confidence || 0) * 100)) + "% · dry run"));
+    const steps = Array.isArray(data.proposed_steps) ? data.proposed_steps : [];
+    if (steps.length) {
+      const ol = el("ol", "cc-helper-steps");
+      steps.forEach((st) => ol.appendChild(el("li", "", String(st))));
+      wrap.appendChild(ol);
+    }
+    wrap.appendChild(el("p", "cc-meta", String(data.note || "Dry-run preview only.")));
+    box.replaceChildren(wrap);
+    box.hidden = false;
+  };
+
+  const mhForm = $("cc-manual-helper-preview-form");
+  if (mhForm) {
+    mhForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const inp = $("cc-manual-helper-situation");
+      const situation = inp ? String(inp.value || "").trim() : "";
+      if (!situation) {
+        setBoxStatus("cc-manual-helper-status", "Describe a situation to preview.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/helper/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ situation }),
+        });
+        renderHelperPreview(res);
+        setBoxStatus("cc-manual-helper-status", "Dry-run preview ready. Nothing was executed.", false);
+      } catch (err) {
+        setBoxStatus("cc-manual-helper-status", "Preview failed: " + (err && err.message ? err.message : String(err)), true);
+      }
+    });
+  }
+
+  // --- Goal Recipes & Capabilities (Local Apps tab, ADR 0096) ---
+  let recipesCache = [];
+  let recipeRemoveBusy = false;
+
+  const renderRecipesList = () => {
+    const list = $("cc-recipes-list");
+    if (!list) return;
+    const q = String(($("cc-recipes-search") || {}).value || "").trim().toLowerCase();
+    const filter = String(($("cc-recipes-filter") || {}).value || "all");
+    const shown = recipesCache.filter((r) => {
+      if (filter !== "all" && r.source !== filter) return false;
+      if (!q) return true;
+      return [r.id, r.name, r.description, r.domain].some((v) => String(v || "").toLowerCase().includes(q));
+    });
+    if (!shown.length) {
+      list.replaceChildren(el("p", "cc-empty", "No recipes match."));
+      return;
+    }
+    list.replaceChildren(...shown.map((r) => {
+      const row = el("div", "cc-item cc-recipe-entry");
+      row.setAttribute("data-recipe-id", String(r.id || ""));
+      const head = el("div", "cc-item-head");
+      head.appendChild(el("span", "cc-item-title", String(r.name || r.id)));
+      head.appendChild(badge(String(r.source || ""), r.source === "self-written" ? "warn" : ""));
+      if (r.sandboxed) head.appendChild(badge("sandboxed", "on"));
+      row.appendChild(head);
+      row.appendChild(el("div", "cc-meta", [String(r.id || ""), String(r.domain || ""), String(r.steps_count || 1) + " step(s)"].join(" · ")));
+      if (r.description && r.description !== r.name) row.appendChild(el("div", "cc-meta", String(r.description)));
+      if (r.source === "self-written") {
+        const btn = el("button", "mini-btn cc-recipe-remove-btn", "Remove");
+        btn.type = "button";
+        btn.setAttribute("data-recipe-remove", String(r.id || ""));
+        btn.addEventListener("click", () => removeRecipe(String(r.id || ""), String(r.name || r.id)));
+        row.appendChild(btn);
+      }
+      return row;
+    }));
+  };
+
+  const renderRecipes = (data) => {
+    const sm = (data && data.summary) || {};
+    recipesCache = Array.isArray(data && data.recipes) ? data.recipes : [];
+    const setText = (id, text) => {
+      const n = $(id);
+      if (n) n.textContent = text;
+    };
+    setText("cc-recipes-total-badge", String(sm.total || 0));
+    setText("cc-recipes-builtin-pill", "Built-in: " + String(sm.built_in || 0));
+    setText("cc-recipes-custom-pill", "Self-written: " + String(sm.self_written || 0));
+    setText("cc-recipes-caps-pill", "Capabilities: " + String(sm.capabilities_count || 0));
+    renderRecipesList();
+  };
+
+  const loadRecipesLive = async () => {
+    if (!$("cc-recipes-card")) return;
+    try {
+      renderRecipes(await fetchJson("/api/recipes/live"));
+    } catch (err) {
+      const list = $("cc-recipes-list");
+      if (list) list.replaceChildren(el("p", "cc-error", "Recipes unavailable: " + (err && err.message ? err.message : String(err))));
+    }
+  };
+
+  const removeRecipe = async (recipeId, name) => {
+    if (recipeRemoveBusy) return;
+    recipeRemoveBusy = true;
+    try {
+      // First call without a token: the server answers 409 with a confirmation challenge.
+      let challengeSeen = false;
+      try {
+        await fetchJson("/api/recipes/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ recipe_id: recipeId }),
+        });
+      } catch (_err) {
+        challengeSeen = true;
+      }
+      if (!challengeSeen) {
+        setBoxStatus("cc-recipes-status", "Unexpected response; nothing was removed.", true);
+        return;
+      }
+      const token = await requestInteractiveConfirmation({
+        action: "recipe.remove",
+        target: recipeId,
+        title: "Remove Self-Written Recipe",
+        summary: "Remove the self-written recipe '" + name + "'? Built-in recipes are never affected.",
+      });
+      if (!token) {
+        setBoxStatus("cc-recipes-status", "Removal cancelled. Nothing was changed.", false);
+        return;
+      }
+      const res = await fetchJson("/api/recipes/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recipe_id: recipeId, confirm_token: token }),
+      });
+      renderRecipes(res);
+      setBoxStatus("cc-recipes-status", String(res.message || "Recipe removed."), !res.removed);
+    } catch (err) {
+      setBoxStatus("cc-recipes-status", "Remove failed: " + (err && err.message ? err.message : String(err)), true);
+    } finally {
+      recipeRemoveBusy = false;
+    }
+  };
+
+  const recipesSearch = $("cc-recipes-search");
+  if (recipesSearch) recipesSearch.addEventListener("input", renderRecipesList);
+  const recipesFilter = $("cc-recipes-filter");
+  if (recipesFilter) recipesFilter.addEventListener("change", renderRecipesList);
+
+  const recipesForm = $("cc-recipes-preview-form");
+  if (recipesForm) {
+    recipesForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const inp = $("cc-recipes-goal");
+      const goal = inp ? String(inp.value || "").trim() : "";
+      const box = $("cc-recipes-preview-box");
+      if (!goal) {
+        setBoxStatus("cc-recipes-status", "Describe a goal to preview.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/recipes/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ goal }),
+        });
+        if (box) {
+          const wrap = el("div", "cc-item cc-recipe-preview");
+          const m = res.matched_recipe;
+          wrap.appendChild(el("div", "cc-item-title", m ? "Matched recipe: " + String(m.name || m.id) : "No single recipe matched"));
+          const steps = Array.isArray(res.steps) ? res.steps : [];
+          if (steps.length) {
+            const ol = el("ol", "cc-recipe-steps");
+            steps.forEach((st) => ol.appendChild(el("li", "", String(st.title || st.id))));
+            wrap.appendChild(ol);
+          }
+          const caps = Array.isArray(res.required_capabilities) ? res.required_capabilities : [];
+          wrap.appendChild(el("div", "cc-meta", "Required capabilities: " + (caps.length ? caps.map(String).join(", ") : "none")));
+          wrap.appendChild(el("p", "cc-meta", String(res.note || "Dry-run preview only.")));
+          box.replaceChildren(wrap);
+          box.hidden = false;
+        }
+        setBoxStatus("cc-recipes-status", "Dry-run preview ready. Nothing was executed or installed.", false);
+      } catch (err) {
+        setBoxStatus("cc-recipes-status", "Preview failed: " + (err && err.message ? err.message : String(err)), true);
+      }
+    });
+  }
+
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadWatchdog(), loadActivity(), loadComfortLive()],
     privacy: () => [loadPrivacyLive()],
-    apps: () => [loadApps()],
+    apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive()],
     files: () => [loadFilesIndexSummary()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],

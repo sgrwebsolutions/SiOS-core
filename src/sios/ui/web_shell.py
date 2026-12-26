@@ -388,6 +388,10 @@ class BreathShellBridge:
     def handle_chat(self, text: str, lang: str = "en") -> dict[str, Any]:
         raw = (text or "").strip()
         low = raw.lower()
+        if re.search(r"\b(?:manual mode|screen|manual) helper\b", low):
+            routed_helper = self._route_chat(raw, lang=lang)
+            if routed_helper is not None:
+                return routed_helper
         if re.search(r"use the pc manually|manual mode|utiliser le pc manuellement|использовать пк вручную", low):
             return {"ok": True, "action": "switch_manual", "reply": "Switching to Manual Mode. Say or click 'Back to Breath' anytime."}
         if re.search(r"back to breath|breath mode|retour [àa] breath|вернуться в breath", low):
@@ -1129,6 +1133,53 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_helper_recipes_get(self, path: str) -> bool:
+        if path == "/api/helper/live":
+            from sios.ui.helper_recipes_api import get_helper_live
+
+            status, payload = get_helper_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/recipes/live":
+            from sios.ui.helper_recipes_api import get_recipes_live
+
+            status, payload = get_recipes_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_helper_recipes_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/helper/settings":
+            from sios.ui.helper_recipes_api import update_helper_settings
+
+            status, payload = update_helper_settings(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/helper/preview":
+            from sios.ui.helper_recipes_api import preview_helper
+
+            status, payload = preview_helper(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/recipes/preview":
+            from sios.ui.helper_recipes_api import preview_recipe_goal
+
+            status, payload = preview_recipe_goal(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/recipes/remove":
+            from sios.ui.helper_recipes_api import remove_recipe
+
+            status, payload = remove_recipe(
+                self.bridge.base_dir,
+                data,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_personal_trust_get(self, path: str) -> bool:
         if path == "/api/personal/live":
             from sios.ui.personal_trust_api import get_personal_live
@@ -1413,6 +1464,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_quick_journal_get(path, parsed.query):
             return
+        if self._handle_helper_recipes_get(path):
+            return
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
 
@@ -1464,6 +1517,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_personal_trust_post(path, data):
             return
         if self._handle_quick_journal_post(path, data):
+            return
+        if self._handle_helper_recipes_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
