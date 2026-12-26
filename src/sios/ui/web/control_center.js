@@ -560,6 +560,261 @@
     }
   };
 
+  // --- Tab 6: Rewind & Focus (Workspaces, Focus/Gaming Modes, Rewind Timeline, Automations) ---
+  const showStatus = (id, text, isErr) => {
+    const box = $(id);
+    if (!box) return;
+    box.hidden = false;
+    box.className = isErr ? "cc-status-msg err" : "cc-status-msg";
+    box.textContent = text;
+  };
+
+  const renderWorkspacesState = (data) => {
+    const mode = String(data.mode || "normal");
+    const modeBadge = $("cc-focus-mode-badge");
+    if (modeBadge) {
+      modeBadge.textContent = mode;
+      modeBadge.className = mode === "normal" ? "badge off" : "badge cc-badge-ok";
+    }
+    document.querySelectorAll(".cc-mode-pill").forEach((btn) => {
+      const on = btn.getAttribute("data-cc-mode") === mode;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    });
+
+    const listBox = $("cc-workspaces-list");
+    if (!listBox) return;
+    const workspaces = Array.isArray(data.workspaces) ? data.workspaces : [];
+    const activeWs = String(data.active_workspace || "");
+    if (!workspaces.length) {
+      listBox.replaceChildren(el("p", "cc-empty", "No named workspaces saved yet."));
+      return;
+    }
+    const wrap = el("div", "cc-ws-grid");
+    workspaces.forEach((ws) => {
+      const wsId = String(ws.id || ws.name || "");
+      const wsName = String(ws.name || wsId);
+      const isActive = activeWs === wsId;
+      const btn = el("button", isActive ? "mini-btn cc-ws-pill active" : "mini-btn cc-ws-pill", wsName);
+      btn.type = "button";
+      btn.setAttribute("data-cc-workspace", wsId);
+      btn.setAttribute("aria-pressed", String(isActive));
+      btn.addEventListener("click", () => switchWorkspaceOrMode({ workspace: wsId }));
+      wrap.appendChild(btn);
+    });
+    listBox.replaceChildren(wrap);
+  };
+
+  const loadWorkspaces = async () => {
+    const listBox = $("cc-workspaces-list");
+    if (!listBox) return;
+    try {
+      const data = await fetchJson("/api/workspaces");
+      renderWorkspacesState(data);
+    } catch (err) {
+      renderError(listBox, "Workspaces unavailable", err);
+    }
+  };
+
+  const switchWorkspaceOrMode = async (payload) => {
+    try {
+      const data = await fetchJson("/api/workspaces/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      renderWorkspacesState(data);
+      const parts = [];
+      if (payload.mode) parts.push("Mode: " + String(data.mode || payload.mode));
+      if (payload.workspace) parts.push("Workspace: " + String((data.workspace && data.workspace.name) || data.active_workspace || payload.workspace));
+      showStatus("cc-workspaces-status", "Switched (" + parts.join(" • ") + ").", false);
+    } catch (err) {
+      showStatus("cc-workspaces-status", "Switch failed: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const runRewindPreview = async (checkpointId) => {
+    const box = $("cc-rewind-preview-box");
+    if (!box) return;
+    showStatus("cc-rewind-status", "Computing read-only Rewind diff preview...", false);
+    try {
+      const data = await fetchJson("/api/rewind/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ checkpoint_id: checkpointId }),
+      });
+      const card = el("div", "cc-preview-card");
+      const head = el("div", "cc-list-row");
+      head.appendChild(el("strong", "", "Preview: " + String(data.label || data.checkpoint_id)));
+      head.appendChild(badge(data.protected_core_untouched ? "Core protected" : "Check core", data.protected_core_untouched ? "ok" : "warn"));
+      card.appendChild(head);
+      card.appendChild(el("div", "cc-meta", String(data.summary || "")));
+
+      const toRestore = Array.isArray(data.files_to_restore) ? data.files_to_restore : [];
+      const toDelete = Array.isArray(data.files_to_delete) ? data.files_to_delete : [];
+      const keptNewer = Array.isArray(data.files_kept_newer) ? data.files_kept_newer : [];
+      card.appendChild(
+        el(
+          "div",
+          "cc-meta",
+          "Restore: " + String(toRestore.length) + " • Remove: " + String(toDelete.length) + " • Newer kept: " + String(keptNewer.length)
+        )
+      );
+      if (toRestore.length) {
+        toRestore.slice(0, 8).forEach((p) => {
+          card.appendChild(el("div", "cc-path-code", "restore -> " + String(p)));
+        });
+      }
+      box.hidden = false;
+      box.replaceChildren(card);
+      showStatus("cc-rewind-status", "Read-only preview ready for " + String(data.checkpoint_id) + ".", false);
+    } catch (err) {
+      showStatus("cc-rewind-status", "Preview failed: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const runRewindRestore = async (checkpointId) => {
+    showStatus("cc-rewind-status", "Creating safety checkpoint and restoring...", false);
+    try {
+      const data = await fetchJson("/api/rewind/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ checkpoint_id: checkpointId, confirmed: true }),
+      });
+      const safetyNote = data.pre_rewind_snapshot_id ? " • Safety snapshot: " + String(data.pre_rewind_snapshot_id) : "";
+      showStatus(
+        "cc-rewind-status",
+        "Restored " + String(data.files_restored || 0) + " file(s) from " + String(data.checkpoint_id) + safetyNote,
+        false
+      );
+      await loadRewindTimeline();
+    } catch (err) {
+      showStatus("cc-rewind-status", "Restore blocked: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const loadRewindTimeline = async () => {
+    const box = $("cc-rewind-timeline");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/rewind/timeline");
+      const items = Array.isArray(data.checkpoints) ? data.checkpoints : [];
+      const countBadge = $("cc-rewind-count-badge");
+      if (countBadge) countBadge.textContent = String(items.length);
+
+      if (!items.length) {
+        box.replaceChildren(el("p", "cc-empty", "No Rewind checkpoints recorded yet."));
+        return;
+      }
+      const list = el("div", "cc-list");
+      items.slice().reverse().slice(0, 15).forEach((cp) => {
+        const item = el("div", "cc-list-item");
+        const row = el("div", "cc-list-row");
+        row.appendChild(el("strong", "", String(cp.label || cp.trigger || cp.id)));
+        row.appendChild(badge(cp.protected_core_ok ? "core ok" : "warn", cp.protected_core_ok ? "ok" : "warn"));
+        item.appendChild(row);
+        item.appendChild(
+          el(
+            "div",
+            "cc-meta",
+            shortTs(cp.timestamp) + " • " + String(cp.file_count || 0) + " file(s) • " + String(cp.id)
+          )
+        );
+        const actions = el("div", "cc-actions-row");
+        const prevBtn = el("button", "mini-btn", "Preview diff");
+        prevBtn.type = "button";
+        prevBtn.setAttribute("data-cc-rewind-preview", String(cp.id));
+        prevBtn.addEventListener("click", () => runRewindPreview(String(cp.id)));
+        const restoreBtn = el("button", "glass-bar-submit", "Restore");
+        restoreBtn.type = "button";
+        restoreBtn.setAttribute("data-cc-rewind-restore", String(cp.id));
+        restoreBtn.addEventListener("click", () => runRewindRestore(String(cp.id)));
+        actions.appendChild(prevBtn);
+        actions.appendChild(restoreBtn);
+        item.appendChild(actions);
+        list.appendChild(item);
+      });
+      box.replaceChildren(list);
+    } catch (err) {
+      renderError(box, "Rewind timeline unavailable", err);
+    }
+  };
+
+  const runAutomationNow = async (automationId, resultBadgeEl) => {
+    showStatus("cc-automations-status", "Running local automation...", false);
+    try {
+      const data = await fetchJson("/api/automations/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ automation_id: automationId, confirmed: true }),
+      });
+      const r = data.result || {};
+      const detail = r.moved !== undefined
+        ? "moved " + String(r.moved)
+        : r.files !== undefined
+          ? "backed up " + String(r.files)
+          : "done";
+      if (resultBadgeEl) {
+        resultBadgeEl.textContent = "ok (" + detail + ")";
+        resultBadgeEl.className = "badge cc-badge-ok";
+      }
+      showStatus("cc-automations-status", "Ran '" + String(data.name || automationId) + "' (" + detail + ").", false);
+      await loadAutomations();
+    } catch (err) {
+      if (resultBadgeEl) {
+        resultBadgeEl.textContent = "blocked";
+        resultBadgeEl.className = "badge cc-badge-err";
+      }
+      showStatus("cc-automations-status", "Automation blocked: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const loadAutomations = async () => {
+    const box = $("cc-automations-list");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/automations");
+      const items = Array.isArray(data.automations) ? data.automations : [];
+      const countBadge = $("cc-automations-badge");
+      if (countBadge) countBadge.textContent = String(items.length);
+
+      if (!items.length) {
+        box.replaceChildren(el("p", "cc-empty", "No local automations saved yet."));
+        return;
+      }
+      const list = el("div", "cc-list");
+      items.forEach((rule) => {
+        const item = el("div", "cc-list-item");
+        const row = el("div", "cc-list-row");
+        row.appendChild(el("strong", "", String(rule.name || rule.id)));
+        const liveBadge = badge(rule.enabled ? "enabled" : "paused", rule.enabled ? "ok" : "warn");
+        liveBadge.setAttribute("data-cc-auto-badge", String(rule.id));
+        row.appendChild(liveBadge);
+        item.appendChild(row);
+        const lastRun = rule.last_run ? " • Last run: " + shortTs(rule.last_run) : " • Never run";
+        item.appendChild(el("div", "cc-meta", String(rule.trigger || rule.trigger_type || "") + lastRun));
+        const actions = el("div", "cc-actions-row");
+        const runBtn = el("button", "mini-btn", "Run now");
+        runBtn.type = "button";
+        runBtn.setAttribute("data-cc-auto-run", String(rule.id));
+        runBtn.addEventListener("click", () => runAutomationNow(String(rule.id), liveBadge));
+        actions.appendChild(runBtn);
+        item.appendChild(actions);
+        list.appendChild(item);
+      });
+      box.replaceChildren(list);
+    } catch (err) {
+      renderError(box, "Automations unavailable", err);
+    }
+  };
+
+  document.querySelectorAll(".cc-mode-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const m = btn.getAttribute("data-cc-mode");
+      if (m) switchWorkspaceOrMode({ mode: m });
+    });
+  });
+
   const refreshAll = async () => {
     await Promise.allSettled([
       loadWatchdog(),
@@ -569,6 +824,9 @@
       loadAntsLive(),
       loadPowerLive(),
       loadFilesIndexSummary(),
+      loadWorkspaces(),
+      loadRewindTimeline(),
+      loadAutomations(),
     ]);
   };
 

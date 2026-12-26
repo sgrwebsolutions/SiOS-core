@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import resource
 import struct
 import subprocess
 import sys
@@ -269,18 +268,49 @@ class TestHandsFreeVoicePolish(unittest.TestCase):
             self.assertTrue(vp["in_memory_only"])
 
     def test_09_weak_pc_ci_cpu_and_memory_budget(self) -> None:
-        vad = VoiceActivityDetector(sample_rate=16000)
-        ep = EndpointingStateMachine(frame_ms=30, vad=vad)
-        idle_pcm = _silence_pcm(4.0)
-        frame_bytes = 16000 * 2 * 30 // 1000
-        t0 = time.process_time()
-        triggers = 0
-        for i in range(0, len(idle_pcm) - frame_bytes + 1, frame_bytes):
-            res, utt = ep.feed(idle_pcm[i : i + frame_bytes])
-            if res.is_speech or utt is not None:
-                triggers += 1
-        cpu_pct = ((time.process_time() - t0) / 4.0) * 100.0
-        rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+        # Measure in a clean subprocess so ru_maxrss reflects the voice process,
+        # not the cumulative peak RSS of hundreds of unrelated unittest modules.
+        import json
+        import os
+
+        probe = "\n".join([
+            "import json, resource, time",
+            "from sios.voice.vad import EndpointingStateMachine, VoiceActivityDetector",
+            "vad = VoiceActivityDetector(sample_rate=16000)",
+            "ep = EndpointingStateMachine(frame_ms=30, vad=vad)",
+            "idle_pcm = b\"\\x00\" * (16000 * 2 * 4)",
+            "fb = 16000 * 2 * 30 // 1000",
+            "t0 = time.process_time()",
+            "triggers = 0",
+            "for i in range(0, len(idle_pcm) - fb + 1, fb):",
+            "    r, u = ep.feed(idle_pcm[i : i + fb])",
+            "    if r.is_speech or u is not None:",
+            "        triggers += 1",
+            "cpu_pct = ((time.process_time() - t0) / 4.0) * 100.0",
+            "rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0",
+            "try:",
+            "    for _ln in open('/proc/self/status', encoding='utf-8'):",
+            "        if _ln.startswith('VmHWM:'):",
+            "            rss_mb = int(_ln.split()[1]) / 1024.0",
+            "            break",
+            "except OSError:",
+            "    pass",
+            "print(json.dumps({'triggers': triggers, 'cpu_pct': cpu_pct, 'rss_mb': rss_mb}))",
+        ])
+        env = dict(os.environ)
+        src_path = str(Path(__file__).resolve().parents[1] / "src")
+        env["PYTHONPATH"] = f"{src_path}:{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_path
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=env,
+        )
+        metrics = json.loads(proc.stdout.strip())
+        triggers = int(metrics["triggers"])
+        cpu_pct = float(metrics["cpu_pct"])
+        rss_mb = float(metrics["rss_mb"])
         self.assertEqual(triggers, 0)
         self.assertLessEqual(cpu_pct, 2.0, msg=f"Idle VAD CPU {cpu_pct:.3f}% exceeded weak-PC 2.0% budget")
         self.assertLessEqual(rss_mb, 180.0, msg=f"Voice process RSS {rss_mb:.1f} MB exceeded weak-PC 180 MB budget")

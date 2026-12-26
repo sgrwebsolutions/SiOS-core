@@ -407,6 +407,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="apps">Local Apps</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="ants">Ants &amp; Power</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="files">Files</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="rewind">Rewind &amp; Focus</button>
   </div>
 
   <div class="cc-body">
@@ -527,6 +528,41 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <div id="cc-cleanup-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         </div>
         <div id="cc-cleanup-result"><p class="cc-empty">Preview shows exact moves and duplicate savings before touching disk.</p></div>
+      </div>
+    </section>
+
+    <section class="cc-panel" role="tabpanel" data-cc-panel="rewind" aria-label="Rewind, Focus Modes and Automations" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Workspaces &amp; Focus / Gaming Modes</h3>
+          <span class="badge off" id="cc-focus-mode-badge">normal</span>
+        </div>
+        <div class="cc-mode-pills" role="group" aria-label="Focus and Gaming mode switcher">
+          <button type="button" class="pill-btn cc-mode-pill" data-cc-mode="normal" aria-pressed="false">Normal</button>
+          <button type="button" class="pill-btn cc-mode-pill" data-cc-mode="focus" aria-pressed="false">Focus</button>
+          <button type="button" class="pill-btn cc-mode-pill" data-cc-mode="gaming" aria-pressed="false">Gaming</button>
+        </div>
+        <div id="cc-workspaces-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-workspaces-list"><p class="cc-empty">Open to load saved workspaces.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Rewind Time-Machine</h3>
+          <span class="badge" id="cc-rewind-count-badge">0</span>
+        </div>
+        <div id="cc-rewind-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-rewind-preview-box" hidden></div>
+        <div id="cc-rewind-timeline"><p class="cc-empty">Open to load Rewind checkpoints.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Local Automations</h3>
+          <span class="badge" id="cc-automations-badge">0</span>
+        </div>
+        <div id="cc-automations-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-automations-list"><p class="cc-empty">Open to load local automations.</p></div>
       </div>
     </section>
   </div>
