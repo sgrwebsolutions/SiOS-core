@@ -24,7 +24,6 @@ import os
 import platform
 import re
 import sys
-import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -32,7 +31,7 @@ from typing import Any, Iterator
 ROLLBACK_ACTION = "recovery.rollback"
 ROLLBACK_TARGET = "last_change"
 SNAPSHOT_LIST_LIMIT = 20
-_HOME_LOCK = threading.RLock()
+from sios.ui.home_scope import HOME_LOCK as _HOME_LOCK  # shared across UI modules
 
 TIER_LABELS = {"weak": "Floor", "mid": "Mid", "strong": "Strong"}
 TIER_PUBLIC = {"weak": "floor", "mid": "mid", "strong": "strong"}

@@ -26,7 +26,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import threading
 from typing import Any, Iterator
 
 from sios import __version__
@@ -52,7 +51,7 @@ from sios.ui.files_api import is_forbidden_secret_path, validate_safe_path
 from sios.updates.engine import UpdateEngine
 from sios.updates.tuf import TUFVerifier, UpdateUnit
 
-_HOME_LOCK = threading.RLock()
+from sios.ui.home_scope import HOME_LOCK as _HOME_LOCK  # shared across UI modules
 
 _ALLOWED_SETTINGS_KEYS = frozenset({"paused", "approval_required", "share_via_ants"})
 _FORBIDDEN_SAFETY_KEYS = frozenset(

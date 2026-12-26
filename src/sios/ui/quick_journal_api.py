@@ -21,7 +21,6 @@ from __future__ import annotations
 import math
 import os
 import re
-import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -35,7 +34,7 @@ DISPLAY_SCALES = (0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5)
 SETTING_KEYS = ("volume", "muted", "brightness", "wifi", "bluetooth", "display_scale", "keyboard_layout", "default_browser")
 NO_WIFI_NOTE = "No Wi-Fi hardware / nmcli unavailable"
 _ENTRY_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
-_HOME_LOCK = threading.RLock()
+from sios.ui.home_scope import HOME_LOCK as _HOME_LOCK  # shared across UI modules
 
 
 @contextmanager

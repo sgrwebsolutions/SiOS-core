@@ -3100,12 +3100,120 @@
     });
   }
 
+  // --- Hive Chain & Privacy Proof (Ants & Power tab, ADR 0098) ---
+  const shortHash = (h) => {
+    const s = String(h || "");
+    return s ? s.slice(0, 16) : "none";
+  };
+
+  const renderHiveChain = (data) => {
+    const chain = (data && data.chain) || {};
+    const rep = (data && data.reputation) || {};
+    const credits = (data && data.credits) || {};
+    const badge = $("cc-hive-chain-badge");
+    if (badge) {
+      if (!chain.initialized) {
+        badge.textContent = "No local chain yet";
+        badge.className = "badge off";
+      } else {
+        badge.textContent = chain.chain_valid ? "Chain valid" : "Chain invalid";
+        badge.className = chain.chain_valid ? "badge cc-badge-ok" : "badge cc-badge-err";
+      }
+    }
+    setTxt("cc-hive-height-pill", "Height: " + String(chain.height != null ? chain.height : 0));
+    setTxt("cc-hive-tip-pill", "Tip: " + shortHash(chain.tip_hash));
+    setTxt("cc-hive-honey-pill", "Honey: " + String(rep.honey != null ? rep.honey : 0)
+      + " · reputation " + String(rep.reputation != null ? rep.reputation : 0));
+    setTxt("cc-hive-credits-pill", "Borrow Power credits: " + String(credits.balance != null ? credits.balance : 0));
+    const box = $("cc-hive-chain-content");
+    if (box) {
+      const wrap = el("div", "cc-item");
+      wrap.appendChild(el("div", "cc-item-title", chain.initialized
+        ? "Local chain: " + String(chain.block_count || 0) + " block(s), height " + String(chain.height || 0)
+        : "No local Ants chain has been created yet (height 0)"));
+      wrap.appendChild(el("div", "cc-meta", "Genesis: " + shortHash(chain.genesis_hash)
+        + " · Peers: " + String(rep.peer_count || 0)
+        + " · Verified contributions: " + String(rep.verified_contributions || 0)));
+      wrap.appendChild(el("div", "cc-meta", "Borrow Power: earned " + String(credits.earned_total || 0)
+        + " · spent " + String(credits.spent_total || 0)
+        + " · free baseline " + String(credits.free_baseline != null ? credits.free_baseline : 0)));
+      const issues = Array.isArray(chain.issues) ? chain.issues : [];
+      if (issues.length) {
+        const ul = el("ul", "cc-hive-issues");
+        issues.slice(0, 10).forEach((it) => ul.appendChild(el("li", "", String(it))));
+        wrap.appendChild(ul);
+      }
+      box.replaceChildren(wrap);
+    }
+    const list = $("cc-hive-blocks-list");
+    if (list) {
+      const blocks = Array.isArray(chain.recent_blocks) ? chain.recent_blocks : [];
+      const items = blocks.map((b) => el("li", "cc-hive-block",
+        "#" + String(b.height != null ? b.height : b.index) + " · " + shortHash(b.hash)
+        + " · prev " + shortHash(b.prev_hash) + " · " + String(b.tx_count != null ? b.tx_count : 0)
+        + " tx · " + String(b.summary || b.kind || "")));
+      if (!items.length) items.push(el("li", "cc-empty", "No blocks recorded yet."));
+      list.replaceChildren(...items);
+    }
+    if (data && data.privacy_guarantee) setTxt("cc-hive-privacy-guarantee", data.privacy_guarantee);
+  };
+
+  const loadHiveChainLive = async () => {
+    if (!$("cc-hive-chain-card")) return;
+    try {
+      renderHiveChain(await fetchJson("/api/ants/chain/live"));
+    } catch (err) {
+      const box = $("cc-hive-chain-content");
+      if (box) box.replaceChildren(el("p", "cc-error", "Hive chain unavailable: " + (err && err.message ? err.message : String(err))));
+    }
+  };
+
+  const hiveVerifyBtn = $("cc-hive-verify-btn");
+  if (hiveVerifyBtn) {
+    hiveVerifyBtn.addEventListener("click", async () => {
+      hiveVerifyBtn.disabled = true;
+      try {
+        const res = await fetchJson("/api/ants/chain/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const out = $("cc-hive-verify-result");
+        if (out) {
+          const wrap = el("div", "cc-item cc-hive-verify");
+          wrap.appendChild(el("div", "cc-item-title", res.ok
+            ? "Chain & privacy proof: verified"
+            : "Chain & privacy proof: problems found"));
+          wrap.appendChild(el("div", "cc-meta", "Chain valid: " + (res.chain_valid ? "yes" : "no")
+            + " · Privacy clean: " + (res.privacy_clean ? "yes" : "no")
+            + " · Blocks checked: " + String(res.blocks_checked || 0)));
+          const issues = Array.isArray(res.issues) ? res.issues : [];
+          if (issues.length) {
+            const ul = el("ul", "cc-hive-verify-issues");
+            issues.slice(0, 20).forEach((it) => ul.appendChild(el("li", "", String(it))));
+            wrap.appendChild(ul);
+          }
+          wrap.appendChild(el("p", "cc-meta", String(res.privacy_guarantee || "") + " · " + shortTs(res.verified_at)));
+          out.replaceChildren(wrap);
+        }
+        setBoxStatus("cc-hive-verify-status", res.ok
+          ? "Verified locally: chain intact and no personal data found. Nothing was sent or changed."
+          : "Verification found " + String((res.issues || []).length) + " issue(s). Nothing was sent or changed.",
+          !res.ok);
+      } catch (err) {
+        setBoxStatus("cc-hive-verify-status", "Verification failed: " + (err && err.message ? err.message : String(err)), true);
+      } finally {
+        hiveVerifyBtn.disabled = false;
+      }
+    });
+  }
+
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive()],
     privacy: () => [loadPrivacyLive()],
     apps: () => [loadApps(), loadRecipesLive()],
-    ants: () => [loadAntsLive(), loadPowerLive()],
+    ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary()],
     rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],

@@ -817,6 +817,42 @@ def _route_safe_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return _result(reply, "safe_recovery_status", "health", data)
 
 
+def _route_hive_chain(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bants blockchain\b|\bhive chain\b|\bants chain\b|\bblockchain\b|\bprivacy proof\b"
+        r"|\bborrow[- ]power credits\b|\bhoney points\b|\bants ledger\b|\bhive ledger\b",
+        low,
+    ):
+        return None
+    from sios.ui.hive_explorer_api import chain_live_snapshot, verify_chain_and_privacy
+
+    snap = chain_live_snapshot(base_dir)
+    chain = snap["chain"]
+    rep = snap["reputation"]
+    credits = snap["credits"]
+    wants_verify = bool(re.search(r"\b(verify|check|audit|proof)\b", low))
+    state = "not created yet" if not chain["initialized"] else ("valid" if chain["chain_valid"] else "INVALID")
+    reply = (
+        f"Ants Hive chain (read-only): height {chain['height']}, {chain['block_count']} block(s), "
+        f"chain {state}"
+        + (f", tip {chain['tip_hash_short']}" if chain["tip_hash_short"] else "")
+        + f". Honey {rep['honey']} ({rep['rank']}), {rep['verified_contributions']} verified contribution(s), "
+        f"{rep['peer_count']} peer(s). Borrow Power credits: {credits['balance']} "
+        f"(earned {credits['earned_total']}, spent {credits['spent_total']}). "
+    )
+    data: dict[str, Any] = {"read_only": True, "mutated": False, "chain": snap}
+    if wants_verify:
+        ver = verify_chain_and_privacy(base_dir)
+        data["verification"] = ver
+        reply += (
+            f"Local verification: chain valid {'yes' if ver['chain_valid'] else 'no'}, "
+            f"privacy clean {'yes' if ver['privacy_clean'] else 'no'}, "
+            f"{ver['blocks_checked']} block(s) checked, {len(ver['issues'])} issue(s). "
+        )
+    reply += snap["privacy_guarantee"] + ". Nothing was sent to peers or changed."
+    return _result(reply, "hive_chain_status", "ants", data)
+
+
 def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Low-priority read-only lookup of an explicitly bound personal phrase shortcut."""
     from sios.ui.personal_trust_api import personal_engine
@@ -847,6 +883,7 @@ def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteRe
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
+    _route_hive_chain,
     _route_perf_diet,
     _route_safe_recovery,
     _route_manual_helper,

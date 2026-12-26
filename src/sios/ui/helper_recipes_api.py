@@ -33,7 +33,7 @@ SETTINGS_FILE = "helper_settings.json"
 NUDGE_LIMIT = 20
 MAX_TEXT = 500
 _RECIPE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,64}$")
-_HOME_LOCK = threading.RLock()
+from sios.ui.home_scope import HOME_LOCK as _HOME_LOCK  # shared across UI modules
 _SETTINGS_LOCK = threading.RLock()
 
 _SENSITIVITY_TUNING: dict[str, dict[str, float]] = {

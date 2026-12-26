@@ -26,7 +26,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import threading
 from typing import Any, Iterator
 
 from sios.games.compat import (
@@ -56,7 +55,7 @@ from sios.hw_autopilot.peripherals import (
 from sios.security.web_confirm import make_scoped_approval_broker
 from sios.workspace.clipboard import ClipboardStore, is_secret_text
 
-_HOME_LOCK = threading.RLock()
+from sios.ui.home_scope import HOME_LOCK as _HOME_LOCK  # shared across UI modules
 
 _EXTRA_SECRET_RE = re.compile(
     r"(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"

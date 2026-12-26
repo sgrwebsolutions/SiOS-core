@@ -39,7 +39,7 @@ from sios.security.web_confirm import make_scoped_approval_broker
 from sios.voice.config import PRESETS, VoiceSettings
 from sios.voice.tts import VoiceSynthesizer, available_tts_engines, select_tts_engine
 
-_HOME_LOCK = threading.RLock()
+from sios.ui.home_scope import HOME_LOCK as _HOME_LOCK  # shared across UI modules
 
 HARDWARE_TIERS = ("tiny", "weak", "mid", "strong", "workstation")
 

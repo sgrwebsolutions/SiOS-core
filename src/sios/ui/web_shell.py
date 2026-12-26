@@ -1133,6 +1133,24 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_hive_explorer_get(self, path: str) -> bool:
+        if path == "/api/ants/chain/live":
+            from sios.ui.hive_explorer_api import get_chain_live
+
+            status, payload = get_chain_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_hive_explorer_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/ants/chain/verify":
+            from sios.ui.hive_explorer_api import post_chain_verify
+
+            status, payload = post_chain_verify(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_perf_recovery_get(self, path: str) -> bool:
         if path == "/api/perf/live":
             from sios.ui.perf_recovery_api import get_perf_live
@@ -1509,6 +1527,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_perf_recovery_get(path):
             return
+        if self._handle_hive_explorer_get(path):
+            return
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
 
@@ -1564,6 +1584,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_helper_recipes_post(path, data):
             return
         if self._handle_perf_recovery_post(path, data):
+            return
+        if self._handle_hive_explorer_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

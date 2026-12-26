@@ -687,6 +687,28 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-power-content"><p class="cc-empty">Open to load Borrow-Power live state.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-hive-chain-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Hive Chain &amp; Privacy Proof</h3>
+          <span class="badge off" id="cc-hive-chain-badge">loading</span>
+        </div>
+        <p class="cc-meta">Read-only view of the local Ants blockchain, honey and Borrow Power credits. Verification runs locally and never contacts peers.</p>
+        <div class="cc-mode-pills" id="cc-hive-chain-pills" role="group" aria-label="Hive chain summary">
+          <span class="badge" id="cc-hive-height-pill">Height: &ndash;</span>
+          <span class="badge" id="cc-hive-tip-pill">Tip: &ndash;</span>
+          <span class="badge" id="cc-hive-honey-pill">Honey: &ndash;</span>
+          <span class="badge" id="cc-hive-credits-pill">Borrow Power credits: &ndash;</span>
+        </div>
+        <div id="cc-hive-chain-content"><p class="cc-empty">Open to load the local Hive chain.</p></div>
+        <ul class="cc-list" id="cc-hive-blocks-list" aria-label="Recent verified blocks"></ul>
+        <div id="cc-hive-verify-result"><p class="cc-empty">Chain and privacy proof have not been verified yet.</p></div>
+        <div class="cc-actions-row">
+          <button type="button" class="mini-btn" id="cc-hive-verify-btn">Verify Chain &amp; Privacy Proof</button>
+        </div>
+        <p class="cc-meta" id="cc-hive-privacy-guarantee">100% local verification &mdash; zero personal data on-chain</p>
+        <div id="cc-hive-verify-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="files" aria-label="Smart Files and Open Anything" hidden>
