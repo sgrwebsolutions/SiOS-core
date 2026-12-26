@@ -1049,6 +1049,259 @@
     });
   });
 
+  // --- Tab 7: Hardware Profile, Model Scout & Voice ---
+  const loadHardwareProfile = async () => {
+    const box = $("cc-hw-profile-content");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/hardware/profile");
+      const tier = String(data.tier || "mid");
+      const tierBadge = $("cc-hw-tier-badge");
+      if (tierBadge) {
+        tierBadge.textContent = tier.toUpperCase();
+        tierBadge.className = (tier === "strong" || tier === "workstation")
+          ? "badge cc-badge-ok"
+          : tier === "mid"
+            ? "badge"
+            : "badge cc-badge-warn";
+      }
+
+      const cpu = data.cpu || {};
+      const mem = data.memory || {};
+      const disk = data.disk || {};
+      const rec = data.recommended_model_tier || {};
+      const gpus = Array.isArray(data.gpus) ? data.gpus : [];
+
+      const grid = el("div", "cc-metrics-grid");
+      grid.appendChild(metric(
+        "CPU",
+        String(cpu.cores || 1) + " cores",
+        String(cpu.threads || cpu.cores || 1) + " threads • " + String(cpu.arch || "")
+      ));
+      grid.appendChild(metric(
+        "Memory",
+        String(mem.total_gb !== undefined ? mem.total_gb : "0") + " GB",
+        String(mem.available_gb !== undefined ? mem.available_gb : "0") + " GB available"
+      ));
+      grid.appendChild(metric(
+        "GPU",
+        gpus.length ? String(gpus[0].name || "Detected") : "CPU-only",
+        gpus.length ? (String(data.vram_gb || 0) + " GB VRAM • " + String(rec.gpu_offload || "cpu_only")) : "No discrete GPU detected"
+      ));
+      grid.appendChild(metric(
+        "Disk Free",
+        String(disk.free_gb !== undefined ? disk.free_gb : "0") + " GB",
+        "of " + String(disk.total_gb !== undefined ? disk.total_gb : "0") + " GB (" + String(disk.path || "/") + ")"
+      ));
+
+      const recNote = el(
+        "div",
+        "cc-meta",
+        "Recommended local stack: " + String(rec.llm_model || "local") +
+        " (" + String(rec.llm_quant || "Q4_K_M") + ") • STT " +
+        String(rec.stt_model || "base") + " • TTS " + String(rec.tts_model || "piper-medium")
+      );
+      box.replaceChildren(grid, recNote);
+    } catch (err) {
+      renderError(box, "Hardware profile unavailable", err);
+    }
+  };
+
+  const switchModelInteractive = async (modelId) => {
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "model_switch",
+        target: modelId,
+        title: "Switch Active Local Model",
+        summary: "Switch SiOS local brain to '" + modelId + "'. Previous model and all local knowledge stores are preserved.",
+      });
+      if (!token) {
+        showStatus("cc-models-status", "Model switch cancelled.", false);
+        return;
+      }
+      showStatus("cc-models-status", "Switching local model to " + modelId + "...", false);
+      const res = await fetchJson("/api/models/switch", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-SiOS-Approval-Token": token,
+        },
+        body: JSON.stringify({ model: modelId, confirmed: true, approval_token: token }),
+      });
+      const preserved = res.knowledge_preserved ? "knowledge stores intact" : "knowledge check flagged";
+      showStatus(
+        "cc-models-status",
+        "Switched active local model to " + String(res.active_model || modelId) + " (" + preserved + ").",
+        false
+      );
+      await loadModelsLive();
+    } catch (err) {
+      showStatus("cc-models-status", "Model switch blocked: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const loadModelsLive = async () => {
+    const box = $("cc-models-list");
+    const knowBox = $("cc-models-knowledge-box");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/models/live");
+      const activeModel = String(data.active_model || "local");
+      const activeBadge = $("cc-active-model-badge");
+      if (activeBadge) {
+        activeBadge.textContent = activeModel;
+        activeBadge.className = "badge cc-badge-ok";
+      }
+
+      if (knowBox) {
+        const kt = data.knowledge_transfer || {};
+        const stores = kt.stores || {};
+        const cat = data.catalog || {};
+        const summary = el(
+          "div",
+          "cc-meta",
+          "Mode: " + String(data.mode || "local").toUpperCase() +
+          (data.cloud_models_allowed ? " (cloud allowed)" : " (cloud models hard-blocked)") +
+          " • Catalog: " + (cat.verified ? "signed & verified" : "unverified") +
+          " • Knowledge stores: " + String(kt.total_items !== undefined ? kt.total_items : 0) +
+          " items (" + String(stores.facts || 0) + " facts, " +
+          String(stores.learned_recipes || 0) + " recipes, " +
+          String(stores.rewind_snapshots || 0) + " Rewind)"
+        );
+        knowBox.replaceChildren(summary);
+      }
+
+      const catalog = (data.catalog && Array.isArray(data.catalog.models)) ? data.catalog.models : [];
+      if (!catalog.length) {
+        box.replaceChildren(el("p", "cc-empty", "No local models listed in catalog."));
+        return;
+      }
+
+      const list = el("div", "cc-list");
+      catalog.forEach((m) => {
+        const mid = String(m.id || "");
+        const isActive = Boolean(m.active || mid === activeModel);
+        const item = el("div", "cc-list-item");
+        const row = el("div", "cc-list-row");
+        row.appendChild(el("strong", "", String(m.name || mid)));
+        if (isActive) {
+          row.appendChild(badge("active", "ok"));
+        } else if (m.installed) {
+          row.appendChild(badge("installed", "ok"));
+        } else if (m.fits) {
+          row.appendChild(badge("fits", "ok"));
+        } else {
+          row.appendChild(badge("heavy", "warn"));
+        }
+        item.appendChild(row);
+
+        const metaParts = [mid];
+        if (m.params_b) metaParts.push(String(m.params_b) + "B");
+        if (m.quant) metaParts.push(String(m.quant));
+        if (m.license) metaParts.push(String(m.license));
+        if (m.fit_score !== undefined) metaParts.push("fit " + String(m.fit_score) + "/100");
+        item.appendChild(el("div", "cc-meta", metaParts.join(" • ")));
+
+        const actions = el("div", "cc-actions-row");
+        const switchBtn = el("button", isActive ? "mini-btn" : "glass-bar-submit", isActive ? "Active model" : "Switch model");
+        switchBtn.type = "button";
+        switchBtn.disabled = isActive;
+        switchBtn.setAttribute("data-cc-model-switch", mid);
+        if (!isActive) {
+          switchBtn.addEventListener("click", () => switchModelInteractive(mid));
+        }
+        actions.appendChild(switchBtn);
+        item.appendChild(actions);
+        list.appendChild(item);
+      });
+      box.replaceChildren(list);
+    } catch (err) {
+      renderError(box, "Model Scout unavailable", err);
+    }
+  };
+
+  const renderVoiceSettingsState = (data) => {
+    const persona = String(data.persona || "male");
+    const engineBadge = $("cc-voice-engine-badge");
+    if (engineBadge) {
+      engineBadge.textContent = String(data.engine || "auto");
+      engineBadge.className = data.engine && data.engine !== "off" ? "badge cc-badge-ok" : "badge off";
+    }
+    document.querySelectorAll(".cc-voice-persona-btn").forEach((btn) => {
+      const on = btn.getAttribute("data-cc-voice-persona") === persona;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-pressed", String(on));
+    });
+    const speedSel = $("cc-voice-speed-select");
+    if (speedSel && data.speed !== undefined) {
+      const targetVal = String(Number(data.speed));
+      if (Array.from(speedSel.options).some((o) => o.value === targetVal)) {
+        speedSel.value = targetVal;
+      }
+    }
+    const hfToggle = $("cc-voice-handsfree-toggle");
+    if (hfToggle) {
+      hfToggle.checked = Boolean(data.hands_free);
+    }
+    const metaEl = $("cc-voice-meta");
+    if (metaEl) {
+      metaEl.textContent =
+        "Voice: " + String(data.voice_id || persona) +
+        " • Effective speed: " + String(data.effective_supertonic_speed || data.speed || 1.0) + "x" +
+        " • Wake: " + (data.hands_free ? ("ON ('" + String(data.wake_word_phrase || "hey sios") + "')") : "OFF (push-to-talk)");
+    }
+  };
+
+  const loadVoiceSettings = async () => {
+    try {
+      const data = await fetchJson("/api/voice/settings");
+      renderVoiceSettingsState(data);
+    } catch (err) {
+      showStatus("cc-voice-status", "Voice settings unavailable: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const saveVoiceSettings = async (patch) => {
+    try {
+      showStatus("cc-voice-status", "Saving voice settings...", false);
+      const data = await fetchJson("/api/voice/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      renderVoiceSettingsState(data);
+      showStatus(
+        "cc-voice-status",
+        "Saved voice: " + String(data.persona_label || data.persona) + " at " + String(data.speed) + "x (hands-free " + (data.hands_free ? "ON" : "OFF") + ").",
+        false
+      );
+    } catch (err) {
+      showStatus("cc-voice-status", "Voice save failed: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  document.querySelectorAll(".cc-voice-persona-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.getAttribute("data-cc-voice-persona");
+      if (p) saveVoiceSettings({ persona: p });
+    });
+  });
+
+  const voiceSpeedSelect = $("cc-voice-speed-select");
+  if (voiceSpeedSelect) {
+    voiceSpeedSelect.addEventListener("change", () => {
+      const val = Number(voiceSpeedSelect.value);
+      if (Number.isFinite(val)) saveVoiceSettings({ speed: val });
+    });
+  }
+
+  const voiceHandsFreeToggle = $("cc-voice-handsfree-toggle");
+  if (voiceHandsFreeToggle) {
+    voiceHandsFreeToggle.addEventListener("change", () => {
+      saveVoiceSettings({ hands_free: Boolean(voiceHandsFreeToggle.checked) });
+    });
+  }
+
   const refreshAll = async () => {
     await Promise.allSettled([
       loadWatchdog(),
@@ -1061,6 +1314,9 @@
       loadWorkspaces(),
       loadRewindTimeline(),
       loadAutomations(),
+      loadHardwareProfile(),
+      loadModelsLive(),
+      loadVoiceSettings(),
     ]);
   };
 
