@@ -186,8 +186,8 @@
       panel.classList.toggle("active", on);
       panel.hidden = !on;
     });
-    if (tabName === "games-devices" && isOpen) {
-      Promise.allSettled([loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()]);
+    if (isOpen) {
+      loadActiveTab();
     }
   };
 
@@ -1414,6 +1414,10 @@
   const runBackupNow = async () => {
     const btn = $("cc-backup-run-btn");
     const srcInput = $("cc-backup-source-input");
+    if (!(srcInput && srcInput.value.trim()) && !lastBackupDefaultSource) {
+      // Lazy tabs may not have loaded the default source yet; fetch it before asking.
+      await loadBackupStatus();
+    }
     const chosenSource = (srcInput ? srcInput.value.trim() : "") || lastBackupDefaultSource;
     if (!chosenSource) {
       setBoxStatus("cc-backup-action-status", "No backup source folder available.", true);
@@ -2059,30 +2063,29 @@
     }
   };
 
+  // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
+  const TAB_LOADERS = {
+    health: () => [loadWatchdog(), loadActivity()],
+    privacy: () => [loadPrivacyLive()],
+    apps: () => [loadApps()],
+    ants: () => [loadAntsLive(), loadPowerLive()],
+    files: () => [loadFilesIndexSummary()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations()],
+    models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
+    backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue()],
+    memory: () => [loadMemoryLive()],
+    "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
+    "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()],
+  };
+
+  const loadActiveTab = () => {
+    const factory = TAB_LOADERS[activeTab] || TAB_LOADERS.health;
+    return Promise.allSettled(factory());
+  };
+
+  // Manual Refresh reloads only the currently active tab.
   const refreshAll = async () => {
-    await Promise.allSettled([
-      loadWatchdog(),
-      loadActivity(),
-      loadPrivacyLive(),
-      loadApps(),
-      loadAntsLive(),
-      loadPowerLive(),
-      loadFilesIndexSummary(),
-      loadWorkspaces(),
-      loadRewindTimeline(),
-      loadAutomations(),
-      loadHardwareProfile(),
-      loadModelsLive(),
-      loadVoiceSettings(),
-      loadBackupStatus(),
-      loadPhoneStatus(),
-      loadOfflineQueue(),
-      loadMemoryLive(),
-      loadSelfImproveLive(),
-      loadUpdatesStatus(),
-      loadHelperStatus(),
-      ...(activeTab === "games-devices" ? [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()] : []),
-    ]);
+    await loadActiveTab();
   };
 
   const setOpen = (open) => {
@@ -2104,7 +2107,7 @@
       btn.classList.toggle("active", isOpen);
     }
     if (isOpen) {
-      refreshAll();
+      loadActiveTab();
     }
   };
 
@@ -2527,5 +2530,5 @@
   }
 
   // Expose minimal safe hook for programmatic verification / accessibility
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, refreshAll };
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, refreshAll, refreshActiveTab: refreshAll };
 })();
