@@ -1,0 +1,528 @@
+"""Modular Hardware Profile, Model Scout & Voice Settings API for Breath Evolved (ADR 0083).
+
+Provides:
+- GET /api/hardware/profile: live CPU, RAM, GPU, disk, 5-level tier (tiny/weak/mid/strong/workstation),
+  and recommended local model stack (zero fake numbers).
+- GET /api/models/live: active local model, installed models, hardware recommendation,
+  signed fallback catalog metadata, and honest knowledge-store transfer status.
+- POST /api/models/switch: fail-closed PermissionBroker + WebConfirmationStore (single-use
+  action+target-bound approval_token) gated local model switch; hard-blocks cloud/OpenAI
+  models in Local mode; preserves all knowledge stores via brain.manager.switch_model.
+- GET /api/voice/settings & POST /api/voice/settings: live voice persona (male/female),
+  real engine/voice id (Supertonic M5 0.95x / F3x2+F5 0.88x / Piper fallback), validated
+  speaking speed (0.7..1.4), and hands-free wake toggle persisted atomically via sios.core.atomic.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from copy import deepcopy
+import json
+import math
+import os
+from pathlib import Path
+import threading
+from typing import Any, Iterator
+
+from sios.brain.catalog import load_fallback_catalog, verify_fallback_catalog
+from sios.brain.fit import estimate_hardware_fit
+from sios.brain.knowledge import collect_knowledge_inventory
+from sios.brain.manager import brain_status, switch_model
+from sios.brain.tiers import recommend_model_stack
+from sios.config import DEFAULTS as CONFIG_DEFAULTS
+from sios.config import load_config
+from sios.core.atomic import write_atomic_json
+from sios.hardware import adapt, detect_hardware
+from sios.security.web_confirm import make_scoped_approval_broker
+from sios.voice.config import PRESETS, VoiceSettings
+from sios.voice.tts import available_tts_engines, select_tts_engine
+
+_HOME_LOCK = threading.RLock()
+
+HARDWARE_TIERS = ("tiny", "weak", "mid", "strong", "workstation")
+
+_STACK_TO_HARDWARE_TIER: dict[str, str] = {
+    "nano": "tiny",
+    "lite": "weak",
+    "standard": "mid",
+    "performance": "strong",
+    "workstation": "workstation",
+}
+
+_CLOUD_MODEL_PREFIXES = (
+    "openai:",
+    "openai/",
+    "anthropic:",
+    "anthropic/",
+    "claude",
+    "gpt-",
+    "gpt4",
+    "gpt5",
+    "o1-",
+    "o3-",
+    "o4-",
+    "chatgpt",
+    "gemini",
+    "google:",
+    "cohere:",
+    "grok",
+    "xai:",
+    "perplexity:",
+    "bedrock:",
+    "azure:",
+    "vertex:",
+    "cloud:",
+    "remote:",
+    "https://",
+    "http://",
+)
+
+_CLOUD_MODEL_EXACT = frozenset({"openai", "anthropic", "claude", "gemini", "cloud", "remote", "gpt4", "gpt4o", "o1", "o3"})
+
+SUPPORTED_VOICE_PERSONAS = ("male", "female")
+MIN_VOICE_SPEED = 0.7
+MAX_VOICE_SPEED = 1.4
+
+
+@contextmanager
+def _scoped_sios_home(base_dir: Path) -> Iterator[Path]:
+    """Bind SIOS_HOME to base_dir for thread-safe isolated state access."""
+    resolved = Path(base_dir).resolve()
+    resolved.mkdir(parents=True, exist_ok=True)
+    with _HOME_LOCK:
+        prev = os.environ.get("SIOS_HOME")
+        os.environ["SIOS_HOME"] = str(resolved)
+        try:
+            yield resolved
+        finally:
+            if prev is None:
+                os.environ.pop("SIOS_HOME", None)
+            else:
+                os.environ["SIOS_HOME"] = prev
+
+
+def _map_hardware_tier(stack_tier: str) -> str:
+    return _STACK_TO_HARDWARE_TIER.get(str(stack_tier or "").strip().lower(), "mid")
+
+
+def is_cloud_model(model_id: str) -> tuple[bool, str]:
+    """Return (is_cloud, reason) for a candidate model identifier."""
+    low = (model_id or "").strip().lower()
+    if not low:
+        return False, ""
+    if low in _CLOUD_MODEL_EXACT:
+        return True, f"Model '{model_id}' targets a cloud provider."
+    for prefix in _CLOUD_MODEL_PREFIXES:
+        if low.startswith(prefix):
+            return True, f"Model '{model_id}' matches cloud provider prefix '{prefix}'."
+    if "openai" in low or "anthropic" in low:
+        return True, f"Model '{model_id}' references a cloud AI provider."
+    return False, ""
+
+
+def _valid_model_id(model_id: str) -> bool:
+    if not model_id or len(model_id) > 128:
+        return False
+    if ".." in model_id or any(ch.isspace() for ch in model_id):
+        return False
+    return all(ch.isalnum() or ch in "._:/-" for ch in model_id)
+
+
+def _format_voice_id(settings: VoiceSettings, selected_engine: str) -> str:
+    preset = settings.preset()
+    if selected_engine == "supertonic":
+        if preset.gender == "male":
+            return f"Supertonic M5 ({preset.supertonic_speed:.2f}x base)"
+        return f"Supertonic F3x2+F5 ({preset.supertonic_speed:.2f}x base)"
+    if selected_engine == "piper":
+        return f"Piper {preset.piper_voice}"
+    if selected_engine == "espeak":
+        return "espeak-ng (offline fallback)"
+    return f"Supertonic {'M5' if preset.gender == 'male' else 'F3x2+F5'} / Piper {preset.piper_voice}"
+
+
+def get_hardware_profile(base_dir: Path) -> tuple[int, dict[str, Any]]:
+    """Return real live hardware metrics, 5-level tier, and recommended local model stack."""
+    hw = detect_hardware(storage_path=str(base_dir) if base_dir.exists() else "/")
+    stack = recommend_model_stack(hw)
+    adaptive = adapt(hw)
+    tier = _map_hardware_tier(stack.tier)
+    vram_gb = round(max(((g.memory_mb or 0) / 1024.0 for g in hw.gpus), default=0.0), 2)
+    return 200, {
+        "ok": True,
+        "tier": tier,
+        "stack_tier": stack.tier,
+        "hardware_class": stack.hardware_class,
+        "hardware_bucket": stack.hardware_bucket,
+        "cpu": {
+            "model": hw.cpu_model,
+            "cores": int(hw.cpu_cores),
+            "threads": int(hw.cpu_threads),
+            "arch": hw.arch,
+        },
+        "memory": {
+            "total_mb": int(hw.ram_mb),
+            "available_mb": int(hw.ram_available_mb),
+            "total_gb": round(hw.ram_mb / 1024.0, 2),
+            "available_gb": round(hw.ram_available_mb / 1024.0, 2),
+        },
+        "gpus": [
+            {"name": g.name, "vendor": g.vendor, "memory_mb": g.memory_mb}
+            for g in hw.gpus
+        ],
+        "gpu_count": len(hw.gpus),
+        "has_gpu": bool(hw.gpus),
+        "vram_gb": vram_gb,
+        "disk": {
+            "path": hw.storage_path,
+            "total_gb": round(float(hw.storage_total_gb), 2),
+            "free_gb": round(float(hw.storage_free_gb), 2),
+        },
+        "os": {
+            "name": hw.os_name,
+            "version": hw.os_version,
+            "kernel": hw.kernel,
+            "has_battery": bool(hw.has_battery),
+        },
+        "recommended_model_tier": {
+            "tier": tier,
+            "stack_tier": stack.tier,
+            "llm_model": stack.llm_model,
+            "llm_quant": stack.llm_quant,
+            "stt_model": stack.stt_model,
+            "stt_backend": stack.stt_backend,
+            "tts_model": stack.tts_model,
+            "tts_backend": stack.tts_backend,
+            "gpu_offload": stack.gpu_offload,
+            "disk_budget_gb": stack.disk_budget_gb,
+            "reason": stack.reason,
+        },
+        "adaptive": adaptive.to_dict(),
+    }
+
+
+def get_models_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
+    """Return active local model, installed models, signed catalog metadata, and knowledge transfer status."""
+    hw = detect_hardware(storage_path=str(base_dir) if base_dir.exists() else "/")
+    stack = recommend_model_stack(hw)
+    tier = _map_hardware_tier(stack.tier)
+
+    with _scoped_sios_home(base_dir):
+        st = brain_status(hw)
+        inv = collect_knowledge_inventory()
+
+    active_model = str(st.get("active_model") or "")
+    installed_list = sorted(set(str(m) for m in (st.get("installed_models") or []) if m))
+    mode = str(st.get("mode") or "local").strip().lower()
+    if mode not in ("local", "connected"):
+        mode = "local"
+
+    catalog_ok, catalog_reason = verify_fallback_catalog()
+    catalog_models: list[dict[str, Any]] = []
+    if catalog_ok:
+        for cand in load_fallback_catalog():
+            fit = estimate_hardware_fit(cand, hw)
+            catalog_models.append(
+                {
+                    "id": cand.id,
+                    "name": cand.name,
+                    "publisher": cand.publisher,
+                    "params_b": cand.params_b,
+                    "quant": cand.quant,
+                    "license": cand.license,
+                    "license_status": cand.license_status,
+                    "installed": cand.id in installed_list,
+                    "active": cand.id == active_model,
+                    "fits": bool(fit.fits),
+                    "fit_score": round(float(fit.fit_score), 1),
+                    "ram_needed_gb": round(float(fit.ram_needed_gb), 2),
+                    "gpu_offload": fit.gpu_offload,
+                    "reason": fit.reason,
+                }
+            )
+
+    # Include recommended stack model & installed models in selectable list
+    seen_ids = {m["id"] for m in catalog_models}
+    for extra_id in [stack.llm_model, *installed_list]:
+        if extra_id and extra_id not in seen_ids:
+            seen_ids.add(extra_id)
+            catalog_models.append(
+                {
+                    "id": extra_id,
+                    "name": extra_id,
+                    "publisher": "local",
+                    "params_b": 0.0,
+                    "quant": stack.llm_quant,
+                    "license": "local",
+                    "license_status": "allowed",
+                    "installed": extra_id in installed_list,
+                    "active": extra_id == active_model,
+                    "fits": True,
+                    "fit_score": 80.0,
+                    "ram_needed_gb": 0.0,
+                    "gpu_offload": stack.gpu_offload,
+                    "reason": "Installed or hardware-recommended local model",
+                }
+            )
+
+    stores = {
+        "facts": inv.facts_count,
+        "preferences": inv.preferences_count,
+        "history": inv.history_count,
+        "learned_recipes": inv.learned_recipes_count,
+        "improvement_journal": inv.improvement_journal_count,
+        "skills": inv.skills_count,
+        "week_one_learning": inv.week_one_learning_count,
+        "rewind_snapshots": inv.rewind_snapshots_count,
+    }
+    return 200, {
+        "ok": True,
+        "mode": mode,
+        "cloud_models_allowed": mode == "connected",
+        "hardware_tier": tier,
+        "active_model": active_model,
+        "previous_model": st.get("previous_model"),
+        "fallback_model": st.get("fallback_model"),
+        "pinned_model": st.get("pinned_model"),
+        "model_family": st.get("model_family"),
+        "installed_models": installed_list,
+        "recommended_model": stack.llm_model,
+        "recommended_stack": stack.to_dict(),
+        "catalog": {
+            "verified": bool(catalog_ok),
+            "reason": catalog_reason,
+            "model_count": len(catalog_models),
+            "models": catalog_models,
+        },
+        "knowledge_transfer": {
+            "ready": True,
+            "stores": stores,
+            "total_items": sum(stores.values()),
+            "index_entries_count": inv.index_entries_count,
+            "embedding_model": inv.index_embedding_model,
+            "store_digests": inv.store_digests,
+        },
+    }
+
+
+def switch_model_gated(
+    base_dir: Path,
+    *,
+    model_id: str,
+    confirmed: bool = False,
+    permission_broker: Any = None,
+    approval_token: str | None = None,
+    confirmation_store: Any = None,
+) -> tuple[int, dict[str, Any]]:
+    """Fail-closed PermissionBroker + WebConfirmationStore gated local model switch."""
+    clean_model = (model_id or "").strip()
+    if not _valid_model_id(clean_model):
+        return 400, {
+            "ok": False,
+            "error": "invalid_model_id",
+            "reason": "Provide a valid local model identifier.",
+        }
+
+    with _scoped_sios_home(base_dir):
+        cfg = load_config()
+    mode = str(cfg.get("mode") or "local").strip().lower()
+    if mode != "connected":
+        cloud, cloud_reason = is_cloud_model(clean_model)
+        if cloud:
+            return 403, {
+                "ok": False,
+                "error": "cloud_model_blocked_in_local_mode",
+                "reason": (
+                    f"Local mode is active: cloud models are hard-blocked. {cloud_reason}"
+                ),
+                "mode": "local",
+                "model": clean_model,
+            }
+
+    tok = (approval_token or "").strip()
+    if not tok:
+        return 403, {
+            "ok": False,
+            "error": "approval_token_required",
+            "reason": (
+                "Blind confirmed=true calls are rejected. Complete interactive two-step "
+                "confirmation to obtain a single-use approval_token for model_switch."
+            ),
+            "requires_confirm": True,
+        }
+
+    if not confirmed:
+        return 403, {
+            "ok": False,
+            "error": "permission_denied",
+            "reason": "Explicit confirmation (confirmed=true) is required to switch models.",
+            "requires_confirm": True,
+        }
+
+    if confirmation_store is None or not confirmation_store.consume_approval(
+        tok, "model_switch", clean_model
+    ):
+        return 403, {
+            "ok": False,
+            "error": "invalid_approval_token",
+            "reason": (
+                "Approval token is invalid, expired, already used, or bound to a "
+                "different action/target."
+            ),
+            "requires_confirm": True,
+        }
+
+    broker = make_scoped_approval_broker(base_dir, base_broker=permission_broker)
+    decision = broker.authorize(
+        "model_switch",
+        "confirm",
+        {"model": clean_model, "mode": mode},
+        f"switch active local model to {clean_model}",
+    )
+    if not decision.allowed:
+        return 403, {
+            "ok": False,
+            "error": "permission_denied",
+            "reason": decision.reason,
+            "requires_confirm": decision.requires_confirm,
+        }
+
+    with _scoped_sios_home(base_dir):
+        result = switch_model(clean_model, force=True, run_canary=True)
+
+    status = str(result.get("status") or "")
+    ok = status in ("switched", "already_active")
+    http_code = 200 if ok else 409
+    return http_code, {
+        "ok": ok,
+        "status": status,
+        "active_model": result.get("active_model", clean_model),
+        "previous_model": result.get("previous_model"),
+        "model_family": result.get("model_family"),
+        "knowledge_preserved": bool(result.get("knowledge_preserved", True)),
+        "rewind_snapshot_id": result.get("rewind_snapshot_id", ""),
+        "transfer_verification": result.get("transfer_verification"),
+        "message": result.get("message", ""),
+    }
+
+
+def _read_base_config(base_dir: Path) -> dict[str, Any]:
+    path = Path(base_dir) / "config.json"
+    data = deepcopy(CONFIG_DEFAULTS)
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            loaded = {}
+        if isinstance(loaded, dict):
+            data.update(loaded)
+    return data
+
+
+def get_voice_settings_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
+    """Return live voice persona, engine/voice id, speaking speed, and hands-free wake toggle."""
+    cfg = _read_base_config(base_dir)
+    settings = VoiceSettings.from_dict(cfg.get("voice"))
+    preset = settings.preset()
+    avail = sorted(available_tts_engines())
+    selected_engine = select_tts_engine(settings)
+    return 200, {
+        "ok": True,
+        "persona": settings.gender,
+        "persona_label": preset.label,
+        "engine": selected_engine,
+        "configured_engine": settings.engine,
+        "available_engines": avail,
+        "voice_id": _format_voice_id(settings, selected_engine),
+        "preset": {
+            "gender": preset.gender,
+            "label": preset.label,
+            "supertonic_weights": dict(preset.supertonic_weights),
+            "supertonic_speed": preset.supertonic_speed,
+            "piper_voice": preset.piper_voice,
+            "piper_length_scale": preset.piper_length_scale,
+        },
+        "presets": {
+            key: {
+                "gender": p.gender,
+                "label": p.label,
+                "supertonic_speed": p.supertonic_speed,
+                "piper_voice": p.piper_voice,
+            }
+            for key, p in PRESETS.items()
+        },
+        "speed": round(float(settings.speed), 2),
+        "effective_supertonic_speed": settings.effective_supertonic_speed(),
+        "effective_piper_length_scale": settings.effective_piper_length_scale(),
+        "hands_free": bool(settings.wake_word_enabled),
+        "wake_word_phrase": settings.wake_word_phrase,
+        "language": settings.language,
+        "enabled": bool(settings.enabled),
+    }
+
+
+def update_voice_settings(
+    base_dir: Path,
+    payload: dict[str, Any],
+) -> tuple[int, dict[str, Any]]:
+    """Strictly validate voice settings bounds and persist atomically via sios.core.atomic."""
+    if not isinstance(payload, dict):
+        return 400, {"ok": False, "error": "invalid_payload", "reason": "Expected JSON object."}
+
+    updatable = {"persona", "speed", "hands_free"}
+    if not any(k in payload for k in updatable):
+        return 400, {
+            "ok": False,
+            "error": "no_fields_to_update",
+            "reason": "Provide at least one of: persona, speed, hands_free.",
+        }
+
+    cfg = _read_base_config(base_dir)
+    current = VoiceSettings.from_dict(cfg.get("voice"))
+    updated = current.to_dict()
+
+    if "persona" in payload:
+        raw_persona = payload.get("persona")
+        if not isinstance(raw_persona, str) or raw_persona.strip().lower() not in SUPPORTED_VOICE_PERSONAS:
+            return 400, {
+                "ok": False,
+                "error": "invalid_persona",
+                "reason": "persona must be 'male' or 'female'.",
+            }
+        updated["gender"] = raw_persona.strip().lower()
+
+    if "speed" in payload:
+        raw_speed = payload.get("speed")
+        if isinstance(raw_speed, bool) or not isinstance(raw_speed, (int, float)):
+            return 400, {
+                "ok": False,
+                "error": "invalid_speed",
+                "reason": f"speed must be a number between {MIN_VOICE_SPEED} and {MAX_VOICE_SPEED}.",
+            }
+        val = float(raw_speed)
+        if not math.isfinite(val) or val < MIN_VOICE_SPEED or val > MAX_VOICE_SPEED:
+            return 400, {
+                "ok": False,
+                "error": "invalid_speed",
+                "reason": f"speed must be between {MIN_VOICE_SPEED} and {MAX_VOICE_SPEED}.",
+            }
+        updated["speed"] = round(val, 2)
+
+    if "hands_free" in payload:
+        raw_hf = payload.get("hands_free")
+        if not isinstance(raw_hf, bool):
+            return 400, {
+                "ok": False,
+                "error": "invalid_hands_free",
+                "reason": "hands_free must be a boolean (true or false).",
+            }
+        updated["wake_word_enabled"] = raw_hf
+
+    next_settings = VoiceSettings.from_dict(updated)
+    cfg["voice"] = next_settings.to_dict()
+    base_dir.mkdir(parents=True, exist_ok=True)
+    write_atomic_json(base_dir / "config.json", cfg, keep_backup=True, sort_keys=True)
+
+    code, live = get_voice_settings_live(base_dir)
+    live["saved"] = True
+    return code, live

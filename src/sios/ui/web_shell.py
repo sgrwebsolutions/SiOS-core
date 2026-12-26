@@ -866,6 +866,24 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             )
             self._send_json(status, payload)
             return
+        if path == "/api/hardware/profile":
+            from sios.ui.models_voice_api import get_hardware_profile
+
+            status, payload = get_hardware_profile(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return
+        if path == "/api/models/live":
+            from sios.ui.models_voice_api import get_models_live
+
+            status, payload = get_models_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return
+        if path == "/api/voice/settings":
+            from sios.ui.models_voice_api import get_voice_settings_live
+
+            status, payload = get_voice_settings_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
@@ -977,6 +995,23 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 approval_token=self._extract_approval_token(data),
                 confirmation_store=self.bridge.confirmation_store,
             )
+            self._send_json(status, payload)
+        elif path == "/api/models/switch":
+            from sios.ui.models_voice_api import switch_model_gated
+
+            status, payload = switch_model_gated(
+                self.bridge.base_dir,
+                model_id=str(data.get("model", "")),
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+        elif path == "/api/voice/settings":
+            from sios.ui.models_voice_api import update_voice_settings
+
+            status, payload = update_voice_settings(self.bridge.base_dir, data)
             self._send_json(status, payload)
         elif path == "/api/files/search":
             from sios.ui.files_api import search_indexed_files

@@ -408,6 +408,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="ants">Ants &amp; Power</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="files">Files</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="rewind">Rewind &amp; Focus</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="models">Models &amp; Voice</button>
   </div>
 
   <div class="cc-body">
@@ -563,6 +564,58 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-automations-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-automations-list"><p class="cc-empty">Open to load local automations.</p></div>
+      </div>
+    </section>
+
+    <section class="cc-panel" role="tabpanel" data-cc-panel="models" aria-label="Hardware Profile, Model Scout and Voice Settings" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Hardware Tier &amp; Autopilot</h3>
+          <span class="badge off" id="cc-hw-tier-badge">detecting</span>
+        </div>
+        <div id="cc-hw-profile-content"><p class="cc-empty">Open to inspect live CPU, RAM, GPU and disk profile.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Model Scout (Local Brain)</h3>
+          <span class="badge" id="cc-active-model-badge">local</span>
+        </div>
+        <div id="cc-models-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-models-knowledge-box"><p class="cc-empty">Checking local knowledge stores...</p></div>
+        <div id="cc-models-list"><p class="cc-empty">Open to load installed and recommended local models.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Voice Persona &amp; Wake</h3>
+          <span class="badge off" id="cc-voice-engine-badge">auto</span>
+        </div>
+        <div class="cc-voice-controls">
+          <div class="cc-mode-pills" role="group" aria-label="Voice persona selector">
+            <button type="button" class="pill-btn cc-voice-persona-btn" data-cc-voice-persona="male" aria-pressed="false">Male (Deep)</button>
+            <button type="button" class="pill-btn cc-voice-persona-btn" data-cc-voice-persona="female" aria-pressed="false">Female (Warm)</button>
+          </div>
+          <div class="cc-voice-row">
+            <label for="cc-voice-speed-select" class="cc-voice-label">Speaking speed</label>
+            <select id="cc-voice-speed-select" class="cc-select" aria-label="Speaking speed">
+              <option value="0.7">0.7x (Slower)</option>
+              <option value="0.8">0.8x</option>
+              <option value="0.9">0.9x</option>
+              <option value="1">1.0x (Default)</option>
+              <option value="1.1">1.1x</option>
+              <option value="1.2">1.2x</option>
+              <option value="1.3">1.3x</option>
+              <option value="1.4">1.4x (Faster)</option>
+            </select>
+          </div>
+          <label class="cc-toggle-label" for="cc-voice-handsfree-toggle">
+            <input type="checkbox" id="cc-voice-handsfree-toggle">
+            <span>Hands-free wake word (opt-in, local only)</span>
+          </label>
+          <div id="cc-voice-meta" class="cc-meta"></div>
+          <div id="cc-voice-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
       </div>
     </section>
   </div>
