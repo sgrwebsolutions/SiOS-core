@@ -280,6 +280,45 @@ def apply_candidate_with_watchdog(
     if not writes:
         return ApplyOutcome(False, False, None, "Candidate has no concrete changes to apply.")
 
+    # Record a read-only Preview-Before-Doing unified diff audit entry before mutating disk
+    preview_id = ""
+    preview_summary = ""
+    preview_diffs: list[dict[str, Any]] = []
+    try:
+        from sios.core.preview import PlannedFileOp, build_file_preview
+
+        planned_ops = [
+            PlannedFileOp(
+                op="modify" if dest.exists() else "create",
+                path=str(dest),
+                new_content=content,
+                reason=f"self_improve:{candidate.id}",
+            )
+            for dest, content in writes
+        ]
+        action_preview = build_file_preview(
+            planned_ops,
+            title=f"Self-improve: {candidate.title[:80]}",
+            rewind_base_dir=home_p,
+        )
+        preview_id = action_preview.preview_id
+        preview_summary = action_preview.summary
+        preview_diffs = [
+            {"path": e.path, "op": e.op, "byte_delta": e.byte_delta, "unified_diff": e.unified_diff}
+            for e in action_preview.entries
+        ]
+        preview_log = home_p / "improve" / "previews.jsonl"
+        preview_log.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "candidate_id": candidate.id,
+            "preview": action_preview.to_dict(),
+        }
+        with open(preview_log, "a", encoding="utf-8") as pfh:
+            pfh.write(json.dumps(record, sort_keys=True) + "\n")
+    except (ImportError, OSError, ValueError):
+        pass
+
     snap_id = f"imp-{candidate.id}-{datetime.now(timezone.utc).strftime('%H%M%S%f')[:10]}"
     create_atomic_snapshot([p for p, _ in writes], snap_id, btrfs_top=btrfs_top)
 
@@ -334,7 +373,13 @@ def apply_candidate_with_watchdog(
         reason=health_msg,
         shared_via_ants=shared,
         what_changed=", ".join(changed_desc),
-        details={"ants_share": share_msg, "rewind_snapshot_id": rewind_snap_id},
+        details={
+            "ants_share": share_msg,
+            "rewind_snapshot_id": rewind_snap_id,
+            "preview_id": preview_id,
+            "preview_summary": preview_summary,
+            "preview_diffs": preview_diffs,
+        },
     )
 
 

@@ -13,9 +13,14 @@ Invariants:
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
+from sios.paths import sios_home
 from sios.security.guard import detect_prompt_injection, enforce_untrusted_action_gate
 
 ConfirmFn = Callable[[str], bool]
@@ -69,11 +74,41 @@ class PermissionDecision:
     requires_confirm: bool = False
 
 
+def broker_decisions_path(base_dir: Path | None = None) -> Path:
+    root = Path(base_dir) if base_dir is not None else sios_home()
+    return root / "security" / "broker_decisions.jsonl"
+
+
+def read_broker_decisions(base_dir: Path | None = None, limit: int = 40) -> list[dict[str, Any]]:
+    """Read recent PermissionBroker decisions newest-first."""
+    path = broker_decisions_path(base_dir)
+    if not path.is_file():
+        return []
+    out: list[dict[str, Any]] = []
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except json.JSONDecodeError:
+            continue
+    out.reverse()
+    return out[: max(limit, 1)]
+
+
 class PermissionBroker:
     """Central fail-closed permission and prompt-injection taint broker."""
 
-    def __init__(self, confirm: ConfirmFn | None = None) -> None:
+    def __init__(self, confirm: ConfirmFn | None = None, *, base_dir: Path | None = None) -> None:
         self._confirm = confirm
+        self._base_dir = Path(base_dir) if base_dir is not None else None
         self.untrusted_seen: bool = False
         self.injection_detected: bool = False
         self.injection_reasons: list[str] = []
@@ -82,6 +117,36 @@ class PermissionBroker:
         self.untrusted_seen = False
         self.injection_detected = False
         self.injection_reasons.clear()
+
+    def _record_decision(
+        self,
+        tool_name: str,
+        risk: str,
+        description: str,
+        decision: PermissionDecision,
+    ) -> PermissionDecision:
+        try:
+            log_path = broker_decisions_path(self._base_dir)
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            rec = {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "tool": tool_name,
+                "risk": risk,
+                "allowed": decision.allowed,
+                "requires_confirm": decision.requires_confirm,
+                "reason": decision.reason,
+                "description": (description or "")[:200],
+                "tainted": self.untrusted_seen,
+            }
+            line = (json.dumps(rec, sort_keys=True) + "\n").encode("utf-8")
+            fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.write(fd, line)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+        return decision
 
     def request_approval(self, prompt: str) -> bool:
         """Fail-closed approval check: missing/None/raising callback ALWAYS denies."""
@@ -112,15 +177,22 @@ class PermissionBroker:
     ) -> PermissionDecision:
         """Authorize a tool call fail-closed against risk, locked settings, hive changes, and taint."""
         if risk == "deny":
-            return PermissionDecision(False, f"I am not allowed to {description}.")
+            return self._record_decision(
+                tool_name, risk, description, PermissionDecision(False, f"I am not allowed to {description}.")
+            )
 
         # Hard-lock self-approval settings forever
         if tool_name == "change_setting":
             setting_name = str(args.get("name") or args.get("setting") or "").strip().lower().replace(" ", "_")
             if setting_name in LOCKED_SETTINGS:
-                return PermissionDecision(
-                    False,
-                    "Blocked: confirmation and safety settings cannot be changed by the AI.",
+                return self._record_decision(
+                    tool_name,
+                    risk,
+                    description,
+                    PermissionDecision(
+                        False,
+                        "Blocked: confirmation and safety settings cannot be changed by the AI.",
+                    ),
                 )
 
         needs_confirm = (risk == "confirm")
@@ -147,17 +219,36 @@ class PermissionBroker:
             )
             if not self.request_approval(prompt):
                 if not ok_gate:
-                    return PermissionDecision(False, gate_msg, requires_confirm=True)
-                return PermissionDecision(
-                    False,
-                    "Blocked: untrusted content cannot trigger privileged actions without explicit user confirmation.",
-                    requires_confirm=True,
+                    return self._record_decision(
+                        tool_name, risk, description, PermissionDecision(False, gate_msg, requires_confirm=True)
+                    )
+                return self._record_decision(
+                    tool_name,
+                    risk,
+                    description,
+                    PermissionDecision(
+                        False,
+                        "Blocked: untrusted content cannot trigger privileged actions without explicit user confirmation.",
+                        requires_confirm=True,
+                    ),
                 )
-            return PermissionDecision(True, "explicitly approved under taint gate", requires_confirm=True)
+            return self._record_decision(
+                tool_name,
+                risk,
+                description,
+                PermissionDecision(True, "explicitly approved under taint gate", requires_confirm=True),
+            )
 
         if needs_confirm:
             if not self.request_approval(f"May I {description}?"):
-                return PermissionDecision(False, "Okay, I will not do that.", requires_confirm=True)
-            return PermissionDecision(True, "approved", requires_confirm=True)
+                return self._record_decision(
+                    tool_name,
+                    risk,
+                    description,
+                    PermissionDecision(False, "Okay, I will not do that.", requires_confirm=True),
+                )
+            return self._record_decision(
+                tool_name, risk, description, PermissionDecision(True, "approved", requires_confirm=True)
+            )
 
-        return PermissionDecision(True, "safe")
+        return self._record_decision(tool_name, risk, description, PermissionDecision(True, "safe"))

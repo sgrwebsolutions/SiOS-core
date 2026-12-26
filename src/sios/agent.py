@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from sios.config import run_first_boot
 from sios.llm import LLMBackend, MockLLM, ToolCall, select_backend
+from sios.core.preview import ActionPreview, ApplyPreviewResult, PlannedFileOp, apply_preview, build_file_preview
 from sios.security.broker import PermissionBroker
 from sios.tools import TOOLS, describe_action, tool_catalog
 
@@ -67,6 +69,7 @@ class Agent:
         self.use_memory = use_memory
         self.history: list[dict[str, Any]] = []
         self.broker = PermissionBroker(confirm=self.confirm)
+        self.last_preview: ActionPreview | None = None
 
     # ------------------------------------------------------------ context
 
@@ -256,16 +259,94 @@ class Agent:
         except (ImportError, OSError, ValueError):
             pass
 
+    def preview_planned_changes(
+        self,
+        ops: list[PlannedFileOp],
+        *,
+        title: str = "Planned file changes",
+        rewind_base_dir: Path | None = None,
+    ) -> ActionPreview:
+        """Build a strictly read-only dry-run diff + Rewind readiness summary before approval."""
+        preview = build_file_preview(ops, title=title, rewind_base_dir=rewind_base_dir)
+        self.last_preview = preview
+        return preview
+
+    def apply_planned_changes(
+        self,
+        ops: list[PlannedFileOp],
+        *,
+        title: str = "Planned file changes",
+        rewind_base_dir: Path | None = None,
+        create_rewind_point: bool = True,
+    ) -> ApplyPreviewResult:
+        """Preview changes read-only, gate with PermissionBroker, snapshot Rewind, then apply."""
+        preview = self.preview_planned_changes(ops, title=title, rewind_base_dir=rewind_base_dir)
+        self.broker._confirm = self.confirm
+        return apply_preview(
+            preview,
+            ops,
+            broker=self.broker,
+            create_rewind_point=create_rewind_point,
+            rewind_base_dir=rewind_base_dir,
+        )
+
+    def _planned_ops_for_tool(self, tool_name: str, args: dict[str, Any]) -> list[PlannedFileOp]:
+        if tool_name == "write_file":
+            raw_path = str(args.get("path") or "").strip()
+            if not raw_path:
+                return []
+            target = Path(raw_path).expanduser()
+            op = "modify" if target.exists() else "create"
+            return [
+                PlannedFileOp(
+                    op=op,  # type: ignore[arg-type]
+                    path=str(target),
+                    new_content=str(args.get("content") or ""),
+                    reason="agent write_file",
+                )
+            ]
+        if tool_name == "delete_file":
+            raw_path = str(args.get("path") or "").strip()
+            if not raw_path:
+                return []
+            return [PlannedFileOp(op="delete", path=str(Path(raw_path).expanduser()), reason="agent delete_file")]
+        if tool_name == "move_file":
+            src = str(args.get("source") or args.get("src") or args.get("path") or "").strip()
+            dst = str(args.get("destination") or args.get("dst") or args.get("to") or "").strip()
+            if not src or not dst:
+                return []
+            return [
+                PlannedFileOp(
+                    op="move",
+                    path=str(Path(src).expanduser()),
+                    destination=str(Path(dst).expanduser()),
+                    reason="agent move_file",
+                )
+            ]
+        return []
+
     def _run_tool(self, call: ToolCall) -> str:
         spec = TOOLS.get(call.name)
         if spec is None:
             return f"I do not have a tool called {call.name}."
         args = call.arguments if isinstance(call.arguments, dict) else {}
         desc = describe_action(call.name, args)
+        planned_ops = self._planned_ops_for_tool(call.name, args)
+        auth_desc = desc
+        if planned_ops:
+            preview = self.preview_planned_changes(planned_ops, title=desc)
+            auth_desc = f"{desc}\n{preview.format_text()}"
         self.broker._confirm = self.confirm
-        decision = self.broker.authorize(call.name, spec.risk, args, desc)
+        decision = self.broker.authorize(call.name, spec.risk, args, auth_desc)
         if not decision.allowed:
             return decision.reason
+        if planned_ops and spec.risk == "confirm":
+            try:
+                from sios.rewind.engine import auto_snapshot_hook
+
+                auto_snapshot_hook("pre_action", label=f"Before {call.name}: {desc[:50]}")
+            except (ImportError, OSError, RuntimeError, ValueError):
+                pass
         import sios.tools as tools_module
         prev_confirm = tools_module.OPEN_CONFIRM
         tools_module.OPEN_CONFIRM = self.confirm
@@ -277,7 +358,6 @@ class Agent:
             return f"That action failed: {exc}"
         finally:
             tools_module.OPEN_CONFIRM = prev_confirm
-
 
 def build_agent(*, mock: bool = False, auto_confirm: bool = False) -> Agent:
     backend: LLMBackend = MockLLM() if mock else select_backend()
