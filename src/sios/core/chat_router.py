@@ -1,0 +1,529 @@
+"""Offline-capable natural-language chat router for the Breath Evolved glass bar (ADR 0089).
+
+Maps everyday phrases typed or spoken into the central glass bar to live, local
+subsystem data (watchdog health, kernel network privacy, games compatibility,
+Smart Files, Rewind, phone pairing, adaptive memory, workspace modes,
+self-improvement and signed updates). Everything runs offline.
+
+Safety contract:
+- Destructive or state-mutating requests (cleanup, Rewind restore, backup run,
+  memory wipe, clipboard clear, self-improvement rollback, app deletion,
+  offline sync) only ever return a read-only preview or status and say that the
+  explicit two-step confirmation in the matching Control Center tab is required.
+- "remember that ..." goes through AdaptiveMemoryStore secret scrubbing, so
+  passwords, API keys, SSH keys, bearer tokens and seed phrases are never stored.
+- Unmatched messages return handled=False so the existing chat pipeline runs.
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+_CONFIRM_NOTE = (
+    "Nothing was changed. To apply this, open the {tab} tab in the Control Center "
+    "and complete the two-step confirmation there."
+)
+
+_ROUTER_ERRORS: tuple[type[BaseException], ...] = (
+    ImportError,
+    OSError,
+    RuntimeError,
+    ValueError,
+    TypeError,
+    KeyError,
+    LookupError,
+    sqlite3.Error,
+)
+
+_TAB_LABELS = {
+    "files": "Files",
+    "rewind": "Rewind",
+    "backup": "Backup & Phone",
+    "memory": "Memory & Habits",
+    "self-improve": "Self-Improve",
+    "games": "Games & Devices",
+    "apps": "Local Apps",
+}
+
+
+@dataclass
+class ChatRouteResult:
+    """Structured outcome of routing one chat message."""
+
+    handled: bool
+    reply: str = ""
+    intent: str = ""
+    suggested_tab: str = ""
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+def _unhandled(intent: str = "unmatched", data: dict[str, Any] | None = None) -> ChatRouteResult:
+    return ChatRouteResult(handled=False, intent=intent, data=data or {})
+
+
+def _result(reply: str, intent: str, tab: str, data: dict[str, Any]) -> ChatRouteResult:
+    return ChatRouteResult(handled=True, reply=reply, intent=intent, suggested_tab=tab, data=data)
+
+
+def _confirm_note(tab: str) -> str:
+    return _CONFIRM_NOTE.format(tab=_TAB_LABELS.get(tab, tab.title()))
+
+
+# --------------------------------------------------------------------------
+# Destructive / state-mutating requests: preview or status only.
+# --------------------------------------------------------------------------
+
+
+def _route_memory_wipe(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\b(wipe|clear|erase|delete|forget)\b.*\b(memory|memories|habits)\b", low):
+        return None
+    from sios.ui.memory_api import get_memory_live
+
+    _, live = get_memory_live(base_dir)
+    total = int((live.get("stats") or {}).get("total_items", 0) or 0)
+    reply = f"Memory wipe preview (read-only): {total} stored memory item(s) would be affected. " + _confirm_note("memory")
+    return _result(reply, "memory_wipe_preview", "memory", {"read_only": True, "mutated": False, "memory": live})
+
+
+def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\b(clean\s*up|cleanup|tidy|organi[sz]e|declutter)\b", low):
+        return None
+    from sios.ui.files_api import preview_folder_cleanup
+
+    status, prev = preview_folder_cleanup(base_dir)
+    data = {"read_only": True, "mutated": False, "preview": prev}
+    if status != 200 or not prev.get("ok"):
+        reason = str(prev.get("reason") or prev.get("error") or "blocked")
+        return _result(f"Cleanup preview is unavailable for Downloads: {reason}. Nothing was changed.", "files_cleanup_preview", "files", data)
+    reply = (
+        f"Downloads cleanup preview (read-only) for {prev.get('dir', 'Downloads')}: "
+        f"{int(prev.get('move_count', 0) or 0)} file(s) would be organized, "
+        f"{int(prev.get('duplicate_count', 0) or 0)} duplicate(s) found, "
+        f"about {prev.get('byte_savings_mb', 0.0)} MB reclaimable. " + _confirm_note("files")
+    )
+    return _result(reply, "files_cleanup_preview", "files", data)
+
+
+def _route_rewind(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\brewind\b|\bundo my last\b|\brestore (my )?(last|previous)\b", low):
+        return None
+    from sios.ui.rewind_workspace_api import get_rewind_timeline, preview_rewind_checkpoint
+
+    _, timeline = get_rewind_timeline(base_dir)
+    count = int(timeline.get("count", 0) or 0)
+    latest = str(timeline.get("latest_id") or "")
+    data: dict[str, Any] = {"read_only": True, "mutated": False, "timeline": timeline}
+    wants_restore = bool(re.search(r"\b(rewind my last|undo|restore|go back)\b", low))
+    if latest:
+        status, prev = preview_rewind_checkpoint(base_dir, checkpoint_id=latest)
+        if status == 200:
+            data["preview"] = prev
+    if count == 0:
+        reply = "Rewind timeline: no snapshots recorded yet, so there is nothing to restore. Nothing was changed."
+    else:
+        head = "Rewind restore preview (read-only)" if wants_restore else "Rewind timeline (read-only)"
+        reply = f"{head}: {count} snapshot(s), latest {latest}."
+        summary = str((data.get("preview") or {}).get("summary") or "")
+        if summary:
+            reply += f" {summary}"
+        reply += " " + (_confirm_note("rewind") if wants_restore else "Nothing was changed.")
+    return _result(reply, "rewind_restore_preview" if wants_restore else "rewind_timeline", "rewind", data)
+
+
+def _route_backup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\bbackups?\b", low):
+        return None
+    from sios.ui.backup_phone_api import get_backup_status
+
+    _, status = get_backup_status(base_dir)
+    wants_run = bool(re.search(r"\b(run|start|make|create|do|take)\b.*\bbackup|\bbackup\b.*\bnow\b", low))
+    bits = [f"{k.replace('_', ' ')}: {status[k]}" for k in ("encrypted", "repo_exists", "snapshot_count") if k in status]
+    summary = "; ".join(bits) if bits else "status loaded"
+    data = {"read_only": True, "mutated": False, "backup": status}
+    if wants_run:
+        reply = f"Backup run preview (read-only): current backup status — {summary}. " + _confirm_note("backup")
+        return _result(reply, "backup_run_preview", "backup", data)
+    return _result(f"Encrypted backup status: {summary}.", "backup_status", "backup", data)
+
+
+def _route_clipboard_clear(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\b(clear|wipe|erase|empty)\b.*\bclipboard\b", low):
+        return None
+    from sios.ui.games_clipboard_api import get_clipboard_status
+
+    _, status = get_clipboard_status(base_dir)
+    reply = "Clipboard clear preview (read-only): current clipboard status loaded. " + _confirm_note("games")
+    return _result(reply, "clipboard_clear_preview", "games", {"read_only": True, "mutated": False, "clipboard": status})
+
+
+def _route_rollback(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\broll\s*back\b|\brollback\b", low):
+        return None
+    from sios.ui.self_improve_api import get_self_improve_live
+
+    _, live = get_self_improve_live(base_dir)
+    ready = "a rollback target is available" if live.get("rollback_ready") else "no rollback target is available"
+    reply = f"Self-improvement rollback preview (read-only): {ready}. " + _confirm_note("self-improve")
+    return _result(reply, "self_improve_rollback_preview", "self-improve", {"read_only": True, "mutated": False, "self_improve": live})
+
+
+def _route_app_delete(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\b(delete|remove|uninstall)\b.*\bapps?\b", low):
+        return None
+    reply = "App deletion preview (read-only): no app was deleted. " + _confirm_note("apps")
+    return _result(reply, "app_delete_preview", "apps", {"read_only": True, "mutated": False})
+
+
+def _route_offline_sync(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\b(sync|flush|send)\b.*\b(offline|catch[- ]?up|queue)\b|\boffline (queue|catch[- ]?up)\b", low):
+        return None
+    from sios.ui.backup_phone_api import get_offline_queue
+
+    _, queue = get_offline_queue(base_dir)
+    count = queue.get("count", queue.get("pending_count", 0))
+    reply = (
+        f"Offline Catch-Up Queue status (read-only): {count} queued item(s), mode {queue.get('mode', 'local')}. "
+        + _confirm_note("backup")
+    )
+    return _result(reply, "offline_sync_preview", "backup", {"read_only": True, "mutated": False, "offline_queue": queue})
+
+
+# --------------------------------------------------------------------------
+# Adaptive memory & habits.
+# --------------------------------------------------------------------------
+
+_REMEMBER_RE = re.compile(r"^\s*(?:please\s+)?(?:remember|note that|keep in mind)\s+(?:that\s+)?(.+)$", re.I | re.S)
+
+
+def _route_remember(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    m = _REMEMBER_RE.match(text)
+    if not m:
+        return None
+    from sios.memory.adaptive import AdaptiveMemoryStore, SecretRejectedError
+
+    content = m.group(1).strip().rstrip(".")
+    if not content:
+        return None
+    kind = "preference" if re.search(r"\b(prefer|like|love|hate|always|never)\b", content.lower()) else "fact"
+    store = AdaptiveMemoryStore(base_dir=base_dir)
+    try:
+        item = store.upsert_item(kind, content[:120], content, key=content.lower()[:120], tags=("chat",), source="chat")
+    except SecretRejectedError as exc:
+        reply = (
+            f"I did not save that: {exc} Secrets such as passwords, API keys, SSH keys, "
+            "tokens and seed phrases are never stored."
+        )
+        return _result(reply, "memory_secret_rejected", "memory", {"stored": False, "secret_rejected": True})
+    return _result(
+        f"Remembered locally ({item.kind}): {item.content}",
+        "memory_remember",
+        "memory",
+        {"stored": True, "item": item.to_dict()},
+    )
+
+
+def _route_habits(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\bhabits?\b", low):
+        return None
+    from sios.ui.memory_api import get_memory_live
+
+    _, live = get_memory_live(base_dir)
+    habits = list(live.get("habits") or [])
+    if habits:
+        names = "; ".join(str(h.get("title") or h.get("habit_id") or "habit") for h in habits[:5])
+        reply = f"Learned habits ({len(habits)}): {names}."
+    else:
+        total = int((live.get("stats") or {}).get("total_items", 0) or 0)
+        reply = f"No repeated habits detected yet. Adaptive memory holds {total} item(s), all stored locally."
+    return _result(reply, "memory_habits", "memory", live)
+
+
+def _route_memory_search(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    m = re.search(r"\b(?:search|find|look up)\b.*\bmemory\b(?:\s+for)?\s*(.*)$", text, re.I)
+    if not m and not re.search(r"\bwhat do you remember\b|\bshow my memor(y|ies)\b", low):
+        return None
+    from sios.ui.memory_api import get_memory_live, search_memory_live
+
+    query = m.group(1).strip(" ?.!") if m else ""
+    query = re.sub(r"^(for|about)\s+", "", query, flags=re.I).strip()
+    if not query:
+        _, live = get_memory_live(base_dir)
+        items = list(live.get("items") or [])
+        names = "; ".join(str(i.get("content") or i.get("title")) for i in items[:5])
+        reply = f"Adaptive memory holds {len(items)} recent item(s)" + (f": {names}." if names else ".")
+        return _result(reply, "memory_list", "memory", live)
+    _, found = search_memory_live(base_dir, query)
+    items = list(found.get("items") or [])
+    names = "; ".join(str(i.get("content") or i.get("title")) for i in items[:5])
+    reply = f"Memory search for '{query}': {len(items)} match(es)" + (f" — {names}." if names else ".")
+    return _result(reply, "memory_search", "memory", found)
+
+
+# --------------------------------------------------------------------------
+# Read-only live subsystem summaries.
+# --------------------------------------------------------------------------
+
+
+def _route_files_search(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\b(find|search|locate|where)\b", low) or not re.search(r"\b(files?|documents?|docs?)\b", low):
+        return None
+    from sios.ui.files_api import search_indexed_files
+
+    m = re.search(r"\b(?:about|named|called|for|matching)\s+(.+)$", text, re.I)
+    if not m:
+        m = re.search(r"\b(?:files?|documents?|docs?)\s+(.+)$", text, re.I)
+    query = m.group(1).strip(" ?.!\"'") if m else ""
+    _, found = search_indexed_files(base_dir, query=query, limit=10)
+    hits = list(found.get("hits") or [])
+    names = ", ".join(str(h.get("name") or Path(str(h.get("path", ""))).name) for h in hits[:5])
+    if not query:
+        reply = f"Smart Files index holds {found.get('total_indexed', 0)} file(s). Tell me what to search for."
+    elif hits:
+        reply = f"Smart Files search for '{query}': {len(hits)} match(es) — {names}."
+    else:
+        reply = (
+            f"Smart Files search for '{query}': no matches in the local index "
+            f"({found.get('total_indexed', 0)} file(s) indexed)."
+        )
+    return _result(reply, "files_search", "files", found)
+
+
+def _route_phone(text: str, low: str, base_dir: Path, lan_url: str) -> ChatRouteResult | None:
+    if not re.search(r"\bpair\b.*\bphone\b|\bphone\b.*\b(qr|pair)", low):
+        return None
+    from sios.ui.backup_phone_api import create_phone_pair_qr, get_phone_status
+
+    status, qr = create_phone_pair_qr(base_dir, lan_url=lan_url)
+    _, phone = get_phone_status(base_dir)
+    data = {"qr": qr, "phone": phone}
+    if status != 200 or not qr.get("ok"):
+        reason = str(qr.get("reason") or qr.get("error") or "error")
+        return _result(f"Phone pairing code could not be generated: {reason}", "phone_pair_qr", "backup", data)
+    reply = (
+        f"Phone pairing code {qr.get('short_code')} is ready (real ISO/IEC 18004 QR, end-to-end encrypted, LAN-only). "
+        f"It expires at {qr.get('expires_at')}. Open the Backup & Phone tab to scan the QR. "
+        f"Paired devices: {phone.get('active_count', 0)}."
+    )
+    return _result(reply, "phone_pair_qr", "backup", data)
+
+
+def _route_health(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    pat = (
+        r"\b(system health|health check|check my health|pc slow|computer slow|laptop slow|why is .* slow"
+        r"|cpu|ram|disk (status|space|usage)|watchdog)\b"
+    )
+    if not re.search(pat, low):
+        return None
+    from sios.core.watchdog import SelfHealingWatchdog
+
+    snap = SelfHealingWatchdog(home=base_dir).collect_snapshot().to_dict()
+    mem = snap.get("memory", {})
+    cpu = snap.get("cpu", {})
+    disk_txt = ", ".join(f"{d.get('mount_label')}: {d.get('free_gb')} GB free" for d in snap.get("disks", []))
+    unhealthy = [s.get("name") for s in snap.get("services", []) if not s.get("healthy")]
+    reply = (
+        f"System health: {snap.get('overall_status')}. "
+        f"RAM {mem.get('used_percent')}% used ({mem.get('available_mb')} MB available, pressure {mem.get('pressure')}). "
+        f"CPU load {cpu.get('load_1m')} over {cpu.get('cores')} core(s)"
+        + (f", max {cpu.get('max_temp_c')} °C" if cpu.get("max_temp_c") is not None else "")
+        + f". Disk — {disk_txt}."
+    )
+    if unhealthy:
+        reply += " Services not responding: " + ", ".join(str(n) for n in unhealthy) + "."
+    if snap.get("recommended_model_tier"):
+        reply += f" Recommended model tier: {snap.get('recommended_model_tier')}."
+    return _result(reply, "system_health", "health", {"snapshot": snap})
+
+
+def _count_key_files(base_dir: Path) -> tuple[int, int]:
+    sealed = 0
+    plaintext = 0
+    if base_dir.is_dir():
+        for p in base_dir.rglob("*"):
+            if p.is_symlink() or not p.is_file():
+                continue
+            if p.name.endswith(".sealed.json"):
+                sealed += 1
+            elif p.suffix in (".key", ".pem"):
+                plaintext += 1
+    return sealed, plaintext
+
+
+def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    pat = r"privacy receipt|talking to the internet|network privacy|privacy status|check (my )?privacy|show (my )?privacy"
+    if not re.search(pat, low):
+        return None
+    from sios.modes import current_mode
+    from sios.privacy.kernel_monitor import collect_kernel_network_snapshot
+    from sios.security.key_sealing import KeySealManager
+
+    net = collect_kernel_network_snapshot().to_dict()
+    sealed, plaintext = _count_key_files(base_dir)
+    backend = KeySealManager(base_dir=base_dir).backend_name
+    mode = current_mode()
+    reply = (
+        f"Privacy receipt (mode: {mode}). {net.get('summary', '')} "
+        f"Sealed key envelopes: {sealed}; legacy plaintext keys: {plaintext}; sealing backend: {backend}."
+    )
+    data = {
+        "mode": mode,
+        "kernel_network": net,
+        "key_sealing": {"backend": backend, "sealed_envelopes": sealed, "legacy_plaintext_keys": plaintext},
+    }
+    return _result(reply, "privacy_receipt", "privacy", data)
+
+
+_GAME_PATTERNS = (
+    re.compile(r"\b(?:can|could|will|would)\s+(?:i|we)\s+(?:run|play)\s+(.+)$", re.I),
+    re.compile(r"\b(?:wanna|want to|like to)\s+(?:run|play)\s+(.+)$", re.I),
+    re.compile(r"\bgame compatibility(?: check)?(?:\s+for)?\s+(.+)$", re.I),
+    re.compile(r"\bcompatibility\s+(?:check\s+)?(?:for|of)\s+(.+)$", re.I),
+)
+
+
+def _extract_game_title(text: str) -> str:
+    for pat in _GAME_PATTERNS:
+        m = pat.search(text.strip())
+        if m:
+            title = m.group(1).strip(" ?.!\"'")
+            title = re.sub(r"\s+on\s+(linux|sios|this pc|my pc)$", "", title, flags=re.I).strip()
+            if title:
+                return title
+    if "cyberpunk" in text.lower():
+        return "Cyberpunk 2077"
+    return ""
+
+
+def _route_games(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\b(run|play|game|compatibility|cyberpunk)\b", low):
+        return None
+    title = _extract_game_title(text)
+    if not title:
+        return None
+    from sios.ui.games_clipboard_api import check_game_compat_live
+
+    _, compat = check_game_compat_live(base_dir, title)
+    name = str(compat.get("name") or title)
+    tier = str(compat.get("protondb_tier") or "unknown")
+    ac = compat.get("anti_cheat") or {}
+    if ac.get("blocked"):
+        verdict = f"anti-cheat blocks Linux ({ac.get('anti_cheat_name') or ac.get('anti_cheat')})"
+    elif compat.get("known"):
+        verdict = f"anti-cheat: {ac.get('anti_cheat_name') or ac.get('anti_cheat') or 'none detected'}"
+    else:
+        verdict = "anti-cheat unknown (not in the local signed dataset)"
+    supported = compat.get("linux_supported")
+    can = "Yes" if supported else ("No" if supported is False else "Unknown")
+    reply = f"{can} — {name}: ProtonDB tier {tier}, {verdict}."
+    plan = compat.get("dry_run_plan") or []
+    if plan:
+        reply += " Plan (dry run): " + " ".join(str(p) for p in plan[:3])
+    reply += " No store was installed."
+    data = dict(compat)
+    data.setdefault("game", name)
+    data["prompt"] = reply
+    return _result(reply, "game_compatibility", "games", data)
+
+
+def _route_modes(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    m = re.search(r"\b(focus|gaming|normal)\s+mode\b", low)
+    if not m or not re.search(r"\b(switch|change|go|turn|set|enable|activate|use)\b|mode\s+(on|please)", low):
+        return None
+    from sios.ui.rewind_workspace_api import switch_workspace_or_mode
+
+    target = m.group(1)
+    status, state = switch_workspace_or_mode(base_dir, mode=target)
+    if status != 200:
+        reason = state.get("reason") or state.get("error")
+        return _result(f"Could not switch to {target} mode: {reason}", "workspace_mode", "rewind", state)
+    reply = f"Switched to {state.get('mode', target)} mode. Say 'switch to normal mode' to go back."
+    return _result(reply, "workspace_mode", "rewind", state)
+
+
+def _route_updates(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"\bupdates?\b", low):
+        return None
+    from sios.ui.self_improve_api import get_updates_status
+
+    _, upd = get_updates_status(base_dir)
+    staged = (upd.get("staged") or {}).get("count", 0)
+    net = "allowed" if upd.get("network_fetch_allowed") else "blocked (Local mode, offline)"
+    reply = (
+        f"Safe Signed Updates: current version {upd.get('current_version')}, {staged} staged bundle(s), "
+        f"network update fetch {net}. Updates are only applied after Ed25519 signature verification."
+    )
+    return _result(reply, "updates_status", "self-improve", upd)
+
+
+def _route_self_improve(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(r"self[- ]improv", low):
+        return None
+    from sios.ui.self_improve_api import get_self_improve_live
+
+    _, live = get_self_improve_live(base_dir)
+    state = "active" if live.get("active") else "paused"
+    sandbox = "available" if (live.get("sandbox") or {}).get("available") else "unavailable (cycles fail closed)"
+    reply = (
+        f"Self-Improvement Lab is {state}: {live.get('history_count', 0)} journal entr(ies), "
+        f"{live.get('pending_count', 0)} pending, sandbox {sandbox}, "
+        f"rollback {'ready' if live.get('rollback_ready') else 'not needed'}."
+    )
+    return _result(reply, "self_improve_status", "self-improve", live)
+
+
+RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
+
+_ROUTES: tuple[RouteFn, ...] = (
+    _route_memory_wipe,
+    _route_cleanup,
+    _route_rewind,
+    _route_backup,
+    _route_clipboard_clear,
+    _route_rollback,
+    _route_app_delete,
+    _route_offline_sync,
+    _route_remember,
+    _route_habits,
+    _route_memory_search,
+    _route_files_search,
+    _route_health,
+    _route_privacy,
+    _route_games,
+    _route_modes,
+    _route_updates,
+    _route_self_improve,
+)
+
+
+def route_chat_message(
+    text: str,
+    *,
+    base_dir: Path | str,
+    lang: str = "en",
+    lan_url: str = "http://127.0.0.1:8787",
+) -> ChatRouteResult:
+    """Route one glass-bar message to live local subsystem data.
+
+    Returns handled=False when no deterministic intent matches, so callers
+    continue through the existing chat/Agent pipeline unchanged.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return _unhandled()
+    low = raw.lower()
+    base = Path(base_dir)
+    try:
+        phone = _route_phone(raw, low, base, lan_url)
+        if phone is not None:
+            return phone
+        for route in _ROUTES:
+            res = route(raw, low, base)
+            if res is not None:
+                return res
+    except _ROUTER_ERRORS as exc:
+        return _unhandled("router_error", {"error": f"{type(exc).__name__}: {exc}"})
+    return _unhandled()

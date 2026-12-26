@@ -108,6 +108,7 @@ class BreathShellBridge:
         self.base_dir = Path(base_dir) if base_dir is not None else sios_home()
         self.permission_broker: Any = permission_broker
         self.user_root: Path | None = Path(user_root) if user_root is not None else None
+        self.chat_lan_url = "http://127.0.0.1:8787"
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.ants_enabled: bool = False  # Strictly OFF by default!
         self.family_profile: str = "owner"
@@ -361,6 +362,29 @@ class BreathShellBridge:
             "accessibility": dict(self.accessibility),
         }
 
+    def _route_chat(self, raw: str, lang: str = "en") -> dict[str, Any] | None:
+        """Offline natural-language router (ADR 0089); None means fall through unchanged."""
+        from sios.core.chat_router import route_chat_message
+
+        routed = route_chat_message(raw, base_dir=self.base_dir, lang=lang, lan_url=self.chat_lan_url)
+        if not routed.handled:
+            return None
+        out: dict[str, Any] = {
+            "ok": True,
+            "action": "reply",
+            "reply": routed.reply,
+            "intent": routed.intent,
+            "suggested_tab": routed.suggested_tab,
+            "data": routed.data,
+            "handled_by": "chat_router",
+        }
+        # Keep the legacy card contract used by existing Breath Evolved callers.
+        if routed.intent == "game_compatibility":
+            out.update({"action": "show_card", "card": "games"})
+        elif routed.intent == "self_improve_status":
+            out.update({"action": "show_card", "card": "self_improve"})
+        return out
+
     def handle_chat(self, text: str, lang: str = "en") -> dict[str, Any]:
         raw = (text or "").strip()
         low = raw.lower()
@@ -368,6 +392,9 @@ class BreathShellBridge:
             return {"ok": True, "action": "switch_manual", "reply": "Switching to Manual Mode. Say or click 'Back to Breath' anytime."}
         if re.search(r"back to breath|breath mode|retour [àa] breath|вернуться в breath", low):
             return {"ok": True, "action": "switch_breath", "reply": "Welcome back to Breath mode."}
+        routed = self._route_chat(raw, lang=lang)
+        if routed is not None:
+            return routed
         if re.search(r"what did you improve|self[- ]improv|qu'as-tu am[ée]lior|что ты улучшил", low):
             si = self.get_self_improve()
             return {"ok": True, "action": "show_card", "card": "self_improve", "reply": si["summary"], "data": si}
@@ -1492,6 +1519,7 @@ class BreathShellServer:
         bound_handler = type("_BoundBreathHandler", (_BreathRequestHandler,), {"bridge": self.bridge})
         self._server = _QuietThreadingHTTPServer((self.host, self.port), bound_handler)
         self.port = int(self._server.server_address[1])
+        self.bridge.chat_lan_url = f"http://{self.host}:{self.port}"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
         return self.host, self.port
