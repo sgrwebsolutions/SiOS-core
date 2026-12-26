@@ -80,3 +80,50 @@ def record_offer_response(choice: str, old_os_label: str = "") -> ImportOffer:
         options=list(FIRST_BOOT_OPTIONS),
         state=new_state,
     )
+
+
+# ------------------------------------------------------------------ receipts (ADR 0093)
+
+_RECEIPTS_FILE = "old_os_import_receipts.json"
+
+
+def _receipts_path(base_dir: Path | None = None) -> Path:
+    if base_dir is None:
+        ensure_home()
+        return sios_home() / _RECEIPTS_FILE
+    return Path(base_dir) / _RECEIPTS_FILE
+
+
+def load_import_receipts(base_dir: Path | None = None) -> list[dict[str, Any]]:
+    """Return previously recorded copy-only old-OS import receipts (oldest first)."""
+    p = _receipts_path(base_dir)
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    items = data.get("receipts") if isinstance(data, dict) else None
+    return [r for r in items if isinstance(r, dict)] if isinstance(items, list) else []
+
+
+def record_import_receipt(receipt: dict[str, Any], base_dir: Path | None = None) -> None:
+    """Append one import receipt atomically (keeps the latest 100)."""
+    import os
+    import tempfile
+
+    p = _receipts_path(base_dir)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    items = load_import_receipts(base_dir)
+    items.append(dict(receipt))
+    fd, tmp = tempfile.mkstemp(prefix=f".{p.name}.", dir=str(p.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps({"receipts": items[-100:]}, indent=2) + "\n")
+        os.replace(tmp, str(p))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise

@@ -19,14 +19,14 @@ VIEWPORTS = (
 
 # tab -> (endpoints that tab is allowed to fetch on activation, DOM ids that must hold live content)
 TABS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
-    ("health", ("/api/watchdog", "/api/activity"), ("cc-watchdog-content", "cc-activity-content")),
+    ("health", ("/api/watchdog", "/api/activity", "/api/comfort/live"), ("cc-watchdog-content", "cc-activity-content")),
     ("privacy", ("/api/privacy/live",), ("cc-privacy-content",)),
     ("apps", ("/api/apps",), ("cc-apps-list",)),
     ("ants", ("/api/ants/live", "/api/power/live"), ("cc-ants-content", "cc-power-content")),
     ("files", ("/api/files/search",), ("cc-files-indexed-badge",)),
     ("rewind", ("/api/workspaces", "/api/rewind/timeline", "/api/automations"), ("cc-workspaces-list", "cc-automations-list")),
     ("models", ("/api/hardware/profile", "/api/models/live", "/api/voice/settings"), ("cc-hw-profile-content", "cc-models-list")),
-    ("backup", ("/api/backup/status", "/api/phone/status", "/api/offline/queue"), ("cc-backup-status-content", "cc-phone-meta")),
+    ("backup", ("/api/backup/status", "/api/phone/status", "/api/offline/queue", "/api/import/live"), ("cc-backup-status-content", "cc-phone-meta")),
     ("memory", ("/api/memory/live",), ("cc-memory-items-list",)),
     ("self-improve", ("/api/self-improve/live", "/api/updates/status", "/api/helper/status"), ("cc-si-metrics",)),
     ("games-devices", ("/api/games/live", "/api/peripherals/status", "/api/clipboard/status"), ("cc-games-metrics", "cc-periph-metrics")),

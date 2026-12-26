@@ -525,6 +525,21 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-activity-content"><p class="cc-empty">Open to load recent events.</p></div>
       </div>
+      <div class="cc-section" id="cc-comfort-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Resource Comfort &amp; Autopilot</h3>
+          <span class="badge off" id="cc-comfort-preset-badge">balanced</span>
+        </div>
+        <div id="cc-comfort-content"><p class="cc-empty">Open to load live resource comfort.</p></div>
+        <div class="cc-actions-row" role="group" aria-label="AI compute budget preset">
+          <button type="button" class="mini-btn cc-comfort-preset-btn" data-comfort-preset="eco" aria-pressed="false">Eco</button>
+          <button type="button" class="mini-btn cc-comfort-preset-btn" data-comfort-preset="balanced" aria-pressed="false">Balanced</button>
+          <button type="button" class="mini-btn cc-comfort-preset-btn" data-comfort-preset="full" aria-pressed="false">Full</button>
+        </div>
+        <div id="cc-comfort-budget"><p class="cc-empty">AI compute budget loads with this tab.</p></div>
+        <div id="cc-comfort-hw"><p class="cc-empty">Hardware Autopilot summary loads with this tab.</p></div>
+        <div id="cc-comfort-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="privacy" aria-label="Privacy and Kernel" hidden>
@@ -778,6 +793,33 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-offline-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-offline-queue-list"><p class="cc-empty">No queued offline tasks.</p></div>
+      </div>
+
+      <div class="cc-section" id="cc-import-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Optional Old-OS Import</h3>
+          <span class="badge cc-badge-ok" id="cc-import-optional-badge">OPTIONAL &middot; COPY-ONLY</span>
+        </div>
+        <div id="cc-import-sources"><p class="cc-empty">Open to look for other OS partitions.</p></div>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-import-source-input" class="cc-input" type="text" placeholder="Folder path of old OS or mounted folder (e.g. /mnt/old-os)" aria-label="Old OS or mounted folder to import from" autocomplete="off">
+          </div>
+          <div class="cc-actions-row" id="cc-import-categories" role="group" aria-label="Categories to import">
+            <label class="cc-toggle-label"><input type="checkbox" class="cc-import-cat" value="documents" checked> <span>Documents</span></label>
+            <label class="cc-toggle-label"><input type="checkbox" class="cc-import-cat" value="pictures" checked> <span>Pictures</span></label>
+            <label class="cc-toggle-label"><input type="checkbox" class="cc-import-cat" value="music" checked> <span>Music</span></label>
+            <label class="cc-toggle-label"><input type="checkbox" class="cc-import-cat" value="downloads" checked> <span>Downloads</span></label>
+            <label class="cc-toggle-label"><input type="checkbox" class="cc-import-cat" value="bookmarks" checked> <span>Bookmarks</span></label>
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-import-preview-btn" class="mini-btn">Preview Import</button>
+            <button type="button" id="cc-import-run-btn" class="glass-bar-submit">Copy Selected Files</button>
+          </div>
+          <div id="cc-import-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-import-preview"><p class="cc-empty">Preview shows what would be copied. Nothing is copied until you confirm.</p></div>
+        <div id="cc-import-receipts"><p class="cc-empty">No previous imports.</p></div>
       </div>
     </section>
 

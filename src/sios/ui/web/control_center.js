@@ -2063,16 +2063,226 @@
     }
   };
 
+  // --- Resource Comfort & Autopilot (Health tab, ADR 0093) ---
+  const fmtBytes = (n) => {
+    if (typeof n !== "number" || !isFinite(n)) return "n/a";
+    let v = n;
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+    return (i === 0 ? String(Math.round(v)) : v.toFixed(1)) + " " + units[i];
+  };
+  const naOr = (v, suffix) => (v === null || v === undefined ? "n/a" : String(v) + (suffix || ""));
+
+  const renderComfort = (data) => {
+    const box = $("cc-comfort-content");
+    const sn = data.sensors || {};
+    const disk = sn.disk || {};
+    if (box) {
+      const grid = el("div", "cc-metrics-grid");
+      grid.appendChild(metric("CPU", naOr(sn.cpu_percent, "%"), "load " + naOr(sn.cpu_load_1m) + " / " + naOr(sn.cpu_cores) + " cores"));
+      grid.appendChild(metric("RAM", naOr(sn.ram_used_percent, "%"), naOr(sn.ram_used_mb) + " of " + naOr(sn.ram_total_mb) + " MB used"));
+      grid.appendChild(metric("RAM pressure", naOr(sn.ram_pressure, "%"), ""));
+      grid.appendChild(metric("Disk free", fmtBytes(disk.free_bytes), "of " + fmtBytes(disk.total_bytes)));
+      grid.appendChild(metric("Temperature", naOr(sn.temperature_c, " °C"), sn.temperature_c === null || sn.temperature_c === undefined ? "no thermal sensor" : ""));
+      grid.appendChild(metric("Battery", naOr(sn.battery_percent, "%"), sn.on_battery === null || sn.on_battery === undefined ? "no battery" : (sn.on_battery ? "on battery" : "plugged in")));
+      box.replaceChildren(grid);
+    }
+    const preset = String(data.preset || "balanced");
+    const badgeEl = $("cc-comfort-preset-badge");
+    if (badgeEl) badgeEl.textContent = preset;
+    document.querySelectorAll(".cc-comfort-preset-btn").forEach((b) => {
+      const on = b.getAttribute("data-comfort-preset") === preset;
+      b.setAttribute("aria-pressed", String(on));
+      b.classList.toggle("active", on);
+    });
+    const bud = $("cc-comfort-budget");
+    const b = data.budget || {};
+    if (bud) bud.replaceChildren(el("p", "cc-meta", "AI compute budget (" + preset + "): " + String(b.description || "")));
+    const hwBox = $("cc-comfort-hw");
+    const hw = data.hardware_autopilot || {};
+    if (hwBox) {
+      const lines = [el("p", "cc-meta", "Hardware Autopilot: " + String(hw.summary || "unavailable"))];
+      (Array.isArray(hw.gpus) ? hw.gpus : []).forEach((g) => lines.push(el("div", "cc-meta", "GPU: " + String(g))));
+      hwBox.replaceChildren(...lines);
+    }
+  };
+
+  const loadComfortLive = async () => {
+    const box = $("cc-comfort-content");
+    if (!box) return;
+    try {
+      renderComfort(await fetchJson("/api/comfort/live"));
+    } catch (err) {
+      renderError(box, "Resource comfort unavailable", err);
+    }
+  };
+
+  const setComfortPreset = async (preset) => {
+    try {
+      const data = await fetchJson("/api/comfort/budget", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preset }),
+      });
+      renderComfort(data);
+      setBoxStatus("cc-comfort-action-status", "AI budget preset set to " + String(data.preset || preset) + ".", false);
+    } catch (err) {
+      setBoxStatus("cc-comfort-action-status", "Could not change preset: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  document.querySelectorAll(".cc-comfort-preset-btn").forEach((b) => {
+    b.addEventListener("click", () => setComfortPreset(String(b.getAttribute("data-comfort-preset") || "")));
+  });
+
+  // --- Optional Old-OS Import (Backup & Phone tab, ADR 0093) ---
+  const importCategories = () => Array.from(document.querySelectorAll(".cc-import-cat"))
+    .filter((c) => c.checked)
+    .map((c) => String(c.value));
+
+  const importSource = () => {
+    const input = $("cc-import-source-input");
+    return input ? input.value.trim() : "";
+  };
+
+  const loadImportLive = async () => {
+    const box = $("cc-import-sources");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/import/live");
+      const mounted = Array.isArray(data.mounted_sources) ? data.mounted_sources : [];
+      const detected = Array.isArray(data.detected) ? data.detected : [];
+      const nodes = [];
+      if (!mounted.length) {
+        nodes.push(el("p", "cc-empty", "No other OS partitions mounted — import is always optional"));
+      }
+      detected.forEach((d) => {
+        const row = el("div", "cc-item");
+        const left = el("div");
+        left.appendChild(el("div", "cc-item-title", String(d.os_label || "Old OS") + " (" + String(d.fstype || "") + ")"));
+        left.appendChild(el("div", "cc-meta", String(d.device || "") + " • " + fmtBytes(d.size_bytes) + (d.mounted ? " • mounted at " + String(d.mountpoint) : " • not mounted")));
+        row.appendChild(left);
+        if (d.mounted) {
+          const use = el("button", "mini-btn", "Use");
+          use.type = "button";
+          use.addEventListener("click", () => {
+            const input = $("cc-import-source-input");
+            if (input) input.value = String(d.mountpoint || "");
+          });
+          row.appendChild(use);
+        } else {
+          row.appendChild(badge("not mounted", "warn"));
+        }
+        nodes.push(row);
+      });
+      box.replaceChildren(...nodes);
+      const rec = $("cc-import-receipts");
+      const receipts = Array.isArray(data.receipts) ? data.receipts : [];
+      if (rec) {
+        if (!receipts.length) {
+          rec.replaceChildren(el("p", "cc-empty", "No previous imports."));
+        } else {
+          rec.replaceChildren(...receipts.map((r) => el(
+            "div",
+            "cc-meta",
+            shortTs(r.at) + " • copied " + String(r.copied_count || 0) + " file(s) from " + String(r.source_root || "")
+          )));
+        }
+      }
+    } catch (err) {
+      renderError(box, "Old-OS import status unavailable", err);
+    }
+  };
+
+  const previewImport = async () => {
+    const src = importSource();
+    const cats = importCategories();
+    const out = $("cc-import-preview");
+    if (!src) {
+      setBoxStatus("cc-import-action-status", "Enter the folder path of the old OS or mounted folder first.", true);
+      return null;
+    }
+    if (!cats.length) {
+      setBoxStatus("cc-import-action-status", "Select at least one category.", true);
+      return null;
+    }
+    try {
+      const data = await fetchJson("/api/import/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_root: src, categories: cats }),
+      });
+      if (out) {
+        const nodes = [el("p", "cc-meta", "Preview (read-only): " + String(data.file_count || 0) + " file(s), "
+          + fmtBytes(data.total_bytes) + ", " + String(data.bookmark_count || 0) + " bookmark(s).")];
+        (Array.isArray(data.sample_paths) ? data.sample_paths : []).forEach((pth) => nodes.push(el("div", "cc-meta", String(pth))));
+        const skipped = Array.isArray(data.skipped_sensitive) ? data.skipped_sensitive : [];
+        if (skipped.length) {
+          nodes.push(el("p", "cc-meta", "Never copied (secrets / symlinks): " + String(data.skipped_sensitive_count || skipped.length)));
+          skipped.forEach((sk) => nodes.push(el("div", "cc-meta", String(sk.path || "") + " — " + String(sk.reason || ""))));
+        }
+        out.replaceChildren(...nodes);
+      }
+      setBoxStatus("cc-import-action-status", "Preview ready. Nothing was copied.", false);
+      return data;
+    } catch (err) {
+      setBoxStatus("cc-import-action-status", "Preview failed: " + (err && err.message ? err.message : String(err)), true);
+      return null;
+    }
+  };
+
+  const runImportCopy = async () => {
+    const btn = $("cc-import-run-btn");
+    const preview = await previewImport();
+    if (!preview) return;
+    if (btn) btn.disabled = true;
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "import_run",
+        target: String(preview.confirm_target || ""),
+        title: "Confirm Copy-Only Import",
+        summary: "Copy " + String(preview.file_count || 0) + " file(s) (" + fmtBytes(preview.total_bytes)
+          + ") from " + String(preview.source_root || "") + " into SiOS. The source is never modified.",
+      });
+      if (!token) {
+        setBoxStatus("cc-import-action-status", "Import cancelled. Nothing was copied.", false);
+        return;
+      }
+      const res = await fetchJson("/api/import/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_root: String(preview.source_root || ""),
+          categories: preview.categories || importCategories(),
+          confirmed: true,
+          approval_token: token,
+        }),
+      });
+      setBoxStatus("cc-import-action-status", String(res.message || "Import complete."), !res.ok);
+      await loadImportLive();
+    } catch (err) {
+      setBoxStatus("cc-import-action-status", "Import failed: " + (err && err.message ? err.message : String(err)), true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  const importPreviewBtn = $("cc-import-preview-btn");
+  if (importPreviewBtn) importPreviewBtn.addEventListener("click", previewImport);
+  const importRunBtn = $("cc-import-run-btn");
+  if (importRunBtn) importRunBtn.addEventListener("click", runImportCopy);
+
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
-    health: () => [loadWatchdog(), loadActivity()],
+    health: () => [loadWatchdog(), loadActivity(), loadComfortLive()],
     privacy: () => [loadPrivacyLive()],
     apps: () => [loadApps()],
     ants: () => [loadAntsLive(), loadPowerLive()],
     files: () => [loadFilesIndexSummary()],
     rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
-    backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue()],
+    backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
     "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()],

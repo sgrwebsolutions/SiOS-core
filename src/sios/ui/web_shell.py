@@ -1049,6 +1049,48 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_importer_comfort_get(self, path: str) -> bool:
+        if path == "/api/import/live":
+            from sios.ui.importer_comfort_api import get_import_live
+
+            status, payload = get_import_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/comfort/live":
+            from sios.ui.importer_comfort_api import get_comfort_live
+
+            status, payload = get_comfort_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_importer_comfort_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/import/preview":
+            from sios.ui.importer_comfort_api import preview_import
+
+            status, payload = preview_import(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/import/run":
+            from sios.ui.importer_comfort_api import run_import_gated
+
+            status, payload = run_import_gated(
+                self.bridge.base_dir,
+                data,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/comfort/budget":
+            from sios.ui.importer_comfort_api import set_comfort_budget
+
+            status, payload = set_comfort_budget(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_voice_speak(self, data: dict[str, Any]) -> None:
         """POST /api/voice/speak — real local audio/wav bytes or honest JSON error."""
         from sios.ui.models_voice_api import speak_text_local
@@ -1285,6 +1327,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_profiles_access_get(path):
             return
+        if self._handle_importer_comfort_get(path):
+            return
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
 
@@ -1330,6 +1374,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_resume_post(path, data):
             return
         if self._handle_profiles_access_post(path, data):
+            return
+        if self._handle_importer_comfort_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

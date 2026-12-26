@@ -570,9 +570,66 @@ def _route_profiles_access(text: str, low: str, base_dir: Path) -> ChatRouteResu
     return _result(reply, intent, "profiles", data)
 
 
+def _route_old_os_import(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bimport (?:my |the )?(?:files |data )?(?:from )?(?:windows|macos|mac|linux|ubuntu|old os|old system)\b"
+        r"|\bbring (?:my |the )?old (?:os |system |computer )?(?:files|bookmarks|data)(?: over)?\b"
+        r"|\bimport (?:my )?old (?:os )?(?:files|bookmarks|data)\b|\bold[- ]os (?:file )?import\b"
+        r"|\bimport from (?:my )?old\b",
+        low,
+    ):
+        return None
+    from sios.ui.importer_comfort_api import get_import_live
+
+    _, live = get_import_live(base_dir)
+    mounted = live.get("mounted_sources") or []
+    if mounted:
+        src = "; ".join(f"{d.get('os_label')} at {d.get('mountpoint')}" for d in mounted)
+        found = f"Detected mounted old-OS source(s): {src}."
+    else:
+        found = "No other OS partitions are mounted right now."
+    reply = (
+        "Old-OS import is always optional and strictly copy-only: files are copied into a SiOS folder "
+        "and nothing on the old system is changed or deleted. Secrets (.ssh, .env, private keys) and "
+        f"symlinks are never copied. {found} Nothing was imported. "
+        "To preview and copy files, open the Backup & Phone tab and complete the two-step confirmation."
+    )
+    return _result(reply, "old_os_import_status", "backup", {"read_only": True, "mutated": False, "import": live})
+
+
+def _route_comfort(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bresource comfort\b|\bcomfort (?:budget|autopilot|mode)\b|\bai (?:resource )?budget\b"
+        r"|\bhardware autopilot\b|\bhow(?:'s| is| are) my (?:cpu|ram|memory|resources)\b"
+        r"|\bcpu and (?:ram|memory)\b|\bram and cpu\b",
+        low,
+    ):
+        return None
+    from sios.ui.importer_comfort_api import get_comfort_live
+
+    _, live = get_comfort_live(base_dir)
+    sn = live.get("sensors") or {}
+    b = live.get("budget") or {}
+    hw = live.get("hardware_autopilot") or {}
+    disk = sn.get("disk") or {}
+    free_gb = round(disk["free_bytes"] / 1e9, 1) if isinstance(disk.get("free_bytes"), int) else None
+    reply = (
+        f"Resource comfort: CPU {sn.get('cpu_percent')}% busy (load {sn.get('cpu_load_1m')} over "
+        f"{sn.get('cpu_cores')} core(s)); RAM {sn.get('ram_used_percent')}% used of {sn.get('ram_total_mb')} MB"
+        + (f"; disk {free_gb} GB free" if free_gb is not None else "")
+        + (f"; temperature {sn.get('temperature_c')} °C" if sn.get("temperature_c") is not None else "")
+        + f". AI budget preset: {str(live.get('preset', 'balanced')).title()} — AI may use {b.get('ai_cores')} of "
+        f"{b.get('cores')} cores. Hardware Autopilot: {hw.get('summary', 'unavailable')}. "
+        "Nothing was changed."
+    )
+    return _result(reply, "resource_comfort_status", "health", {"read_only": True, "mutated": False, "comfort": live})
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
+    _route_old_os_import,
+    _route_comfort,
     _route_resume,
     _route_profiles_access,
     _route_memory_wipe,
