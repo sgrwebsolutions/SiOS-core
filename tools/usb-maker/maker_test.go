@@ -1,8 +1,8 @@
 package main
 
 import (
-	"crypto/rand"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
@@ -158,5 +158,32 @@ func TestVerifyImageBeforeWriteValidAndTampered(t *testing.T) {
 	}
 	if _, err := VerifyImageBeforeWrite(img, sum, sigPath, hex.EncodeToString(pub2)); err == nil {
 		t.Fatal("expected refusal when verified with wrong public key")
+	}
+}
+
+func TestVerifyImageFailsClosedWithoutSigningKey(t *testing.T) {
+	dir := t.TempDir()
+	img := filepath.Join(dir, "unsigned.iso")
+	if err := os.WriteFile(img, []byte("unsigned dev image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum, _, err := ComputeFileSHA256(img, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origKey := ReleaseImagePubKeyHex
+	origDev := AllowUnsignedDev
+	defer func() {
+		ReleaseImagePubKeyHex = origKey
+		AllowUnsignedDev = origDev
+	}()
+	ReleaseImagePubKeyHex = ""
+	AllowUnsignedDev = false
+	if _, err := VerifyImageBeforeWrite(img, sum, "", ""); err == nil {
+		t.Fatal("expected fail-closed refusal when no release signing key is configured")
+	}
+	AllowUnsignedDev = true
+	if got, err := VerifyImageBeforeWrite(img, sum, "", ""); err != nil || got != sum {
+		t.Fatalf("expected explicit --allow-unsigned-dev opt-in to succeed, got sha=%s err=%v", got, err)
 	}
 }

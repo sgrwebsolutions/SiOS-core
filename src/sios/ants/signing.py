@@ -83,11 +83,68 @@ def verify_signature(public: str, data: bytes, signature: str, alg: str) -> bool
     return False
 
 
+def _seal_location(path: Path) -> tuple[str, Path]:
+    """Return (sealed key name, KeySealManager base dir) for a key file path."""
+    key_name = f"ants_{path.stem}"
+    seal_base = path.parent.parent if path.parent.name in ("ants", "hive", "keys", "phone", "backup", "privacy") else path.parent
+    return key_name, seal_base
+
+
+def _wipe_plaintext(path: Path) -> None:
+    """Zero-overwrite and unlink a legacy plaintext key file."""
+    try:
+        size = path.stat().st_size
+        with open(path, "r+b") as fh:
+            fh.write(b"\x00" * size)
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError:
+        pass
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def load_or_create(path: Path) -> Signer:
+    """Load or generate an Ants Signer, sealing the private key at rest via KeySealManager.
+
+    Legacy plaintext key files are migrated into the sealed store and wiped. A plaintext
+    file is only written if sealing itself is unavailable, so the privacy receipt can
+    report it honestly.
+    """
+    from sios.security.key_sealing import KeySealManager
+
+    path = Path(path)
+    key_name, seal_base = _seal_location(path)
+    mgr = KeySealManager(base_dir=seal_base)
+    try:
+        raw = mgr.unseal_key(key_name, purpose="ants_node_key")
+        signer = Signer.from_dict(json.loads(raw.decode("utf-8")))
+        if path.is_file() and not path.is_symlink():
+            _wipe_plaintext(path)
+        return signer
+    except Exception:
+        pass
     if path.is_file():
-        return Signer.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        signer = Signer.from_dict(data)
+        try:
+            mgr.seal_key(key_name, json.dumps(signer.to_dict()).encode("utf-8"), purpose="ants_node_key")
+            # Confirm the sealed copy round-trips before wiping the plaintext.
+            if mgr.unseal_key(key_name, purpose="ants_node_key") == json.dumps(signer.to_dict()).encode("utf-8"):
+                _wipe_plaintext(path)
+        except Exception:
+            pass
+        return signer
     signer = Signer.generate()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(signer.to_dict()) + "\n", encoding="utf-8")
-    os.chmod(path, 0o600)
+    try:
+        mgr.seal_key(key_name, json.dumps(signer.to_dict()).encode("utf-8"), purpose="ants_node_key")
+    except Exception:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(signer.to_dict(), indent=2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     return signer

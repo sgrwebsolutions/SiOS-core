@@ -22,7 +22,7 @@ class GamesEndToEndTests(unittest.TestCase):
 
     def test_no_game_stores_preinstalled_hard_rule(self) -> None:
         self.assertEqual(PREINSTALLED_STORES_DEFAULT, ())
-        ok, hits = verify_no_stores_preinstalled(Path("/workspace/sios"))
+        ok, hits = verify_no_stores_preinstalled(Path(__file__).resolve().parents[1])
         self.assertTrue(ok, f"Unexpected preinstalled store refs: {hits}")
 
     def test_multilingual_fuzzy_voice_resolution(self) -> None:

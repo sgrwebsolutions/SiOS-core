@@ -979,6 +979,8 @@ def launch_breath_ui(
                 self._sync_ui()
 
         def _fb_finish(self, import_choice: str | None = None) -> None:
+            from sios.first_boot import FirstBootStep
+
             flow = ctrl.first_boot_flow
             if flow is not None:
                 if import_choice is not None:

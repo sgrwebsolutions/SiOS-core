@@ -180,6 +180,7 @@ func runWebUI(defaultRepo, defaultISO string, noOpen bool) error {
 				cacheDir := filepath.Join(os.TempDir(), "sios-usb-maker")
 				isoPath = filepath.Join(cacheDir, rel.ISOName)
 				job.update("download", 10, fmt.Sprintf("Downloading %s...", rel.ISOName))
+				FetchDetachedSignature(rel.SigURL, req.Token, isoPath)
 				gotSHA, err := DownloadFile(rel.ISOURL, req.Token, isoPath, func(done, total int64) {
 					pct := 10
 					if total > 0 {
@@ -244,6 +245,10 @@ func runWebUI(defaultRepo, defaultISO string, noOpen bool) error {
 				expectedSHA = gotSHA
 			}
 
+			if err := EnforceSignedImageBeforeWrite(isoPath, ""); err != nil {
+				job.fail(err)
+				return
+			}
 			job.update("write", 55, "Writing SiOS to USB and verifying (approve the one-time system prompt if asked)...")
 			if err := RunElevatedWriteHelper(isoPath, req.Device, expectedSHA, false); err != nil {
 				job.fail(err)

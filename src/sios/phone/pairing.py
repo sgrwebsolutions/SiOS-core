@@ -47,44 +47,10 @@ def phone_root(base_dir: Path | None = None) -> Path:
 
 
 def render_qr_svg(payload: str, size: int = 21) -> str:
-    """Render a deterministic high-contrast scannable-style matrix SVG for pairing display."""
-    # Finder patterns in 3 corners + deterministic payload hash grid for offline UI rendering
-    digest = hashlib.sha512(payload.encode("utf-8")).digest()
-    bits: list[int] = []
-    for b in digest:
-        for i in range(8):
-            bits.append((b >> i) & 1)
-    # Expand bit stream deterministically to cover grid
-    grid = [[0] * size for _ in range(size)]
+    """Render a genuine scannable ISO/IEC 18004 QR code SVG for pairing display."""
+    from sios.phone.qr import render_qr_svg as _render_iso_qr
 
-    def _finder(r0: int, c0: int) -> None:
-        for r in range(7):
-            for c in range(7):
-                on = r in (0, 6) or c in (0, 6) or (2 <= r <= 4 and 2 <= c <= 4)
-                grid[r0 + r][c0 + c] = 1 if on else 0
-
-    _finder(0, 0)
-    _finder(0, size - 7)
-    _finder(size - 7, 0)
-    bi = 0
-    for r in range(size):
-        for c in range(size):
-            if (r < 7 and c < 7) or (r < 7 and c >= size - 7) or (r >= size - 7 and c < 7):
-                continue
-            grid[r][c] = bits[bi % len(bits)]
-            bi += 1
-    rects = []
-    for r in range(size):
-        for c in range(size):
-            if grid[r][c]:
-                rects.append(f'<rect x="{c + 2}" y="{r + 2}" width="1" height="1" fill="#111"/>')
-    vb = size + 4
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {vb} {vb}" width="220" height="220" role="img" aria-label="SiOS Pairing QR">'
-        f'<rect width="{vb}" height="{vb}" fill="#fff"/>'
-        + "".join(rects)
-        + "</svg>"
-    )
+    return _render_iso_qr(payload)
 
 
 @dataclass
@@ -136,33 +102,93 @@ class PhonePairingManager:
     def pc_x25519_pub_b64(self) -> str:
         return b64u_encode(self._pc_pub_raw)
 
+    def _seal_mgr(self):
+        from sios.security.key_sealing import KeySealManager
+
+        base = self.root.parent if self.root.name in ("phone", "ants", "hive", "backup", "keys", "privacy") else self.root
+        return KeySealManager(base_dir=base)
+
     def _load_or_create_x25519(self) -> tuple[bytes, bytes]:
+        """PC X25519 identity key, sealed at rest via KeySealManager (legacy plaintext migrated)."""
+        name = "phone_pc_x25519"
+        try:
+            mgr = self._seal_mgr()
+            data = json.loads(mgr.unseal_key(name, purpose="phone_identity").decode("utf-8"))
+            raw_priv = b64u_decode(data["priv_b64"])
+            if self.keys_path.is_file() and not self.keys_path.is_symlink():
+                self.keys_path.unlink(missing_ok=True)
+            return raw_priv, x25519_public_from_private(raw_priv)
+        except Exception:
+            pass
         if self.keys_path.is_file():
             data = json.loads(self.keys_path.read_text(encoding="utf-8"))
             raw_priv = b64u_decode(data["priv_b64"])
             pub = x25519_public_from_private(raw_priv)
+            try:
+                mgr = self._seal_mgr()
+                mgr.seal_key(name, json.dumps(data).encode("utf-8"), purpose="phone_identity")
+                mgr.unseal_key(name, purpose="phone_identity")
+                self.keys_path.unlink(missing_ok=True)
+            except Exception:
+                pass
             return raw_priv, pub
         raw_priv, pub = x25519_generate()
+        blob = json.dumps({"priv_b64": b64u_encode(raw_priv), "pub_b64": b64u_encode(pub)}, indent=2)
+        try:
+            self._seal_mgr().seal_key(name, blob.encode("utf-8"), purpose="phone_identity")
+            return raw_priv, pub
+        except Exception:
+            pass
         tmp = self.keys_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"priv_b64": b64u_encode(raw_priv), "pub_b64": b64u_encode(pub)}, indent=2) + "\n", encoding="utf-8")
+        tmp.write_text(blob + "\n", encoding="utf-8")
         os.chmod(tmp, 0o600)
         os.replace(tmp, self.keys_path)
         os.chmod(self.keys_path, 0o600)
         return raw_priv, pub
 
     def _load_devices(self) -> dict[str, PairedDevice]:
-        if not self.devices_path.is_file():
-            return {}
+        """Paired-device records hold E2EE shared keys + session tokens: sealed at rest."""
+        raw: dict[str, Any] | None = None
+        sealed_ok = False
         try:
-            raw = json.loads(self.devices_path.read_text(encoding="utf-8"))
-            return {k: PairedDevice(**v) for k, v in raw.items()}
+            raw = json.loads(self._seal_mgr().unseal_key("phone_paired_devices", purpose="phone_sessions").decode("utf-8"))
+            sealed_ok = True
+            if self.devices_path.is_file() and not self.devices_path.is_symlink():
+                self.devices_path.unlink(missing_ok=True)
         except Exception:
+            raw = None
+        if not sealed_ok and self.devices_path.is_file():
+            raw = json.loads(self.devices_path.read_text(encoding="utf-8"))
+            try:
+                mgr = self._seal_mgr()
+                blob = json.dumps(raw, indent=2, sort_keys=True).encode("utf-8")
+                mgr.seal_key("phone_paired_devices", blob, purpose="phone_sessions")
+                mgr.unseal_key("phone_paired_devices", purpose="phone_sessions")
+                self.devices_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+        else:
+            try:
+                raw = json.loads(self._seal_mgr().unseal_key("phone_paired_devices", purpose="phone_sessions").decode("utf-8"))
+            except Exception:
+                return {}
+        if not isinstance(raw, dict):
             return {}
+        return {k: PairedDevice(**v) for k, v in raw.items()}
 
     def _save_devices(self, devices: dict[str, PairedDevice]) -> None:
+        blob = json.dumps({k: v.to_dict() for k, v in devices.items()}, indent=2, sort_keys=True) + "\n"
+        try:
+            mgr = self._seal_mgr()
+            mgr.seal_key("phone_paired_devices", blob.encode("utf-8"), purpose="phone_sessions")
+            mgr.unseal_key("phone_paired_devices", purpose="phone_sessions")
+            if self.devices_path.is_file():
+                self.devices_path.unlink(missing_ok=True)
+            return
+        except Exception:
+            pass
         tmp = self.devices_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({k: v.to_dict() for k, v in devices.items()}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        os.chmod(tmp, 0o600)
+        tmp.write_text(blob, encoding="utf-8")
         os.replace(tmp, self.devices_path)
         os.chmod(self.devices_path, 0o600)
 

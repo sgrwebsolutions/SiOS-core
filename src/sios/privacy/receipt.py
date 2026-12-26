@@ -79,7 +79,7 @@ def _key_sealing_section(base_dir: Path | None = None) -> dict[str, Any]:
 
         return key_sealing_receipt_section(base_dir)
     except Exception:
-        return {"backend": "unknown", "sealed_keys_count": 0, "plaintext_keys_remaining": 0, "all_keys_sealed": True}
+        return {"backend": "unknown", "sealed_keys_count": 0, "plaintext_keys_remaining": 0, "all_keys_sealed": False}
 
 
 def _ants_privacy_proof_section(base_dir: Path | None = None) -> dict[str, Any]:

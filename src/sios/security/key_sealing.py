@@ -294,16 +294,62 @@ class KeySealManager:
         return sorted(p.name[:-len(".sealed.json")] for p in self.keys_dir.glob("*.sealed.json") if p.is_file())
 
 
+_KEY_SCAN_SUBDIRS = ("ants", "hive", "backup", "phone", "keys", "identity", "privacy", "self_improve")
+_PLAINTEXT_KEY_EXTS = (".key", ".pem")
+_PLAINTEXT_KEY_NAME_HINTS = ("private", "secret", "node_key", "device_key", "backup_key", "relay_token", "ed25519", "identity", "x25519", "vault", "paired_devices", "signer")
+_PLAINTEXT_KEY_CONTENT_MARKERS = (
+    '"secret"', '"private"', '"priv_b64"', '"private_key"', '"master_key_b64"', '"shared_key_b64"',
+    '"session_token"', "BEGIN PRIVATE KEY", "BEGIN OPENSSH PRIVATE KEY",
+)
+
+
+def _looks_like_plaintext_private_key(path: Path) -> bool:
+    if not path.is_file() or path.is_symlink():
+        return False
+    low = path.name.lower()
+    if low.endswith(".sealed.json"):
+        return False
+    if path.suffix.lower() in _PLAINTEXT_KEY_EXTS:
+        return True
+    if path.suffix.lower() == ".json":
+        try:
+            txt = path.read_text(encoding="utf-8", errors="ignore")[:65536]
+        except OSError:
+            return False
+        if any(k in txt for k in _PLAINTEXT_KEY_CONTENT_MARKERS):
+            return True
+    return False
+
+
 def key_sealing_receipt_section(base_dir: Path | None = None) -> dict[str, Any]:
-    """Summarize key sealing posture for the signed Weekly Privacy Receipt."""
+    """Honestly inspect all real key directories under base_dir for plaintext vs sealed private keys."""
     home = Path(base_dir) if base_dir is not None else sios_home()
     mgr = KeySealManager(home)
     sealed = mgr.list_sealed_keys()
-    plaintext_left = sum(1 for rel in LEGACY_PLAINTEXT_KEY_RELPATHS if (home / rel).is_file())
+    found_plaintext: set[Path] = set()
+    for rel in LEGACY_PLAINTEXT_KEY_RELPATHS:
+        p = home / rel
+        if p.is_file() and not p.is_symlink():
+            found_plaintext.add(p.resolve())
+    sealed_dir = mgr.keys_dir.resolve()
+    for sub in _KEY_SCAN_SUBDIRS:
+        d = home / sub
+        if not d.is_dir():
+            continue
+        for p in d.rglob("*"):
+            try:
+                rp = p.resolve()
+            except OSError:
+                continue
+            if sealed_dir in rp.parents or rp == sealed_dir:
+                continue
+            if _looks_like_plaintext_private_key(p):
+                found_plaintext.add(rp)
+    plaintext_left = len(found_plaintext)
     return {
         "backend": mgr.backend_name,
         "tpm2_available": tpm2_available(),
         "sealed_keys_count": len(sealed),
         "plaintext_keys_remaining": plaintext_left,
-        "all_keys_sealed": plaintext_left == 0,
+        "all_keys_sealed": (plaintext_left == 0 and len(sealed) > 0),
     }

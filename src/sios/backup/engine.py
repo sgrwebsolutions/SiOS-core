@@ -84,10 +84,27 @@ def _load_cdc_lib():
     import platform
     here = Path(__file__).resolve().parent
     machine = platform.machine().lower()
-    candidates = []
-    if machine in {"x86_64", "amd64"}:
-        candidates.append(here / "_cdc_x86_64.so")
-    candidates.append(here / "_cdc.so")
+    import shutil
+    import subprocess
+    import tempfile
+
+    cache_dir = Path(tempfile.gettempdir()) / f"sios-cdc-{machine}"
+    cached_so = cache_dir / f"_cdc_{machine}.so"
+    src_c = here / "_cdc.c"
+    if not cached_so.is_file() and src_c.is_file():
+        cc = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+        if cc:
+            try:
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                subprocess.run(
+                    [cc, "-O3", "-shared", "-fPIC", str(src_c), "-o", str(cached_so)],
+                    check=True,
+                    capture_output=True,
+                    timeout=15,
+                )
+            except Exception:
+                pass
+    candidates = [cached_so, here / "_cdc.so"]
     for cand in candidates:
         if cand.is_file():
             try:

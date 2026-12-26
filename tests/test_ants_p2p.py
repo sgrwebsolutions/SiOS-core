@@ -541,7 +541,7 @@ class TestAntsP2PNetwork(unittest.TestCase):
             ):
                 proc = subprocess.run(
                     [sys.executable, "-m", "sios", *subcmd],
-                    cwd="/workspace/sios",
+                    cwd=str(Path(__file__).resolve().parents[1]),
                     env=env,
                     capture_output=True,
                     text=True,

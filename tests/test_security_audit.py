@@ -94,7 +94,9 @@ class TestSecurityAuditAndFuzz(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             kp = Path(td) / "node.key"
             load_or_create(kp)
-            mode = stat.S_IMODE(os.stat(kp).st_mode)
+            sealed_env = Path(td) / "sealed_keys" / "ants_node.sealed.json"
+            target = sealed_env if sealed_env.is_file() else kp
+            mode = stat.S_IMODE(os.stat(target).st_mode)
             self.assertEqual(mode, 0o600)
 
     def test_03_bwrap_sandboxes_hardened(self) -> None:

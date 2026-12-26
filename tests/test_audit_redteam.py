@@ -232,7 +232,7 @@ class TestAuditRedTeam(unittest.TestCase):
         self.assertTrue(is_dangerous_command("dd if=/dev/zero of=/dev/sda")[0])
         self.assertFalse(is_dangerous_command('git commit -m "add feature"')[0])
 
-        iso_text = Path("/workspace/sios/scripts/build_iso.sh").read_text(encoding="utf-8")
+        iso_text = Path(str(Path(__file__).resolve().parents[1] / "scripts/build_iso.sh")).read_text(encoding="utf-8")
         self.assertNotIn("root:sios", iso_text)
         self.assertNotIn("sios:sios", iso_text)
         self.assertNotIn("NOPASSWD:ALL", iso_text)

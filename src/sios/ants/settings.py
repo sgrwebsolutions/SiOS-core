@@ -233,7 +233,16 @@ def leave() -> str:
 
 
 def has_identity() -> bool:
-    return (hive_dir() / "identity.json").is_file()
+    p = hive_dir() / "identity.json"
+    if p.is_file():
+        return True
+    try:
+        from sios.security.key_sealing import KeySealManager
+
+        seal_base = p.parent.parent if p.parent.name in ("ants", "hive", "keys", "phone", "backup", "privacy") else p.parent
+        return f"ants_{p.stem}" in KeySealManager(base_dir=seal_base).list_sealed_keys()
+    except Exception:
+        return False
 
 
 def identity() -> Signer:
