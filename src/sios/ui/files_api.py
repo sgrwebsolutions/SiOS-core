@@ -432,6 +432,8 @@ def apply_folder_cleanup_gated(
     raw_dir: str | None = None,
     confirmed: bool = False,
     permission_broker: Any = None,
+    approval_token: str | None = None,
+    confirmation_store: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """Fail-closed PermissionBroker-gated cleanup with Rewind checkpoint & undo token."""
     target_str = str(raw_dir).strip() if raw_dir else str(resolve_default_downloads_dir(base_dir))
@@ -442,15 +444,36 @@ def apply_folder_cleanup_gated(
         err = "forbidden_secret_path" if status == 403 else ("not_found" if status == 404 else "invalid_path")
         return status, {"ok": False, "error": err, "reason": msg}
 
-    if not confirmed:
-        return 403, {
-            "ok": False,
-            "error": "confirmation_required",
-            "reason": "Explicit confirmation (confirmed=true) is required before organizing files.",
-            "requires_confirm": True,
-        }
+    tok = (approval_token or "").strip()
+    if tok:
+        from sios.security.web_confirm import make_scoped_approval_broker
 
-    broker = _get_broker(base_dir, permission_broker)
+        accepted = False
+        if confirmation_store is not None:
+            candidates = [str(target_dir)]
+            if target_str != str(target_dir):
+                candidates.append(target_str)
+            for cand in candidates:
+                if confirmation_store.consume_approval(tok, "files_cleanup_apply", cand):
+                    accepted = True
+                    break
+        if not accepted:
+            return 403, {
+                "ok": False,
+                "error": "invalid_approval_token",
+                "reason": "Approval token is invalid, expired, already used, or bound to a different action/target.",
+                "requires_confirm": True,
+            }
+        broker = make_scoped_approval_broker(base_dir, base_broker=permission_broker)
+    else:
+        if not confirmed:
+            return 403, {
+                "ok": False,
+                "error": "confirmation_required",
+                "reason": "Explicit confirmation (confirmed=true) is required before organizing files.",
+                "requires_confirm": True,
+            }
+        broker = _get_broker(base_dir, permission_broker)
     decision = broker.authorize(
         "files_cleanup_apply",
         "confirm",
@@ -499,13 +522,16 @@ def undo_folder_cleanup_gated(
     undo_token: str,
     confirmed: bool = False,
     permission_broker: Any = None,
+    approval_token: str | None = None,
+    confirmation_store: Any = None,
 ) -> tuple[int, dict[str, Any]]:
     """Fail-closed PermissionBroker-gated Rewind undo for a previous cleanup receipt."""
     token = (undo_token or "").strip()
     if not token:
         return 400, {"ok": False, "error": "missing_undo_token", "reason": "undo_token is required."}
 
-    if not confirmed:
+    tok = (approval_token or "").strip()
+    if not tok and not confirmed:
         return 403, {
             "ok": False,
             "error": "confirmation_required",
@@ -529,7 +555,21 @@ def undo_folder_cleanup_gated(
         err = "forbidden_secret_path" if status == 403 else "not_found"
         return status, {"ok": False, "error": err, "reason": msg}
 
-    broker = _get_broker(base_dir, permission_broker)
+    if tok:
+        from sios.security.web_confirm import make_scoped_approval_broker
+
+        if confirmation_store is None or not confirmation_store.consume_approval(
+            tok, "files_cleanup_undo", token
+        ):
+            return 403, {
+                "ok": False,
+                "error": "invalid_approval_token",
+                "reason": "Approval token is invalid, expired, already used, or bound to a different action/target.",
+                "requires_confirm": True,
+            }
+        broker = make_scoped_approval_broker(base_dir, base_broker=permission_broker)
+    else:
+        broker = _get_broker(base_dir, permission_broker)
     decision = broker.authorize(
         "files_cleanup_undo",
         "confirm",

@@ -50,6 +50,129 @@
 
   let isOpen = false;
   let activeTab = "health";
+  let activeConfirm = null;
+
+  const closeConfirmModal = () => {
+    const modal = $("cc-confirm-modal");
+    const backdropEl = $("cc-confirm-backdrop");
+    const errEl = $("cc-confirm-error");
+    const approveBtn = $("cc-confirm-approve-btn");
+    const cancelBtn = $("cc-confirm-cancel-btn");
+    if (modal) modal.hidden = true;
+    if (backdropEl) backdropEl.hidden = true;
+    if (errEl) {
+      errEl.hidden = true;
+      errEl.textContent = "";
+    }
+    if (approveBtn) approveBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+  };
+
+  const cancelActiveConfirm = async () => {
+    if (!activeConfirm) return;
+    const current = activeConfirm;
+    activeConfirm = null;
+    closeConfirmModal();
+    if (current.challengeId) {
+      try {
+        await fetchJson("/api/confirm/deny", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ challenge_id: current.challengeId }),
+        });
+      } catch (_err) {
+        // Best-effort challenge cancellation
+      }
+    }
+    current.resolve(null);
+  };
+
+  const requestInteractiveConfirmation = async ({ action, target, summary, title }) => {
+    if (activeConfirm) {
+      await cancelActiveConfirm();
+    }
+    const modal = $("cc-confirm-modal");
+    const backdropEl = $("cc-confirm-backdrop");
+    const titleEl = $("cc-confirm-title");
+    const badgeEl = $("cc-confirm-action-badge");
+    const targetEl = $("cc-confirm-target");
+    const summaryEl = $("cc-confirm-summary");
+    const errEl = $("cc-confirm-error");
+    const approveBtn = $("cc-confirm-approve-btn");
+    const cancelBtn = $("cc-confirm-cancel-btn");
+
+    const ch = await fetchJson("/api/confirm/challenge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, target, summary }),
+    });
+
+    if (titleEl) titleEl.textContent = title || "Confirm Protected Action";
+    if (badgeEl) {
+      badgeEl.textContent = String(ch.action || action);
+      badgeEl.className = "badge cc-badge-warn";
+    }
+    if (targetEl) targetEl.textContent = "Target: " + String(ch.target || target);
+    if (summaryEl) summaryEl.textContent = String(ch.summary || summary || "");
+    if (errEl) {
+      errEl.hidden = true;
+      errEl.textContent = "";
+    }
+    if (approveBtn) approveBtn.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (backdropEl) backdropEl.hidden = false;
+    if (modal) modal.hidden = false;
+    if (approveBtn) approveBtn.focus();
+
+    return new Promise((resolve) => {
+      activeConfirm = {
+        challengeId: String(ch.challenge_id || ""),
+        resolve,
+      };
+    });
+  };
+
+  const confirmApproveBtn = $("cc-confirm-approve-btn");
+  if (confirmApproveBtn) {
+    confirmApproveBtn.addEventListener("click", async () => {
+      if (!activeConfirm) return;
+      const current = activeConfirm;
+      const errEl = $("cc-confirm-error");
+      confirmApproveBtn.disabled = true;
+      try {
+        const res = await fetchJson("/api/confirm/approve", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-SiOS-Confirm": "1",
+          },
+          body: JSON.stringify({ challenge_id: current.challengeId }),
+        });
+        activeConfirm = null;
+        closeConfirmModal();
+        current.resolve(String(res.approval_token || ""));
+      } catch (err) {
+        confirmApproveBtn.disabled = false;
+        if (errEl) {
+          errEl.hidden = false;
+          errEl.textContent = "Confirmation failed: " + (err && err.message ? err.message : String(err));
+        }
+      }
+    });
+  }
+
+  const confirmCancelBtn = $("cc-confirm-cancel-btn");
+  if (confirmCancelBtn) {
+    confirmCancelBtn.addEventListener("click", () => {
+      cancelActiveConfirm();
+    });
+  }
+  const confirmBackdrop = $("cc-confirm-backdrop");
+  if (confirmBackdrop) {
+    confirmBackdrop.addEventListener("click", () => {
+      cancelActiveConfirm();
+    });
+  }
 
   const setTab = (tabName) => {
     activeTab = tabName;
@@ -258,6 +381,13 @@
           link.setAttribute("rel", "noopener noreferrer");
           right.appendChild(link);
         }
+        if (app.app_id) {
+          const delBtn = el("button", "mini-btn cc-danger-btn", "Delete");
+          delBtn.type = "button";
+          delBtn.setAttribute("data-cc-app-delete", String(app.app_id));
+          delBtn.addEventListener("click", () => runDeleteApp(String(app.app_id), String(app.title || app.app_id)));
+          right.appendChild(delBtn);
+        }
         row.appendChild(right);
         li.appendChild(row);
         li.appendChild(el("div", "cc-meta", (app.app_id || "") + " • " + (app.kind || "web") + (app.created_at ? " • " + shortTs(app.created_at) : "")));
@@ -266,6 +396,46 @@
       box.replaceChildren(ul);
     } catch (err) {
       renderError(box, "Local App Forge list unavailable", err);
+    }
+  };
+
+  const runDeleteApp = async (appId, title) => {
+    const statusBox = $("cc-app-status");
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "app_remove",
+        target: appId,
+        title: "Delete Local App",
+        summary: "Remove forged app '" + title + "' (" + appId + "). A Rewind checkpoint will be created before removal.",
+      });
+      if (!token) {
+        if (statusBox) {
+          statusBox.hidden = false;
+          statusBox.className = "cc-status-msg";
+          statusBox.textContent = "Deletion cancelled.";
+        }
+        return;
+      }
+      await fetchJson("/api/apps/" + encodeURIComponent(appId), {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          "X-SiOS-Approval-Token": token,
+        },
+        body: JSON.stringify({ approval_token: token }),
+      });
+      if (statusBox) {
+        statusBox.hidden = false;
+        statusBox.className = "cc-status-msg";
+        statusBox.textContent = "Removed app '" + title + "' (Rewind checkpoint saved).";
+      }
+      await loadApps();
+    } catch (err) {
+      if (statusBox) {
+        statusBox.hidden = false;
+        statusBox.className = "cc-status-msg err";
+        statusBox.textContent = "Delete blocked: " + (err && err.message ? err.message : String(err));
+      }
     }
   };
 
@@ -509,10 +679,30 @@
     const targetDir = (dirInput && dirInput.value.trim()) || lastCleanupDir;
     if (applyBtn) applyBtn.disabled = true;
     try {
-      const payload = targetDir ? { dir: targetDir, confirmed: true } : { confirmed: true };
+      const token = await requestInteractiveConfirmation({
+        action: "files_cleanup_apply",
+        target: targetDir || "Downloads",
+        title: "Apply Folder Cleanup",
+        summary: "Organize files in " + (targetDir || "Downloads") + " into category folders with an automatic Rewind checkpoint.",
+      });
+      if (!token) {
+        if (applyBtn) applyBtn.disabled = false;
+        if (statusBox) {
+          statusBox.hidden = false;
+          statusBox.className = "cc-status-msg";
+          statusBox.textContent = "Cleanup cancelled.";
+        }
+        return;
+      }
+      const payload = targetDir
+        ? { dir: targetDir, confirmed: true, approval_token: token }
+        : { confirmed: true, approval_token: token };
       const data = await fetchJson("/api/files/cleanup-apply", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-SiOS-Approval-Token": token,
+        },
         body: JSON.stringify(payload),
       });
       lastUndoToken = String(data.undo_token || "");
@@ -538,10 +728,28 @@
     if (!lastUndoToken) return;
     if (undoBtn) undoBtn.disabled = true;
     try {
+      const token = await requestInteractiveConfirmation({
+        action: "files_cleanup_undo",
+        target: lastUndoToken,
+        title: "Undo Folder Cleanup",
+        summary: "Restore the folder to its pre-cleanup Rewind checkpoint.",
+      });
+      if (!token) {
+        if (undoBtn) undoBtn.disabled = false;
+        if (statusBox) {
+          statusBox.hidden = false;
+          statusBox.className = "cc-status-msg";
+          statusBox.textContent = "Undo cancelled.";
+        }
+        return;
+      }
       const data = await fetchJson("/api/files/cleanup-undo", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ undo_token: lastUndoToken, confirmed: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-SiOS-Approval-Token": token,
+        },
+        body: JSON.stringify({ undo_token: lastUndoToken, confirmed: true, approval_token: token }),
       });
       lastUndoToken = "";
       if (statusBox) {
@@ -674,12 +882,25 @@
   };
 
   const runRewindRestore = async (checkpointId) => {
-    showStatus("cc-rewind-status", "Creating safety checkpoint and restoring...", false);
     try {
+      const token = await requestInteractiveConfirmation({
+        action: "rewind_restore",
+        target: checkpointId,
+        title: "Restore Rewind Checkpoint",
+        summary: "Restore checkpoint '" + checkpointId + "'. A pre-rewind safety snapshot will be created first.",
+      });
+      if (!token) {
+        showStatus("cc-rewind-status", "Restore cancelled.", false);
+        return;
+      }
+      showStatus("cc-rewind-status", "Creating safety checkpoint and restoring...", false);
       const data = await fetchJson("/api/rewind/restore", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ checkpoint_id: checkpointId, confirmed: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-SiOS-Approval-Token": token,
+        },
+        body: JSON.stringify({ checkpoint_id: checkpointId, confirmed: true, approval_token: token }),
       });
       const safetyNote = data.pre_rewind_snapshot_id ? " • Safety snapshot: " + String(data.pre_rewind_snapshot_id) : "";
       showStatus(
@@ -741,12 +962,25 @@
   };
 
   const runAutomationNow = async (automationId, resultBadgeEl) => {
-    showStatus("cc-automations-status", "Running local automation...", false);
     try {
+      const token = await requestInteractiveConfirmation({
+        action: "automation_run",
+        target: automationId,
+        title: "Run Local Automation",
+        summary: "Execute local automation '" + automationId + "' now.",
+      });
+      if (!token) {
+        showStatus("cc-automations-status", "Automation cancelled.", false);
+        return;
+      }
+      showStatus("cc-automations-status", "Running local automation...", false);
       const data = await fetchJson("/api/automations/run", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ automation_id: automationId, confirmed: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-SiOS-Approval-Token": token,
+        },
+        body: JSON.stringify({ automation_id: automationId, confirmed: true, approval_token: token }),
       });
       const r = data.result || {};
       const detail = r.moved !== undefined
@@ -944,6 +1178,11 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
       setOpen(!isOpen);
+      return;
+    }
+    if (e.key === "Escape" && activeConfirm) {
+      e.preventDefault();
+      cancelActiveConfirm();
       return;
     }
     if (e.key === "Escape" && isOpen) {
