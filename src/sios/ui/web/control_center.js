@@ -2076,6 +2076,7 @@
     memory: () => [loadMemoryLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
     "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()],
+    profiles: () => [loadProfilesLive(), loadAccessibilityLive()],
   };
 
   const loadActiveTab = () => {
@@ -2629,6 +2630,165 @@
   if (resumeCaptureBtn) resumeCaptureBtn.addEventListener("click", () => captureResumeSession());
   const resumeRestoreBtn = $("cc-resume-restore-btn");
   if (resumeRestoreBtn) resumeRestoreBtn.addEventListener("click", () => restoreResumeSession());
+
+  // --- Profiles & Access: local profiles + live accessibility (ADR 0091) ---
+  const applyAccessibility = (settings) => {
+    const root = document.documentElement;
+    const st = settings || {};
+    if (st.reduced_motion === true) root.setAttribute("data-reduced-motion", "true");
+    else root.removeAttribute("data-reduced-motion");
+    if (st.high_contrast === true) root.setAttribute("data-high-contrast", "true");
+    else root.removeAttribute("data-high-contrast");
+    const scale = Number(st.text_scale);
+    if (Number.isFinite(scale) && Math.abs(scale - 1) > 0.001) {
+      root.style.setProperty("--sios-font-scale", String(scale));
+      root.setAttribute("data-text-scaled", "true");
+    } else {
+      root.style.removeProperty("--sios-font-scale");
+      root.removeAttribute("data-text-scaled");
+    }
+    if (st.spoken_replies === true) root.setAttribute("data-spoken-replies", "true");
+    else root.removeAttribute("data-spoken-replies");
+    window.__siosAccessibility = st;
+  };
+
+  const loadAccessibilityLive = async () => {
+    try {
+      const data = await fetchJson("/api/accessibility/live");
+      const st = data.settings || {};
+      applyAccessibility(st);
+      const setChecked = (id, v) => {
+        const node = $(id);
+        if (node) node.checked = v === true;
+      };
+      setChecked("cc-a11y-high-contrast", st.high_contrast);
+      setChecked("cc-a11y-reduced-motion", st.reduced_motion);
+      setChecked("cc-a11y-spoken-replies", st.spoken_replies);
+      const range = $("cc-a11y-text-scale");
+      const scale = Number(st.text_scale || 1);
+      if (range) range.value = String(scale);
+      const val = $("cc-a11y-text-scale-value");
+      if (val) val.textContent = scale.toFixed(2);
+    } catch (err) {
+      const box = $("cc-a11y-status");
+      if (box && activeTab === "profiles") showStatus("cc-a11y-status", "Accessibility settings unavailable", true);
+    }
+  };
+
+  const saveAccessibility = async (patch) => {
+    try {
+      const data = await fetchJson("/api/accessibility/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      applyAccessibility(data.settings || {});
+      showStatus("cc-a11y-status", String(data.message || "Accessibility settings saved."), false);
+      await loadAccessibilityLive();
+    } catch (err) {
+      showStatus("cc-a11y-status", "Could not save: " + (err && err.message ? err.message : String(err)), true);
+      await loadAccessibilityLive();
+    }
+  };
+
+  [
+    ["cc-a11y-high-contrast", "high_contrast"],
+    ["cc-a11y-reduced-motion", "reduced_motion"],
+    ["cc-a11y-spoken-replies", "spoken_replies"],
+  ].forEach(([id, key]) => {
+    const node = $(id);
+    if (node) node.addEventListener("change", () => saveAccessibility({ [key]: Boolean(node.checked) }));
+  });
+  const scaleRange = $("cc-a11y-text-scale");
+  if (scaleRange) {
+    scaleRange.addEventListener("input", () => {
+      const val = $("cc-a11y-text-scale-value");
+      if (val) val.textContent = Number(scaleRange.value).toFixed(2);
+    });
+    scaleRange.addEventListener("change", () => saveAccessibility({ text_scale: Number(scaleRange.value) }));
+  }
+
+  const switchProfile = async (pid, name) => {
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "profile_switch",
+        target: pid,
+        title: "Switch Profile",
+        summary: "Switch the active profile to '" + name + "'. Nothing changes until you confirm.",
+      });
+      if (!token) {
+        showStatus("cc-profiles-status", "Profile switch cancelled. Nothing was changed.", false);
+        return;
+      }
+      const data = await fetchJson("/api/profiles/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-SiOS-Approval-Token": token },
+        body: JSON.stringify({ profile_id: pid, confirmed: true, approval_token: token }),
+      });
+      showStatus("cc-profiles-status", String(data.message || "Profile switched."), false);
+    } catch (err) {
+      showStatus("cc-profiles-status", "Profile switch blocked: " + (err && err.message ? err.message : String(err)), true);
+    }
+    await loadProfilesLive();
+  };
+
+  const loadProfilesLive = async () => {
+    const box = $("cc-profiles-list");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/profiles/live");
+      const profiles = Array.isArray(data.profiles) ? data.profiles : [];
+      const badgeEl = $("cc-profiles-count-badge");
+      if (badgeEl) badgeEl.textContent = String(data.count || 0);
+      const active = data.active || null;
+      const activeRestricted = Boolean(active && active.restrictions && active.restrictions.restricted);
+      if (!profiles.length) {
+        box.replaceChildren(el("p", "cc-empty", "No local family profiles are set up on this PC yet."));
+      } else {
+        const rows = profiles.map((pr) => {
+          const row = el("div", "cc-item");
+          row.setAttribute("data-profile-id", String(pr.profile_id || ""));
+          const left = el("div");
+          const r = pr.restrictions || {};
+          left.appendChild(el("div", "cc-item-title", String(pr.name || pr.profile_id || "")));
+          const bits = ["role " + String(pr.role || "")];
+          if (r.kid_safe) bits.push("kid-safe");
+          else if (r.restricted) bits.push("restricted");
+          if (r.screen_time_minutes !== null && r.screen_time_minutes !== undefined) {
+            bits.push("screen time " + String(r.screen_time_minutes) + " min");
+          }
+          if (r.install_requires_guardian) bits.push("installs need guardian");
+          left.appendChild(el("div", "cc-meta", bits.join(" • ")));
+          row.appendChild(left);
+          if (pr.active) {
+            row.appendChild(badge("Active", "ok"));
+          } else {
+            const privileged = pr.role === "owner" || pr.role === "member";
+            const btn = el("button", "mini-btn cc-profile-switch-btn", "Switch");
+            btn.type = "button";
+            btn.setAttribute("data-profile-switch", String(pr.profile_id || ""));
+            if (activeRestricted && privileged) {
+              btn.disabled = true;
+              btn.title = "Restricted profiles cannot switch to an owner or member profile.";
+            }
+            btn.addEventListener("click", () => switchProfile(String(pr.profile_id || ""), String(pr.name || "")));
+            row.appendChild(btn);
+          }
+          return row;
+        });
+        box.replaceChildren(...rows);
+      }
+      const imp = $("cc-old-os-import");
+      if (imp) {
+        const o = data.old_os_import || {};
+        imp.textContent = "Old-OS file import: optional (never required) • state " + String(o.state || "pending");
+      }
+    } catch (err) {
+      renderError(box, "Profiles unavailable", err);
+    }
+  };
+
+  loadAccessibilityLive();
 
   const KNOWN_TABS = new Set(Object.keys(TAB_LOADERS));
   const openTab = (tabId) => {

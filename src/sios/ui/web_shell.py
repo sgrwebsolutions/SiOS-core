@@ -1012,6 +1012,43 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_profiles_access_get(self, path: str) -> bool:
+        if path == "/api/profiles/live":
+            from sios.ui.profiles_access_api import get_profiles_live
+
+            status, payload = get_profiles_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/accessibility/live":
+            from sios.ui.profiles_access_api import get_accessibility_live
+
+            status, payload = get_accessibility_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_profiles_access_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/profiles/switch":
+            from sios.ui.profiles_access_api import switch_profile_gated
+
+            status, payload = switch_profile_gated(
+                self.bridge.base_dir,
+                profile_id=data.get("profile_id"),
+                confirmed=(data.get("confirmed") is True),
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/accessibility/settings":
+            from sios.ui.profiles_access_api import update_accessibility_settings
+
+            status, payload = update_accessibility_settings(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _read_json(self) -> dict[str, Any] | None:
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -1230,6 +1267,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_games_devices_clipboard_get(path, parsed.query):
             return
+        if self._handle_profiles_access_get(path):
+            return
         if path == "/api/resume/live":
             from sios.ui.resume_api import get_resume_live
 
@@ -1267,6 +1306,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_games_devices_clipboard_post(path, data):
             return
         if self._handle_resume_post(path, data):
+            return
+        if self._handle_profiles_access_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

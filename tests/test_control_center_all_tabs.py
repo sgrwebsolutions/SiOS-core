@@ -30,6 +30,7 @@ TABS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("memory", ("/api/memory/live",), ("cc-memory-items-list",)),
     ("self-improve", ("/api/self-improve/live", "/api/updates/status", "/api/helper/status"), ("cc-si-metrics",)),
     ("games-devices", ("/api/games/live", "/api/peripherals/status", "/api/clipboard/status"), ("cc-games-metrics", "cc-periph-metrics")),
+    ("profiles", ("/api/profiles/live",), ("cc-profiles-list",)),
 )
 
 CC_ENDPOINTS = sorted({ep for _, eps, _ in TABS for ep in eps})
@@ -195,7 +196,7 @@ class TestControlCenterAllTabs(unittest.TestCase):
         games_eps = TABS[-1][1]
         bad = [u for u in refreshed if any(ep in u for ep in CC_ENDPOINTS) and not any(ep in u for ep in games_eps)]
         self.assertEqual(bad, [], f"{label}: Refresh fetched inactive tabs: {refreshed}")
-        self.assertTrue(any("/api/games/live" in u for u in refreshed), f"{label}: Refresh did not reload active tab")
+        self.assertTrue(any(ep in u for ep in games_eps for u in refreshed), f"{label}: Refresh did not reload active tab")
 
         # Tab key moves focus; Escape closes the drawer.
         cdp.eval_js('document.querySelector(\'.cc-tab[data-cc-tab="health"]\').focus()')
