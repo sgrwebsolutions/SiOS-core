@@ -409,6 +409,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="files">Files</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="rewind">Rewind &amp; Focus</button>
     <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="models">Models &amp; Voice</button>
+    <button type="button" class="cc-tab" role="tab" aria-selected="false" data-cc-tab="backup">Backup &amp; Phone</button>
   </div>
 
   <div class="cc-body">
@@ -616,6 +617,57 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <div id="cc-voice-meta" class="cc-meta"></div>
           <div id="cc-voice-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         </div>
+      </div>
+    </section>
+
+    <section class="cc-panel" role="tabpanel" data-cc-panel="backup" aria-label="Encrypted Backups, Phone Pairing and Offline Catch-Up" hidden>
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Encrypted Backups</h3>
+          <span class="badge off" id="cc-backup-key-badge">checking</span>
+        </div>
+        <div id="cc-backup-status-content"><p class="cc-empty">Open to load live encrypted backup state.</p></div>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-backup-source-input" class="cc-input" type="text" placeholder="Folder to back up (blank = default)" aria-label="Source folder for encrypted backup" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-backup-verify-btn" class="mini-btn">Verify integrity</button>
+            <button type="button" id="cc-backup-run-btn" class="glass-bar-submit">Run backup now</button>
+          </div>
+          <div id="cc-backup-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-backup-snapshots"><p class="cc-empty">No snapshots yet.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Phone Companion (ISO-18004 QR)</h3>
+          <span class="badge cc-badge-ok" id="cc-phone-e2ee-badge">E2EE</span>
+        </div>
+        <div id="cc-phone-meta"><p class="cc-empty">Open to load paired phone devices.</p></div>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-phone-qr-btn" class="glass-bar-submit">Show pairing QR</button>
+        </div>
+        <div id="cc-phone-qr-box" class="cc-qr-box" hidden>
+          <img id="cc-phone-qr-img" class="cc-qr-img" alt="Phone pairing ISO-18004 QR code">
+          <div id="cc-phone-qr-meta" class="cc-qr-meta"></div>
+        </div>
+        <div id="cc-phone-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-phone-devices-list"><p class="cc-empty">No paired phones yet.</p></div>
+      </div>
+
+      <div class="cc-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Offline Catch-Up Queue</h3>
+          <span class="badge off" id="cc-offline-mode-badge">LOCAL</span>
+        </div>
+        <div id="cc-offline-meta"><p class="cc-empty">Open to load offline catch-up queue.</p></div>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-offline-sync-btn" class="glass-bar-submit">Catch up now</button>
+        </div>
+        <div id="cc-offline-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-offline-queue-list"><p class="cc-empty">No queued offline tasks.</p></div>
       </div>
     </section>
   </div>

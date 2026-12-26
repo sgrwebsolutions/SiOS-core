@@ -1302,6 +1302,372 @@
     });
   }
 
+  // --- Tab 8: Encrypted Backups, Phone Pairing QR & Offline Catch-Up ---
+  let lastBackupDefaultSource = "";
+
+  const setBoxStatus = (id, msg, isErr) => {
+    const box = $(id);
+    if (!box) return;
+    box.hidden = false;
+    box.className = isErr ? "cc-status-msg err" : "cc-status-msg";
+    box.textContent = msg;
+  };
+
+  const loadBackupStatus = async () => {
+    const box = $("cc-backup-status-content");
+    const snapsBox = $("cc-backup-snapshots");
+    const keyBadge = $("cc-backup-key-badge");
+    if (!box) return;
+    try {
+      const data = await fetchJson("/api/backup/status");
+      lastBackupDefaultSource = String(data.default_source_dir || "");
+      const srcInput = $("cc-backup-source-input");
+      if (srcInput && !srcInput.value && lastBackupDefaultSource) {
+        srcInput.placeholder = "Default: " + lastBackupDefaultSource;
+      }
+
+      const sk = data.sealed_key || {};
+      if (keyBadge) {
+        if (sk.sealed) {
+          keyBadge.textContent = "KEY SEALED (" + (sk.backend || "sealed") + ")";
+          keyBadge.className = "badge cc-badge-ok";
+        } else if (sk.plaintext_present) {
+          keyBadge.textContent = "PLAINTEXT KEY";
+          keyBadge.className = "badge cc-badge-err";
+        } else {
+          keyBadge.textContent = "READY";
+          keyBadge.className = "badge";
+        }
+      }
+
+      const grid = el("div", "cc-grid");
+      const addMetric = (label, value) => {
+        const card = el("div", "cc-metric");
+        card.appendChild(el("div", "cc-metric-label", label));
+        card.appendChild(el("div", "cc-metric-val", value));
+        grid.appendChild(card);
+      };
+      addMetric("Snapshots", String(data.snapshot_count || 0));
+      addMetric("Chunks", String(data.chunk_count || 0));
+      addMetric("Dedup Stored", formatBytes(data.deduplicated_bytes || 0));
+      addMetric("Last Backup", data.last_backup_at ? String(data.last_backup_at) : "Never");
+
+      const meta = el(
+        "div",
+        "cc-meta",
+        "Cipher: " + String(data.cipher || "ChaCha20-Poly1305")
+          + (data.last_snapshot_id ? " • Latest: " + String(data.last_snapshot_id) : "")
+      );
+      box.replaceChildren(grid, meta);
+
+      if (snapsBox) {
+        const snaps = Array.isArray(data.snapshots) ? data.snapshots : [];
+        if (snaps.length === 0) {
+          snapsBox.replaceChildren(el("p", "cc-empty", "No encrypted snapshots yet."));
+        } else {
+          const list = el("div", "cc-list");
+          snaps.slice(0, 6).forEach((s) => {
+            const row = el("div", "cc-row");
+            const left = el("div", "cc-row-main");
+            left.appendChild(el("div", "cc-row-title", String(s.snapshot_id || "")));
+            left.appendChild(
+              el("div", "cc-row-sub", (s.timestamp || "") + (s.label ? " • " + s.label : ""))
+            );
+            row.appendChild(left);
+            row.appendChild(badge("encrypted", "ok"));
+            list.appendChild(row);
+          });
+          snapsBox.replaceChildren(list);
+        }
+      }
+    } catch (err) {
+      renderError(box, "Backup status unavailable", err);
+    }
+  };
+
+  const runBackupVerify = async () => {
+    const btn = $("cc-backup-verify-btn");
+    if (btn) btn.disabled = true;
+    setBoxStatus("cc-backup-action-status", "Verifying Ed25519 signatures and ChaCha20-Poly1305 chunks...", false);
+    try {
+      const res = await fetchJson("/api/backup/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const isErr = !res.empty && !res.verified;
+      setBoxStatus("cc-backup-action-status", String(res.message || "Verification complete."), isErr);
+    } catch (err) {
+      setBoxStatus(
+        "cc-backup-action-status",
+        "Verify failed: " + (err && err.message ? err.message : String(err)),
+        true
+      );
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  const runBackupNow = async () => {
+    const btn = $("cc-backup-run-btn");
+    const srcInput = $("cc-backup-source-input");
+    const chosenSource = (srcInput ? srcInput.value.trim() : "") || lastBackupDefaultSource;
+    if (!chosenSource) {
+      setBoxStatus("cc-backup-action-status", "No backup source folder available.", true);
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "backup_run",
+        target: chosenSource,
+        title: "Confirm Encrypted Backup",
+        summary: "Create a client-side encrypted ChaCha20-Poly1305 backup snapshot of " + chosenSource + " (secret folders excluded).",
+      });
+      if (!token) {
+        setBoxStatus("cc-backup-action-status", "Backup cancelled.", false);
+        return;
+      }
+      setBoxStatus("cc-backup-action-status", "Running encrypted backup snapshot...", false);
+      const res = await fetchJson("/api/backup/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_dir: chosenSource,
+          confirmed: true,
+          approval_token: token,
+        }),
+      });
+      setBoxStatus(
+        "cc-backup-action-status",
+        String(res.message || ("Backed up snapshot " + (res.snapshot_id || ""))),
+        !res.ok
+      );
+      await loadBackupStatus();
+    } catch (err) {
+      setBoxStatus(
+        "cc-backup-action-status",
+        "Backup failed: " + (err && err.message ? err.message : String(err)),
+        true
+      );
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  const loadPhoneStatus = async () => {
+    const metaBox = $("cc-phone-meta");
+    const listBox = $("cc-phone-devices-list");
+    const e2eeBadge = $("cc-phone-e2ee-badge");
+    if (!metaBox || !listBox) return;
+    try {
+      const data = await fetchJson("/api/phone/status");
+      const sk = data.sealed_key || {};
+      if (e2eeBadge) {
+        e2eeBadge.textContent = sk.sealed ? "E2EE • SEALED" : "E2EE";
+        e2eeBadge.className = sk.plaintext_present ? "badge cc-badge-err" : "badge cc-badge-ok";
+      }
+      metaBox.replaceChildren(
+        el(
+          "div",
+          "cc-meta",
+          "Node: " + String(data.pc_node_id || "")
+            + " • Active devices: " + String(data.active_count || 0)
+            + " • Cipher: " + String((data.e2ee && data.e2ee.cipher) || "X25519 + ChaCha20-Poly1305")
+        )
+      );
+
+      const devices = Array.isArray(data.devices) ? data.devices : [];
+      if (devices.length === 0) {
+        listBox.replaceChildren(el("p", "cc-empty", "No paired phones yet. Click Show pairing QR to pair."));
+        return;
+      }
+      const list = el("div", "cc-list");
+      devices.forEach((d) => {
+        const row = el("div", "cc-row");
+        const left = el("div", "cc-row-main");
+        left.appendChild(el("div", "cc-row-title", String(d.name || d.device_id || "Phone")));
+        left.appendChild(el("div", "cc-row-sub", "ID: " + String(d.device_id || "")));
+        row.appendChild(left);
+        if (d.revoked) {
+          row.appendChild(badge("revoked", "err"));
+        } else {
+          const revBtn = el("button", "mini-btn", "Revoke");
+          revBtn.type = "button";
+          revBtn.setAttribute("data-cc-phone-revoke", String(d.device_id || ""));
+          revBtn.addEventListener("click", () => revokePhoneDevice(String(d.device_id || "")));
+          row.appendChild(revBtn);
+        }
+        list.appendChild(row);
+      });
+      listBox.replaceChildren(list);
+    } catch (err) {
+      renderError(metaBox, "Phone status unavailable", err);
+    }
+  };
+
+  const generatePhonePairQr = async () => {
+    const btn = $("cc-phone-qr-btn");
+    const qrBox = $("cc-phone-qr-box");
+    const qrImg = $("cc-phone-qr-img");
+    const qrMeta = $("cc-phone-qr-meta");
+    if (btn) btn.disabled = true;
+    setBoxStatus("cc-phone-action-status", "Generating fresh ISO-18004 pairing QR...", false);
+    try {
+      const res = await fetchJson("/api/phone/pair-qr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lan_url: window.location.origin }),
+      });
+      if (qrImg && res.qr_svg_b64) {
+        qrImg.src = "data:image/svg+xml;base64," + String(res.qr_svg_b64);
+      }
+      if (qrMeta) {
+        qrMeta.replaceChildren(
+          el("span", "cc-code-pill", String(res.short_code || "")),
+          el("div", "", "Expires: " + String(res.expires_at || "")),
+          el("div", "", String(res.pair_url || ""))
+        );
+      }
+      if (qrBox) qrBox.hidden = false;
+      setBoxStatus("cc-phone-action-status", "Pairing QR ready (ISO/IEC 18004). Scan with SiOS Phone Companion.", false);
+    } catch (err) {
+      setBoxStatus(
+        "cc-phone-action-status",
+        "QR generation failed: " + (err && err.message ? err.message : String(err)),
+        true
+      );
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  const revokePhoneDevice = async (deviceId) => {
+    if (!deviceId) return;
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "phone_revoke",
+        target: deviceId,
+        title: "Revoke Paired Phone",
+        summary: "Immediately revoke E2EE session access for paired device '" + deviceId + "'.",
+      });
+      if (!token) {
+        setBoxStatus("cc-phone-action-status", "Revocation cancelled.", false);
+        return;
+      }
+      const res = await fetchJson("/api/phone/device/" + encodeURIComponent(deviceId), {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmed: true, approval_token: token }),
+      });
+      setBoxStatus("cc-phone-action-status", String(res.message || ("Revoked " + deviceId)), false);
+      await loadPhoneStatus();
+    } catch (err) {
+      setBoxStatus(
+        "cc-phone-action-status",
+        "Revoke failed: " + (err && err.message ? err.message : String(err)),
+        true
+      );
+    }
+  };
+
+  const loadOfflineQueue = async () => {
+    const metaBox = $("cc-offline-meta");
+    const listBox = $("cc-offline-queue-list");
+    const modeBadge = $("cc-offline-mode-badge");
+    const syncBtn = $("cc-offline-sync-btn");
+    if (!metaBox || !listBox) return;
+    try {
+      const data = await fetchJson("/api/offline/queue");
+      const mode = String(data.mode || "local").toLowerCase();
+      const allowed = Boolean(data.sync_allowed);
+      if (modeBadge) {
+        modeBadge.textContent = mode.toUpperCase() + (allowed ? "" : " • BLOCKED");
+        modeBadge.className = allowed ? "badge cc-badge-ok" : "badge cc-badge-warn";
+      }
+      if (syncBtn) {
+        syncBtn.disabled = !allowed;
+        syncBtn.title = allowed
+          ? "Drain eligible offline catch-up items"
+          : "Blocked in Local mode — switch to Connected mode to sync";
+      }
+      const lag = Number(data.sync_lag_seconds || 0);
+      metaBox.replaceChildren(
+        el(
+          "div",
+          "cc-meta",
+          "Pending: " + String(data.pending_count || 0)
+            + " • Sync lag: " + lag.toFixed(0) + "s"
+            + " • Budget left: " + String(data.remaining_budget_mb ?? 0) + " MB"
+            + (allowed ? "" : " • Outbound catch-up blocked in Local mode")
+        )
+      );
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (items.length === 0) {
+        listBox.replaceChildren(el("p", "cc-empty", "Offline catch-up queue is empty."));
+        return;
+      }
+      const list = el("div", "cc-list");
+      items.slice(0, 12).forEach((item) => {
+        const row = el("div", "cc-row");
+        const left = el("div", "cc-row-main");
+        left.appendChild(el("div", "cc-row-title", String(item.prompt || item.task_id || "")));
+        left.appendChild(
+          el("div", "cc-row-sub", String(item.priority || "user_goal") + " • ~" + String(item.estimated_mb ?? 0) + " MB")
+        );
+        row.appendChild(left);
+        const st = String(item.status || "pending");
+        row.appendChild(badge(st, st === "done" ? "ok" : (st === "queued" || st === "pending" || st === "deferred_budget") ? "warn" : "off"));
+        list.appendChild(row);
+      });
+      listBox.replaceChildren(list);
+    } catch (err) {
+      renderError(metaBox, "Offline queue unavailable", err);
+    }
+  };
+
+  const runOfflineCatchup = async () => {
+    const btn = $("cc-offline-sync-btn");
+    if (btn) btn.disabled = true;
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "offline_sync",
+        target: "offline_queue",
+        title: "Confirm Offline Catch-Up Sync",
+        summary: "Drain eligible queued tasks in Connected mode within your weekly data budget.",
+      });
+      if (!token) {
+        setBoxStatus("cc-offline-action-status", "Catch-up cancelled.", false);
+        return;
+      }
+      setBoxStatus("cc-offline-action-status", "Running offline catch-up...", false);
+      const res = await fetchJson("/api/offline/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmed: true, approval_token: token }),
+      });
+      setBoxStatus("cc-offline-action-status", String(res.summary || "Catch-up complete."), !res.ok);
+      await loadOfflineQueue();
+    } catch (err) {
+      setBoxStatus(
+        "cc-offline-action-status",
+        "Catch-up blocked: " + (err && err.message ? err.message : String(err)),
+        true
+      );
+    } finally {
+      await loadOfflineQueue();
+    }
+  };
+
+  const backupVerifyBtn = $("cc-backup-verify-btn");
+  if (backupVerifyBtn) backupVerifyBtn.addEventListener("click", runBackupVerify);
+  const backupRunBtn = $("cc-backup-run-btn");
+  if (backupRunBtn) backupRunBtn.addEventListener("click", runBackupNow);
+  const phoneQrBtn = $("cc-phone-qr-btn");
+  if (phoneQrBtn) phoneQrBtn.addEventListener("click", generatePhonePairQr);
+  const offlineSyncBtn = $("cc-offline-sync-btn");
+  if (offlineSyncBtn) offlineSyncBtn.addEventListener("click", runOfflineCatchup);
+
   const refreshAll = async () => {
     await Promise.allSettled([
       loadWatchdog(),
@@ -1317,6 +1683,9 @@
       loadHardwareProfile(),
       loadModelsLive(),
       loadVoiceSettings(),
+      loadBackupStatus(),
+      loadPhoneStatus(),
+      loadOfflineQueue(),
     ]);
   };
 

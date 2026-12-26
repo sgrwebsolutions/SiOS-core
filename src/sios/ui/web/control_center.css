@@ -445,3 +445,52 @@ body.glass-lite .cc-drawer {
   color: #ffffff;
   font-weight: 600;
 }
+
+.cc-qr-box {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(24, 26, 36, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.cc-qr-box[hidden] {
+  display: none;
+}
+
+.cc-qr-img {
+  width: 196px;
+  max-width: 100%;
+  height: auto;
+  display: block;
+  background: #ffffff;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(24, 26, 36, 0.1);
+}
+
+.cc-qr-meta {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.82em;
+  color: var(--text-secondary);
+  word-break: break-all;
+  text-align: center;
+}
+
+.cc-code-pill {
+  display: inline-block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(94, 106, 210, 0.14);
+  color: var(--text-primary);
+}

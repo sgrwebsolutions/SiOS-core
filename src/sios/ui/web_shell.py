@@ -693,6 +693,64 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_backup_phone_offline_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/backup/verify":
+            from sios.ui.backup_phone_api import verify_backup_integrity
+
+            snap_id = str(data.get("snapshot_id", "")).strip() or None
+            status, payload = verify_backup_integrity(
+                self.bridge.base_dir,
+                snapshot_id=snap_id,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/backup/run":
+            from sios.ui.backup_phone_api import run_backup_gated
+
+            raw_src = data.get("source_dir")
+            status, payload = run_backup_gated(
+                self.bridge.base_dir,
+                source_dir=(str(raw_src) if raw_src is not None else None),
+                label=str(data.get("label", "manual") or "manual"),
+                include_secrets=bool(data.get("include_secrets", False)),
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                user_root=self.bridge.user_root,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/phone/pair-qr":
+            from sios.ui.backup_phone_api import create_phone_pair_qr
+
+            host_hdr = (self.headers.get("Host") or "127.0.0.1:8787").strip()
+            default_lan = f"http://{host_hdr}"
+            lan_url = str(data.get("lan_url") or default_lan).strip()
+            relay_url = str(data.get("relay_url") or "").strip()
+            ttl_raw = data.get("ttl_seconds", 300.0)
+            status, payload = create_phone_pair_qr(
+                self.bridge.base_dir,
+                lan_url=lan_url,
+                relay_url=relay_url,
+                ttl_s=ttl_raw,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/offline/sync":
+            from sios.ui.backup_phone_api import sync_offline_queue_gated
+
+            status, payload = sync_offline_queue_gated(
+                self.bridge.base_dir,
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _read_json(self) -> dict[str, Any] | None:
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -884,6 +942,27 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = get_voice_settings_live(self.bridge.base_dir)
             self._send_json(status, payload)
             return
+        if path == "/api/backup/status":
+            from sios.ui.backup_phone_api import get_backup_status
+
+            status, payload = get_backup_status(
+                self.bridge.base_dir,
+                user_root=self.bridge.user_root,
+            )
+            self._send_json(status, payload)
+            return
+        if path == "/api/phone/status":
+            from sios.ui.backup_phone_api import get_phone_status
+
+            status, payload = get_phone_status(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return
+        if path == "/api/offline/queue":
+            from sios.ui.backup_phone_api import get_offline_queue
+
+            status, payload = get_offline_queue(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
@@ -905,6 +984,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
             return
         if self._handle_confirm_post(path, data):
+            return
+        if self._handle_backup_phone_offline_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
@@ -1013,6 +1094,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             status, payload = update_voice_settings(self.bridge.base_dir, data)
             self._send_json(status, payload)
+
         elif path == "/api/files/search":
             from sios.ui.files_api import search_indexed_files
 
@@ -1122,6 +1204,24 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 return
             tok = self._extract_approval_token(body_data)
             status, payload = self.bridge.remove_forged_app(app_id, approval_token=tok)
+            self._send_json(status, payload)
+            return
+        if path.startswith("/api/phone/device/"):
+            from sios.ui.backup_phone_api import revoke_phone_device_gated
+
+            device_id = path[len("/api/phone/device/"):].strip("/")
+            body_data = self._read_json()
+            if body_data is None:
+                self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
+                return
+            status, payload = revoke_phone_device_gated(
+                self.bridge.base_dir,
+                device_id=device_id,
+                confirmed=(body_data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(body_data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
             self._send_json(status, payload)
             return
         self._send_json(404, {"ok": False, "error": "not_found"})
