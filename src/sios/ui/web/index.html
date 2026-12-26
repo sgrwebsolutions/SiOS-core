@@ -714,6 +714,20 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-resume-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-resume-list"><p class="cc-empty">Open to load saved sessions.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-journal-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Action Journal &amp; Undo</h3>
+          <span class="badge" id="cc-journal-count-badge">0</span>
+        </div>
+        <p class="cc-meta">Every change SiOS makes is recorded locally. Undoing needs the two-step confirmation.</p>
+        <div class="cc-btn-row">
+          <button type="button" class="mini-btn" id="cc-journal-undo-last-btn">Undo Last Action</button>
+          <button type="button" class="mini-btn" id="cc-journal-refresh-btn">Refresh Journal</button>
+        </div>
+        <div id="cc-journal-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-journal-list"><p class="cc-empty">Open to load the action journal.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="models" aria-label="Hardware Profile, Model Scout and Voice Settings" hidden>
@@ -1013,6 +1027,70 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-clip-status" class="cc-status-msg" hidden></div>
         <div id="cc-clip-list" class="cc-list" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="cc-section" id="cc-quick-settings-card">
+        <div class="cc-section-head">
+          <h3>Quick Settings &amp; Wi-Fi</h3>
+          <span class="cc-meta">Manual Mode &middot; saved locally &middot; every change is undoable</span>
+        </div>
+        <div class="cc-btn-row" style="margin-top:6px; align-items:center; flex-wrap:wrap;">
+          <label for="cc-qs-volume">Volume</label>
+          <input type="range" id="cc-qs-volume" min="0" max="100" step="1" value="70" aria-label="Volume" />
+          <span class="cc-meta" id="cc-qs-volume-value">70%</span>
+          <label class="cc-toggle-label"><input type="checkbox" id="cc-qs-muted" /> <span>Mute</span></label>
+        </div>
+        <div class="cc-btn-row" style="margin-top:6px; align-items:center; flex-wrap:wrap;">
+          <label for="cc-qs-brightness">Brightness</label>
+          <input type="range" id="cc-qs-brightness" min="0" max="100" step="1" value="80" aria-label="Brightness" />
+          <span class="cc-meta" id="cc-qs-brightness-value">80%</span>
+        </div>
+        <div class="cc-btn-row" style="margin-top:6px; flex-wrap:wrap;">
+          <label class="cc-toggle-label"><input type="checkbox" id="cc-qs-wifi" /> <span>Wi-Fi</span></label>
+          <label class="cc-toggle-label"><input type="checkbox" id="cc-qs-bluetooth" /> <span>Bluetooth</span></label>
+        </div>
+        <div class="cc-btn-row" style="margin-top:6px; align-items:center; flex-wrap:wrap;">
+          <label for="cc-qs-scale">Display Scale</label>
+          <select id="cc-qs-scale" class="cc-select" aria-label="Display scale">
+            <option value="0.75">75%</option>
+            <option value="1">100%</option>
+            <option value="1.25">125%</option>
+            <option value="1.5">150%</option>
+            <option value="1.75">175%</option>
+            <option value="2">200%</option>
+            <option value="2.25">225%</option>
+            <option value="2.5">250%</option>
+          </select>
+          <label for="cc-qs-layout">Keyboard Layout</label>
+          <select id="cc-qs-layout" class="cc-select" aria-label="Keyboard layout">
+            <option value="us">US</option>
+            <option value="uk">UK</option>
+            <option value="fr">FR</option>
+            <option value="de">DE</option>
+            <option value="es">ES</option>
+            <option value="be">BE</option>
+            <option value="ru">RU</option>
+            <option value="ch">CH</option>
+            <option value="ca">CA</option>
+            <option value="jp">JP</option>
+          </select>
+          <label for="cc-qs-browser">Default Browser</label>
+          <select id="cc-qs-browser" class="cc-select" aria-label="Default browser">
+            <option value="firefox">Firefox</option>
+            <option value="chromium">Chromium</option>
+            <option value="brave">Brave</option>
+            <option value="librewolf">LibreWolf</option>
+            <option value="vivaldi">Vivaldi</option>
+            <option value="edge">Edge</option>
+            <option value="chrome">Chrome</option>
+          </select>
+        </div>
+        <div class="cc-btn-row" style="margin-top:8px;">
+          <button type="button" class="mini-btn" id="cc-qs-scan-btn">Scan Wi-Fi</button>
+        </div>
+        <div id="cc-qs-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-qs-wifi-note" class="cc-meta">Wi-Fi scan results appear here.</div>
+        <div id="cc-qs-networks" class="cc-list" style="margin-top:6px;"></div>
       </div>
     </section>
     <section class="cc-panel" role="tabpanel" data-cc-panel="profiles" aria-label="Local Profiles and Accessibility" hidden>

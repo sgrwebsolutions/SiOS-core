@@ -671,6 +671,60 @@ def _route_trust_verify(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     return _result(reply, "trust_verify_help", "privacy", {"read_only": True, "mutated": False, "verified": False})
 
 
+def _route_action_journal(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bundo (?:the |my )?last (?:action|change)\b|\bwhat did you (?:just )?change\b"
+        r"|\bshow (?:the |my )?action journal\b|\baction journal\b|\brecent (?:actions|changes)\b"
+        r"|\bwhat did you just do\b",
+        low,
+    ):
+        return None
+    from sios.ui.quick_journal_api import journal_snapshot
+
+    snap = journal_snapshot(base_dir, limit=5)
+    entries = snap.get("entries") or []
+    if not entries:
+        reply = "Action journal: SiOS has not changed anything yet, so there is nothing to undo. Nothing was changed."
+    else:
+        lines = []
+        for e in entries:
+            mark = " (undone)" if e.get("undone") else ("" if e.get("undoable") else " [cannot undo]")
+            lines.append(f"{e.get('at')}: {e.get('description')}{mark}")
+        reply = (
+            f"Action journal (read-only), {snap.get('total', len(entries))} recorded action(s), most recent first: "
+            + "; ".join(lines)
+            + ". Nothing was undone or changed. To undo an action, open Rewind & Focus and confirm Undo there."
+        )
+    data = {"read_only": True, "mutated": False, "undone": False, "journal": snap}
+    return _result(reply, "action_journal_status", "rewind", data)
+
+
+def _route_quick_settings(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if not re.search(
+        r"\bquick settings\b|\bwi-?fi networks\b|\bvolume and brightness\b|\bbrightness and volume\b"
+        r"|\buse the (?:pc|computer) manually\b|\bmanual mode\b",
+        low,
+    ) or re.search(r"\bi (?:wanna|want to)\b", low):
+        return None
+    # "I wanna use the pc manually" deliberately falls through to the existing manual-mode pipeline.
+    from sios.ui.quick_journal_api import quick_settings_snapshot
+
+    snap = quick_settings_snapshot(base_dir)
+    st = snap.get("settings") or {}
+    reply = (
+        f"Quick settings (read-only): volume {st.get('volume_pct')}%"
+        + (" (muted)" if st.get("muted") else "")
+        + f", brightness {st.get('brightness_pct')}%, Wi-Fi {'on' if st.get('wifi_enabled') else 'off'}"
+        + f", Bluetooth {'on' if st.get('bluetooth_enabled') else 'off'}"
+        + f", display scale {int(round(float(st.get('display_scale') or 1.0) * 100))}%"
+        + f", keyboard {str(st.get('keyboard_layout') or 'us').upper()}"
+        + f", default browser {st.get('default_browser')}. "
+        + str(snap.get("wifi_scan_note") or "")
+        + " Manual Mode lets you use the PC directly. Nothing was changed."
+    )
+    return _result(reply, "quick_settings_status", "games", {"read_only": True, "mutated": False, "quick_settings": snap})
+
+
 def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Low-priority read-only lookup of an explicitly bound personal phrase shortcut."""
     from sios.ui.personal_trust_api import personal_engine
@@ -701,6 +755,8 @@ def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteRe
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
+    _route_action_journal,
+    _route_quick_settings,
     _route_personal_learning,
     _route_trust_verify,
     _route_old_os_import,

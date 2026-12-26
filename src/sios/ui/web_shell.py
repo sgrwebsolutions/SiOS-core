@@ -1091,6 +1091,44 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+
+    def _handle_quick_journal_get(self, path: str, query: str) -> bool:
+        if path == "/api/journal/live":
+            from sios.ui.quick_journal_api import get_journal_live
+
+            status, payload = get_journal_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/quick-settings/live":
+            from sios.ui.quick_journal_api import get_quick_settings_live
+
+            scan = parse_qs(query).get("scan", [""])[0].strip().lower() in ("1", "true", "yes")
+            status, payload = get_quick_settings_live(self.bridge.base_dir, scan=scan)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_quick_journal_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/journal/undo":
+            from sios.ui.quick_journal_api import undo_journal_entry
+
+            status, payload = undo_journal_entry(
+                self.bridge.base_dir,
+                data,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                permission_broker=self.bridge.permission_broker,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/quick-settings/update":
+            from sios.ui.quick_journal_api import update_quick_setting
+
+            status, payload = update_quick_setting(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_personal_trust_get(self, path: str) -> bool:
         if path == "/api/personal/live":
             from sios.ui.personal_trust_api import get_personal_live
@@ -1373,6 +1411,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_personal_trust_get(path):
             return
+        if self._handle_quick_journal_get(path, parsed.query):
+            return
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
 
@@ -1422,6 +1462,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_importer_comfort_post(path, data):
             return
         if self._handle_personal_trust_post(path, data):
+            return
+        if self._handle_quick_journal_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

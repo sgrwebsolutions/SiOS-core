@@ -2484,6 +2484,192 @@
   const trustBtn = $("cc-trust-verify-btn");
   if (trustBtn) trustBtn.addEventListener("click", verifyArtifact);
 
+  // --- Action Journal & Undo (Rewind & Focus tab, ADR 0095) ---
+  let journalBusy = false;
+
+  const renderJournal = (data) => {
+    const list = $("cc-journal-list");
+    const badgeEl = $("cc-journal-count-badge");
+    const entries = Array.isArray(data && data.entries) ? data.entries : [];
+    if (badgeEl) badgeEl.textContent = String(data && data.total !== undefined ? data.total : entries.length);
+    if (!list) return;
+    if (!entries.length) {
+      list.replaceChildren(el("p", "cc-empty", "No actions recorded yet."));
+      return;
+    }
+    const rows = entries.map((e) => {
+      const row = el("div", "cc-item cc-journal-entry");
+      row.setAttribute("data-journal-id", String(e.id || ""));
+      const head = el("div", "cc-item-head");
+      head.appendChild(el("span", "cc-item-title", String(e.description || e.action || "Action")));
+      if (e.undone) head.appendChild(badge("undone", "warn"));
+      else if (!e.undoable) head.appendChild(badge("cannot undo"));
+      row.appendChild(head);
+      row.appendChild(el("div", "cc-meta", [shortTs(e.at), String(e.action || "")].filter(Boolean).join(" · ")));
+      if (e.undoable && !e.undone) {
+        const btn = el("button", "mini-btn cc-journal-undo-btn", "Undo");
+        btn.type = "button";
+        btn.setAttribute("data-journal-undo", String(e.id || ""));
+        btn.addEventListener("click", () => undoJournal(String(e.id || ""), String(e.description || "this action")));
+        row.appendChild(btn);
+      }
+      return row;
+    });
+    list.replaceChildren(...rows);
+  };
+
+  const loadJournalLive = async () => {
+    const list = $("cc-journal-list");
+    if (!list) return;
+    try {
+      renderJournal(await fetchJson("/api/journal/live"));
+    } catch (err) {
+      list.replaceChildren(el("p", "cc-error", "Action journal unavailable: " + (err && err.message ? err.message : String(err))));
+    }
+  };
+
+  const undoJournal = async (entryId, label) => {
+    if (journalBusy) return;
+    journalBusy = true;
+    try {
+      const token = await requestInteractiveConfirmation({
+        action: "journal_undo",
+        target: entryId,
+        title: "Undo Action",
+        summary: "Undo " + label + "? SiOS restores the previous state where possible.",
+      });
+      if (!token) {
+        setBoxStatus("cc-journal-status", "Undo cancelled. Nothing was changed.", false);
+        return;
+      }
+      const res = await fetchJson("/api/journal/undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entry_id: entryId, confirmed: true, approval_token: token }),
+      });
+      renderJournal(res);
+      setBoxStatus("cc-journal-status", String(res.message || "Undo finished."), !res.undone);
+    } catch (err) {
+      setBoxStatus("cc-journal-status", "Undo failed: " + (err && err.message ? err.message : String(err)), true);
+    } finally {
+      journalBusy = false;
+    }
+  };
+
+  const journalUndoLastBtn = $("cc-journal-undo-last-btn");
+  if (journalUndoLastBtn) journalUndoLastBtn.addEventListener("click", () => undoJournal("last", "the last undoable action"));
+  const journalRefreshBtn = $("cc-journal-refresh-btn");
+  if (journalRefreshBtn) journalRefreshBtn.addEventListener("click", () => loadJournalLive());
+
+  // --- Quick Settings & Wi-Fi (Games & Devices tab, ADR 0095) ---
+  const qsSetValue = (id, value) => {
+    const node = $(id);
+    if (node) node.value = String(value);
+  };
+
+  const qsSetChecked = (id, value) => {
+    const node = $(id);
+    if (node) node.checked = Boolean(value);
+  };
+
+  const qsSelectValue = (id, value) => {
+    const node = $(id);
+    if (!node) return;
+    const want = String(value);
+    const match = Array.from(node.options).find((o) => o.value === want || Number(o.value) === Number(want) && want !== "");
+    if (match) {
+      node.value = match.value;
+    } else if (want === "firefox-esr") {
+      node.value = "firefox";
+    }
+  };
+
+  const renderQuickSettings = (data) => {
+    const st = (data && data.settings) || {};
+    qsSetValue("cc-qs-volume", st.volume_pct);
+    qsSetValue("cc-qs-brightness", st.brightness_pct);
+    qsSetChecked("cc-qs-muted", st.muted);
+    qsSetChecked("cc-qs-wifi", st.wifi_enabled);
+    qsSetChecked("cc-qs-bluetooth", st.bluetooth_enabled);
+    qsSelectValue("cc-qs-scale", st.display_scale);
+    qsSelectValue("cc-qs-layout", st.keyboard_layout);
+    qsSelectValue("cc-qs-browser", st.default_browser);
+    const vol = $("cc-qs-volume-value");
+    if (vol) vol.textContent = String(st.volume_pct) + "%" + (st.muted ? " (muted)" : "");
+    const bri = $("cc-qs-brightness-value");
+    if (bri) bri.textContent = String(st.brightness_pct) + "%";
+    if (data && (data.scanned || data.wifi_scan_note)) {
+      const note = $("cc-qs-wifi-note");
+      if (note && data.wifi_scan_note) note.textContent = String(data.wifi_scan_note);
+    }
+    if (data && data.scanned) {
+      const box = $("cc-qs-networks");
+      const nets = Array.isArray(data.networks) ? data.networks : [];
+      if (box) {
+        box.replaceChildren(...nets.map((n) => {
+          const row = el("div", "cc-item cc-qs-network");
+          row.appendChild(el("span", "cc-item-title", String(n.ssid || "(hidden)")));
+          row.appendChild(el("span", "cc-meta", String(n.security || "open") + " · signal " + String(n.signal || 0) + "%"));
+          return row;
+        }));
+      }
+    }
+  };
+
+  const loadQuickSettingsLive = async () => {
+    if (!$("cc-quick-settings-card")) return;
+    try {
+      renderQuickSettings(await fetchJson("/api/quick-settings/live"));
+    } catch (err) {
+      setBoxStatus("cc-qs-status", "Quick settings unavailable: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
+  const updateQuickSetting = async (key, value) => {
+    try {
+      const res = await fetchJson("/api/quick-settings/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, value }),
+      });
+      renderQuickSettings(res);
+      setBoxStatus("cc-qs-status", String(res.message || "Saved."), false);
+    } catch (err) {
+      setBoxStatus("cc-qs-status", "Could not save: " + (err && err.message ? err.message : String(err)), true);
+      await loadQuickSettingsLive();
+    }
+  };
+
+  const qsBind = (id, event, handler) => {
+    const node = $(id);
+    if (node) node.addEventListener(event, handler);
+  };
+  qsBind("cc-qs-volume", "input", () => {
+    const v = $("cc-qs-volume-value");
+    if (v) v.textContent = String($("cc-qs-volume").value) + "%";
+  });
+  qsBind("cc-qs-volume", "change", () => updateQuickSetting("volume", Number($("cc-qs-volume").value)));
+  qsBind("cc-qs-brightness", "input", () => {
+    const v = $("cc-qs-brightness-value");
+    if (v) v.textContent = String($("cc-qs-brightness").value) + "%";
+  });
+  qsBind("cc-qs-brightness", "change", () => updateQuickSetting("brightness", Number($("cc-qs-brightness").value)));
+  qsBind("cc-qs-muted", "change", () => updateQuickSetting("muted", Boolean($("cc-qs-muted").checked)));
+  qsBind("cc-qs-wifi", "change", () => updateQuickSetting("wifi", Boolean($("cc-qs-wifi").checked)));
+  qsBind("cc-qs-bluetooth", "change", () => updateQuickSetting("bluetooth", Boolean($("cc-qs-bluetooth").checked)));
+  qsBind("cc-qs-scale", "change", () => updateQuickSetting("display_scale", Number($("cc-qs-scale").value)));
+  qsBind("cc-qs-layout", "change", () => updateQuickSetting("keyboard_layout", String($("cc-qs-layout").value)));
+  qsBind("cc-qs-browser", "change", () => updateQuickSetting("default_browser", String($("cc-qs-browser").value)));
+  qsBind("cc-qs-scan-btn", "click", async () => {
+    const note = $("cc-qs-wifi-note");
+    if (note) note.textContent = "Scanning for Wi-Fi networks...";
+    try {
+      renderQuickSettings(await fetchJson("/api/quick-settings/live?scan=1"));
+    } catch (err) {
+      if (note) note.textContent = "Wi-Fi scan failed: " + (err && err.message ? err.message : String(err));
+    }
+  });
+
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadWatchdog(), loadActivity(), loadComfortLive()],
@@ -2491,12 +2677,12 @@
     apps: () => [loadApps()],
     ants: () => [loadAntsLive(), loadPowerLive()],
     files: () => [loadFilesIndexSummary()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
-    "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus()],
+    "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive()],
     profiles: () => [loadProfilesLive(), loadAccessibilityLive()],
   };
 
@@ -2777,7 +2963,7 @@
     siCycleBtn.addEventListener("click", async () => {
       const statusEl = $("cc-si-status");
       try {
-        const token = await requestConfirmation({
+        const token = await requestInteractiveConfirmation({
           action: "self_improve_cycle",
           target: "self_improve_lab",
           title: "Run Sandboxed Self-Improvement Cycle",
@@ -2810,7 +2996,7 @@
     siRollbackBtn.addEventListener("click", async () => {
       const statusEl = $("cc-si-status");
       try {
-        const token = await requestConfirmation({
+        const token = await requestInteractiveConfirmation({
           action: "self_improve_rollback",
           target: "last_improvement",
           title: "Roll Back Last Self-Improvement",
