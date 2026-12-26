@@ -812,6 +812,82 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_self_improve_updates_get(self, path: str) -> bool:
+        if path == "/api/self-improve/live":
+            from sios.ui.self_improve_api import get_self_improve_live
+
+            status, payload = get_self_improve_live(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/updates/status":
+            from sios.ui.self_improve_api import get_updates_status
+
+            status, payload = get_updates_status(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/helper/status":
+            from sios.ui.self_improve_api import get_helper_status
+
+            status, payload = get_helper_status(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_self_improve_updates_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/self-improve/settings":
+            from sios.ui.self_improve_api import update_self_improve_settings_api
+
+            status, payload = update_self_improve_settings_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/self-improve/cycle":
+            from sios.ui.self_improve_api import run_self_improve_cycle_gated
+
+            status, payload = run_self_improve_cycle_gated(
+                self.bridge.base_dir,
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/self-improve/rollback":
+            from sios.ui.self_improve_api import rollback_self_improve_gated
+
+            status, payload = rollback_self_improve_gated(
+                self.bridge.base_dir,
+                confirmed=(data.get("confirmed") is True),
+                permission_broker=self.bridge.permission_broker,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+                lang=str(data.get("lang") or "en"),
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/updates/verify":
+            from sios.ui.self_improve_api import verify_update_bundle_api
+
+            status, payload = verify_update_bundle_api(
+                self.bridge.base_dir,
+                bundle_path=str(data.get("bundle_path") or ""),
+                user_root=self.bridge.user_root,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/helper/toggle":
+            from sios.ui.self_improve_api import toggle_helper_api
+
+            ocr_raw = data.get("ocr_fallback_enabled")
+            status, payload = toggle_helper_api(
+                self.bridge.base_dir,
+                enabled=bool(data.get("enabled", True)),
+                ocr_fallback_enabled=(ocr_raw if isinstance(ocr_raw, bool) else None),
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _read_json(self) -> dict[str, Any] | None:
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -1026,6 +1102,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_memory_get(path, parsed.query):
             return
+        if self._handle_self_improve_updates_get(path):
+            return
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
@@ -1052,10 +1130,10 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_memory_post(path, data):
             return
+        if self._handle_self_improve_updates_post(path, data):
+            return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
-        elif path == "/api/self-improve/rollback":
-            self._send_json(200, self.bridge.rollback_self_improve())
         elif path == "/api/brain/upgrade":
             self._send_json(200, self.bridge.trigger_brain_upgrade())
         elif path == "/api/games/check":
