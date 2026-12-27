@@ -384,6 +384,95 @@ def cmd_tune(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_shortcut(args: argparse.Namespace) -> int:
+    from sios.core.human_shortcuts import (
+        ShortcutValidationError,
+        build_first_week_digest,
+        delete_shortcut,
+        describe_action,
+        list_shortcuts,
+        run_shortcut,
+        save_shortcut,
+    )
+
+    action = getattr(args, "shortcut_action", "list")
+    rest = " ".join(getattr(args, "args", None) or []).strip()
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "list":
+        items = list_shortcuts()
+        if as_json:
+            _print(json.dumps({"ok": True, "shortcuts": items, "count": len(items)}, indent=2))
+        elif not items:
+            _print("No personal shortcuts saved yet. Try: sios shortcut save \"morning setup: switch to hybrid mode and check system health\"")
+        else:
+            for item in items:
+                steps = ", ".join(describe_action(a) for a in item.get("actions", []))
+                _print(f"- {item['name']} ({item['id']}, runs={item.get('run_count', 0)}): {steps}")
+        return 0
+
+    if action == "digest":
+        digest = build_first_week_digest()
+        if as_json:
+            _print(json.dumps(digest, indent=2))
+        else:
+            for line in digest["sentences"]:
+                _print(line)
+        return 0
+
+    if action == "save":
+        if not rest:
+            msg = "Provide a plain-English shortcut sentence, e.g. 'focus time: switch to talk mode and set eco power'."
+            _print(json.dumps({"ok": False, "error": msg}, indent=2) if as_json else msg)
+            return 1
+        try:
+            saved = save_shortcut(sentence=rest)
+        except ShortcutValidationError as exc:
+            if as_json:
+                _print(json.dumps({"ok": False, "blocked": exc.blocked, "error": str(exc)}, indent=2))
+            else:
+                _print(str(exc))
+            return 1
+        if as_json:
+            _print(json.dumps({"ok": True, "shortcut": saved}, indent=2))
+        else:
+            steps = ", ".join(describe_action(a) for a in saved.get("actions", []))
+            _print(f"Saved shortcut '{saved['name']}' ({saved['id']}): {steps}")
+        return 0
+
+    if action == "run":
+        if not rest:
+            msg = "Provide a shortcut name or id to run."
+            _print(json.dumps({"ok": False, "error": msg}, indent=2) if as_json else msg)
+            return 1
+        res = run_shortcut(rest)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(str(res.get("summary") or res.get("error") or ""))
+        return 0 if res.get("ok") else 1
+
+    if action == "delete":
+        if not rest:
+            msg = "Provide a shortcut id or name to delete."
+            _print(json.dumps({"ok": False, "error": msg}, indent=2) if as_json else msg)
+            return 1
+        if not getattr(args, "yes", False):
+            msg = "Deleting a shortcut requires --yes to confirm."
+            _print(json.dumps({"ok": False, "requires_confirmation": True, "error": msg}, indent=2) if as_json else msg)
+            return 1
+        res = delete_shortcut(rest)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        elif res.get("ok"):
+            _print(f"Deleted shortcut '{res.get('deleted_name')}' ({res.get('deleted_id')}).")
+        else:
+            _print(str(res.get("error") or "Shortcut not found."))
+        return 0 if res.get("ok") else 1
+
+    return 1
+
+
 def cmd_remote(args: argparse.Namespace) -> int:
     if args.url is None:
         cfg = load_config()
@@ -1383,6 +1472,13 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_tune.add_argument("profile", nargs="?", choices=["eco", "balanced", "full"])
     p_tune.add_argument("--json", action="store_true", help="Output JSON")
     p_tune.set_defaults(func=cmd_tune)
+
+    p_shortcut = sub.add_parser("shortcut", help="Manage plain-English personal shortcuts and view adaptation digest")
+    p_shortcut.add_argument("shortcut_action", choices=["list", "save", "run", "delete", "digest"])
+    p_shortcut.add_argument("args", nargs="*", help="Shortcut sentence, name, or id")
+    p_shortcut.add_argument("--yes", action="store_true", help="Confirm deleting a shortcut")
+    p_shortcut.add_argument("--json", action="store_true", help="Output JSON")
+    p_shortcut.set_defaults(func=cmd_shortcut)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

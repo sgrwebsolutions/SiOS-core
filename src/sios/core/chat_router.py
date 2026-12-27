@@ -1051,6 +1051,83 @@ def _route_compat_tuner(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     return None
 
 
+def _route_human_shortcuts(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route plain-English personal shortcuts & First-Week Adaptation Digest (ADR 0102)."""
+    from sios.core.human_shortcuts import (
+        ShortcutValidationError,
+        build_first_week_digest,
+        describe_action,
+        list_shortcuts,
+        run_shortcut,
+        save_shortcut,
+    )
+
+    if re.search(
+        r"\b(how\s+has\s+sios\s+adapted(\s+to\s+me)?|first[- ]week\s+digest|adaptation\s+digest)\b",
+        low,
+    ):
+        digest = build_first_week_digest(base_dir)
+        return _result(
+            digest["summary"],
+            "human_adaptation_digest",
+            "rewind",
+            {"read_only": True, "mutated": False, "digest": digest},
+        )
+
+    if re.search(r"\b(show|list|view)\s+(my\s+)?(personal\s+)?shortcuts\b|^my\s+shortcuts\??$", low):
+        items = list_shortcuts(base_dir)
+        if not items:
+            reply = (
+                "You don't have any personal shortcuts yet. "
+                "Try: 'save shortcut focus time to switch to talk mode and set eco power'."
+            )
+        else:
+            parts = [f"{s['name']} ({len(s.get('actions', []))} step(s))" for s in items[:8]]
+            reply = f"Your personal shortcuts ({len(items)}): " + "; ".join(parts) + "."
+        return _result(
+            reply,
+            "human_shortcuts_list",
+            "rewind",
+            {"read_only": True, "mutated": False, "shortcuts": items, "count": len(items)},
+        )
+
+    m_run = re.match(r"^(?:please\s+)?run\s+(?:my\s+)?shortcut\s+['\"]?(.+?)['\"]?[?!.]*$", text.strip(), re.IGNORECASE)
+    if m_run:
+        target = m_run.group(1).strip()
+        res = run_shortcut(target, base_dir=base_dir)
+        return _result(
+            str(res.get("summary") or res.get("error") or ""),
+            "human_shortcut_run",
+            "rewind",
+            {"mutated": bool(res.get("ok")), **res},
+        )
+
+    is_save = bool(
+        re.match(r"^(?:save|create|teach|add|make)\s+(?:a\s+)?(?:personal\s+)?shortcut\b", low)
+        or re.match(r"^(?:whenever|when)\s+i\s+say\b", low)
+    )
+    if is_save:
+        try:
+            saved = save_shortcut(sentence=text.strip(), base_dir=base_dir)
+        except ShortcutValidationError as exc:
+            return _result(
+                str(exc),
+                "human_shortcut_blocked" if exc.blocked else "human_shortcut_invalid",
+                "rewind",
+                {"ok": False, "mutated": False, "blocked": exc.blocked, "error": str(exc)},
+            )
+        steps = ", ".join(describe_action(a) for a in saved.get("actions", []))
+        reply = f"Saved shortcut '{saved['name']}': {steps}. Say 'run shortcut {saved['name']}' anytime."
+        return _result(
+            reply,
+            "human_shortcut_save",
+            "rewind",
+            {"ok": True, "mutated": True, "shortcut": saved},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1058,6 +1135,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_perf_diet,
     _route_safe_recovery,
     _route_manual_helper,
+    _route_human_shortcuts,
     _route_interface_mode,
     _route_task_planner,
     _route_compat_tuner,

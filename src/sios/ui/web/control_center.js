@@ -3452,7 +3452,7 @@
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
@@ -4532,6 +4532,172 @@
         renderCompatAdvice(res && res.advice, res && res.error);
       } catch (err) {
         renderCompatAdvice(null, err && err.message ? err.message : String(err));
+      }
+    });
+  }
+
+
+  // --- My Shortcuts & First-Week Adaptation Digest (Rewind & Focus tab, ADR 0102) ---
+  const formatShortcutStep = (action) => {
+    if (!action || typeof action !== "object") return "Safe step";
+    const t = String(action.type || "");
+    if (t === "set_interface_mode") return "Switch to " + String(action.value || "") + " mode";
+    if (t === "set_tune_profile") return "Set power to " + String(action.value || "");
+    if (t === "health_summary") return "Check system health";
+    if (t === "compat_check") return "Check compatibility for " + String(action.target || "");
+    if (t === "plan_preview") return "Preview plan: " + String(action.goal || "");
+    return "Safe step";
+  };
+
+  const renderShortcutsAndDigest = (data) => {
+    const badge = $("cc-shortcuts-count-badge");
+    const digestEl = $("cc-adaptation-digest");
+    const listEl = $("cc-shortcuts-list");
+    const items = Array.isArray(data && data.shortcuts) ? data.shortcuts : [];
+    const digest = data && data.digest ? data.digest : null;
+
+    if (badge) badge.textContent = String(items.length);
+
+    if (digestEl && digest) {
+      digestEl.textContent = "";
+      const heading = el("strong", "", "How SiOS adapted to you: ");
+      digestEl.appendChild(heading);
+      const sentences = Array.isArray(digest.sentences) ? digest.sentences.slice(0, 3) : [];
+      const body = sentences.length ? sentences.join(" ") : String(digest.summary || "");
+      digestEl.appendChild(document.createTextNode(body));
+    }
+
+    if (!listEl) return;
+    listEl.textContent = "";
+    if (!items.length) {
+      const empty = el("p", "cc-empty", "No personal shortcuts yet. Teach SiOS one above using plain English.");
+      listEl.appendChild(empty);
+      return;
+    }
+
+    items.forEach((sc) => {
+      const row = el("div", "cc-row");
+      const info = el("div", "cc-row-main");
+      const title = el("strong", "", String(sc.name || "Shortcut"));
+      const actions = Array.isArray(sc.actions) ? sc.actions : [];
+      const stepsText = actions.map(formatShortcutStep).join(" · ");
+      const runs = Number(sc.run_count || 0);
+      const meta = el("div", "cc-meta", stepsText + (runs > 0 ? " (" + String(runs) + " run(s))" : ""));
+      info.appendChild(title);
+      info.appendChild(meta);
+
+      const btns = el("div", "cc-btn-row");
+      const runBtn = el("button", "mini-btn", "Run");
+      runBtn.type = "button";
+      runBtn.setAttribute("data-shortcut-run", String(sc.id || ""));
+      runBtn.addEventListener("click", async () => {
+        const statusEl = $("cc-shortcuts-status");
+        runBtn.disabled = true;
+        try {
+          const res = await fetchJson("/api/shortcuts/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: sc.id }),
+          });
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.className = "cc-status-msg";
+            statusEl.textContent = String(res.summary || "Shortcut ran.");
+          }
+          await loadShortcutsLive();
+        } catch (err) {
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.className = "cc-status-msg err";
+            statusEl.textContent = "Could not run shortcut: " + String(err && err.message ? err.message : err);
+          }
+        } finally {
+          runBtn.disabled = false;
+        }
+      });
+
+      const delBtn = el("button", "mini-btn", "Remove");
+      delBtn.type = "button";
+      delBtn.setAttribute("data-shortcut-delete", String(sc.id || ""));
+      delBtn.addEventListener("click", async () => {
+        const statusEl = $("cc-shortcuts-status");
+        try {
+          const token = await requestInteractiveConfirmation({
+            action: "shortcut_delete",
+            target: String(sc.id || ""),
+            title: "Remove Personal Shortcut",
+            summary: "Remove shortcut '" + String(sc.name || "") + "'? You can teach it again anytime.",
+          });
+          if (!token) return;
+          const res = await fetchJson("/api/shortcuts/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: sc.id, confirm_token: token }),
+          });
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.className = "cc-status-msg";
+            statusEl.textContent = "Removed shortcut '" + String(res.deleted_name || sc.name || "") + "'.";
+          }
+          await loadShortcutsLive();
+        } catch (err) {
+          if (statusEl) {
+            statusEl.hidden = false;
+            statusEl.className = "cc-status-msg err";
+            statusEl.textContent = "Could not remove shortcut: " + String(err && err.message ? err.message : err);
+          }
+        }
+      });
+
+      btns.appendChild(runBtn);
+      btns.appendChild(delBtn);
+      row.appendChild(info);
+      row.appendChild(btns);
+      listEl.appendChild(row);
+    });
+  };
+
+  const loadShortcutsLive = async () => {
+    const statusEl = $("cc-shortcuts-status");
+    try {
+      const data = await fetchJson("/api/shortcuts/list");
+      renderShortcutsAndDigest(data);
+    } catch (err) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "cc-status-msg err";
+        statusEl.textContent = "Could not load shortcuts: " + String(err && err.message ? err.message : err);
+      }
+    }
+  };
+
+  const shortcutForm = $("cc-shortcut-form");
+  if (shortcutForm) {
+    shortcutForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const input = $("cc-shortcut-input");
+      const statusEl = $("cc-shortcuts-status");
+      const sentence = input ? String(input.value || "").trim() : "";
+      if (!sentence) return;
+      try {
+        const res = await fetchJson("/api/shortcuts/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sentence }),
+        });
+        if (input) input.value = "";
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = "Saved shortcut '" + String(res && res.shortcut ? res.shortcut.name : "") + "'.";
+        }
+        await loadShortcutsLive();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = String(err && err.message ? err.message : err);
+        }
       }
     });
   }

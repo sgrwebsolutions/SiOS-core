@@ -957,6 +957,22 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-manual-helper-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-manual-helper-preview-box" hidden></div>
       </div>
+
+      <div class="cc-section" id="cc-shortcuts-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">My Shortcuts &amp; Adaptation</h3>
+          <span class="badge" id="cc-shortcuts-count-badge">0</span>
+        </div>
+        <div id="cc-adaptation-digest" class="cc-meta" aria-live="polite">Open to see how SiOS adapted to you (100% local, zero telemetry).</div>
+        <form id="cc-shortcut-form" class="cc-app-form" style="margin-top:8px;">
+          <div class="cc-app-row">
+            <input id="cc-shortcut-input" class="cc-input" type="text" placeholder="Teach SiOS a shortcut, e.g. switch to hybrid mode and set balanced power" aria-label="Teach SiOS a plain-English shortcut" autocomplete="off">
+            <button type="submit" id="cc-shortcut-save-btn" class="glass-bar-submit">Save</button>
+          </div>
+        </form>
+        <div id="cc-shortcuts-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-shortcuts-list"><p class="cc-empty">Open to load your personal shortcuts.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="models" aria-label="Hardware Profile, Model Scout and Voice Settings" hidden>

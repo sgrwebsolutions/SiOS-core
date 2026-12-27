@@ -1319,6 +1319,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_live_setup_get(path)
             or self._handle_task_planner_get(path, query)
             or self._handle_compat_get(path)
+            or self._handle_shortcuts_get(path)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1341,6 +1342,40 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.compat_api import check_compat_target
 
             status, payload = check_compat_target(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_shortcuts_get(self, path: str) -> bool:
+        if path == "/api/shortcuts/list":
+            from sios.ui.shortcuts_api import get_shortcuts_list
+
+            status, payload = get_shortcuts_list(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_shortcuts_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/shortcuts/save":
+            from sios.ui.shortcuts_api import save_shortcut_api
+
+            status, payload = save_shortcut_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/shortcuts/run":
+            from sios.ui.shortcuts_api import run_shortcut_api
+
+            status, payload = run_shortcut_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/shortcuts/delete":
+            from sios.ui.shortcuts_api import delete_shortcut_api
+
+            status, payload = delete_shortcut_api(
+                self.bridge.base_dir,
+                data,
+                confirm_store=self.bridge.confirmation_store,
+            )
             self._send_json(status, payload)
             return True
         return False
@@ -1802,6 +1837,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_live_setup_post(path, data)
             or self._handle_task_planner_post(path, data)
             or self._handle_compat_post(path, data)
+            or self._handle_shortcuts_post(path, data)
         )
 
     def do_POST(self) -> None:
