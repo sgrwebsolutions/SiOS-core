@@ -473,6 +473,64 @@ def cmd_shortcut(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    from sios.core.storage_cleaner import clean_items, scan_storage, undo_cleanup
+
+    action = getattr(args, "cleanup_action", "scan")
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "scan":
+        thresh = getattr(args, "large_threshold", None)
+        kwargs: dict[str, Any] = {}
+        if thresh is not None:
+            kwargs["large_threshold_bytes"] = int(thresh)
+        res = scan_storage(**kwargs)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(str(res.get("summary") or ""))
+            for item in res.get("candidates", [])[:15]:
+                _print(f"- [{item['id']}] {item['name']} ({item['size_human']}): {item['reason']}")
+        return 0
+
+    if action == "clean":
+        items = list(getattr(args, "items", None) or [])
+        if not items:
+            msg = "Provide one or more item ids from 'sios cleanup scan' to stage into reversible trash."
+            _print(json.dumps({"ok": False, "error": msg}, indent=2) if as_json else msg)
+            return 1
+        if not getattr(args, "yes", False):
+            msg = "Moving files to reversible trash requires --yes to confirm."
+            _print(json.dumps({"ok": False, "requires_confirmation": True, "error": msg}, indent=2) if as_json else msg)
+            return 1
+        res = clean_items(items)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(str(res.get("summary") or res.get("error") or ""))
+        return 0 if res.get("ok") else 1
+
+    if action == "undo":
+        items = list(getattr(args, "items", None) or [])
+        batch_id = items[0] if items else ""
+        if not batch_id:
+            msg = "Provide a batch id to restore, e.g. 'sios cleanup undo <batch_id> --yes'."
+            _print(json.dumps({"ok": False, "error": msg}, indent=2) if as_json else msg)
+            return 1
+        if not getattr(args, "yes", False):
+            msg = "Restoring a cleanup batch requires --yes to confirm."
+            _print(json.dumps({"ok": False, "requires_confirmation": True, "error": msg}, indent=2) if as_json else msg)
+            return 1
+        res = undo_cleanup(batch_id)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(str(res.get("summary") or res.get("error") or ""))
+        return 0 if res.get("ok") else 1
+
+    return 1
+
+
 def cmd_remote(args: argparse.Namespace) -> int:
     if args.url is None:
         cfg = load_config()
@@ -1479,6 +1537,14 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_shortcut.add_argument("--yes", action="store_true", help="Confirm deleting a shortcut")
     p_shortcut.add_argument("--json", action="store_true", help="Output JSON")
     p_shortcut.set_defaults(func=cmd_shortcut)
+
+    p_cleanup = sub.add_parser("cleanup", help="Scan disk space, move safe items to reversible trash, or undo cleanup")
+    p_cleanup.add_argument("cleanup_action", choices=["scan", "clean", "undo"])
+    p_cleanup.add_argument("items", nargs="*", help="Item id(s) to clean or batch id to undo")
+    p_cleanup.add_argument("--large-threshold", type=int, default=None, help="Large file threshold in bytes")
+    p_cleanup.add_argument("--yes", action="store_true", help="Confirm clean or undo")
+    p_cleanup.add_argument("--json", action="store_true", help="Output JSON")
+    p_cleanup.set_defaults(func=cmd_cleanup)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

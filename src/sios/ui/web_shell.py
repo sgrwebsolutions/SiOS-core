@@ -1320,6 +1320,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_task_planner_get(path, query)
             or self._handle_compat_get(path)
             or self._handle_shortcuts_get(path)
+            or self._handle_storage_drop_get(path, query)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1342,6 +1343,55 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.compat_api import check_compat_target
 
             status, payload = check_compat_target(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_storage_drop_get(self, path: str, query: str) -> bool:
+        if path == "/api/storage/scan":
+            from sios.ui.storage_drop_api import get_storage_scan_api
+
+            qs = parse_qs(query or "")
+            raw_thresh = (qs.get("large_threshold_bytes") or [None])[0]
+            thresh: int | None = None
+            if raw_thresh is not None:
+                try:
+                    thresh = int(raw_thresh)
+                except (TypeError, ValueError):
+                    thresh = None
+            status, payload = get_storage_scan_api(
+                self.bridge.base_dir,
+                large_threshold_bytes=thresh,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_storage_drop_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/storage/clean":
+            from sios.ui.storage_drop_api import clean_storage_api
+
+            status, payload = clean_storage_api(
+                self.bridge.base_dir,
+                data,
+                confirm_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/storage/undo":
+            from sios.ui.storage_drop_api import undo_storage_api
+
+            status, payload = undo_storage_api(
+                self.bridge.base_dir,
+                data,
+                confirm_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/files/suggest-actions":
+            from sios.ui.storage_drop_api import suggest_file_actions_api
+
+            status, payload = suggest_file_actions_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -1838,6 +1888,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_task_planner_post(path, data)
             or self._handle_compat_post(path, data)
             or self._handle_shortcuts_post(path, data)
+            or self._handle_storage_drop_post(path, data)
         )
 
     def do_POST(self) -> None:

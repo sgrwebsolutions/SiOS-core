@@ -3451,7 +3451,7 @@
     privacy: () => [loadPrivacyLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
-    files: () => [loadFilesIndexSummary()],
+    files: () => [loadFilesIndexSummary(), loadStorageScanLive()],
     rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
@@ -4698,6 +4698,202 @@
           statusEl.className = "cc-status-msg err";
           statusEl.textContent = String(err && err.message ? err.message : err);
         }
+      }
+    });
+  }
+
+
+  // --- Safe Space Cleanup & Smart File Actions (Files tab, ADR 0103) ---
+  let lastStorageCandidates = [];
+
+  const setStorageStatus = (msg, isErr) => {
+    const statusEl = $("cc-storage-status");
+    if (!statusEl) return;
+    statusEl.hidden = !msg;
+    statusEl.className = isErr ? "cc-status-msg err" : "cc-status-msg";
+    statusEl.textContent = String(msg || "");
+  };
+
+  const selectedStorageIds = () => {
+    const box = $("cc-storage-candidates");
+    if (!box) return [];
+    const checks = box.querySelectorAll("input[type='checkbox'][data-storage-id]:checked");
+    const ids = [];
+    checks.forEach((cb) => {
+      const id = cb.getAttribute("data-storage-id");
+      if (id) ids.push(id);
+    });
+    return ids;
+  };
+
+  const updateStorageCleanBtn = () => {
+    const btn = $("cc-storage-clean-btn");
+    if (btn) btn.disabled = selectedStorageIds().length === 0;
+  };
+
+  const renderStorageTrashBatches = (batches) => {
+    const box = $("cc-storage-trash-list");
+    if (!box) return;
+    const list = Array.isArray(batches) ? batches : [];
+    const restorable = list.filter((b) => b && b.restorable);
+    if (!restorable.length) {
+      box.replaceChildren(el("p", "cc-empty", "No reversible cleanup batches waiting to undo."));
+      return;
+    }
+    const nodes = restorable.slice(0, 5).map((b) => {
+      const row = el("div", "cc-item");
+      const info = el("div", "cc-item-main");
+      info.appendChild(el("div", "cc-item-title", "Trash batch " + String(b.batch_id || "")));
+      info.appendChild(
+        el(
+          "div",
+          "cc-item-sub",
+          String(b.restorable_count || 0) + " file(s) • " + String(b.total_human || "0 B") + " • reversible"
+        )
+      );
+      row.appendChild(info);
+      const undoBtn = el("button", "mini-btn", "Undo");
+      undoBtn.type = "button";
+      undoBtn.setAttribute("data-storage-undo", String(b.batch_id || ""));
+      undoBtn.addEventListener("click", async () => {
+        try {
+          const bid = String(b.batch_id || "");
+          const token = await requestInteractiveConfirmation({
+            action: "storage_undo",
+            target: bid,
+            title: "Restore Cleanup Batch",
+            summary: "Restore " + String(b.restorable_count || 0) + " file(s) from " + bid + " back to their original folders?",
+          });
+          if (!token) return;
+          const res = await fetchJson("/api/storage/undo", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ batch_id: bid, confirm_token: token }),
+          });
+          setStorageStatus(String(res && res.summary ? res.summary : "Batch restored."), false);
+          await loadStorageScanLive();
+        } catch (err) {
+          setStorageStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+      row.appendChild(undoBtn);
+      return row;
+    });
+    box.replaceChildren(...nodes);
+  };
+
+  const renderStorageScan = (data) => {
+    const badgeEl = $("cc-storage-usage-badge");
+    const summaryEl = $("cc-storage-summary");
+    const candBox = $("cc-storage-candidates");
+    const disk = (data && data.disk) || {};
+    if (badgeEl) {
+      const pct = disk.used_percent !== undefined ? String(disk.used_percent) + "% used" : "ready";
+      badgeEl.textContent = pct;
+      badgeEl.className = Number(disk.used_percent || 0) >= 85 ? "badge warn" : "badge ok";
+    }
+    if (summaryEl && data && data.summary) {
+      summaryEl.textContent = String(data.summary);
+    }
+    const cands = Array.isArray(data && data.candidates) ? data.candidates : [];
+    lastStorageCandidates = cands;
+    if (candBox) {
+      if (!cands.length) {
+        candBox.replaceChildren(el("p", "cc-empty", "No large, duplicate, or temporary files found in your standard folders."));
+      } else {
+        const rows = cands.slice(0, 12).map((item) => {
+          const row = el("label", "cc-item");
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.setAttribute("data-storage-id", String(item.id || ""));
+          cb.addEventListener("change", updateStorageCleanBtn);
+          row.appendChild(cb);
+          const info = el("div", "cc-item-main");
+          info.appendChild(el("div", "cc-item-title", String(item.name || "") + " (" + String(item.size_human || "") + ")"));
+          info.appendChild(el("div", "cc-item-sub", String(item.reason || "")));
+          row.appendChild(info);
+          return row;
+        });
+        candBox.replaceChildren(...rows);
+      }
+    }
+    updateStorageCleanBtn();
+    renderStorageTrashBatches(data && data.trash_batches);
+  };
+
+  async function loadStorageScanLive() {
+    try {
+      const data = await fetchJson("/api/storage/scan");
+      renderStorageScan(data);
+    } catch (err) {
+      setStorageStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  const storageScanBtn = $("cc-storage-scan-btn");
+  if (storageScanBtn) {
+    storageScanBtn.addEventListener("click", async () => {
+      setStorageStatus("Scanning standard folders...", false);
+      await loadStorageScanLive();
+      setStorageStatus("", false);
+    });
+  }
+
+  const storageCleanBtn = $("cc-storage-clean-btn");
+  if (storageCleanBtn) {
+    storageCleanBtn.addEventListener("click", async () => {
+      const ids = selectedStorageIds();
+      if (!ids.length) return;
+      const target = ids.slice().sort().join(",");
+      try {
+        const token = await requestInteractiveConfirmation({
+          action: "storage_clean",
+          target,
+          title: "Move Selected Files to Reversible Trash",
+          summary: "Move " + String(ids.length) + " safe item(s) into reversible SiOS trash? You can undo this in one click.",
+        });
+        if (!token) return;
+        const res = await fetchJson("/api/storage/clean", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ item_ids: ids, confirm_token: token }),
+        });
+        setStorageStatus(String(res && res.summary ? res.summary : "Moved to reversible trash."), false);
+        await loadStorageScanLive();
+      } catch (err) {
+        setStorageStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const dropForm = $("cc-drop-advisor-form");
+  if (dropForm) {
+    dropForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = $("cc-drop-path-input");
+      const out = $("cc-drop-result");
+      const rawPath = input ? input.value.trim() : "";
+      if (!rawPath || !out) return;
+      try {
+        const res = await fetchJson("/api/files/suggest-actions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: rawPath }),
+        });
+        const wrap = el("div", "cc-preview-card");
+        wrap.appendChild(el("div", "cc-item-title", String(res.plain_summary || "")));
+        const actions = Array.isArray(res.actions) ? res.actions : [];
+        actions.forEach((act) => {
+          const item = el("div", "cc-item");
+          const info = el("div", "cc-item-main");
+          info.appendChild(el("div", "cc-item-title", String(act.label || "")));
+          info.appendChild(el("div", "cc-item-sub", String(act.description || "")));
+          item.appendChild(info);
+          wrap.appendChild(item);
+        });
+        out.replaceChildren(wrap);
+      } catch (err) {
+        out.replaceChildren(el("p", "cc-empty", String(err && err.message ? err.message : err)));
       }
     });
   }

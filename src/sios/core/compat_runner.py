@@ -914,3 +914,6 @@ def resolve_compat(
         alternatives=["Official web version", "Flatpak / native Linux build"],
         requires_confirmation=True,
     )
+
+
+check_compatibility = resolve_compat

@@ -868,6 +868,28 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-cleanup-result"><p class="cc-empty">Preview shows exact moves and duplicate savings before touching disk.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-storage-drop-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Safe Space Cleanup &amp; Smart File Actions</h3>
+          <span class="badge off" id="cc-storage-usage-badge">idle</span>
+        </div>
+        <p class="cc-meta" id="cc-storage-summary">Scan standard folders for large, duplicate, or temporary files. Everything moves to reversible trash first.</p>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-storage-scan-btn" class="mini-btn">Scan Space</button>
+          <button type="button" id="cc-storage-clean-btn" class="glass-bar-submit" disabled>Move Selected to Trash</button>
+        </div>
+        <div id="cc-storage-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-storage-candidates"><p class="cc-empty">Open Files or click Scan Space to inspect safe cleanup items.</p></div>
+        <div id="cc-storage-trash-list"><p class="cc-empty">No reversible cleanup batches yet.</p></div>
+        <form id="cc-drop-advisor-form" class="cc-app-form" style="margin-top:10px;">
+          <div class="cc-app-row">
+            <input id="cc-drop-path-input" class="cc-input" type="text" placeholder="Drop a file path (e.g. ~/Downloads/report.pdf, archive.zip, setup.exe)" aria-label="File path for smart action suggestions" autocomplete="off">
+            <button type="submit" id="cc-drop-suggest-btn" class="mini-btn">Suggest Actions</button>
+          </div>
+        </form>
+        <div id="cc-drop-result"><p class="cc-empty">Get 2&ndash;4 safe, plain-English 1-click actions without changing any file.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="rewind" aria-label="Rewind, Focus Modes and Automations" hidden>

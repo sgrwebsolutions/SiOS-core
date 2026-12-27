@@ -1128,6 +1128,51 @@ def _route_human_shortcuts(text: str, low: str, base_dir: Path) -> ChatRouteResu
     return None
 
 
+def _route_storage_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    _ = text
+    if re.search(r"\bundo\s+(?:my\s+|the\s+|last\s+)?(?:storage\s+)?cleanup\b|\brestore\s+cleaned\s+files\b", low):
+        from sios.core.storage_cleaner import list_trash_batches
+
+        batches = list_trash_batches(base_dir)
+        restorable = [b for b in batches if b.get("restorable")]
+        if not restorable:
+            return _result(
+                "There are no reversible storage cleanup batches waiting to be restored right now.",
+                "storage_cleanup_undo_preview",
+                "files",
+                {"read_only": True, "mutated": False, "trash_batches": batches},
+            )
+        latest = restorable[0]
+        reply = (
+            f"Latest reversible cleanup batch is {latest['batch_id']} "
+            f"({latest['restorable_count']} file(s), {latest['total_human']}). "
+            + _confirm_note("files")
+        )
+        return _result(
+            reply,
+            "storage_cleanup_undo_preview",
+            "files",
+            {"read_only": True, "mutated": False, "latest_batch": latest, "trash_batches": batches},
+        )
+
+    if re.search(
+        r"\bwhy\s+is\s+my\s+disk\s+full\b|\bfree\s+up\s+(?:disk\s+|storage\s+)?space\b|\bcheck\s+(?:my\s+)?(?:disk|storage)\s+space\b",
+        low,
+    ):
+        from sios.core.storage_cleaner import scan_storage
+
+        scan = scan_storage(base_dir=base_dir)
+        reply = str(scan.get("summary") or "") + " " + _confirm_note("files")
+        return _result(
+            reply.strip(),
+            "storage_cleanup_scan",
+            "files",
+            {"read_only": True, "mutated": False, "scan": scan},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1136,6 +1181,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_recovery,
     _route_manual_helper,
     _route_human_shortcuts,
+    _route_storage_cleanup,
     _route_interface_mode,
     _route_task_planner,
     _route_compat_tuner,
