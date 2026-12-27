@@ -112,16 +112,17 @@ def tool_hardware_info(_: dict[str, Any]) -> str:
 
 
 def tool_list_dir(args: dict[str, Any]) -> str:
-    from sios.security.guard import is_secret_path
+    from sios.security.guard import check_user_file_access, is_secret_path
     from sios.toolkit import resolve_path
 
     raw_p = str(args.get("path") or ".")
+    confirmed = bool(args.get("_confirmed"))
     blocked_sec, why_sec = is_secret_path(raw_p)
     if blocked_sec:
         return f"Refused: {why_sec}."
     path = resolve_path(raw_p)
-    blocked_res, why_res = is_secret_path(path)
-    if blocked_res:
+    ok_res, _, why_res = check_user_file_access(path, operation="read", confirmed=confirmed)
+    if not ok_res:
         return f"Refused: {why_res}."
     if is_system_protected(path) and str(path) not in {"/"}:
         # Listing /usr is noisy but not destructive; still keep boot paths closed.
@@ -143,14 +144,15 @@ def tool_list_dir(args: dict[str, Any]) -> str:
 
 
 def tool_read_file(args: dict[str, Any]) -> str:
-    from sios.security.guard import is_secret_path
+    from sios.security.guard import check_user_file_access, is_secret_path
     raw_p = str(args.get("path") or "")
+    confirmed = bool(args.get("_confirmed"))
     blocked_sec, why_sec = is_secret_path(raw_p)
     if blocked_sec:
         return f"I will not read that file: {why_sec}."
     path = _resolve_user_path(raw_p)
-    blocked_res, why_res = is_secret_path(path)
-    if blocked_res:
+    ok_res, _, why_res = check_user_file_access(path, operation="read", confirmed=confirmed)
+    if not ok_res:
         return f"I will not read that file: {why_res}."
     if not path.is_file():
         return f"{path} is not a readable file."

@@ -263,20 +263,21 @@ def tool_make_folder(args: dict[str, Any]) -> str:
 
 
 def tool_move_file(args: dict[str, Any]) -> str:
-    from sios.security.guard import is_secret_path
+    from sios.security.guard import check_user_file_access, is_secret_path
 
     raw_src = args.get("source") or args.get("src") or args.get("from")
     raw_dst = args.get("destination") or args.get("dst") or args.get("to")
+    confirmed = bool(args.get("_confirmed"))
     for raw_p in (raw_src, raw_dst):
         if raw_p:
-            blocked_raw, why_raw = is_secret_path(str(raw_p))
-            if blocked_raw:
+            ok_raw, _, why_raw = check_user_file_access(str(raw_p), operation="move", confirmed=confirmed)
+            if not ok_raw:
                 return f"Refused: {why_raw}."
     src = resolve_path(raw_src)
     dst = resolve_path(raw_dst)
     for p in (src, dst):
-        blocked_p, why_p = is_secret_path(p)
-        if blocked_p:
+        ok_p, _, why_p = check_user_file_access(p, operation="move", confirmed=confirmed)
+        if not ok_p:
             return f"Refused: {why_p}."
     if not src.exists():
         return f"I can't find {src}."
@@ -317,20 +318,21 @@ def tool_move_file(args: dict[str, Any]) -> str:
 
 
 def tool_copy_file(args: dict[str, Any]) -> str:
-    from sios.security.guard import is_secret_path
+    from sios.security.guard import check_user_file_access, is_secret_path
 
     raw_src = args.get("source") or args.get("src")
     raw_dst = args.get("destination") or args.get("dst")
+    confirmed = bool(args.get("_confirmed"))
     for raw_p in (raw_src, raw_dst):
         if raw_p:
-            blocked_raw, why_raw = is_secret_path(str(raw_p))
-            if blocked_raw:
+            ok_raw, _, why_raw = check_user_file_access(str(raw_p), operation="copy", confirmed=confirmed)
+            if not ok_raw:
                 return f"Refused: {why_raw}."
     src = resolve_path(raw_src)
     dst = resolve_path(raw_dst)
     for p in (src, dst):
-        blocked_p, why_p = is_secret_path(p)
-        if blocked_p:
+        ok_p, _, why_p = check_user_file_access(p, operation="copy", confirmed=confirmed)
+        if not ok_p:
             return f"Refused: {why_p}."
     if not src.exists():
         return f"I can't find {src}."

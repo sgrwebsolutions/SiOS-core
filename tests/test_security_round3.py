@@ -95,6 +95,9 @@ class Round3SecurityTests(unittest.TestCase):
         self.assertFalse(out2.confirmed)
 
     def test_guest_tmp_wiped(self) -> None:
+        from sios.security.priv_helper import has_priv_helper
+        if not has_priv_helper():
+            self.skipTest("sios-priv-helper not installed on dev host")
         with tempfile.TemporaryDirectory() as td:
             guest = GuestSession(Path(td), create_unix_users=True)
             info = guest.start()

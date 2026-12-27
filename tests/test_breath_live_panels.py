@@ -500,8 +500,8 @@ class TestBreathLivePanels(unittest.TestCase):
                         """
                         (() => {
                           document.querySelector('[data-cc-tab="apps"]').click();
-                          const link = document.querySelector('#cc-apps-list a.cc-launch-link');
-                          const href = link ? link.getAttribute("href") : "";
+                          const link = document.querySelector('#cc-apps-list .cc-launch-link');
+                          const href = link ? (link.getAttribute("data-app-url") || link.getAttribute("href") || "") : "";
                           document.querySelector('[data-cc-tab="ants"]').click();
                           const antsVisible = !document.querySelector('[data-cc-panel="ants"]').hidden;
                           document.querySelector('[data-cc-tab="privacy"]').click();
@@ -512,7 +512,7 @@ class TestBreathLivePanels(unittest.TestCase):
                         })()
                         """
                     )
-                    self.assertTrue(tab_check["href"].startswith("/apps/"), f"Missing /apps/ launch link on {label}: {tab_check}")
+                    self.assertIn("/apps/", tab_check["href"], f"Missing /apps/ launch link on {label}: {tab_check}")
                     self.assertTrue(tab_check["antsVisible"], f"Ants tab did not activate on {label}")
                     self.assertTrue(tab_check["privVisible"], f"Privacy tab did not activate on {label}")
                     self.assertTrue(tab_check["closed"], f"Drawer did not close on {label}")

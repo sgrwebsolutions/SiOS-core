@@ -18,7 +18,6 @@ import os
 import pwd
 import re
 import secrets
-import subprocess
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -118,12 +117,9 @@ class FamilyStore:
             home = self.root / "homes" / unix_user
             home.mkdir(parents=True, exist_ok=True)
             return str(home)
-        proc = subprocess.run(
-            ["sudo", "-n", "useradd", "-m", "-s", "/usr/sbin/nologin", unix_user],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        from sios.security.priv_helper import run_priv_helper
+
+        proc = run_priv_helper("useradd-family", unix_user)
         if proc.returncode != 0 and "already exists" not in (proc.stderr or ""):
             raise RuntimeError((proc.stderr or proc.stdout or "useradd failed").strip())
         return pwd.getpwnam(unix_user).pw_dir
@@ -166,15 +162,14 @@ class FamilyStore:
 
     def _prepare_private_dirs(self, profile: Profile) -> None:
         home = Path(profile.home)
-        for sub in ("Documents", ".sios/personal", ".sios/privacy"):
-            target = home / sub
-            if self.create_unix_users and profile.unix_user.startswith("sios-"):
-                subprocess.run(["sudo", "-n", "mkdir", "-p", str(target)], check=False, capture_output=True)
-                subprocess.run(["sudo", "-n", "chown", "-R", f"{profile.unix_user}:{profile.unix_user}", str(home)], check=False, capture_output=True)
-                subprocess.run(["sudo", "-n", "chmod", "700", str(home)], check=False, capture_output=True)
-            else:
-                target.mkdir(parents=True, exist_ok=True)
-                os.chmod(home, 0o700)
+        if self.create_unix_users and profile.unix_user.startswith("sios-"):
+            from sios.security.priv_helper import run_priv_helper
+
+            run_priv_helper("family-prep-home", profile.unix_user)
+        else:
+            for sub in ("Documents", ".sios/personal", ".sios/privacy"):
+                (home / sub).mkdir(parents=True, exist_ok=True)
+            os.chmod(home, 0o700)
 
     def verify_pin(self, name: str, pin: str) -> bool:
         profile = self.get(name)

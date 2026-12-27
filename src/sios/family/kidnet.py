@@ -17,13 +17,15 @@ DOH_DOT_IPS = (
 
 
 def _nft(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(["sudo", "-n", "nft", *args], capture_output=True, text=True, check=False)
+    from sios.security.priv_helper import run_priv_helper
+
+    return run_priv_helper("kidnet-apply", *args)
 
 
 def clear_kid_filter() -> None:
-    _nft(["delete", "table", "ip", "sios_kid"])
-    _nft(["delete", "table", "ip6", "sios_kid"])
-    _nft(["delete", "table", "inet", "sios_kid"])
+    from sios.security.priv_helper import run_priv_helper
+
+    run_priv_helper("kidnet-clear")
 
 
 def apply_kid_filter(uids: Iterable[int], *, dns_port: int = 5354, doh_ips: Iterable[str] = DOH_DOT_IPS) -> dict:

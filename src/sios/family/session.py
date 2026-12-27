@@ -2,7 +2,7 @@
 
 systemd is not PID 1 on this machine (systemctl reports offline), so a
 systemd --user instance or a display-manager seat switch is not available.
-Each profile instead gets a dedicated seat process started with sudo -u, so
+Each profile instead gets a dedicated seat process started through sios-priv-helper, so
 the session, its shell, files, apps and personal model run under that UID.
 The previous seat is locked with SIGSTOP.
 """
@@ -131,8 +131,13 @@ class SessionManager:
         sock = self._sock(unix_user)
         if sock.exists():
             sock.unlink()
-        proc = subprocess.Popen(
-            ["sudo", "-n", "-u", unix_user, "python3", "-c", WORKER, str(sock), home],
+        from sios.security.priv_helper import popen_priv_helper
+
+        proc = popen_priv_helper(
+            "family-seat-start",
+            unix_user,
+            str(sock),
+            home,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             start_new_session=True,
@@ -145,7 +150,7 @@ class SessionManager:
             time.sleep(0.05)
         if not sock.exists():
             raise RuntimeError(f"session socket for {unix_user} did not appear")
-        # The python child is under sudo; find the real worker pid by socket owner via pgrep
+        # Find the real worker pid by socket owner via pgrep find the real worker pid by socket owner via pgrep
         pid = proc.pid
         found = subprocess.run(["pgrep", "-u", unix_user, "-f", str(sock)], capture_output=True, text=True, check=False)
         pids = [int(x) for x in found.stdout.split() if x.strip().isdigit()]
@@ -175,13 +180,10 @@ while not data.endswith(b"\n"):
 client.close()
 sys.stdout.write(data.decode())
 '''
-        proc = subprocess.run(
-            ["sudo", "-n", "python3", "-c", helper, str(sock)],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        from sios.security.priv_helper import run_priv_helper
+
+        del helper
+        proc = run_priv_helper("family-seat-call", str(sock), input_text=json.dumps(payload))
         if proc.returncode != 0:
             raise RuntimeError((proc.stderr or "session call failed").strip())
         return json.loads(proc.stdout)
@@ -192,7 +194,8 @@ sys.stdout.write(data.decode())
         if not info:
             return {"ok": False, "locked": False}
         pid = int(info["pid"])
-        subprocess.run(["sudo", "-n", "kill", "-STOP", str(pid)], check=False, capture_output=True)
+        from sios.security.priv_helper import run_priv_helper
+        run_priv_helper("family-seat-signal", "STOP", str(pid))
         time.sleep(0.05)
         state = self._proc_state(pid)
         info["locked"] = state in {"T", "t"}
@@ -206,7 +209,8 @@ sys.stdout.write(data.decode())
         info = data.get("sessions", {}).get(unix_user)
         if not info:
             return
-        subprocess.run(["sudo", "-n", "kill", "-CONT", str(info["pid"])], check=False, capture_output=True)
+        from sios.security.priv_helper import run_priv_helper
+        run_priv_helper("family-seat-signal", "CONT", str(info["pid"]))
         info["locked"] = False
         data["sessions"][unix_user] = info
         self._save(data)
@@ -219,13 +223,11 @@ sys.stdout.write(data.decode())
         try:
             pwd.getpwnam(profile.unix_user)
         except KeyError:
-            subprocess.run(
-                ["sudo", "-n", "useradd", "-m", "-s", "/usr/sbin/nologin", profile.unix_user],
-                capture_output=True,
-                check=False,
-            )
+            from sios.security.priv_helper import run_priv_helper
+
+            run_priv_helper("useradd-family", profile.unix_user)
             home = pwd.getpwnam(profile.unix_user).pw_dir
-            subprocess.run(["sudo", "-n", "chmod", "700", home], check=False, capture_output=True)
+            run_priv_helper("family-chmod-home", profile.unix_user)
             data_profiles = store._load()
             raw = data_profiles.get("profiles", {}).get(profile.name.lower())
             if raw is not None:
@@ -278,8 +280,10 @@ sys.stdout.write(data.decode())
         for info in data.get("sessions", {}).values():
             for pid in {int(info.get("pid") or 0), int(info.get("launcher_pid") or 0)}:
                 if pid:
-                    subprocess.run(["sudo", "-n", "kill", "-CONT", str(pid)], check=False, capture_output=True)
-                    subprocess.run(["sudo", "-n", "kill", "-TERM", str(pid)], check=False, capture_output=True)
+                    from sios.security.priv_helper import run_priv_helper
+
+                    run_priv_helper("family-seat-signal", "CONT", str(pid))
+                    run_priv_helper("family-seat-signal", "TERM", str(pid))
         data["sessions"] = {}
         data["active"] = None
         self._save(data)

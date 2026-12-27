@@ -43,7 +43,14 @@ rm -rf "$WORK_DIR"
 mkdir -p "$ROOTFS" "$ISO_DIR/live" "$ISO_DIR/boot/grub" "$ISO_DIR/EFI/BOOT" "$ISO_DIR/EFI/debian"
 
 echo "==> [1/6] Bootstrapping minimal Debian 13 (trixie) rootfs..."
-debootstrap --variant=minbase --arch=amd64 trixie "$ROOTFS" http://deb.debian.org/debian
+if command -v debootstrap >/dev/null 2>&1; then
+  debootstrap --variant=minbase --arch=amd64 trixie "$ROOTFS" http://deb.debian.org/debian
+elif command -v mmdebstrap >/dev/null 2>&1; then
+  mmdebstrap --variant=minbase --arch=amd64 trixie "$ROOTFS" http://deb.debian.org/debian
+else
+  echo "Neither debootstrap nor mmdebstrap is installed" >&2
+  exit 1
+fi
 
 echo "==> [2/6] Configuring system and installing kernel, live-boot, and installer tools..."
 cat > "$ROOTFS/etc/apt/sources.list" <<'EOF'
@@ -65,20 +72,26 @@ mount -t sysfs sys "$ROOTFS/sys"
 chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   sudo zstd squashfs-tools util-linux udev kmod procps \
+apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   network-manager wpasupplicant firmware-linux-free firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211   polkitd pkexec nftables rsync sudo zstd squashfs-tools util-linux udev kmod procps \
   labwc gir1.2-gtk-4.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot alsa-utils libdrm2
+
+# Enable NetworkManager so ethernet and Wi-Fi work on live ISO and installed system
+systemctl enable NetworkManager.service || ln -sf /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
 
 # Ensure btrfs is in initramfs for booting installed Btrfs @ subvolume
 grep -qxF btrfs /etc/initramfs-tools/modules || echo btrfs >> /etc/initramfs-tools/modules
 update-initramfs -u -k all
 
-# Lock root account; create unprivileged sios user (password set during first-boot setup)
+# Mark rootfs as live ISO (removed by installer when copying to installed disk)
+touch /etc/sios-live-iso
+
+# Lock root account; create unprivileged sios user in sudo group (password set during first-boot setup)
 passwd -l root
-useradd -m -s /bin/bash sios || true
+useradd -m -s /bin/bash -G sudo sios || true
 passwd -l sios
 
-# Narrow allowlisted privilege helper (strict command allowlist)
-mkdir -p /usr/local/libexec
+# Narrow allowlisted privilege helper (strict command allowlist + live-ISO guard)
+mkdir -p /usr/local/libexec /usr/share/polkit-1/actions
 cat > /usr/local/libexec/sios-priv-helper <<'HELPER_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -87,19 +100,160 @@ case "${1:-}" in
     exec /usr/bin/apt-get update -qq
     ;;
   apt-install)
-    pkg="${2:?missing package}"
-    [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name" >&2; exit 1; }
-    exec /usr/bin/apt-get install -y --no-install-recommends -- "$pkg"
+    shift
+    [ "$#" -ge 1 ] || { echo "missing package" >&2; exit 1; }
+    for pkg in "$@"; do
+      [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name: $pkg" >&2; exit 1; }
+    done
+    exec /usr/bin/apt-get install -y --no-install-recommends -- "$@"
     ;;
   apt-remove)
     pkg="${2:?missing package}"
     [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name" >&2; exit 1; }
     exec /usr/bin/apt-get remove -y -- "$pkg"
     ;;
+  apt-purge)
+    shift
+    [ "$#" -ge 1 ] || { echo "missing package" >&2; exit 1; }
+    for pkg in "$@"; do
+      [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name: $pkg" >&2; exit 1; }
+    done
+    exec /usr/bin/apt-get purge -y -- "$@"
+    ;;
+  apt-autoremove)
+    exec /usr/bin/apt-get autoremove -y --purge
+    ;;
+  dpkg-add-arch)
+    arch="${2:?missing arch}"
+    [[ "$arch" =~ ^[a-z0-9]{2,16}$ ]] || { echo "Invalid arch" >&2; exit 1; }
+    exec /usr/bin/dpkg --add-architecture "$arch"
+    ;;
+  dpkg-remove-arch)
+    arch="${2:?missing arch}"
+    [[ "$arch" =~ ^[a-z0-9]{2,16}$ ]] || { echo "Invalid arch" >&2; exit 1; }
+    exec /usr/bin/dpkg --remove-architecture "$arch"
+    ;;
+  apt-sources-write)
+    src="${2:?missing src}"
+    dst="${3:?missing dst}"
+    [[ "$dst" == "/etc/apt/sources.list" || "$dst" == /etc/apt/sources.list.d/*.list || "$dst" == /etc/apt/sources.list.d/*.sources ]] || { echo "Invalid apt sources target" >&2; exit 1; }
+    exec /bin/cp -- "$src" "$dst"
+    ;;
+  steam-debconf)
+    printf 'steam steam/question select I AGREE\nsteam steam/license note\n' | /usr/bin/debconf-set-selections
+    ;;
+  flatpak-remote-add)
+    exec /usr/bin/flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    ;;
+  flatpak-install)
+    app="${2:?missing app}"
+    [[ "$app" =~ ^[A-Za-z0-9._-]{3,128}$ ]] || { echo "Invalid flatpak id" >&2; exit 1; }
+    exec /usr/bin/flatpak install -y flathub "$app"
+    ;;
+  flatpak-uninstall)
+    app="${2:?missing app}"
+    [[ "$app" =~ ^[A-Za-z0-9._-]{3,128}$ ]] || { echo "Invalid flatpak id" >&2; exit 1; }
+    exec /usr/bin/flatpak uninstall -y "$app"
+    ;;
+  systemctl-enable)
+    svc="${2:?missing service}"
+    [[ "$svc" =~ ^[A-Za-z0-9@_.-]{1,64}$ ]] || { echo "Invalid service" >&2; exit 1; }
+    exec /usr/bin/systemctl enable --now -- "$svc"
+    ;;
+  systemctl-disable)
+    svc="${2:?missing service}"
+    [[ "$svc" =~ ^[A-Za-z0-9@_.-]{1,64}$ ]] || { echo "Invalid service" >&2; exit 1; }
+    exec /usr/bin/systemctl disable --now -- "$svc"
+    ;;
   useradd-family)
     uname="${2:?missing username}"
-    [[ "$uname" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "Invalid username" >&2; exit 1; }
+    [[ "$uname" =~ ^sios-[a-z0-9_-]{1,26}$ ]] || { echo "Invalid family username" >&2; exit 1; }
     exec /usr/sbin/useradd -m -s /usr/sbin/nologin -- "$uname"
+    ;;
+  family-prep-home)
+    uname="${2:?missing username}"
+    [[ "$uname" =~ ^sios-[a-z0-9_-]{1,26}$ ]] || { echo "Invalid family username" >&2; exit 1; }
+    home_dir="$(getent passwd "$uname" | cut -d: -f6)"
+    [ -n "$home_dir" ] && [ -d "$home_dir" ] || { echo "Home not found" >&2; exit 1; }
+    mkdir -p "$home_dir/Documents" "$home_dir/.sios/personal" "$home_dir/.sios/privacy"
+    chown -R "$uname:$uname" "$home_dir"
+    chmod 700 "$home_dir"
+    ;;
+  family-chmod-home)
+    uname="${2:?missing username}"
+    [[ "$uname" =~ ^sios-[a-z0-9_-]{1,26}$ ]] || { echo "Invalid family username" >&2; exit 1; }
+    home_dir="$(getent passwd "$uname" | cut -d: -f6)"
+    [ -n "$home_dir" ] && [ -d "$home_dir" ] || { echo "Home not found" >&2; exit 1; }
+    chmod 700 "$home_dir"
+    ;;
+  family-seat-start)
+    uname="${2:?missing username}"
+    sock="${3:?missing sock}"
+    home_dir="${4:?missing home}"
+    [[ "$uname" =~ ^sios-[a-z0-9_-]{1,26}$ ]] || { echo "Invalid family username" >&2; exit 1; }
+    exec /usr/sbin/runuser -u "$uname" -- /usr/bin/python3 -m sios.family.seat_worker "$sock" "$home_dir"
+    ;;
+  family-seat-call)
+    sock="${2:?missing sock}"
+    exec /usr/bin/python3 -c 'import socket,sys; c=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM); c.settimeout(5); c.connect(sys.argv[1]); c.sendall((sys.stdin.read().strip()+"\n").encode()); d=b"";
+while not d.endswith(b"\n"):
+ ch=c.recv(65536)
+ if not ch: break
+ d+=ch
+c.close(); sys.stdout.write(d.decode())' "$sock"
+    ;;
+  family-seat-signal)
+    sig="${2:?missing sig}"
+    pid="${3:?missing pid}"
+    [[ "$sig" =~ ^(STOP|CONT|TERM)$ ]] || { echo "Invalid signal" >&2; exit 1; }
+    [[ "$pid" =~ ^[0-9]{1,9}$ ]] || { echo "Invalid pid" >&2; exit 1; }
+    owner="$(ps -o user= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+    [[ "$owner" =~ ^sios-[a-z0-9_-]{1,26}$ ]] || { echo "Denied: target pid not owned by sios family account" >&2; exit 1; }
+    exec /bin/kill "-$sig" "$pid"
+    ;;
+  guest-start)
+    /usr/sbin/userdel -r sios-guest >/dev/null 2>&1 || true
+    /usr/sbin/useradd -m -s /usr/sbin/nologin sios-guest
+    home_dir="$(getent passwd sios-guest | cut -d: -f6)"
+    chmod 700 "$home_dir"
+    echo "$home_dir"
+    ;;
+  guest-end)
+    /usr/bin/pkill -u sios-guest >/dev/null 2>&1 || true
+    for folder in /tmp /var/tmp /dev/shm; do
+      /usr/bin/find "$folder" -xdev -user sios-guest -delete 2>/dev/null || true
+    done
+    home_dir="$(getent passwd sios-guest | cut -d: -f6 || true)"
+    /usr/sbin/userdel -r sios-guest >/dev/null 2>&1 || true
+    if [ -n "$home_dir" ] && [ -d "$home_dir" ]; then
+      rm -rf -- "$home_dir"
+    fi
+    ;;
+  guest-check-leftovers)
+    for folder in /tmp /var/tmp /dev/shm; do
+      /usr/bin/find "$folder" -xdev -user sios-guest 2>/dev/null || true
+    done
+    ;;
+  kidnet-clear)
+    /usr/sbin/nft delete table ip sios_kid 2>/dev/null || true
+    /usr/sbin/nft delete table ip6 sios_kid 2>/dev/null || true
+    /usr/sbin/nft delete table inet sios_kid 2>/dev/null || true
+    ;;
+  kidnet-apply)
+    shift
+    exec /usr/sbin/nft "$@"
+    ;;
+  init-sios-password)
+    # One-time first-boot password setup ONLY while sios account is still locked
+    pw_status="$(/usr/bin/passwd -S sios 2>/dev/null | awk '{print $2}' || true)"
+    if [ "$pw_status" != "L" ] || [ -f /home/sios/.sios/admin_password_set ]; then
+      echo "Denied: initial password already set; use authenticated set-sios-password" >&2
+      exit 1
+    fi
+    IFS= read -r newpw
+    [ -n "$newpw" ] || { echo "Empty password rejected" >&2; exit 1; }
+    printf 'sios:%s\n' "$newpw" | /usr/sbin/chpasswd
+    /usr/bin/passwd -u sios >/dev/null 2>&1 || true
     ;;
   set-sios-password)
     IFS= read -r newpw
@@ -116,6 +270,10 @@ case "${1:-}" in
     exec /usr/bin/nmcli general status
     ;;
   install-disk)
+    if [ ! -f /etc/sios-live-iso ] && [ ! -d /run/live/medium ]; then
+      echo "Denied: install-disk is only allowed when booted on the live ISO" >&2
+      exit 1
+    fi
     shift
     exec /usr/local/bin/sios installer "$@"
     ;;
@@ -127,7 +285,34 @@ esac
 HELPER_EOF
 chown root:root /usr/local/libexec/sios-priv-helper
 chmod 0755 /usr/local/libexec/sios-priv-helper
-echo "sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper" > /etc/sudoers.d/sios-helper
+
+# Polkit policy: require admin/user password for pkexec /usr/local/libexec/sios-priv-helper
+cat > /usr/share/polkit-1/actions/org.sios.priv-helper.policy <<'POLKIT_EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="org.sios.priv-helper.exec">
+    <description>Run SiOS privileged system operation</description>
+    <message>Authentication is required to perform this SiOS system operation</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/sios-priv-helper</annotate>
+  </action>
+</policyconfig>
+POLKIT_EOF
+
+# Sudoers: NEVER NOPASSWD for install-disk, set-sios-password, or apt-install!
+cat > /etc/sudoers.d/sios-helper <<'SUDOERS_EOF'
+# Sensitive operations require user's account password
+sios ALL=(root) /usr/local/libexec/sios-priv-helper install-disk *, /usr/local/libexec/sios-priv-helper set-sios-password, /usr/local/libexec/sios-priv-helper apt-install *
+# Narrow non-destructive / session / family operations
+sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers, /usr/local/libexec/sios-priv-helper kidnet-clear, /usr/local/libexec/sios-priv-helper kidnet-apply *
+SUDOERS_EOF
 chmod 440 /etc/sudoers.d/sios-helper
 
 # Unprivileged live session on tty1 (never auto-root login)
@@ -179,7 +364,7 @@ if [ ! -f "$HOME/.sios/admin_password_set" ] && [ -t 0 ] && [ -x /usr/local/libe
   read -r -s -p "New password: " _sios_pw1; echo
   read -r -s -p "Confirm password: " _sios_pw2; echo
   if [ -n "$_sios_pw1" ] && [ "$_sios_pw1" = "$_sios_pw2" ]; then
-    if printf '%s\n' "$_sios_pw1" | sudo -n /usr/local/libexec/sios-priv-helper set-sios-password; then
+    if printf '%s\n' "$_sios_pw1" | sudo -n /usr/local/libexec/sios-priv-helper init-sios-password; then
       mkdir -p "$HOME/.sios"
       touch "$HOME/.sios/admin_password_set"
       echo "Password set for user 'sios'."

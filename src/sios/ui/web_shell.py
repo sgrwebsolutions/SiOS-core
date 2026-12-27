@@ -566,7 +566,14 @@ class BreathShellBridge:
 
     def list_forged_apps(self) -> dict[str, Any]:
         forge = self.get_app_forge()
-        return {"ok": True, "apps": forge.list_apps()}
+        apps = forge.list_apps()
+        origin = getattr(self, "apps_origin", "") or ""
+        if origin:
+            for item in apps:
+                app_id = item.get("app_id")
+                if app_id and item.get("kind") == "web":
+                    item["url"] = f"{origin}/apps/{app_id}/"
+        return {"ok": True, "apps": apps, "apps_origin": origin}
 
     def create_forged_app(
         self,
@@ -658,9 +665,34 @@ def _serve_forged_app_request(handler: BaseHTTPRequestHandler, bridge: BreathShe
     handler.send_header("Content-Security-Policy", APP_CSP_HEADER)
     handler.send_header("X-Content-Type-Options", "nosniff")
     handler.send_header("Referrer-Policy", "no-referrer")
+    handler.send_header("Cross-Origin-Opener-Policy", "same-origin")
     handler.send_header("Content-Length", str(len(data)))
     handler.end_headers()
     _write_body(handler, data)
+
+
+class _IsolatedAppsRequestHandler(BaseHTTPRequestHandler):
+    """Dedicated origin (separate port) serving ONLY verified forged apps — never /api/* or session tokens."""
+
+    bridge: BreathShellBridge
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        raw = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        _write_body(self, raw)
+
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+        if path.startswith("/apps/"):
+            _serve_forged_app_request(self, self.bridge, path)
+            return
+        self._send_json(404, {"ok": False, "error": "not_found"})
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        del format, args
 
 
 class _BreathRequestHandler(BaseHTTPRequestHandler):
@@ -1594,7 +1626,14 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": str(exc)})
             return
         if path.startswith("/apps/"):
-            _serve_forged_app_request(self, self.bridge, path)
+            self._send_json(
+                403,
+                {
+                    "ok": False,
+                    "error": "isolated_app_origin_required",
+                    "apps_origin": getattr(self.bridge, "apps_origin", ""),
+                },
+            )
             return
         self._send_json(404, {"error": "not_found"})
 
@@ -1915,8 +1954,12 @@ class BreathShellServer:
         permission_broker: Any = None,
         user_root: Path | None = None,
     ) -> None:
-        self.host = host
+        clean_host = (host or "").strip()
+        if clean_host != "127.0.0.1":
+            raise ValueError(f"BreathShellServer only allows loopback host '127.0.0.1', got {host!r}")
+        self.host = clean_host
         self.port = port
+        self.apps_port: int = 0
         self.bridge = BreathShellBridge(
             base_dir=base_dir,
             permission_broker=permission_broker,
@@ -1925,8 +1968,21 @@ class BreathShellServer:
         self.session_token: str = secrets.token_urlsafe(32)
         self._server: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._apps_server: _QuietThreadingHTTPServer | None = None
+        self._apps_thread: threading.Thread | None = None
 
     def start(self) -> tuple[str, int]:
+        apps_handler = type(
+            "_BoundIsolatedAppsHandler",
+            (_IsolatedAppsRequestHandler,),
+            {"bridge": self.bridge},
+        )
+        self._apps_server = _QuietThreadingHTTPServer(("127.0.0.1", 0), apps_handler)
+        self.apps_port = int(self._apps_server.server_address[1])
+        self.bridge.apps_origin = f"http://127.0.0.1:{self.apps_port}"
+        self._apps_thread = threading.Thread(target=self._apps_server.serve_forever, daemon=True)
+        self._apps_thread.start()
+
         bound_handler = type(
             "_BoundBreathHandler",
             (_BreathRequestHandler,),
@@ -1940,6 +1996,10 @@ class BreathShellServer:
         return self.host, self.port
 
     def stop(self) -> None:
+        if self._apps_server is not None:
+            self._apps_server.shutdown()
+            self._apps_server.server_close()
+            self._apps_server = None
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()

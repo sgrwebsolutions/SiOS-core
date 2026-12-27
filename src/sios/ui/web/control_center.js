@@ -25,8 +25,9 @@
   };
   const safeAppUrl = (raw) => {
     if (typeof raw !== "string") return null;
-    if (!raw.startsWith("/apps/") || raw.includes("..") || raw.includes("\\")) return null;
-    return raw;
+    if (raw.includes("..") || raw.includes("\\")) return null;
+    if (/^http:\/\/127\.0\.0\.1:\d+\/apps\//.test(raw)) return raw;
+    return null;
   };
   const shortTs = (ts) => {
     if (!ts) return "";
@@ -424,11 +425,28 @@
         right.appendChild(badge(app.verified ? "verified" : (app.verify_reason || "unverified"), app.verified ? "ok" : "err"));
         const href = safeAppUrl(app.url || (app.app_id ? "/apps/" + app.app_id + "/" : ""));
         if (href && app.kind === "web" && app.verified) {
-          const link = el("a", "cc-launch-link", "Launch");
-          link.setAttribute("href", href);
-          link.setAttribute("target", "_blank");
-          link.setAttribute("rel", "noopener noreferrer");
-          right.appendChild(link);
+          const launchBtn = el("button", "mini-btn cc-launch-link", "Launch");
+          launchBtn.type = "button";
+          launchBtn.setAttribute("data-app-url", href);
+          launchBtn.addEventListener("click", () => {
+            let host = $("cc-app-sandbox-host");
+            if (!host) {
+              host = el("div", "cc-app-sandbox-host");
+              host.id = "cc-app-sandbox-host";
+              box.appendChild(host);
+            }
+            const frame = document.createElement("iframe");
+            frame.setAttribute("sandbox", "allow-scripts allow-forms");
+            frame.setAttribute("referrerpolicy", "no-referrer");
+            frame.setAttribute("title", String(app.title || app.app_id || "Forged App"));
+            frame.style.width = "100%";
+            frame.style.height = "420px";
+            frame.style.border = "1px solid rgba(255,255,255,0.14)";
+            frame.style.borderRadius = "12px";
+            frame.src = href;
+            host.replaceChildren(frame);
+          });
+          right.appendChild(launchBtn);
         }
         if (app.app_id) {
           const delBtn = el("button", "mini-btn cc-danger-btn", "Delete");

@@ -19,7 +19,9 @@ Invariants:
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import json
 import os
 import platform
 import re
@@ -352,24 +354,143 @@ def _entrypoint_status() -> list[dict[str, Any]]:
     return out
 
 
-def verify_protected_core() -> dict[str, Any]:
-    paths = protected_core_paths()
+MANIFEST_REL_PATH = "src/sios/core/protected_manifest.json"
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def compute_protected_core_hashes(root: Path | None = None) -> dict[str, str]:
+    """Compute SHA-256 hex digests for every file under CORE_RELATIVE_PREFIXES."""
+    from sios.paths import project_root
+    from sios.protected import CORE_RELATIVE_PREFIXES
+
+    base = (root or project_root()).resolve()
+    hashes: dict[str, str] = {}
+    for rel in CORE_RELATIVE_PREFIXES:
+        clean = rel.rstrip("/")
+        target = base / clean
+        if not target.exists():
+            continue
+        if target.is_file():
+            rel_posix = target.relative_to(base).as_posix()
+            if rel_posix != MANIFEST_REL_PATH:
+                hashes[rel_posix] = _sha256_file(target)
+        elif target.is_dir():
+            for child in sorted(target.rglob("*")):
+                if not child.is_file():
+                    continue
+                if "__pycache__" in child.parts or child.suffix in (".pyc", ".pyo"):
+                    continue
+                rel_posix = child.relative_to(base).as_posix()
+                if rel_posix == MANIFEST_REL_PATH:
+                    continue
+                hashes[rel_posix] = _sha256_file(child)
+    return dict(sorted(hashes.items()))
+
+
+def write_protected_core_manifest(
+    *,
+    root: Path | None = None,
+    manifest_path: Path | None = None,
+) -> Path:
+    """Write a deterministic SHA-256 manifest of all protected core files."""
+    from sios.paths import project_root
+
+    base = (root or project_root()).resolve()
+    dest = manifest_path or (base / MANIFEST_REL_PATH)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    hashes = compute_protected_core_hashes(base)
+    payload = {"algorithm": "sha256", "files": hashes}
+    dest.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return dest
+
+
+def _protected_core_paths_for(root: Path) -> list[dict[str, Any]]:
+    from sios.protected import CORE_RELATIVE_PREFIXES
+
+    out: list[dict[str, Any]] = []
+    for rel in CORE_RELATIVE_PREFIXES:
+        clean = rel.rstrip("/")
+        out.append({"path": clean, "kind": "directory" if rel.endswith("/") else "file", "status": _path_status(root / clean)})
+    return out
+
+
+def verify_protected_core(
+    *,
+    root: Path | None = None,
+    manifest_path: Path | None = None,
+) -> dict[str, Any]:
+    from sios.paths import project_root
+
+    base = (root or project_root()).resolve()
+    paths = _protected_core_paths_for(base)
     entries = _entrypoint_status()
     counts = {"ok": 0, "missing": 0, "unreadable": 0}
     for item in paths:
         counts[item["status"]] = counts.get(item["status"], 0) + 1
-    healthy = all(p["status"] == "ok" for p in paths) and all(e["status"] == "ok" for e in entries)
+
+    mpath = manifest_path or (base / MANIFEST_REL_PATH)
+    mismatches: list[dict[str, Any]] = []
+    missing_from_disk: list[str] = []
+    hash_verified = False
+    files_checked = 0
+    manifest_status = "missing"
+
+    if mpath.is_file():
+        try:
+            raw = json.loads(mpath.read_text(encoding="utf-8"))
+            expected_files = raw.get("files") if isinstance(raw, dict) else None
+            if isinstance(expected_files, dict) and expected_files:
+                manifest_status = "ok"
+                for rel_posix, expected_sha in sorted(expected_files.items()):
+                    fpath = base / rel_posix
+                    if not fpath.is_file():
+                        missing_from_disk.append(rel_posix)
+                        mismatches.append(
+                            {"path": rel_posix, "reason": "missing", "expected_sha256": expected_sha, "actual_sha256": None}
+                        )
+                        continue
+                    actual_sha = _sha256_file(fpath)
+                    files_checked += 1
+                    if actual_sha != str(expected_sha):
+                        mismatches.append(
+                            {"path": rel_posix, "reason": "modified", "expected_sha256": str(expected_sha), "actual_sha256": actual_sha}
+                        )
+                hash_verified = len(mismatches) == 0
+                if not hash_verified:
+                    manifest_status = "mismatch"
+            else:
+                manifest_status = "invalid"
+        except (OSError, ValueError):
+            manifest_status = "invalid"
+
+    healthy = (
+        all(p["status"] == "ok" for p in paths)
+        and all(e["status"] == "ok" for e in entries)
+        and hash_verified
+    )
     return {
         "ok": True,
         "read_only": True,
         "healthy": bool(healthy),
+        "hash_verified": bool(hash_verified),
+        "manifest_status": manifest_status,
+        "files_checked": files_checked,
+        "mismatches": mismatches,
+        "missing_files": missing_from_disk,
         "paths": paths,
         "entrypoints": entries,
         "paths_total": len(paths),
         "paths_ok": counts["ok"],
         "paths_missing": counts["missing"],
         "paths_unreadable": counts["unreadable"],
-        "note": "Read-only integrity check. No file was modified.",
+        "note": "Read-only SHA-256 integrity check against stored manifest. No file was modified.",
     }
 
 

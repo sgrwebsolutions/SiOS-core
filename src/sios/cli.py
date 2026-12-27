@@ -417,7 +417,60 @@ def cmd_installer(args: argparse.Namespace) -> int:
         return 2
 
     target_disk = getattr(args, "target_disk", None)
+    real_mode = bool(args.real)
+    understand_flag = bool(args.understand)
+    if getattr(args, "interactive", False) and not target_disk:
+        import subprocess
+        lsblk = subprocess.run(
+            ["lsblk", "-dnpo", "NAME,SIZE,TYPE"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        disks = [
+            parts[0]
+            for line in (lsblk.stdout or "").splitlines()
+            for parts in [line.split()]
+            if len(parts) >= 3 and parts[2] == "disk" and not parts[0].startswith("/dev/loop") and not parts[0].startswith("/dev/sr")
+        ]
+        if disks:
+            _print("\nDetected target disk(s): " + ", ".join(disks))
+            picked = input(f"Target disk [{disks[0]}]: ").strip() or disks[0]
+            target_disk = picked
+            if Path("/etc/sios-live-iso").is_file() or Path("/run/live/medium").is_dir():
+                real_mode = True
+                understand_flag = True
+
     if target_disk:
+        import os
+        from sios.security.priv_helper import has_priv_helper, run_priv_helper_interactive
+
+        if real_mode and hasattr(os, "geteuid") and os.geteuid() != 0 and has_priv_helper():
+            helper_args = [
+                "--choice", mode,
+                "--target-disk", str(target_disk),
+                "--real",
+            ]
+            if understand_flag:
+                helper_args.append("--i-understand-this-will-modify-disks")
+            if confirm_replace:
+                helper_args.append("--confirm-replace")
+            if getattr(args, "confirm_bitlocker_key", False):
+                helper_args.append("--confirm-bitlocker-key")
+            if getattr(args, "rootfs", None):
+                helper_args.extend(["--rootfs", str(args.rootfs)])
+            if getattr(args, "size_gb", None):
+                helper_args.extend(["--size-gb", str(args.size_gb)])
+            if getattr(args, "min_sios_gb", None):
+                helper_args.extend(["--min-sios-gb", str(args.min_sios_gb)])
+            if getattr(args, "min_old_free_gb", None) is not None:
+                helper_args.extend(["--min-old-free-gb", str(args.min_old_free_gb)])
+            if getattr(args, "extra_cmdline", None):
+                helper_args.extend(["--extra-cmdline", str(args.extra_cmdline)])
+            if getattr(args, "json", False):
+                helper_args.append("--json")
+            return run_priv_helper_interactive("install-disk", *helper_args)
+
         min_sios = int(args.min_sios_gb * GIB) if getattr(args, "min_sios_gb", None) else DEFAULT_MIN_SIOS_BYTES
         min_old = int(args.min_old_free_gb * GIB) if getattr(args, "min_old_free_gb", None) is not None else DEFAULT_MIN_OLD_OS_FREE_BYTES
         req_bytes = int(args.size_gb * GIB) if getattr(args, "size_gb", None) else None
@@ -426,8 +479,8 @@ def cmd_installer(args: argparse.Namespace) -> int:
             mode=mode,
             target_disk=target_disk,
             rootfs_source=rootfs,
-            real=bool(args.real),
-            understand=bool(args.understand),
+            real=real_mode,
+            understand=understand_flag,
             confirm_replace=confirm_replace,
             confirm_bitlocker_key=bool(getattr(args, "confirm_bitlocker_key", False)),
             requested_sios_bytes=req_bytes,
@@ -456,7 +509,10 @@ def cmd_web(args: argparse.Namespace) -> int:
     import webbrowser
     from sios.ui.web_shell import BreathShellServer
 
-    host = str(getattr(args, "host", "127.0.0.1") or "127.0.0.1")
+    host = str(getattr(args, "host", "127.0.0.1") or "127.0.0.1").strip()
+    if host != "127.0.0.1":
+        _print(f"Refused: sios web only allows --host 127.0.0.1 (got {host!r}).")
+        return 2
     port = int(getattr(args, "port", 7860) or 7860)
     srv = BreathShellServer(host=host, port=port)
     bound_host, bound_port = srv.start()

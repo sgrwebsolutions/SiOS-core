@@ -204,23 +204,27 @@ class TestAppForgeHttpAndCli(unittest.TestCase):
                 self.assertEqual(len(listing["apps"]), 1)
                 self.assertTrue(listing["apps"][0]["verified"])
 
-                # 4. GET /apps/alex-notes/ serves HTML with strict CSP + nosniff
-                st, hdrs, raw = self._req(host, port, "GET", "/apps/alex-notes/")
+                # 4. Main shell port rejects /apps/; isolated apps_port serves HTML with strict CSP + nosniff
+                st_main, _, _ = self._req(host, port, "GET", "/apps/alex-notes/")
+                self.assertEqual(st_main, 403)
+                apps_port = server.apps_port
+                self.assertNotEqual(apps_port, port)
+                st, hdrs, raw = self._req(host, apps_port, "GET", "/apps/alex-notes/")
                 self.assertEqual(st, 200)
                 self.assertEqual(hdrs.get("content-security-policy"), APP_CSP_HEADER)
                 self.assertEqual(hdrs.get("x-content-type-options"), "nosniff")
                 self.assertIn(b"<!doctype html>", raw.lower())
 
                 # 5. Path traversal rejected
-                st, _, _ = self._req(host, port, "GET", "/apps/alex-notes/../../etc/passwd")
+                st, _, _ = self._req(host, apps_port, "GET", "/apps/alex-notes/../../etc/passwd")
                 self.assertEqual(st, 400)
-                st, _, _ = self._req(host, port, "GET", "/apps/alex-notes/%2e%2e/manifest.json")
+                st, _, _ = self._req(host, apps_port, "GET", "/apps/alex-notes/%2e%2e/manifest.json")
                 self.assertEqual(st, 400)
 
                 # 6. Tamper 1 byte -> GET /apps/alex-notes/ fails closed with HTTP 403
                 idx = home / "apps" / "alex-notes" / "index.html"
                 idx.write_bytes(idx.read_bytes() + b"!")
-                st, _, raw = self._req(host, port, "GET", "/apps/alex-notes/")
+                st, _, raw = self._req(host, apps_port, "GET", "/apps/alex-notes/")
                 self.assertEqual(st, 403)
                 self.assertEqual(json.loads(raw.decode("utf-8"))["error"], "app_verification_failed")
 

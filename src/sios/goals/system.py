@@ -842,12 +842,38 @@ class RealGoalSystem:
     def __init__(self) -> None:
         self._apt_updated = False
 
-    def _priv_prefix(self) -> list[str]:
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            return []
-        if shutil.which("sudo"):
-            return ["sudo", "-n"]
-        return []
+    def _map_priv_helper_op(self, cmd: list[str]) -> tuple[str, list[str]] | None:
+        if not cmd:
+            return None
+        if cmd[:2] == ["apt-get", "update"]:
+            return "apt-update", []
+        if cmd[:2] == ["apt-get", "install"]:
+            pkgs = [a for a in cmd[2:] if not a.startswith("-")]
+            return ("apt-install", pkgs) if pkgs else None
+        if cmd[:2] == ["apt-get", "purge"]:
+            pkgs = [a for a in cmd[2:] if not a.startswith("-")]
+            return ("apt-purge", pkgs) if pkgs else None
+        if cmd[:2] == ["apt-get", "autoremove"]:
+            return "apt-autoremove", []
+        if cmd[:2] == ["dpkg", "--add-architecture"] and len(cmd) == 3:
+            return "dpkg-add-arch", [cmd[2]]
+        if cmd[:2] == ["dpkg", "--remove-architecture"] and len(cmd) == 3:
+            return "dpkg-remove-arch", [cmd[2]]
+        if cmd[0] == "cp" and len(cmd) == 3:
+            return "apt-sources-write", [cmd[1], cmd[2]]
+        if cmd[0] == "sh" and len(cmd) >= 3 and "debconf-set-selections" in cmd[2]:
+            return "steam-debconf", []
+        if cmd[:2] == ["flatpak", "remote-add"]:
+            return "flatpak-remote-add", []
+        if cmd[:2] == ["flatpak", "install"] and len(cmd) >= 4:
+            return "flatpak-install", [cmd[-1]]
+        if cmd[:2] == ["flatpak", "uninstall"] and len(cmd) >= 3:
+            return "flatpak-uninstall", [cmd[-1]]
+        if cmd[:2] == ["systemctl", "enable"] and len(cmd) >= 3:
+            return "systemctl-enable", [cmd[-1]]
+        if cmd[:2] == ["systemctl", "disable"] and len(cmd) >= 3:
+            return "systemctl-disable", [cmd[-1]]
+        return None
 
     def _run(
         self,
@@ -855,13 +881,13 @@ class RealGoalSystem:
         timeout: float = 30.0,
         env_extra: dict[str, str] | None = None,
     ) -> tuple[int, str]:
-        env = os.environ.copy()
+        env = dict(os.environ)
+        env["DEBIAN_FRONTEND"] = "noninteractive"
         if env_extra:
             env.update(env_extra)
         try:
             p = subprocess.run(
                 cmd,
-                check=False,
                 capture_output=True,
                 text=True,
                 timeout=timeout,
@@ -877,8 +903,19 @@ class RealGoalSystem:
         timeout: float = 300.0,
         env_extra: dict[str, str] | None = None,
     ) -> tuple[int, str]:
-        full = self._priv_prefix() + cmd
-        return self._run(full, timeout=timeout, env_extra=env_extra)
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            return self._run(cmd, timeout=timeout, env_extra=env_extra)
+        mapped = self._map_priv_helper_op(cmd)
+        if mapped is None:
+            return 126, f"Denied: unallowlisted privileged operation: {cmd[:2]}"
+        op, op_args = mapped
+        from sios.security.priv_helper import run_priv_helper
+
+        try:
+            proc = run_priv_helper(op, *op_args, timeout=int(timeout))
+            return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            return 127, str(exc)
 
     def _log_exec(self, event: dict[str, Any]) -> None:
         try:
@@ -2198,29 +2235,3 @@ def undo_goal_step(undo: dict[str, Any]) -> str:
         st.installed_games.pop(appid, None)
         sim.save()
         return f"Removed game {appid} from Steam library."
-    if op == "flatpak_remove":
-        app = str(undo.get("app", ""))
-        st.flatpaks = [a for a in st.flatpaks if a != app]
-        sim.save()
-        return f"Removed Flatpak {app}."
-    if op == "service_disable":
-        svc = str(undo.get("service", ""))
-        st.services = [s for s in st.services if s != svc]
-        sim.save()
-        return f"Disabled service {svc}."
-    if op == "restore_setting":
-        key = str(undo.get("key", ""))
-        prev = undo.get("prev")
-        if prev is None:
-            st.settings.pop(key, None)
-        else:
-            st.settings[key] = str(prev)
-        sim.save()
-        return f"Restored setting {key}."
-    if op == "restore_cups":
-        st.cups_running = bool(undo.get("prev_running", False))
-        pkgs = set(undo.get("packages") or [])
-        st.packages = [p for p in st.packages if p not in pkgs]
-        sim.save()
-        return "Restored previous printing service state."
-    return "Reverted goal step."

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import pwd
 import shutil
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -24,17 +23,12 @@ class GuestSession:
             self.end()
         unix_user = "sios-guest"
         if self.create_unix_users:
-            subprocess.run(["sudo", "-n", "userdel", "-r", unix_user], capture_output=True, check=False)
-            proc = subprocess.run(
-                ["sudo", "-n", "useradd", "-m", "-s", "/usr/sbin/nologin", unix_user],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            from sios.security.priv_helper import run_priv_helper
+
+            proc = run_priv_helper("guest-start")
             if proc.returncode != 0:
                 raise RuntimeError((proc.stderr or "could not create guest user").strip())
             home = pwd.getpwnam(unix_user).pw_dir
-            subprocess.run(["sudo", "-n", "chmod", "700", home], check=False, capture_output=True)
         else:
             home_path = self.root / "guest-home"
             if home_path.exists():
@@ -53,30 +47,19 @@ class GuestSession:
         home = Path(info["home"])
         unix_user = str(info["unix_user"])
         if self.create_unix_users and unix_user == "sios-guest":
-            subprocess.run(["sudo", "-n", "pkill", "-u", unix_user], capture_output=True, check=False)
-            for folder in ("/tmp", "/var/tmp", "/dev/shm"):
-                subprocess.run(
-                    ["sudo", "-n", "find", folder, "-xdev", "-user", unix_user, "-delete"],
-                    capture_output=True,
-                    check=False,
-                )
-            subprocess.run(["sudo", "-n", "userdel", "-r", unix_user], capture_output=True, check=False)
-            if home.exists():
-                subprocess.run(["sudo", "-n", "rm", "-rf", str(home)], check=False, capture_output=True)
+            from sios.security.priv_helper import run_priv_helper
+
+            run_priv_helper("guest-end")
         elif home.exists():
             shutil.rmtree(home)
         self.state.unlink(missing_ok=True)
         survives = home.exists()
         leftovers = []
         if self.create_unix_users and unix_user == "sios-guest":
-            for folder in ("/tmp", "/var/tmp", "/dev/shm"):
-                found = subprocess.run(
-                    ["sudo", "-n", "find", folder, "-xdev", "-user", unix_user],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                leftovers.extend([line for line in found.stdout.splitlines() if line.strip()])
+            from sios.security.priv_helper import run_priv_helper
+
+            found = run_priv_helper("guest-check-leftovers")
+            leftovers.extend([line for line in (found.stdout or "").splitlines() if line.strip()])
         user_left = False
         try:
             pwd.getpwnam(unix_user)

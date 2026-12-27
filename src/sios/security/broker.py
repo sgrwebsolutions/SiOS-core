@@ -202,6 +202,22 @@ class PermissionBroker:
 
         needs_confirm = (risk == "confirm") or (tool_name in ALWAYS_CONFIRM_TOOLS)
 
+        # File tools: allowlist of user home folders + hidden-folder confirmation
+        if tool_name in ("read_file", "list_dir", "find_files", "move_file", "copy_file", "organize_folder", "write_file", "delete_file"):
+            from sios.security.guard import check_user_file_access
+
+            op = "move" if tool_name == "move_file" else ("copy" if tool_name == "copy_file" else "read")
+            for key in ("path", "source", "src", "from", "destination", "dst", "to", "folder", "root"):
+                val = args.get(key)
+                if isinstance(val, str) and val.strip():
+                    ok_f, req_c, why_f = check_user_file_access(val, operation=op, confirmed=False)
+                    if not ok_f and not req_c:
+                        return self._record_decision(
+                            tool_name, risk, description, PermissionDecision(False, f"Refused: {why_f}.")
+                        )
+                    if req_c:
+                        needs_confirm = True
+
         # Hive sharing-level changes ALWAYS require explicit confirmation
         if tool_name == "hive_control":
             lvl = str(args.get("level") or "").strip().lower()

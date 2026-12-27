@@ -451,10 +451,8 @@ class TestAudit2And3Attacks(unittest.TestCase):
     # ------------------------------------------------------------------ Item 9
     def test_13_github_actions_workflow_present(self) -> None:
         wf = REPO_ROOT / ".github" / "workflows" / "test.yml"
-        fallback = REPO_ROOT / "docs" / "ci-test.yml"
-        target = wf if wf.is_file() else fallback
-        self.assertTrue(target.is_file(), "Missing CI workflow (.github/workflows/test.yml or docs/ci-test.yml)")
-        text = target.read_text(encoding="utf-8")
+        self.assertTrue(wf.is_file(), "Missing CI workflow at .github/workflows/test.yml")
+        text = wf.read_text(encoding="utf-8")
         self.assertIn("scripts/test.sh", text)
         for ver in ("3.10", "3.11", "3.12", "3.13"):
             self.assertIn(ver, text)

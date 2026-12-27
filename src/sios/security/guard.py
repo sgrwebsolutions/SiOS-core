@@ -93,7 +93,19 @@ SENSITIVE_ACTION_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-_SECRET_DIR_PARTS = frozenset({".ssh", ".gnupg", ".aws", ".kube", ".docker", "sealed_keys"})
+_SECRET_DIR_PARTS = frozenset(
+    {
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".kube",
+        ".docker",
+        ".azure",
+        ".password-store",
+        "sealed_keys",
+        "keyrings",
+    }
+)
 _SECRET_FILENAMES = frozenset(
     {
         "id_rsa",
@@ -105,6 +117,9 @@ _SECRET_FILENAMES = frozenset(
         "gshadow",
         "credentials",
         ".netrc",
+        ".npmrc",
+        ".pypirc",
+        ".pgpass",
         ".git-credentials",
         ".bash_history",
         ".zsh_history",
@@ -139,8 +154,10 @@ def _check_single_secret_path(cand: Path) -> tuple[bool, str]:
         return True, f"Blocked secret system file: {cand.name}"
     if parts & _SECRET_DIR_PARTS:
         return True, "Blocked secret credential directory"
-    if ".config" in low_parts and "gh" in low_parts:
-        return True, "Blocked GitHub CLI credential directory"
+    if ".config" in low_parts:
+        for sensitive_cfg in ("gh", "gcloud", "bitwarden", "rclone", "filezilla"):
+            if sensitive_cfg in low_parts:
+                return True, f"Blocked sensitive credential directory (.config/{sensitive_cfg})"
 
     for seg_a, seg_b in _BROWSER_PROFILE_SUBPATHS:
         for i in range(len(low_parts) - 1):
@@ -205,6 +222,87 @@ def check_secret_path(path: Path | str) -> str | None:
 def is_secret_read_path(path: Path | str) -> tuple[bool, str]:
     """Backward-compatible alias for the unified secret-path guard."""
     return is_secret_path(path)
+
+ALLOWED_USER_HOME_DIRS = frozenset({"Documents", "Downloads", "Pictures", "Music", "Videos", "Desktop"})
+
+
+def has_hidden_component(path: Path | str, *, relative_to: Path | None = None) -> bool:
+    """Return True if any path component (excluding '.' and '..') starts with '.'."""
+    p = Path(path)
+    if relative_to is not None:
+        try:
+            p = p.relative_to(relative_to)
+        except ValueError:
+            pass
+    return any(part.startswith(".") and part not in (".", "..") for part in p.parts)
+
+
+def check_user_file_access(
+    path: Path | str,
+    *,
+    operation: str = "read",
+    confirmed: bool = False,
+    home_dir: Path | None = None,
+) -> tuple[bool, bool, str]:
+    """Allowlist-first guard for user file tools.
+
+    Returns (allowed, requires_confirmation, reason).
+    - Known secret/credential paths are always hard-blocked (allowed=False, requires_confirmation=False).
+    - Inside $HOME, only Documents, Downloads, Pictures, Music, Videos, and Desktop are allowed unprompted;
+      anything else (and any hidden file/folder) requires explicit user confirmation.
+    - Moving or copying a hidden folder/file anywhere always requires explicit confirmation.
+    """
+    blocked, why = is_secret_path(path)
+    if blocked:
+        return False, False, why
+
+    try:
+        raw_expanded = Path(os.path.expanduser(str(path)))
+        resolved = raw_expanded.resolve(strict=False)
+        real = Path(os.path.realpath(str(raw_expanded)))
+    except OSError:
+        return False, False, "unresolvable path"
+
+    home = (home_dir or Path.home()).resolve()
+
+    for cand in (raw_expanded, resolved, real):
+        try:
+            rel = cand.relative_to(home)
+        except ValueError:
+            # Outside $HOME: still block unconfirmed move/copy of hidden folder/file
+            if operation in ("move", "copy") and cand.name.startswith(".") and cand.name not in (".", ".."):
+                if not confirmed:
+                    return False, True, "Moving or copying a hidden folder or file requires explicit confirmation."
+            continue
+
+        parts = rel.parts
+        if operation in ("move", "copy") and has_hidden_component(rel):
+            if not confirmed:
+                return False, True, "Moving or copying a hidden folder or file requires explicit confirmation."
+
+        if not parts:
+            if not confirmed:
+                return (
+                    False,
+                    True,
+                    "Accessing the home folder root requires explicit confirmation (allowed unprompted: Documents, Downloads, Pictures, Music, Videos, Desktop).",
+                )
+            continue
+
+        if parts[0] not in ALLOWED_USER_HOME_DIRS:
+            if not confirmed:
+                return (
+                    False,
+                    True,
+                    f"Path is outside allowed user folders (Documents, Downloads, Pictures, Music, Videos, Desktop) and requires explicit confirmation.",
+                )
+
+        if has_hidden_component(rel):
+            if not confirmed:
+                return False, True, "Accessing a hidden file or folder requires explicit confirmation."
+
+    return True, False, "ok"
+
 
 
 _SANDBOX_PROXY_NET = ipaddress.ip_network("198.18.0.0/15")

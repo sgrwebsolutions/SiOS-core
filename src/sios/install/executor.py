@@ -358,12 +358,13 @@ def _copy_rootfs(rootfs_source: Path, target_root: Path) -> None:
 
 
 def _populate_home_subvolume(target_root: Path, at_home: Path) -> None:
-    """Move /home contents from @ into the @home Btrfs subvolume so mounting @home never hides user files."""
+    """Move /home contents from @ into the @home Btrfs subvolume preserving uid, gid, mode, and symlinks."""
     src_home = target_root / "home"
     at_home.mkdir(parents=True, exist_ok=True)
     if not src_home.is_dir():
         src_home.mkdir(parents=True, exist_ok=True)
         return
+    use_rsync = shutil.which("rsync") is not None
     for entry in list(src_home.iterdir()):
         dst = at_home / entry.name
         if dst.exists() or dst.is_symlink():
@@ -371,7 +372,22 @@ def _populate_home_subvolume(target_root: Path, at_home: Path) -> None:
                 shutil.rmtree(dst)
             else:
                 dst.unlink()
-        shutil.move(str(entry), str(dst))
+        if use_rsync:
+            subprocess.run(
+                ["rsync", "-aHAX", str(entry), str(at_home) + "/"],
+                check=True,
+                timeout=300,
+            )
+        else:
+            subprocess.run(
+                ["cp", "-a", "--reflink=auto", str(entry), str(dst)],
+                check=True,
+                timeout=300,
+            )
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
 
 
 def _write_fstab(target_root: Path, *, root_uuid: str, esp_uuid: str | None) -> None:
@@ -710,6 +726,8 @@ def execute_install(
             target_root = btrfs_top / "@"
             _copy_rootfs(src, target_root)
             _populate_home_subvolume(target_root, btrfs_top / "@home")
+            # Remove live-ISO marker on the installed system so install-disk cannot run post-install
+            (target_root / "etc" / "sios-live-iso").unlink(missing_ok=True)
             steps_done.append(f"Copied SiOS rootfs from {src} and populated @home subvolume")
 
             # Ensure mountpoints exist
