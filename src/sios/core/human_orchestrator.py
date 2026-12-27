@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "local_ai_advisor",
+        "label": "Local AI Model Readiness & Hardware-Fit Advisor",
+        "category": "models",
+        "mode": "read_only",
+        "description": "Assesses local PC hardware fit, model & voice readiness, Knowledge Continuity across upgrades, and preview-first reversible AI profile switching.",
+        "example": "check ai readiness",
+        "cli_hint": "sios ai-ready",
+    },
+    {
         "id": "trust_center",
         "label": "Trust & Privacy Proof Center",
         "category": "privacy",
@@ -266,6 +275,13 @@ _LEADING_FILLER_RE = re.compile(
 )
 
 _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "local_ai_advisor",
+        re.compile(
+            r"\b(?:how\s+is\s+my\s+local\s+ai|which\s+model\s+fits\s+my\s+pc|check\s+ai\s+readiness|local\s+ai\s+readiness|model\s+readiness|knowledge\s+continuity|switch\s+ai\s+profile)\b",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "trust_center",
         re.compile(
@@ -614,6 +630,20 @@ def _run_readonly_capability(
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
         return summary, data
+
+    if cap_id == "local_ai_advisor":
+        from sios.core.local_ai_advisor import assess_local_ai_readiness, preview_model_profile
+
+        m_prof = re.search(
+            r"\bswitch\s+ai\s+profile\s+(?:to\s+)?([a-z0-9_-]+)\b",
+            clause,
+            flags=re.IGNORECASE,
+        )
+        if m_prof:
+            data = preview_model_profile(m_prof.group(1), sios_home=base)
+            return str(data.get("summary") or data.get("error") or "AI profile preview ready."), data
+        data = assess_local_ai_readiness(sios_home=base)
+        return str(data.get("plain_summary") or "Local AI readiness checked."), data
 
     if cap_id == "trust_center":
         from sios.core.trust_center import build_trust_proof, preview_lockdown

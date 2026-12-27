@@ -38,6 +38,22 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Plain-English synonyms, starter prompts, Control Center tabs, and base priority
 # for each human_orchestrator capability.
 _CAPABILITY_META: dict[str, dict[str, Any]] = {
+    "local_ai_advisor": {
+        "title": "Local AI Readiness, Hardware Fit & Knowledge Continuity",
+        "prompt": "check ai readiness",
+        "tab": "models",
+        "priority": 18,
+        "keywords": [
+            "local ai",
+            "model readiness",
+            "ai profile",
+            "knowledge continuity",
+            "hardware fit",
+            "which model fits",
+            "ollama",
+            "voice",
+        ],
+    },
     "trust_center": {
         "title": "Trust & Privacy Proof Center + Offline Lockdown",
         "prompt": "show trust proof",

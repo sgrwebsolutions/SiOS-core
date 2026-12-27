@@ -3456,7 +3456,7 @@
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
     rewind: () => [loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
-    models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
+    models: () => [loadLocalAiAdvisorLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
@@ -9967,6 +9967,177 @@
         await loadTrustCenterLive();
       } catch (err) {
         showStatus("cc-trust-center-status", "Undo failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  let localAiPendingToken = "";
+  let localAiPendingProfile = "";
+
+  const makeLocalAiRow = (titleText, detailText, badgeText, badgeOk) => {
+    const row = document.createElement("div");
+    row.className = "cc-row";
+    const main = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = titleText;
+    main.appendChild(strong);
+    const sub = document.createElement("div");
+    sub.className = "cc-meta";
+    sub.textContent = detailText;
+    main.appendChild(sub);
+    row.appendChild(main);
+    const pill = document.createElement("span");
+    pill.className = "badge " + (badgeOk ? "cc-badge-ok" : "off");
+    pill.textContent = badgeText;
+    row.appendChild(pill);
+    return row;
+  };
+
+  const renderLocalAiAdvisor = (data) => {
+    if (!data || !data.ok) return;
+    const badge = $("cc-local-ai-tier-badge");
+    const summaryEl = $("cc-local-ai-summary");
+    const contEl = $("cc-local-ai-continuity");
+    const sel = $("cc-local-ai-profile-select");
+    const listEl = $("cc-local-ai-details");
+    const undoBtn = $("cc-local-ai-undo-btn");
+
+    const tier = String(data.hardware_tier || "Everyday PC");
+    const activeProfile = String(data.active_profile || "auto");
+    const effectiveProfile = String(data.effective_profile || activeProfile);
+    const recProfile = String(data.recommended_profile || "balanced");
+    if (badge) {
+      badge.textContent = tier.toUpperCase() + " · " + effectiveProfile.toUpperCase();
+      badge.className = "badge cc-badge-ok";
+    }
+    if (summaryEl) {
+      summaryEl.textContent = String(data.plain_summary || data.fit_message || "");
+    }
+    const kc = data.knowledge_continuity || {};
+    if (contEl) {
+      contEl.textContent = String(kc.guarantee || "");
+    }
+    if (sel && sel.value !== activeProfile) {
+      sel.value = activeProfile;
+    }
+    if (undoBtn) {
+      undoBtn.disabled = Number(data.undo_available || 0) <= 0;
+    }
+    if (!listEl) return;
+
+    const hw = data.hardware || {};
+    const models = data.models || {};
+    const voice = data.voice || {};
+    const frag = document.createDocumentFragment();
+    frag.appendChild(
+      makeLocalAiRow(
+        "Hardware Fit (" + tier + ")",
+        String(hw.cpu_cores || 1) + " cores, " + String(hw.ram_gb || 0) + " GB RAM, " + String(hw.free_disk_gb || 0) + " GB free (" + String(hw.gpu_label || "CPU") + "). Recommended: " + recProfile + ".",
+        tier,
+        true
+      )
+    );
+    frag.appendChild(
+      makeLocalAiRow(
+        "Recommended Local Model & Voice",
+        "LLM: " + String(data.recommended_model_tier || "") + " | Voice: " + String(data.recommended_voice_tier || ""),
+        effectiveProfile,
+        effectiveProfile !== "paused"
+      )
+    );
+    frag.appendChild(
+      makeLocalAiRow(
+        "Local Model & Voice Inventory",
+        String(models.count || 0) + " local model file(s) (" + String(models.total_size_gb || 0) + " GB). " + String(voice.summary || ""),
+        Number(models.count || 0) > 0 ? String(models.count) + " FOUND" : "READY",
+        true
+      )
+    );
+    frag.appendChild(
+      makeLocalAiRow(
+        "Knowledge Continuity Across Upgrades",
+        String(kc.total_items || 0) + " local item(s) across " + String(kc.stores_present || 0) + "/" + String(kc.stores_total || 6) + " portable SIOS_HOME stores stay 100% intact when upgrading models.",
+        "100% INTACT",
+        true
+      )
+    );
+    listEl.replaceChildren(frag);
+  };
+
+  const loadLocalAiAdvisorLive = async () => {
+    const card = $("cc-local-ai-card");
+    if (!card) return;
+    try {
+      const data = await fetchJson("/api/ai/readiness");
+      renderLocalAiAdvisor(data);
+    } catch (err) {
+      showStatus("cc-local-ai-status", "Could not load local AI readiness: " + String((err && err.message) || err), true);
+    }
+  };
+
+  const localAiRefreshBtn = $("cc-local-ai-refresh-btn");
+  if (localAiRefreshBtn) {
+    localAiRefreshBtn.addEventListener("click", () => loadLocalAiAdvisorLive());
+  }
+
+  const localAiPreviewBtn = $("cc-local-ai-preview-btn");
+  if (localAiPreviewBtn) {
+    localAiPreviewBtn.addEventListener("click", async () => {
+      const sel = $("cc-local-ai-profile-select");
+      const profile = sel ? String(sel.value || "auto") : "auto";
+      try {
+        const res = await fetchJson("/api/ai/profile/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile }),
+        });
+        localAiPendingToken = String((res && res.confirm_token) || "");
+        localAiPendingProfile = String((res && res.profile) || profile);
+        const confirmBtn = $("cc-local-ai-confirm-btn");
+        if (confirmBtn) confirmBtn.hidden = !localAiPendingToken;
+        showStatus("cc-local-ai-status", String((res && res.summary) || "Preview ready."), false);
+      } catch (err) {
+        showStatus("cc-local-ai-status", "Preview failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const localAiConfirmBtn = $("cc-local-ai-confirm-btn");
+  if (localAiConfirmBtn) {
+    localAiConfirmBtn.addEventListener("click", async () => {
+      if (!localAiPendingToken) return;
+      try {
+        const res = await fetchJson("/api/ai/profile/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile: localAiPendingProfile, confirm_token: localAiPendingToken }),
+        });
+        localAiPendingToken = "";
+        localAiConfirmBtn.hidden = true;
+        showStatus("cc-local-ai-status", String((res && res.summary) || "Profile updated."), false);
+        await loadLocalAiAdvisorLive();
+      } catch (err) {
+        showStatus("cc-local-ai-status", "Apply failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const localAiUndoBtn = $("cc-local-ai-undo-btn");
+  if (localAiUndoBtn) {
+    localAiUndoBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/ai/profile/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        localAiPendingToken = "";
+        const confirmBtn = $("cc-local-ai-confirm-btn");
+        if (confirmBtn) confirmBtn.hidden = true;
+        showStatus("cc-local-ai-status", String((res && res.summary) || "Profile restored."), false);
+        await loadLocalAiAdvisorLive();
+      } catch (err) {
+        showStatus("cc-local-ai-status", "Undo failed: " + String((err && err.message) || err), true);
       }
     });
   }

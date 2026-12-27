@@ -1715,6 +1715,30 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="models" aria-label="Hardware Profile, Model Scout and Voice Settings" hidden>
+      <div class="cc-section" id="cc-local-ai-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Local AI &amp; Model Readiness</h3>
+          <span class="badge cc-badge-ok" id="cc-local-ai-tier-badge">LOCAL &middot; READY</span>
+        </div>
+        <p class="cc-meta" id="cc-local-ai-summary">Open this tab to check hardware-fit recommendations, local model &amp; voice readiness, and Knowledge Continuity across model upgrades.</p>
+        <p class="cc-meta" id="cc-local-ai-continuity"></p>
+        <div class="cc-app-row">
+          <select id="cc-local-ai-profile-select" class="cc-input" aria-label="Local AI speed and quality profile">
+            <option value="auto">Auto (Match Hardware Tier)</option>
+            <option value="light-fast">Light-Fast (1B-3B compact)</option>
+            <option value="balanced">Balanced (3B-8B everyday)</option>
+            <option value="deep-quality">Deep-Quality (7B-32B)</option>
+            <option value="paused">Paused (Local OS only)</option>
+          </select>
+          <button type="button" id="cc-local-ai-refresh-btn" class="mini-btn">Refresh</button>
+          <button type="button" id="cc-local-ai-preview-btn" class="glass-bar-submit">Preview Profile</button>
+          <button type="button" id="cc-local-ai-confirm-btn" class="glass-bar-submit" hidden>Confirm Profile</button>
+          <button type="button" id="cc-local-ai-undo-btn" class="mini-btn">Undo Profile</button>
+        </div>
+        <div id="cc-local-ai-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-local-ai-details"><p class="cc-empty">Open Models &amp; Voice to inspect local AI readiness.</p></div>
+      </div>
+
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Hardware Tier &amp; Autopilot</h3>

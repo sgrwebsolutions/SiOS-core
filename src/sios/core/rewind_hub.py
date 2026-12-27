@@ -18,6 +18,7 @@ plain-English timeline so users never have to remember which tool made a change:
   14. focus_shield     (SIOS_HOME/focus_state.json active session)
   15. session_continuity (SIOS_HOME/session_continuity.json undo history)
   16. trust_center (SIOS_HOME/trust_center.json offline lockdown undo history)
+  17. local_ai_advisor (SIOS_HOME/local_ai_advisor.json AI profile undo history)
 
 Security invariants:
 - Strictly read-only timeline listing (never creates files or fabricates items).
@@ -61,6 +62,7 @@ SOURCE_LABELS: dict[str, str] = {
     "focus_shield": "Focus Shield",
     "session_continuity": "Session Continuity",
     "trust_center": "Trust & Lockdown",
+    "local_ai_advisor": "Local AI Profile",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -625,6 +627,36 @@ def _collect_trust_center(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_local_ai_advisor(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "local_ai_advisor.json")
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("undo_records")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict) or item.get("undone"):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        ts = str(item.get("timestamp") or "")
+        summary = str(item.get("summary") or "Local AI profile change").strip()
+        out.append(
+            {
+                "entry_id": f"ai-{uid}",
+                "source": "local_ai_advisor",
+                "source_label": SOURCE_LABELS["local_ai_advisor"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": True,
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -651,6 +683,7 @@ def list_rewind_timeline(
         _collect_focus_shield,
         _collect_session_continuity,
         _collect_trust_center,
+        _collect_local_ai_advisor,
     )
     items: list[dict[str, Any]] = []
     for collect_fn in collectors:
@@ -854,6 +887,10 @@ def _dispatch_subsystem_undo(
         from sios.core.trust_center import undo_lockdown
 
         return undo_lockdown(undo_id=bid or None, sios_home=base)
+    if src == "local_ai_advisor":
+        from sios.core.local_ai_advisor import undo_model_profile
+
+        return undo_model_profile(undo_id=bid or None, sios_home=base)
     return None
 
 

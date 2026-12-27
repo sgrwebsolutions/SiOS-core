@@ -2247,6 +2247,47 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_local_ai_advisor(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\b(?:ants|hive)\b", low):
+        return None
+    m_prof = re.search(
+        r"\bswitch\s+(?:local\s+)?ai\s+profile\s+(?:to\s+)?([a-z0-9_-]+)\b",
+        low,
+    )
+    if m_prof:
+        from sios.core.local_ai_advisor import preview_model_profile
+
+        prev = preview_model_profile(m_prof.group(1), sios_home=base_dir)
+        return _result(
+            str(prev.get("summary") or prev.get("error") or "Local AI profile preview ready."),
+            "local_ai_profile_preview",
+            "models",
+            {
+                "read_only": True,
+                "mutated": False,
+                "preview": prev,
+            },
+        )
+    if re.search(
+        r"\b(?:how\s+is\s+my\s+local\s+ai|which\s+model\s+fits\s+my\s+pc|check\s+(?:my\s+)?(?:local\s+)?ai\s+readiness|local\s+ai\s+readiness|model\s+readiness|knowledge\s+continuity)\b",
+        low,
+    ):
+        from sios.core.local_ai_advisor import assess_local_ai_readiness
+
+        report = assess_local_ai_readiness(sios_home=base_dir)
+        return _result(
+            str(report.get("plain_summary") or "Local AI readiness checked."),
+            "local_ai_readiness",
+            "models",
+            {
+                "read_only": True,
+                "mutated": False,
+                "local_ai_readiness": report,
+            },
+        )
+    return None
+
+
 def _route_trust_center(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(r"\b(?:ants|hive)\b", low):
         return None
@@ -2505,6 +2546,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_compound_orchestrator,
     _route_command_palette,
+    _route_local_ai_advisor,
     _route_trust_center,
     _route_personal_recipes,
     _route_smart_home_hub,

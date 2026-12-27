@@ -2450,6 +2450,50 @@ def cmd_run_recipe(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_ai_ready(args: argparse.Namespace) -> int:
+    """Assess local AI readiness, hardware fit, and Knowledge Continuity (ADR 0129)."""
+    from sios.core.local_ai_advisor import assess_local_ai_readiness
+
+    res = assess_local_ai_readiness()
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+        return 0
+    _print(str(res.get("plain_summary") or "Local AI readiness checked."))
+    _print(f"  Tier: {res.get('hardware_tier')} | Recommended: {res.get('recommended_profile')} | Active: {res.get('active_profile')}")
+    _print(f"  Models: {res.get('recommended_model_tier')}")
+    _print(f"  Voice : {res.get('recommended_voice_tier')}")
+    kc = res.get("knowledge_continuity") or {}
+    _print(f"  Knowledge Continuity: {kc.get('guarantee', '')}")
+    return 0
+
+
+def cmd_ai_profile(args: argparse.Namespace) -> int:
+    """Preview, apply, or undo a local AI profile switch (ADR 0129)."""
+    from sios.core.local_ai_advisor import (
+        apply_model_profile,
+        assess_local_ai_readiness,
+        preview_model_profile,
+        undo_model_profile,
+    )
+
+    if getattr(args, "undo", False):
+        res = undo_model_profile()
+    elif getattr(args, "profile", None):
+        profile = str(args.profile)
+        if getattr(args, "confirm_token", None) and not getattr(args, "preview", False):
+            res = apply_model_profile(profile, confirm_token=str(args.confirm_token))
+        else:
+            res = preview_model_profile(profile)
+    else:
+        res = assess_local_ai_readiness()
+
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    _print(str(res.get("summary") or res.get("plain_summary") or res.get("error") or "Done."))
+    return 0 if res.get("ok") else 1
+
+
 def cmd_trust_proof(args: argparse.Namespace) -> int:
     """Run verifiable local Trust & Privacy Proof checks (ADR 0128)."""
     from sios.core.trust_center import build_trust_proof, export_trust_receipt_text
@@ -3395,6 +3439,18 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_run_recipe.add_argument("--confirm-token", dest="confirm_token", help="Single-use confirmation token for mutating recipes")
     p_run_recipe.add_argument("--json", action="store_true", help="Output JSON")
     p_run_recipe.set_defaults(func=cmd_run_recipe)
+
+    p_ai_ready = sub.add_parser("ai-ready", help="Check local AI readiness, hardware fit, and Knowledge Continuity")
+    p_ai_ready.add_argument("--json", action="store_true", help="Output JSON")
+    p_ai_ready.set_defaults(func=cmd_ai_ready)
+
+    p_ai_prof = sub.add_parser("ai-profile", help="Preview, apply, or undo local AI speed/quality profile")
+    p_ai_prof.add_argument("profile", nargs="?", help="auto, light-fast, balanced, deep-quality, or paused")
+    p_ai_prof.add_argument("--preview", action="store_true", help="Preview profile change and issue confirm token")
+    p_ai_prof.add_argument("--confirm-token", dest="confirm_token", help="Single-use confirmation token to apply profile")
+    p_ai_prof.add_argument("--undo", action="store_true", help="Undo the last AI profile change")
+    p_ai_prof.add_argument("--json", action="store_true", help="Output JSON")
+    p_ai_prof.set_defaults(func=cmd_ai_profile)
 
     p_trust = sub.add_parser("trust-proof", help="Run verifiable local Trust & Privacy Proof checks (SHA-256)")
     p_trust.add_argument("--receipt", action="store_true", help="Output plain-English verifiable receipt text")
