@@ -1334,6 +1334,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_checkup_get(path)
             or self._handle_focus_convert_get(path)
             or self._handle_clip_doc_get(path, query)
+            or self._handle_notes_dupes_get(path, query)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1468,6 +1469,74 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.clip_doc_api import post_doc_export_run_api
 
             status, payload = post_doc_export_run_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_notes_dupes_get(self, path: str, query: str) -> bool:
+        if path == "/api/notes":
+            from sios.ui.notes_dupes_api import get_notes_api
+
+            status, payload = get_notes_api(self.bridge.base_dir, query)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_notes_dupes_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/notes/add":
+            from sios.ui.notes_dupes_api import post_notes_add_api
+
+            status, payload = post_notes_add_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/notes/toggle":
+            from sios.ui.notes_dupes_api import post_notes_toggle_api
+
+            status, payload = post_notes_toggle_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/notes/delete":
+            from sios.ui.notes_dupes_api import post_notes_delete_api
+
+            status, payload = post_notes_delete_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/notes/undo":
+            from sios.ui.notes_dupes_api import post_notes_undo_api
+
+            status, payload = post_notes_undo_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/duplicates/scan":
+            from sios.ui.notes_dupes_api import post_duplicates_scan_api
+
+            status, payload = post_duplicates_scan_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/duplicates/preview":
+            from sios.ui.notes_dupes_api import post_duplicates_preview_api
+
+            status, payload = post_duplicates_preview_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/duplicates/trash":
+            from sios.ui.notes_dupes_api import post_duplicates_trash_api
+
+            status, payload = post_duplicates_trash_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/duplicates/undo":
+            from sios.ui.notes_dupes_api import post_duplicates_undo_api
+
+            status, payload = post_duplicates_undo_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
             self._send_json(status, payload)
@@ -2453,6 +2522,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_habits_catchup_post(path, data)
             or self._handle_focus_convert_post(path, data)
             or self._handle_clip_doc_post(path, data)
+            or self._handle_notes_dupes_post(path, data)
         )
 
     def do_POST(self) -> None:

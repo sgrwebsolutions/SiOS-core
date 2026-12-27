@@ -3455,7 +3455,7 @@
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
@@ -7892,6 +7892,323 @@
         setDocStatus("Done! Original document untouched.", false);
       } catch (err) {
         setDocStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+
+  // ---------- Upgrade 43: Everyday Notes & Reminders + Smart Duplicate File Finder ----------
+  let lastDupesScanPaths = [];
+  let lastDupesConfirmToken = "";
+
+  function setNotesStatus(msg, isError) {
+    const st = $("cc-notes-status");
+    if (!st) return;
+    st.textContent = msg;
+    st.className = "cc-status-msg" + (isError ? " err" : "");
+    st.hidden = !msg;
+  }
+
+  function renderQuickNotes(data) {
+    const box = $("cc-quick-notes-box");
+    const badge = $("cc-quick-notes-badge");
+    if (!box) return;
+    const openCount = Number((data && data.open_count) || 0);
+    if (badge) {
+      badge.textContent = String(openCount) + " open";
+      badge.className = "badge " + (openCount > 0 ? "on" : "off");
+    }
+    const notes = (data && Array.isArray(data.notes)) ? data.notes : [];
+    const frag = document.createDocumentFragment();
+    if (!notes.length) {
+      frag.appendChild(el("p", "cc-empty", String((data && data.summary) || "No local notes right now.")));
+      box.replaceChildren(frag);
+      return;
+    }
+    const list = el("div", "cc-list");
+    for (const note of notes.slice(0, 20)) {
+      const row = el("div", "cc-item-row");
+      const main = el("div", "cc-item-main");
+      const prefix = (note.done ? "[Done] " : "") + (note.pinned ? "[Pinned] " : "");
+      main.appendChild(el("p", "", prefix + String(note.text || "")));
+      const metaParts = [];
+      if (note.tag) metaParts.push("#" + String(note.tag));
+      if (note.due_label) metaParts.push("Due: " + String(note.due_label));
+      if (note.created_at) metaParts.push(String(note.created_at));
+      if (metaParts.length) main.appendChild(el("span", "cc-meta", metaParts.join(" · ")));
+      row.appendChild(main);
+
+      const actions = el("div", "cc-item-actions");
+      const doneBtn = el("button", "mini-btn", note.done ? "Reopen" : "Done");
+      doneBtn.type = "button";
+      doneBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/notes/toggle", {
+            method: "POST",
+            body: JSON.stringify({ note_id: note.id, action: "done" }),
+          });
+          setNotesStatus(String(res.summary || "Updated note."), !res.ok);
+          await loadQuickNotesLive();
+        } catch (err) {
+          setNotesStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+      actions.appendChild(doneBtn);
+
+      const pinBtn = el("button", "mini-btn", note.pinned ? "Unpin" : "Pin");
+      pinBtn.type = "button";
+      pinBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/notes/toggle", {
+            method: "POST",
+            body: JSON.stringify({ note_id: note.id, action: "pin" }),
+          });
+          setNotesStatus(String(res.summary || "Updated pin."), !res.ok);
+          await loadQuickNotesLive();
+        } catch (err) {
+          setNotesStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+      actions.appendChild(pinBtn);
+
+      const delBtn = el("button", "mini-btn", "Delete");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/notes/delete", {
+            method: "POST",
+            body: JSON.stringify({ note_id: note.id }),
+          });
+          setNotesStatus(String(res.summary || "Removed note."), !res.ok);
+          await loadQuickNotesLive();
+        } catch (err) {
+          setNotesStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+      actions.appendChild(delBtn);
+
+      row.appendChild(actions);
+      list.appendChild(row);
+    }
+    frag.appendChild(list);
+    box.replaceChildren(frag);
+  }
+
+  async function loadQuickNotesLive() {
+    const searchEl = $("cc-notes-search-input");
+    const doneEl = $("cc-notes-include-done");
+    const params = new URLSearchParams();
+    const q = searchEl ? String(searchEl.value || "").trim() : "";
+    if (q) params.set("q", q);
+    if (doneEl && doneEl.checked) params.set("include_done", "1");
+    const qs = params.toString();
+    const url = qs ? "/api/notes?" + qs : "/api/notes";
+    try {
+      const data = await fetchJson(url);
+      renderQuickNotes(data);
+    } catch (err) {
+      setNotesStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  const notesSearchInput = $("cc-notes-search-input");
+  if (notesSearchInput) {
+    notesSearchInput.addEventListener("input", () => { loadQuickNotesLive(); });
+  }
+  const notesIncludeDone = $("cc-notes-include-done");
+  if (notesIncludeDone) {
+    notesIncludeDone.addEventListener("change", () => { loadQuickNotesLive(); });
+  }
+  const notesAddBtn = $("cc-notes-add-btn");
+  if (notesAddBtn) {
+    notesAddBtn.addEventListener("click", async () => {
+      const textEl = $("cc-notes-text-input");
+      const tagEl = $("cc-notes-tag-input");
+      const dueEl = $("cc-notes-due-input");
+      const text = textEl ? String(textEl.value || "").trim() : "";
+      if (!text) {
+        setNotesStatus("Write a note or reminder first.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/notes/add", {
+          method: "POST",
+          body: JSON.stringify({
+            text,
+            tag: tagEl ? String(tagEl.value || "").trim() : "",
+            due_label: dueEl ? String(dueEl.value || "").trim() : "",
+          }),
+        });
+        if (res.ok) {
+          if (textEl) textEl.value = "";
+          if (tagEl) tagEl.value = "";
+          if (dueEl) dueEl.value = "";
+        }
+        setNotesStatus(String(res.summary || res.error || "Saved."), !res.ok);
+        await loadQuickNotesLive();
+      } catch (err) {
+        setNotesStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+  const notesUndoBtn = $("cc-notes-undo-btn");
+  if (notesUndoBtn) {
+    notesUndoBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/notes/undo", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        setNotesStatus(String(res.summary || res.error || "Restored."), !res.ok);
+        await loadQuickNotesLive();
+      } catch (err) {
+        setNotesStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  function setDupesStatus(msg, isError) {
+    const st = $("cc-dupes-status");
+    if (!st) return;
+    st.textContent = msg;
+    st.className = "cc-status-msg" + (isError ? " err" : "");
+    st.hidden = !msg;
+  }
+
+  function renderDupesBox(groups, summaryText) {
+    const box = $("cc-dupes-result-box");
+    const badge = $("cc-dupes-badge");
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    frag.appendChild(el("p", "cc-meta", String(summaryText || "")));
+    if (badge) {
+      badge.textContent = groups.length ? String(groups.length) + " groups" : "clean";
+      badge.className = "badge " + (groups.length ? "on" : "off");
+    }
+    if (groups.length) {
+      const list = el("div", "cc-list");
+      for (const grp of groups.slice(0, 12)) {
+        const row = el("div", "cc-item-row");
+        const main = el("div", "cc-item-main");
+        main.appendChild(el("p", "", "Keep: " + String(grp.keep_path || "") + " (" + String(grp.size_human || "") + ")"));
+        const extras = Array.isArray(grp.duplicate_paths) ? grp.duplicate_paths : [];
+        main.appendChild(el("span", "cc-meta", "Extra copies (" + String(extras.length) + "): " + extras.join(", ")));
+        row.appendChild(main);
+        list.appendChild(row);
+      }
+      frag.appendChild(list);
+    }
+    box.replaceChildren(frag);
+  }
+
+  const dupesScanBtn = $("cc-dupes-scan-btn");
+  if (dupesScanBtn) {
+    dupesScanBtn.addEventListener("click", async () => {
+      const folderEl = $("cc-dupes-folder-input");
+      const previewBtn = $("cc-dupes-preview-btn");
+      const trashBtn = $("cc-dupes-trash-btn");
+      const folderPath = folderEl ? String(folderEl.value || "").trim() : "";
+      lastDupesConfirmToken = "";
+      if (trashBtn) trashBtn.hidden = true;
+      setDupesStatus("Scanning allowlisted folders for exact duplicates...", false);
+      try {
+        const res = await fetchJson("/api/duplicates/scan", {
+          method: "POST",
+          body: JSON.stringify(folderPath ? { folder_path: folderPath } : {}),
+        });
+        if (!res.ok) {
+          lastDupesScanPaths = [];
+          if (previewBtn) previewBtn.hidden = true;
+          setDupesStatus(String(res.error || "Scan refused."), true);
+          return;
+        }
+        const groups = Array.isArray(res.groups) ? res.groups : [];
+        lastDupesScanPaths = [];
+        for (const g of groups) {
+          for (const p of (Array.isArray(g.duplicate_paths) ? g.duplicate_paths : [])) {
+            lastDupesScanPaths.push(String(p));
+          }
+        }
+        if (previewBtn) previewBtn.hidden = lastDupesScanPaths.length === 0;
+        renderDupesBox(groups, String(res.summary || "Scan complete."));
+        setDupesStatus("Read-only scan complete.", false);
+      } catch (err) {
+        setDupesStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const dupesPreviewBtn = $("cc-dupes-preview-btn");
+  if (dupesPreviewBtn) {
+    dupesPreviewBtn.addEventListener("click", async () => {
+      const trashBtn = $("cc-dupes-trash-btn");
+      if (!lastDupesScanPaths.length) {
+        setDupesStatus("Run a scan first.", true);
+        return;
+      }
+      setDupesStatus("Verifying last-copy protection...", false);
+      try {
+        const res = await fetchJson("/api/duplicates/preview", {
+          method: "POST",
+          body: JSON.stringify({ paths: lastDupesScanPaths }),
+        });
+        if (!res.ok) {
+          lastDupesConfirmToken = "";
+          if (trashBtn) trashBtn.hidden = true;
+          setDupesStatus(String(res.error || "Preview refused."), true);
+          return;
+        }
+        lastDupesConfirmToken = String(res.confirm_token || "");
+        if (trashBtn) trashBtn.hidden = !lastDupesConfirmToken;
+        setDupesStatus(String(res.summary || "Preview ready. Click Move Extras to Trash."), false);
+      } catch (err) {
+        setDupesStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const dupesTrashBtn = $("cc-dupes-trash-btn");
+  if (dupesTrashBtn) {
+    dupesTrashBtn.addEventListener("click", async () => {
+      if (!lastDupesConfirmToken) {
+        setDupesStatus("Preview safe cleanup first.", true);
+        return;
+      }
+      setDupesStatus("Moving extra duplicates to reversible SiOS trash...", false);
+      try {
+        const res = await fetchJson("/api/duplicates/trash", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastDupesConfirmToken }),
+        });
+        lastDupesConfirmToken = "";
+        dupesTrashBtn.hidden = true;
+        if (!res.ok) {
+          setDupesStatus(String(res.error || "Cleanup failed."), true);
+          return;
+        }
+        lastDupesScanPaths = [];
+        const previewBtn = $("cc-dupes-preview-btn");
+        if (previewBtn) previewBtn.hidden = true;
+        renderDupesBox([], String(res.summary || "Moved duplicates to reversible trash."));
+        setDupesStatus("Done! You can restore them anytime with Undo Last Cleanup.", false);
+      } catch (err) {
+        setDupesStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const dupesUndoBtn = $("cc-dupes-undo-btn");
+  if (dupesUndoBtn) {
+    dupesUndoBtn.addEventListener("click", async () => {
+      setDupesStatus("Restoring last duplicate cleanup batch...", false);
+      try {
+        const res = await fetchJson("/api/duplicates/undo", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        setDupesStatus(String(res.summary || res.error || "Undo finished."), !res.ok);
+      } catch (err) {
+        setDupesStatus(String(err && err.message ? err.message : err), true);
       }
     });
   }

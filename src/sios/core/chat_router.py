@@ -1974,6 +1974,86 @@ def _route_clipboard_and_doc_reader(
     return None
 
 
+def _route_notes_and_duplicates(
+    text: str, low: str, base_dir: Path
+) -> ChatRouteResult | None:
+    """Read-only plain-English intents for Everyday Notes & Reminders and Duplicate Finder (ADR 0117)."""
+    m_note_search = re.search(
+        r"\b(?:search|find)\s+(?:my\s+)?(?:notes?|reminders?)\s+(?:for\s+)?(.+)$",
+        text,
+        re.I,
+    )
+    if m_note_search:
+        from sios.core.quick_notes import list_notes
+
+        q = m_note_search.group(1).strip().strip("'\"?!")
+        res = list_notes(query=q, include_done=True, sios_home=base_dir)
+        notes = res.get("notes") or []
+        if notes:
+            snippets = "; ".join(str(n.get("text") or "")[:60] for n in notes[:3])
+            reply = (
+                f"{res.get('summary', '')} Top match(es): {snippets}. "
+                "Open Rewind & Focus -> Everyday Notes & Reminders to manage them."
+            )
+        else:
+            reply = (
+                f"No local notes matched '{q}'. "
+                "Open Rewind & Focus -> Everyday Notes & Reminders or run `sios note add --text ...`."
+            )
+        return _result(
+            reply,
+            "notes_search",
+            "rewind",
+            {"read_only": True, "mutated": False, "notes": res},
+        )
+
+    if re.search(
+        r"\b(?:show|list|view|open|check)\s+(?:my\s+)?(?:quick\s+)?(?:notes?|reminders?)\b|\bmy\s+(?:notes?|reminders?)\b",
+        low,
+    ):
+        from sios.core.quick_notes import list_notes
+
+        res = list_notes(sios_home=base_dir)
+        notes = res.get("notes") or []
+        if notes:
+            snippets = "; ".join(str(n.get("text") or "")[:60] for n in notes[:3])
+            reply = (
+                f"{res.get('summary', '')} Recent: {snippets}. "
+                "Open Rewind & Focus -> Everyday Notes & Reminders for the full list."
+            )
+        else:
+            reply = (
+                f"{res.get('summary', '')} "
+                "Open Rewind & Focus -> Everyday Notes & Reminders or run `sios note add --text ...`."
+            )
+        return _result(
+            reply,
+            "notes_list",
+            "rewind",
+            {"read_only": True, "mutated": False, "notes": res},
+        )
+
+    if re.search(
+        r"\b(?:find|check\s+for|scan\s+for|look\s+for|search\s+for)\s+(?:any\s+)?duplicate(?:\s+files?)?\b|\bduplicate\s+files?\b",
+        low,
+    ):
+        from sios.core.duplicate_finder import scan_duplicates
+
+        res = scan_duplicates(sios_home=base_dir)
+        reply = (
+            f"{res.get('summary', '')} "
+            "Open Files -> Smart Duplicate File Finder to review groups or preview reversible cleanup."
+        )
+        return _result(
+            reply,
+            "duplicates_scan",
+            "files",
+            {"read_only": True, "mutated": False, "duplicates": res},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1986,6 +2066,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_os_checkup,
     _route_focus_and_converter,
     _route_clipboard_and_doc_reader,
+    _route_notes_and_duplicates,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,

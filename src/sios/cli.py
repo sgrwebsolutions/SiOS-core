@@ -983,6 +983,97 @@ def cmd_read_doc(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_note(args: argparse.Namespace) -> int:
+    """Plain-English Everyday Notes & Reminders — list, add, done, delete, or undo (ADR 0117)."""
+    from sios.core.quick_notes import (
+        add_note,
+        delete_note,
+        list_notes,
+        toggle_note_done,
+        toggle_note_pin,
+        undo_delete_note,
+    )
+
+    action = str(getattr(args, "action", None) or "list").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    if action == "add":
+        res = add_note(
+            str(getattr(args, "text", None) or ""),
+            tag=str(getattr(args, "tag", None) or ""),
+            due_label=str(getattr(args, "due", None) or ""),
+            pinned=bool(getattr(args, "pinned", False)),
+        )
+    elif action == "done":
+        res = toggle_note_done(str(getattr(args, "note_id", None) or ""))
+    elif action == "pin":
+        res = toggle_note_pin(str(getattr(args, "note_id", None) or ""))
+    elif action == "delete":
+        res = delete_note(str(getattr(args, "note_id", None) or ""))
+    elif action == "undo":
+        nid = str(getattr(args, "note_id", None) or "").strip() or None
+        res = undo_delete_note(note_id=nid)
+    else:
+        res = list_notes(
+            query=str(getattr(args, "query", None) or ""),
+            tag=str(getattr(args, "tag", None) or ""),
+            include_done=bool(getattr(args, "include_done", False)),
+        )
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Notes command failed')}")
+        return 1
+    _print(str(res.get("summary") or ""))
+    if action == "list":
+        for n in res.get("notes") or []:
+            mark = "[x]" if n.get("done") else "[ ]"
+            pin = "[PIN] " if n.get("pinned") else ""
+            due = f" (due: {n.get('due_label')})" if n.get("due_label") else ""
+            _print(f"  {mark} {pin}{n.get('id')}: {n.get('text')}{due}")
+    return 0
+
+
+def cmd_dupes(args: argparse.Namespace) -> int:
+    """Smart Duplicate File Finder with Reversible Cleanup — scan, preview, trash, or undo (ADR 0117)."""
+    from sios.core.duplicate_finder import (
+        execute_trash_duplicates,
+        preview_trash_duplicates,
+        scan_duplicates,
+        undo_trash_duplicates,
+    )
+
+    action = str(getattr(args, "action", None) or "scan").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    if action == "preview":
+        paths = list(getattr(args, "paths", None) or [])
+        res = preview_trash_duplicates(paths)
+    elif action == "trash":
+        res = execute_trash_duplicates(str(getattr(args, "token", None) or ""))
+    elif action == "undo":
+        bid = str(getattr(args, "batch_id", None) or "").strip() or None
+        res = undo_trash_duplicates(batch_id=bid)
+    else:
+        folder = str(getattr(args, "folder", None) or "").strip() or None
+        res = scan_duplicates(
+            folder_path=folder,
+            max_files=int(getattr(args, "max_files", 2000)),
+        )
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Duplicate finder command failed')}")
+        return 1
+    _print(str(res.get("summary") or ""))
+    if action == "scan":
+        for grp in (res.get("groups") or [])[:10]:
+            _print(f"  Keep: {grp.get('keep_path')} ({grp.get('size_human')}, {len(grp.get('duplicate_paths') or [])} extra)")
+    return 0
+
+
 def cmd_safe_share(args: argparse.Namespace) -> int:
     """Safe Share Privacy Scrubber — inspect photo metadata, make a clean copy, or undo (ADR 0113)."""
     from sios.core.safe_share import (
@@ -2726,6 +2817,28 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_rdoc.add_argument("--max-chars", type=int, default=50000)
     p_rdoc.add_argument("--json", action="store_true")
     p_rdoc.set_defaults(func=cmd_read_doc)
+
+    p_note = sub.add_parser("note", help="Everyday Notes & Reminders (list, add, done, delete, undo)")
+    p_note.add_argument("action", nargs="?", default="list", choices=["list", "add", "done", "pin", "delete", "undo"])
+    p_note.add_argument("--text", default="", help="Note text for add")
+    p_note.add_argument("--tag", default="", help="Optional tag for add or list filter")
+    p_note.add_argument("--due", default="", help="Optional reminder due label")
+    p_note.add_argument("--pinned", action="store_true", help="Pin note on add")
+    p_note.add_argument("--query", "-q", default="", help="Search filter for list")
+    p_note.add_argument("--include-done", action="store_true", help="Include completed notes in list")
+    p_note.add_argument("--id", dest="note_id", default="", help="Note id for done/pin/delete/undo")
+    p_note.add_argument("--json", action="store_true")
+    p_note.set_defaults(func=cmd_note)
+
+    p_dupes = sub.add_parser("dupes", help="Smart Duplicate File Finder with Reversible Cleanup (scan, preview, trash, undo)")
+    p_dupes.add_argument("action", nargs="?", default="scan", choices=["scan", "preview", "trash", "undo"])
+    p_dupes.add_argument("--folder", default="", help="Allowlisted folder to scan")
+    p_dupes.add_argument("--max-files", type=int, default=2000, help="Maximum files to scan (up to 2000)")
+    p_dupes.add_argument("--path", dest="paths", action="append", default=[], help="Duplicate file path for preview (repeatable)")
+    p_dupes.add_argument("--token", default="", help="Single-use confirm_token for trash")
+    p_dupes.add_argument("--batch-id", default="", help="Batch id for undo (optional, defaults to latest)")
+    p_dupes.add_argument("--json", action="store_true")
+    p_dupes.set_defaults(func=cmd_dupes)
 
 
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")

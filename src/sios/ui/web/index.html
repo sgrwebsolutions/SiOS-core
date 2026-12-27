@@ -1123,6 +1123,25 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-doc-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-doc-result-box"><p class="cc-empty">Enter a document path inside your standard user folders to inspect it offline.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-dupes-finder-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Smart Duplicate File Finder</h3>
+          <span class="badge off" id="cc-dupes-badge">safe</span>
+        </div>
+        <p class="cc-meta">Find exact duplicate files across your standard user folders. Last-copy protection ensures at least one copy always stays untouched, and cleanup is 100% reversible.</p>
+        <div class="cc-app-row">
+          <input id="cc-dupes-folder-input" class="cc-input" type="text" placeholder="Optional folder (leave blank to scan Desktop, Documents, Downloads, Pictures, Music, Videos)" aria-label="Optional folder to scan for duplicate files" autocomplete="off">
+        </div>
+        <div class="cc-actions-row" style="margin-top:8px;">
+          <button type="button" id="cc-dupes-scan-btn" class="glass-bar-submit">Scan for Duplicates</button>
+          <button type="button" id="cc-dupes-preview-btn" class="mini-btn" hidden>Preview Safe Cleanup</button>
+          <button type="button" id="cc-dupes-trash-btn" class="mini-btn" hidden>Move Extras to Trash</button>
+          <button type="button" id="cc-dupes-undo-btn" class="mini-btn">Undo Last Cleanup</button>
+        </div>
+        <div id="cc-dupes-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-dupes-result-box"><p class="cc-empty">Click Scan for Duplicates to check your folders offline.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="rewind" aria-label="Rewind, Focus Modes and Automations" hidden>
@@ -1455,6 +1474,31 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-clip-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-clip-vault-box"><p class="cc-empty">Open Rewind &amp; Focus to view your local clipboard history.</p></div>
+      </div>
+
+      <div class="cc-section" id="cc-quick-notes-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Everyday Notes &amp; Reminders</h3>
+          <span class="badge off" id="cc-quick-notes-badge">local</span>
+        </div>
+        <p class="cc-meta">100% offline quick notes and reminders stored privately on this PC. Deleted notes can always be restored with Undo.</p>
+        <div class="cc-app-row">
+          <input id="cc-notes-search-input" class="cc-input" type="text" placeholder="Search notes or reminders..." aria-label="Search local notes" autocomplete="off">
+          <label class="cc-meta" style="display:flex;align-items:center;gap:4px;white-space:nowrap;">
+            <input id="cc-notes-include-done" type="checkbox"> Show done
+          </label>
+        </div>
+        <div class="cc-app-row" style="margin-top:8px;">
+          <input id="cc-notes-text-input" class="cc-input" type="text" placeholder="Write a quick note or reminder..." aria-label="New note text" autocomplete="off">
+          <input id="cc-notes-tag-input" class="cc-input" style="max-width:120px;" type="text" placeholder="Tag" aria-label="Optional note tag" autocomplete="off">
+          <input id="cc-notes-due-input" class="cc-input" style="max-width:140px;" type="text" placeholder="Due (e.g. Friday)" aria-label="Optional reminder due label" autocomplete="off">
+          <button type="button" id="cc-notes-add-btn" class="glass-bar-submit">Add</button>
+        </div>
+        <div class="cc-actions-row" style="margin-top:8px;">
+          <button type="button" id="cc-notes-undo-btn" class="mini-btn">Undo Delete</button>
+        </div>
+        <div id="cc-notes-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-quick-notes-box"><p class="cc-empty">Open Rewind &amp; Focus to view your local notes and reminders.</p></div>
       </div>
     </section>
 
