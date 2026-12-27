@@ -529,6 +529,28 @@ def cmd_explain(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_find(args: argparse.Namespace) -> int:
+    """Plain-English everyday file finder strictly inside safe user folders (ADR 0106, lazy-imported)."""
+    from sios.core.human_finder import find_human_files
+
+    parts = list(getattr(args, "query", None) or [])
+    query = " ".join(str(p) for p in parts).strip()
+    limit = int(getattr(args, "limit", 10) or 10)
+    as_json = bool(getattr(args, "json", False))
+
+    res = find_human_files(query, limit=limit)
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    _print(str(res.get("summary") or res.get("message") or ""))
+    for m in res.get("matches") or []:
+        _print(
+            f"  - {m['name']} ({m['folder']} • {m['size_human']} • {m['modified_human']}) -> {m['next_step']}"
+        )
+    return 0 if res.get("ok") else 1
+
+
 def cmd_fix(args: argparse.Namespace) -> int:
     """Plain-English Fix-It troubleshooter (ADR 0104, lazy-imported)."""
     from sios.core.troubleshooter import diagnose
@@ -1642,6 +1664,12 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_explain = sub.add_parser("explain", help="Plain-English summary of what your PC is doing right now")
     p_explain.add_argument("--json", action="store_true", help="Output JSON")
     p_explain.set_defaults(func=cmd_explain)
+
+    p_find = sub.add_parser("find", help="Find everyday files in plain English inside safe user folders")
+    p_find.add_argument("query", nargs="+", help="Plain-English query, e.g. 'find the pdf I downloaded this week'")
+    p_find.add_argument("--limit", type=int, default=10, help="Maximum matches to return (1-50)")
+    p_find.add_argument("--json", action="store_true", help="Output JSON")
+    p_find.set_defaults(func=cmd_find)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

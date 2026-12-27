@@ -886,6 +886,9 @@
     try {
       const data = await fetchJson("/api/workspaces");
       renderWorkspacesState(data);
+      if (typeof renderSmartWorkspaces === "function") {
+        renderSmartWorkspaces(data);
+      }
     } catch (err) {
       renderError(listBox, "Workspaces unavailable", err);
     }
@@ -5378,6 +5381,277 @@
   if (explainRefreshBtn) {
     explainRefreshBtn.addEventListener("click", () => { loadExplainNowLive(); });
   }
+
+  // --- Upgrade 32: Smart Workspaces & Everyday File Finder (ADR 0106, lazy & DOM-safe) ---
+  const pendingWorkspaceDeletes = new Map();
+
+  function setSmartWsStatus(msg, isError) {
+    const box = $("cc-smart-ws-status");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.hidden = !msg;
+    box.className = "cc-status-msg" + (isError ? " err" : " ok");
+  }
+
+  function setHumanFinderStatus(msg, isError) {
+    const box = $("cc-human-finder-status");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.hidden = !msg;
+    box.className = "cc-status-msg" + (isError ? " err" : " ok");
+  }
+
+  function renderSmartWorkspaces(data) {
+    const listBox = $("cc-smart-ws-list");
+    const countBadge = $("cc-smart-ws-count-badge");
+    const undoBtn = $("cc-smart-ws-undo-btn");
+    if (!listBox) return;
+    const items = Array.isArray(data && data.smart_workspaces) ? data.smart_workspaces : [];
+    const lastActive = (data && data.last_active) || "";
+    const canUndo = Boolean(data && data.can_undo);
+    if (countBadge) {
+      countBadge.textContent = String(items.length) + " saved";
+      countBadge.className = "badge" + (items.length ? " ok" : " off");
+    }
+    if (undoBtn) {
+      undoBtn.disabled = !canUndo;
+      undoBtn.title = (data && data.undo_summary) ? String(data.undo_summary) : "Undo last workspace switch";
+    }
+    if (!items.length) {
+      listBox.replaceChildren(el("p", "cc-empty", "No Smart Workspaces saved yet. Save your current moment above."));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    items.forEach((ws) => {
+      const card = el("div", "cc-list-card");
+      const head = el("div", "cc-list-row");
+      const title = el("strong", "", String(ws.name || ""));
+      head.appendChild(title);
+      if (ws.name && ws.name === lastActive) {
+        head.appendChild(badge("last active", "ok"));
+      }
+      card.appendChild(head);
+      if (ws.highlights) {
+        card.appendChild(el("div", "cc-meta", String(ws.highlights)));
+      }
+      if (ws.note) {
+        card.appendChild(el("div", "cc-meta", "Note: " + String(ws.note)));
+      }
+      if (ws.folder_label || ws.folder) {
+        card.appendChild(el("div", "cc-meta", "Folder: " + String(ws.folder_label || ws.folder)));
+      }
+      const actions = el("div", "cc-actions-row");
+      const resumeBtn = el("button", "mini-btn", "Resume");
+      resumeBtn.type = "button";
+      resumeBtn.setAttribute("data-smart-ws-resume", String(ws.name || ""));
+      resumeBtn.addEventListener("click", async () => {
+        await resumeSmartWorkspace(String(ws.name || ""));
+      });
+      actions.appendChild(resumeBtn);
+
+      const wsName = String(ws.name || "");
+      const hasToken = pendingWorkspaceDeletes.has(wsName);
+      const delBtn = el("button", "mini-btn", hasToken ? "Confirm Delete" : "Delete");
+      delBtn.type = "button";
+      delBtn.setAttribute("data-smart-ws-delete", wsName);
+      delBtn.addEventListener("click", async () => {
+        await handleSmartWorkspaceDelete(wsName);
+      });
+      actions.appendChild(delBtn);
+
+      card.appendChild(actions);
+      frag.appendChild(card);
+    });
+    listBox.replaceChildren(frag);
+  }
+
+  async function refreshSmartWorkspacesLive() {
+    try {
+      const data = await fetchJson("/api/workspaces");
+      renderWorkspacesState(data);
+      renderSmartWorkspaces(data);
+    } catch (err) {
+      setSmartWsStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  async function resumeSmartWorkspace(name) {
+    try {
+      const payload = name ? { name } : {};
+      const data = await fetchJson("/api/workspaces/resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (data && data.applied_state && data.applied_state.human_settings && typeof applyHumanSettingsToDocument === "function") {
+        applyHumanSettingsToDocument(data.applied_state.human_settings);
+      }
+      setSmartWsStatus(String((data && data.message) || "Workspace resumed."), false);
+      await refreshSmartWorkspacesLive();
+    } catch (err) {
+      setSmartWsStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  async function handleSmartWorkspaceDelete(name) {
+    try {
+      const existingToken = pendingWorkspaceDeletes.get(name);
+      if (!existingToken) {
+        const step1 = await fetchJson("/api/workspaces/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name }),
+        });
+        if (step1 && step1.confirm_token) {
+          pendingWorkspaceDeletes.set(name, String(step1.confirm_token));
+          setSmartWsStatus("Click 'Confirm Delete' on '" + name + "' to remove it.", false);
+          await refreshSmartWorkspacesLive();
+        }
+        return;
+      }
+      const step2 = await fetchJson("/api/workspaces/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, confirm_token: existingToken }),
+      });
+      pendingWorkspaceDeletes.delete(name);
+      setSmartWsStatus(String((step2 && step2.message) || "Workspace deleted."), false);
+      await refreshSmartWorkspacesLive();
+    } catch (err) {
+      pendingWorkspaceDeletes.delete(name);
+      setSmartWsStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  function renderHumanFinderResults(data) {
+    const box = $("cc-human-finder-results");
+    const badgeEl = $("cc-human-finder-badge");
+    if (!box) return;
+    const matches = Array.isArray(data && data.matches) ? data.matches : [];
+    if (badgeEl) {
+      badgeEl.textContent = String(matches.length) + " match" + (matches.length === 1 ? "" : "es");
+      badgeEl.className = "badge" + (matches.length ? " ok" : " off");
+    }
+    if (!matches.length) {
+      box.replaceChildren(el("p", "cc-empty", String((data && data.summary) || "No matching files found.")));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    matches.forEach((m) => {
+      const card = el("div", "cc-list-card");
+      const head = el("div", "cc-list-row");
+      head.appendChild(el("strong", "", String(m.name || "")));
+      head.appendChild(badge(String(m.folder || "Safe"), "ok"));
+      card.appendChild(head);
+      card.appendChild(
+        el(
+          "div",
+          "cc-meta",
+          String(m.size_human || "") + " • " + String(m.modified_human || "") + " • " + String(m.relative_path || "")
+        )
+      );
+      if (m.next_step) {
+        card.appendChild(el("div", "cc-meta", "Suggested next step: " + String(m.next_step)));
+      }
+      frag.appendChild(card);
+    });
+    box.replaceChildren(frag);
+  }
+
+  async function runHumanFinder(query) {
+    const clean = String(query || "").trim();
+    if (!clean) {
+      setHumanFinderStatus("Enter a plain-English file search first.", true);
+      return;
+    }
+    try {
+      const data = await fetchJson("/api/files/find", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: clean, limit: 10 }),
+      });
+      setHumanFinderStatus(String((data && data.summary) || ""), false);
+      renderHumanFinderResults(data);
+    } catch (err) {
+      setHumanFinderStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  const smartWsSaveForm = $("cc-smart-ws-save-form");
+  if (smartWsSaveForm) {
+    smartWsSaveForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const nameEl = $("cc-smart-ws-name");
+      const noteEl = $("cc-smart-ws-note");
+      const folderEl = $("cc-smart-ws-folder");
+      const nameVal = nameEl ? String(nameEl.value || "").trim() : "";
+      const noteVal = noteEl ? String(noteEl.value || "").trim() : "";
+      const folderVal = folderEl ? String(folderEl.value || "").trim() : "";
+      if (!nameVal) {
+        setSmartWsStatus("Give your workspace a short name first.", true);
+        return;
+      }
+      try {
+        const body = { name: nameVal, note: noteVal };
+        if (folderVal) body.folder = folderVal;
+        const data = await fetchJson("/api/workspaces/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (nameEl) nameEl.value = "";
+        if (noteEl) noteEl.value = "";
+        if (folderEl) folderEl.value = "";
+        setSmartWsStatus(String((data && data.message) || "Workspace saved."), false);
+        await refreshSmartWorkspacesLive();
+      } catch (err) {
+        setSmartWsStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const smartWsResumeLastBtn = $("cc-smart-ws-resume-last-btn");
+  if (smartWsResumeLastBtn) {
+    smartWsResumeLastBtn.addEventListener("click", () => { resumeSmartWorkspace(""); });
+  }
+
+  const smartWsUndoBtn = $("cc-smart-ws-undo-btn");
+  if (smartWsUndoBtn) {
+    smartWsUndoBtn.addEventListener("click", async () => {
+      try {
+        const data = await fetchJson("/api/workspaces/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (data && data.restored_state && data.restored_state.human_settings && typeof applyHumanSettingsToDocument === "function") {
+          applyHumanSettingsToDocument(data.restored_state.human_settings);
+        }
+        setSmartWsStatus(String((data && data.message) || "Workspace switch undone."), false);
+        await refreshSmartWorkspacesLive();
+      } catch (err) {
+        setSmartWsStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const humanFinderForm = $("cc-human-finder-form");
+  if (humanFinderForm) {
+    humanFinderForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const inp = $("cc-human-finder-input");
+      runHumanFinder(inp ? inp.value : "");
+    });
+  }
+
+  document.querySelectorAll(".cc-finder-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const q = chip.getAttribute("data-finder-query") || "";
+      const inp = $("cc-human-finder-input");
+      if (inp) inp.value = q;
+      runHumanFinder(q);
+    });
+  });
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

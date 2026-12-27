@@ -1486,6 +1486,43 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_resume_finder_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/workspaces/save":
+            from sios.ui.resume_finder_api import post_workspace_save_api
+
+            status, payload = post_workspace_save_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/workspaces/resume":
+            from sios.ui.resume_finder_api import post_workspace_resume_api
+
+            status, payload = post_workspace_resume_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/workspaces/undo":
+            from sios.ui.resume_finder_api import post_workspace_undo_api
+
+            status, payload = post_workspace_undo_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/workspaces/delete":
+            from sios.ui.resume_finder_api import post_workspace_delete_api
+
+            status, payload = post_workspace_delete_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/files/find":
+            from sios.ui.resume_finder_api import post_files_find_api
+
+            status, payload = post_files_find_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_shortcuts_get(self, path: str) -> bool:
         if path == "/api/shortcuts/list":
             from sios.ui.shortcuts_api import get_shortcuts_list
@@ -1868,9 +1905,9 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self._send_json(status, payload)
             return
         if path == "/api/workspaces":
-            from sios.ui.rewind_workspace_api import get_workspaces_state
+            from sios.ui.resume_finder_api import get_workspaces_combined_api
 
-            status, payload = get_workspaces_state(self.bridge.base_dir)
+            status, payload = get_workspaces_combined_api(self.bridge.base_dir)
             self._send_json(status, payload)
             return
         if path == "/api/automations":
@@ -1981,6 +2018,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_storage_drop_post(path, data)
             or self._handle_troubleshoot_companion_post(path, data)
             or self._handle_human_settings_post(path, data)
+            or self._handle_resume_finder_post(path, data)
         )
 
     def do_POST(self) -> None:

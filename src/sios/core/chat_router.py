@@ -1278,6 +1278,97 @@ def _route_human_settings_and_explainer(text: str, low: str, base_dir: Path) -> 
     return None
 
 
+def _route_smart_resume_and_finder(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route Smart Workspaces and Everyday File Finder phrases (ADR 0106)."""
+    # 1. Undo workspace switch
+    if re.search(r"\bundo\s+(?:my\s+)?(?:last\s+)?workspace\s*(?:switch|change)?\b", low):
+        from sios.core.smart_resume import undo_workspace_switch
+
+        res = undo_workspace_switch(base_dir=base_dir)
+        return _result(
+            str(res.get("message") or res.get("error") or ""),
+            "smart_workspace_undo",
+            "rewind",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "workspace": res},
+        )
+
+    # 2. Save workspace as <name>
+    m_save = re.search(
+        r"\bsave\s+(?:my\s+|this\s+|current\s+)?workspace\s+(?:as|named|called)\s+([A-Za-z0-9 _-]{1,60})",
+        text,
+        re.I,
+    )
+    if m_save:
+        from sios.core.smart_resume import save_workspace
+
+        ws_name = m_save.group(1).strip(" .!?")
+        res = save_workspace(ws_name, base_dir=base_dir)
+        return _result(
+            str(res.get("message") or res.get("error") or ""),
+            "smart_workspace_save",
+            "rewind",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "workspace": res},
+        )
+
+    # 3. Switch to / resume named workspace
+    m_switch = re.search(
+        r"\b(?:switch\s+to|resume|open|load|pick\s+up\s+where\s+i\s+left\s+off\s+in)\s+"
+        r"(?:my\s+)?([A-Za-z0-9_-]{1,40})\s+workspace\b"
+        r"|\b(?:resume|load)\s+(?:my\s+)?workspace\s+([A-Za-z0-9 _-]{1,40})",
+        text,
+        re.I,
+    )
+    if m_switch:
+        from sios.core.smart_resume import resume_workspace
+
+        ws_name = (m_switch.group(1) or m_switch.group(2) or "").strip(" .!?")
+        res = resume_workspace(ws_name, base_dir=base_dir)
+        return _result(
+            str(res.get("message") or res.get("error") or ""),
+            "smart_workspace_resume",
+            "rewind",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "workspace": res},
+        )
+
+    # 4. "pick up where i left off" -> only if a Smart Workspace is actually saved
+    # (otherwise fall through to _route_resume so legacy session status stays intact).
+    if re.search(r"\bpick\s+up\s+where\s+i\s+left\s+off\b", low) and "session" not in low:
+        from sios.core.smart_resume import list_workspaces, resume_workspace
+
+        existing = list_workspaces(base_dir=base_dir)
+        if int(existing.get("count", 0)) > 0:
+            res = resume_workspace(None, base_dir=base_dir)
+            return _result(
+                str(res.get("message") or res.get("error") or ""),
+                "smart_workspace_resume",
+                "rewind",
+                {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "workspace": res},
+            )
+
+    # 5. Plain-English Everyday File Finder (without stealing generic "find my files about X")
+    has_find_verb = bool(re.search(r"\b(?:find|show|where\s+is|where\s+are|locate|recent)\b", low))
+    has_rich_file_signal = bool(
+        re.search(
+            r"\b(?:pdfs?|spreadsheets?|excel|csv|presentations?|slides?|photos?|pictures?|images?|videos?|movies?|clips?|songs?|audio|archives?|zips?|installers?)\b"
+            r"|\b(?:biggest|largest|heaviest)\s+(?:files?|videos?|photos?|documents?|downloads?)\b"
+            r"|\b(?:recent\s+documents?|downloaded\s+(?:today|yesterday|this\s+week|this\s+month))\b",
+            low,
+        )
+    )
+    if has_find_verb and has_rich_file_signal and "memory" not in low:
+        from sios.core.human_finder import find_human_files
+
+        res = find_human_files(text, limit=10, base_dir=base_dir)
+        return _result(
+            str(res.get("summary") or res.get("message") or ""),
+            "human_file_find",
+            "rewind",
+            {"read_only": True, "mutated": False, "finder": res},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1289,6 +1380,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_storage_cleanup,
     _route_troubleshooter_and_companion,
     _route_human_settings_and_explainer,
+    _route_smart_resume_and_finder,
     _route_interface_mode,
     _route_task_planner,
     _route_compat_tuner,

@@ -1,4 +1,4 @@
-"""CLI for Pick Up Where I Left Off: `sios resume list|show|restore|forget|pause|snapshot`."""
+"""CLI for Pick Up Where I Left Off: Smart Workspaces (ADR 0106) & Session Recorder."""
 
 from __future__ import annotations
 
@@ -6,10 +6,88 @@ import argparse
 import json
 from pathlib import Path
 
-from sios.resume.store import SessionStore
+_LEGACY_ACTIONS = frozenset({"list", "show", "restore", "forget", "pause", "snapshot"})
+
+
+def _wants_smart_workspace(args: argparse.Namespace) -> bool:
+    if any(
+        [
+            bool(getattr(args, "save", None)),
+            bool(getattr(args, "list_workspaces", False)),
+            bool(getattr(args, "undo", False)),
+            bool(getattr(args, "note", None)),
+            bool(getattr(args, "folder", None)),
+        ]
+    ):
+        return True
+    if any(
+        [
+            getattr(args, "resume_dir", None),
+            getattr(args, "query", None),
+            getattr(args, "subset", None),
+            getattr(args, "allow_heavy", False),
+            getattr(args, "launch", False),
+            getattr(args, "rewind_files", False),
+        ]
+    ):
+        return False
+    action = getattr(args, "resume_action", None)
+    if action is None:
+        return True
+    return str(action) not in _LEGACY_ACTIONS
+
+
+def _run_smart_workspace_cli(args: argparse.Namespace) -> int:
+    from sios.core.smart_resume import (
+        list_workspaces,
+        resume_workspace,
+        save_workspace,
+        undo_workspace_switch,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    save_name = getattr(args, "save", None)
+    if save_name:
+        res = save_workspace(
+            str(save_name),
+            note=str(getattr(args, "note", "") or ""),
+            folder=getattr(args, "folder", None),
+        )
+        print(json.dumps(res, indent=2) if as_json else str(res.get("message") or res.get("error") or ""))
+        return 0 if res.get("ok") else 1
+
+    if getattr(args, "undo", False):
+        res = undo_workspace_switch()
+        print(json.dumps(res, indent=2) if as_json else str(res.get("message") or res.get("error") or ""))
+        return 0 if res.get("ok") else 1
+
+    if getattr(args, "list_workspaces", False):
+        res = list_workspaces()
+        if as_json:
+            print(json.dumps(res, indent=2))
+            return 0
+        items = res.get("workspaces") or []
+        if not items:
+            print("No saved workspaces yet.")
+            return 0
+        for item in items:
+            star = " *" if item.get("name") == res.get("last_active") else ""
+            note = f" — {item['note']}" if item.get("note") else ""
+            print(f"{item['name']}{star}: {item.get('highlights', '')}{note}")
+        return 0
+
+    target_name = getattr(args, "resume_action", None)
+    res = resume_workspace(name=target_name)
+    print(json.dumps(res, indent=2) if as_json else str(res.get("message") or res.get("error") or ""))
+    return 0 if res.get("ok") else 1
 
 
 def cmd_resume(args: argparse.Namespace) -> int:
+    if _wants_smart_workspace(args):
+        return _run_smart_workspace_cli(args)
+
+    from sios.resume.store import SessionStore
+
     base = Path(args.resume_dir) if getattr(args, "resume_dir", None) else None
     store = SessionStore(base)
     action = getattr(args, "resume_action", "list") or "list"
@@ -83,9 +161,14 @@ def cmd_resume(args: argparse.Namespace) -> int:
 
 
 def register_resume_cli(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    p = sub.add_parser("resume", help="Pick up where you left off (privacy-first session recorder & restorer)")
-    p.add_argument("resume_action", nargs="?", choices=["list", "show", "restore", "forget", "pause", "snapshot"], default="list")
+    p = sub.add_parser("resume", help="Pick up where you left off: Smart Workspaces or session recorder")
+    p.add_argument("resume_action", nargs="?", default=None, help="Workspace name (e.g. Study, last) or session action (list/show/restore/forget/pause/snapshot)")
     p.add_argument("target", nargs="?", help="Session id, topic query, or on/off for pause")
+    p.add_argument("--save", help="Save current live state as a named Smart Workspace")
+    p.add_argument("--note", default="", help="Optional plain-English note for --save")
+    p.add_argument("--folder", default=None, help="Optional safe user folder for --save")
+    p.add_argument("--list", dest="list_workspaces", action="store_true", help="List saved Smart Workspaces")
+    p.add_argument("--undo", action="store_true", help="Undo the last Smart Workspace switch")
     p.add_argument("--query", help="Filter sessions by day/time or topic")
     p.add_argument("--subset", help="Comma-separated subset: documents,tabs,terminals,windows,wine,goals")
     p.add_argument("--allow-heavy", action="store_true", help="Also reopen heavy apps (Wine/games/LibreOffice) on weak PCs")
