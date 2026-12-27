@@ -473,6 +473,62 @@ def cmd_shortcut(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_quickset(args: argparse.Namespace) -> int:
+    """Zero-jargon human settings with one-click Undo (ADR 0105, lazy-imported)."""
+    from sios.core.human_settings import (
+        apply_human_setting,
+        get_human_settings,
+        reset_display_defaults,
+        undo_last_setting,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    if getattr(args, "undo", False):
+        res = undo_last_setting()
+    elif getattr(args, "reset_display", False):
+        res = reset_display_defaults(source="cli")
+    else:
+        parts = list(getattr(args, "request", None) or [])
+        req = " ".join(str(p) for p in parts).strip()
+        if req:
+            res = apply_human_setting(request=req, source="cli")
+        else:
+            res = get_human_settings()
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if res.get("message"):
+        _print(str(res["message"]))
+    elif res.get("error"):
+        _print(str(res["error"]))
+    else:
+        st = res.get("settings") or {}
+        _print(
+            f"Text: {st.get('text_size')} | High contrast: {'on' if st.get('high_contrast') else 'off'} | "
+            f"Warm screen: {'on' if st.get('warm_screen') else 'off'} | Quiet: {'on' if st.get('quiet_mode') else 'off'} | "
+            f"Voice: {'muted' if st.get('voice_muted') else st.get('voice_speed')} | "
+            f"Mode: {st.get('interface_mode')} | Power: {st.get('power_profile')}"
+        )
+    return 0 if res.get("ok") else 1
+
+
+def cmd_explain(args: argparse.Namespace) -> int:
+    """Plain-English 'What is my PC doing right now?' explainer (ADR 0105, lazy-imported)."""
+    from sios.core.live_explainer import explain_pc_now
+
+    as_json = bool(getattr(args, "json", False))
+    snap = explain_pc_now()
+    if as_json:
+        _print(json.dumps(snap, indent=2))
+        return 0
+
+    for line in snap.get("summary_lines") or []:
+        _print(line)
+    return 0
+
+
 def cmd_fix(args: argparse.Namespace) -> int:
     """Plain-English Fix-It troubleshooter (ADR 0104, lazy-imported)."""
     from sios.core.troubleshooter import diagnose
@@ -1575,6 +1631,17 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_fix.add_argument("--category", choices=["network", "audio", "performance", "storage", "app_compat", "general"], default=None)
     p_fix.add_argument("--json", action="store_true", help="Output JSON")
     p_fix.set_defaults(func=cmd_fix)
+
+    p_quickset = sub.add_parser("quickset", help="Change everyday comfort settings in plain English or undo the last change")
+    p_quickset.add_argument("request", nargs="*", help="Plain-English request, e.g. 'make text bigger', 'quiet mode on'")
+    p_quickset.add_argument("--undo", action="store_true", help="Undo the last setting change")
+    p_quickset.add_argument("--reset-display", action="store_true", help="Reset display comfort settings to defaults")
+    p_quickset.add_argument("--json", action="store_true", help="Output JSON")
+    p_quickset.set_defaults(func=cmd_quickset)
+
+    p_explain = sub.add_parser("explain", help="Plain-English summary of what your PC is doing right now")
+    p_explain.add_argument("--json", action="store_true", help="Output JSON")
+    p_explain.set_defaults(func=cmd_explain)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

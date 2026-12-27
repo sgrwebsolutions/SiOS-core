@@ -3447,7 +3447,7 @@
 
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
-    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive()],
+    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive()],
     privacy: () => [loadPrivacyLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
@@ -5142,6 +5142,241 @@
         // stay quiet on error
       }
     });
+  }
+
+  // --- Quick Switches (Human Settings + Undo) & Live PC Explainer (ADR 0105) ---
+  function applyHumanSettingsToDocument(st) {
+    if (!st || typeof st !== "object") return;
+    const root = document.documentElement;
+    const size = String(st.text_size || "normal");
+    if (size === "large") {
+      root.setAttribute("data-text-size", "large");
+      root.setAttribute("data-text-scaled", "true");
+      root.style.setProperty("--sios-font-scale", "1.15");
+    } else if (size === "extra_large") {
+      root.setAttribute("data-text-size", "extra_large");
+      root.setAttribute("data-text-scaled", "true");
+      root.style.setProperty("--sios-font-scale", "1.3");
+    } else {
+      root.removeAttribute("data-text-size");
+      root.removeAttribute("data-text-scaled");
+      root.style.removeProperty("--sios-font-scale");
+    }
+    if (st.high_contrast === true) {
+      root.setAttribute("data-high-contrast", "true");
+    } else {
+      root.removeAttribute("data-high-contrast");
+    }
+    if (st.warm_screen === true) {
+      root.setAttribute("data-warm-screen", "true");
+    } else {
+      root.removeAttribute("data-warm-screen");
+    }
+  }
+
+  function setHumanSettingsStatus(msg, isErr) {
+    const box = $("cc-hs-status");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.hidden = !msg;
+    box.classList.toggle("err", !!isErr);
+  }
+
+  function renderHumanSettings(data) {
+    const host = $("cc-hs-controls");
+    const undoBtn = $("cc-hs-undo-btn");
+    const undoBadge = $("cc-hs-undo-badge");
+    if (!host) return;
+    const st = (data && data.settings) || {};
+    const undoCount = Number((data && data.undo_count) || 0);
+    if (undoBtn) undoBtn.disabled = !(data && data.can_undo);
+    if (undoBadge) {
+      undoBadge.textContent = undoCount + " undo";
+      undoBadge.className = "badge " + (undoCount > 0 ? "ok" : "off");
+    }
+
+    const frag = document.createDocumentFragment();
+
+    const makeChoiceCard = (title, key, choices, currentVal) => {
+      const card = el("div", "cc-hs-item");
+      card.appendChild(el("div", "cc-hs-label", title));
+      const row = el("div", "cc-hs-btn-row");
+      choices.forEach(([val, lbl]) => {
+        const b = el("button", "mini-btn" + (currentVal === val ? " active" : ""), lbl);
+        b.type = "button";
+        b.setAttribute("data-hs-key", key);
+        b.setAttribute("data-hs-val", String(val));
+        b.addEventListener("click", () => applyHumanSettingStructured(key, val));
+        row.appendChild(b);
+      });
+      card.appendChild(row);
+      return card;
+    };
+
+    const makeToggleCard = (title, key, currentBool, onLabel, offLabel) => {
+      const card = el("div", "cc-hs-item");
+      card.appendChild(el("div", "cc-hs-label", title));
+      const row = el("div", "cc-hs-btn-row");
+      const b = el("button", "mini-btn" + (currentBool ? " active" : ""), currentBool ? onLabel : offLabel);
+      b.type = "button";
+      b.setAttribute("data-hs-key", key);
+      b.setAttribute("data-hs-toggle", "true");
+      b.addEventListener("click", () => applyHumanSettingStructured(key, !currentBool));
+      row.appendChild(b);
+      card.appendChild(row);
+      return card;
+    };
+
+    frag.appendChild(makeChoiceCard("Text Size", "text_size", [["normal", "Normal"], ["large", "Large"], ["extra_large", "Extra Large"]], st.text_size));
+    frag.appendChild(makeToggleCard("High Contrast", "high_contrast", !!st.high_contrast, "On", "Off"));
+    frag.appendChild(makeToggleCard("Warm Screen", "warm_screen", !!st.warm_screen, "On", "Off"));
+    frag.appendChild(makeToggleCard("Quiet Mode", "quiet_mode", !!st.quiet_mode, "On", "Off"));
+    frag.appendChild(makeToggleCard("Voice Replies", "voice_muted", !!st.voice_muted, "Muted", "Active"));
+    frag.appendChild(makeChoiceCard("Voice Speed", "voice_speed", [["slower", "Slower"], ["normal", "Normal"], ["faster", "Faster"]], st.voice_speed));
+    frag.appendChild(makeChoiceCard("Interface Mode", "interface_mode", [["talk", "Talk"], ["hybrid", "Hybrid"], ["manual", "Manual"]], st.interface_mode));
+    frag.appendChild(makeChoiceCard("Power Profile", "power_profile", [["eco", "Eco"], ["balanced", "Balanced"], ["full", "Full"]], st.power_profile));
+
+    host.replaceChildren(frag);
+  }
+
+  async function loadHumanSettingsLive() {
+    try {
+      const data = await fetchJson("/api/settings/human");
+      if (data && data.settings) {
+        renderHumanSettings(data);
+      }
+    } catch (err) {
+      setHumanSettingsStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  async function applyHumanSettingStructured(key, value) {
+    try {
+      const data = await fetchJson("/api/settings/human/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, value }),
+      });
+      if (data && data.settings) {
+        applyHumanSettingsToDocument(data.settings);
+        renderHumanSettings(data);
+        setHumanSettingsStatus(data.message || "Updated.", false);
+        loadExplainNowLive();
+      }
+    } catch (err) {
+      setHumanSettingsStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  async function applyHumanSettingRequest(reqText) {
+    const clean = String(reqText || "").trim();
+    if (!clean) return;
+    try {
+      const data = await fetchJson("/api/settings/human/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request: clean }),
+      });
+      if (data && data.settings) {
+        applyHumanSettingsToDocument(data.settings);
+        renderHumanSettings(data);
+        setHumanSettingsStatus(data.message || "Updated.", false);
+        loadExplainNowLive();
+      }
+    } catch (err) {
+      setHumanSettingsStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  function renderExplainNow(data) {
+    const host = $("cc-explain-now-box");
+    if (!host) return;
+    if (!data || !data.ok) {
+      host.replaceChildren(el("p", "cc-empty", "Live PC summary unavailable."));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    const lines = Array.isArray(data.summary_lines) ? data.summary_lines : [];
+    lines.forEach((ln) => {
+      frag.appendChild(el("p", "cc-meta", String(ln)));
+    });
+    const apps = Array.isArray(data.top_apps) ? data.top_apps : [];
+    if (apps.length) {
+      const ul = el("ul", "cc-list");
+      apps.slice(0, 5).forEach((a) => {
+        ul.appendChild(el("li", "", String(a.name) + " — " + String(a.memory_mb) + " MB (" + String(a.instances) + " proc)"));
+      });
+      frag.appendChild(ul);
+    }
+    if (data.network && data.network.plain) {
+      frag.appendChild(el("p", "cc-meta", String(data.network.plain)));
+    }
+    host.replaceChildren(frag);
+  }
+
+  async function loadExplainNowLive() {
+    try {
+      const data = await fetchJson("/api/explain/now");
+      renderExplainNow(data);
+    } catch (_err) {
+      const host = $("cc-explain-now-box");
+      if (host) host.replaceChildren(el("p", "cc-empty", "Could not load live PC status."));
+    }
+  }
+
+  const hsForm = $("cc-hs-form");
+  if (hsForm) {
+    hsForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = $("cc-hs-input");
+      if (inp && inp.value.trim()) {
+        applyHumanSettingRequest(inp.value.trim());
+        inp.value = "";
+      }
+    });
+  }
+  const hsUndoBtn = $("cc-hs-undo-btn");
+  if (hsUndoBtn) {
+    hsUndoBtn.addEventListener("click", async () => {
+      try {
+        const data = await fetchJson("/api/settings/human/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (data && data.settings) {
+          applyHumanSettingsToDocument(data.settings);
+          renderHumanSettings(data);
+          setHumanSettingsStatus(data.message || "Undone.", false);
+          loadExplainNowLive();
+        }
+      } catch (err) {
+        setHumanSettingsStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+  const hsResetBtn = $("cc-hs-reset-btn");
+  if (hsResetBtn) {
+    hsResetBtn.addEventListener("click", async () => {
+      try {
+        const data = await fetchJson("/api/settings/human/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reset_display" }),
+        });
+        if (data && data.settings) {
+          applyHumanSettingsToDocument(data.settings);
+          renderHumanSettings(data);
+          setHumanSettingsStatus(data.message || "Display reset.", false);
+        }
+      } catch (err) {
+        setHumanSettingsStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+  const explainRefreshBtn = $("cc-explain-refresh-btn");
+  if (explainRefreshBtn) {
+    explainRefreshBtn.addEventListener("click", () => { loadExplainNowLive(); });
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };

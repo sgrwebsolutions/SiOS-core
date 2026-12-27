@@ -719,6 +719,31 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <div id="cc-companion-offer"><p class="cc-empty">Open Health &amp; Activity to check for gentle help offers.</p></div>
         </div>
       </div>
+
+      <div class="cc-section" id="cc-human-settings-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Quick Switches &amp; Right Now</h3>
+          <span class="badge off" id="cc-hs-undo-badge">0 undo</span>
+        </div>
+        <p class="cc-meta">Adjust everyday comfort settings in plain English and undo any change in one click. Live PC status is read-only and never leaks command arguments.</p>
+        <form id="cc-hs-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-hs-input" class="cc-input" type="text" placeholder="e.g. make text bigger, warm screen on, quiet mode, speak slower..." aria-label="Change a comfort setting in plain English" autocomplete="off">
+            <button type="submit" id="cc-hs-apply-btn" class="glass-bar-submit">Apply</button>
+            <button type="button" id="cc-hs-undo-btn" class="mini-btn" disabled>Undo</button>
+            <button type="button" id="cc-hs-reset-btn" class="mini-btn">Reset Display</button>
+          </div>
+        </form>
+        <div id="cc-hs-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-hs-controls" class="cc-hs-grid"><p class="cc-empty">Open Health &amp; Activity to load Quick Switches.</p></div>
+        <div id="cc-explain-now-section" style="margin-top:12px;">
+          <div class="cc-section-head">
+            <h4 class="cc-section-title" style="font-size:13px;">What&rsquo;s My PC Doing Right Now?</h4>
+            <button type="button" id="cc-explain-refresh-btn" class="mini-btn">Refresh</button>
+          </div>
+          <div id="cc-explain-now-box"><p class="cc-empty">Open Health &amp; Activity to see a plain-English live summary.</p></div>
+        </div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="privacy" aria-label="Privacy and Kernel" hidden>

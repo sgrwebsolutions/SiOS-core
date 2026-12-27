@@ -1216,6 +1216,68 @@ def _route_troubleshooter_and_companion(text: str, low: str, base_dir: Path) -> 
     return None
 
 
+def _route_human_settings_and_explainer(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    # Plain-English live PC explainer (strictly read-only)
+    if re.search(
+        r"\bwhat(?:'s| is)\s+my\s+(?:pc|computer|machine)\s+doing(?:\s+right\s+now)?\b"
+        r"|\bwhat(?:'s| is)\s+using\s+my\s+(?:ram|memory)\b"
+        r"|\bis\s+everything\s+ok(?:ay)?\b",
+        low,
+    ):
+        from sios.core.live_explainer import answer_live_question
+
+        res = answer_live_question(text, base_dir=base_dir)
+        return _result(
+            str(res.get("answer") or ""),
+            "live_pc_explain",
+            "health",
+            {"read_only": True, "mutated": False, "explainer": res["snapshot"]},
+        )
+
+    # Plain-English reversible human comfort settings (avoid colliding with bare 'high contrast'
+    # which is tested by _route_profiles_access, and avoid interface/workspace mode phrases)
+    wants_setting = bool(
+        re.search(
+            r"\bmake\s+(?:the\s+)?(?:text|font)\s+(?:bigger|larger|smaller)\b"
+            r"|\b(?:normal|extra\s+large)\s+(?:text|font)(?:\s+size)?\b"
+            r"|\bturn\s+(?:on|off)\s+(?:quiet\s+mode|warm\s+screen|night\s+mode|high\s+contrast)\b"
+            r"|\b(?:quiet\s+mode|warm\s+screen|night\s+mode|high\s+contrast)\s+(?:on|off)\b"
+            r"|\bmake\s+(?:the\s+)?screen\s+(?:warmer|cooler)\b"
+            r"|\bdo\s+not\s+disturb\b"
+            r"|\bspeak\s+(?:slower|faster)\b|\b(?:mute|unmute)\s+(?:the\s+)?voice\b"
+            r"|\bundo\s+(?:that|the\s+last|my\s+last)\s+setting\b"
+            r"|\breset\s+display\s+(?:settings|defaults)\b",
+            low,
+        )
+    )
+    if wants_setting:
+        from sios.core.human_settings import apply_human_setting
+
+        res = apply_human_setting(request=text, base_dir=base_dir, source="chat")
+        if res.get("ok"):
+            undo_hint = " You can undo this anytime by saying 'undo that setting'." if res.get("can_undo") else ""
+            reply = f"{res.get('message', '')}{undo_hint}".strip()
+            intent = "human_setting_undo" if res.get("undone") else "human_setting_apply"
+            return _result(
+                reply,
+                intent,
+                "health",
+                {
+                    "read_only": False,
+                    "mutated": bool(res.get("changed") or res.get("undone")),
+                    "human_settings": res,
+                },
+            )
+        return _result(
+            str(res.get("message") or res.get("error") or "Nothing to undo yet."),
+            "human_setting_undo",
+            "health",
+            {"read_only": True, "mutated": False, "human_settings": res},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1226,6 +1288,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_human_shortcuts,
     _route_storage_cleanup,
     _route_troubleshooter_and_companion,
+    _route_human_settings_and_explainer,
     _route_interface_mode,
     _route_task_planner,
     _route_compat_tuner,

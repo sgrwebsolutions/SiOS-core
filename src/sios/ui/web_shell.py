@@ -1325,6 +1325,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_shortcuts_get(path)
             or self._handle_storage_drop_get(path, query)
             or self._handle_troubleshoot_companion_get(path)
+            or self._handle_human_settings_get(path)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1451,6 +1452,36 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 data,
                 token_store=self.bridge.fix_token_store,
             )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_human_settings_get(self, path: str) -> bool:
+        if path == "/api/settings/human":
+            from sios.ui.human_settings_api import get_human_settings_api
+
+            status, payload = get_human_settings_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/explain/now":
+            from sios.ui.human_settings_api import get_explain_now_api
+
+            status, payload = get_explain_now_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_human_settings_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/settings/human/apply":
+            from sios.ui.human_settings_api import post_human_settings_apply_api
+
+            status, payload = post_human_settings_apply_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/settings/human/undo":
+            from sios.ui.human_settings_api import post_human_settings_undo_api
+
+            status, payload = post_human_settings_undo_api(self.bridge.base_dir)
             self._send_json(status, payload)
             return True
         return False
@@ -1949,6 +1980,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_shortcuts_post(path, data)
             or self._handle_storage_drop_post(path, data)
             or self._handle_troubleshoot_companion_post(path, data)
+            or self._handle_human_settings_post(path, data)
         )
 
     def do_POST(self) -> None:

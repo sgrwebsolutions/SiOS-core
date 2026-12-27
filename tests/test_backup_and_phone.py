@@ -102,11 +102,26 @@ class BackupTests(unittest.TestCase):
         phrase = encode_recovery_phrase(mk)
         self.assertEqual(len(phrase.split()), 33)
         self.assertEqual(decode_recovery_phrase(phrase), mk)
-        # Corrupt one word -> checksum mismatch
+        # Corrupt checksum word -> guaranteed checksum mismatch (no 1/256 8-bit collision flake)
         words = phrase.split()
-        words[0] = "nickel" if words[0] != "nickel" else "acorn"
+        bad_checksum = list(words)
+        bad_checksum[-1] = "nickel" if bad_checksum[-1] != "nickel" else "acorn"
         with self.assertRaises(ValueError):
-            decode_recovery_phrase(" ".join(words))
+            decode_recovery_phrase(" ".join(bad_checksum))
+        # Also corrupt an entropy word guaranteed to change the 8-bit checksum
+        from sios.backup.keys import WORDLIST
+        for candidate in ("nickel", "acorn", "amber", "anchor"):
+            if candidate == words[0]:
+                continue
+            bad_entropy = list(words)
+            bad_entropy[0] = candidate
+            try:
+                decode_recovery_phrase(" ".join(bad_entropy))
+            except ValueError:
+                break
+        else:  # pragma: no cover - 4 distinct candidates cannot all collide on 8-bit SHA-256
+            self.fail("Expected entropy word corruption to fail checksum verification")
+        self.assertIn(words[0], WORDLIST)
         card = format_recovery_card(mk)
         self.assertIn("CANNOT be recovered", card)
         self.assertIn(RECOVERY_WARNING[:40], card)
