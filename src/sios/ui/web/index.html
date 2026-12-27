@@ -1163,6 +1163,61 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-archive-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-archive-box"><p class="cc-empty">Enter an allowlisted archive path to inspect safely or a file/folder path to zip.</p></div>
       </div>
+      <div class="cc-section" id="cc-rename-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Safe Batch File Renamer</h3>
+          <span class="badge off" id="cc-rename-badge">undoable</span>
+        </div>
+        <p class="cc-meta">Rename many files in one folder using plain-English rules (no regex). Collisions are resolved safely and every batch can be undone in one click.</p>
+        <div class="cc-app-row">
+          <input id="cc-rename-folder-input" class="cc-input" type="text" placeholder="Allowlisted folder path, e.g. ~/Pictures/vacation" aria-label="Folder path to batch rename" autocomplete="off">
+          <select id="cc-rename-rule-select" class="cc-select" aria-label="Batch rename rule">
+            <option value="clean_names">Clean messy names</option>
+            <option value="find_replace">Find &amp; replace</option>
+            <option value="prefix">Add prefix</option>
+            <option value="suffix">Add suffix</option>
+            <option value="number_sequence">Number sequence</option>
+          </select>
+        </div>
+        <div class="cc-app-row" style="margin-top:6px;">
+          <input id="cc-rename-arg1-input" class="cc-input" type="text" placeholder="Find / Prefix / Suffix / Base name (optional)" aria-label="Primary rename rule text" autocomplete="off">
+          <input id="cc-rename-arg2-input" class="cc-input" type="text" placeholder="Replace with (for Find &amp; replace)" aria-label="Replacement text" autocomplete="off">
+        </div>
+        <div class="cc-btn-row" style="margin-top:6px; flex-wrap:wrap;">
+          <button type="button" id="cc-rename-preview-btn" class="mini-btn">Preview Rename</button>
+          <button type="button" id="cc-rename-run-btn" class="glass-bar-submit" hidden>Confirm Rename</button>
+          <button type="button" id="cc-rename-undo-btn" class="mini-btn">Undo Last Batch</button>
+        </div>
+        <div id="cc-rename-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-rename-box"><p class="cc-empty">Enter an allowlisted folder and click Preview Rename.</p></div>
+      </div>
+      <div class="cc-section" id="cc-image-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Photo &amp; Image Quick-Fixer</h3>
+          <span class="badge off" id="cc-image-badge">keeps original</span>
+        </div>
+        <p class="cc-meta">Inspect dimensions or resize, rotate, and compress photos offline. Always saves a new copy beside your photo &mdash; never overwrites the original.</p>
+        <div class="cc-app-row">
+          <input id="cc-image-path-input" class="cc-input" type="text" placeholder="Allowlisted image path, e.g. ~/Pictures/photo.jpg" aria-label="Image file path" autocomplete="off">
+          <select id="cc-image-action-select" class="cc-select" aria-label="Image quick-fix action">
+            <option value="resize">Resize</option>
+            <option value="rotate">Rotate</option>
+            <option value="compress">Compress</option>
+          </select>
+        </div>
+        <div class="cc-app-row" style="margin-top:6px;">
+          <input id="cc-image-dim-input" class="cc-input" type="number" min="16" max="8192" placeholder="Max width/height px (default 1600)" aria-label="Max width or height in pixels">
+          <input id="cc-image-param-input" class="cc-input" type="number" min="20" max="270" placeholder="Degrees (90/180/270) or Quality (20-95)" aria-label="Rotation degrees or compression quality">
+        </div>
+        <div class="cc-btn-row" style="margin-top:6px; flex-wrap:wrap;">
+          <button type="button" id="cc-image-inspect-btn" class="mini-btn">Inspect Image</button>
+          <button type="button" id="cc-image-preview-btn" class="mini-btn">Preview Fix</button>
+          <button type="button" id="cc-image-run-btn" class="glass-bar-submit" hidden>Confirm Fix</button>
+          <button type="button" id="cc-image-undo-btn" class="mini-btn">Undo Last Fix</button>
+        </div>
+        <div id="cc-image-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-image-box"><p class="cc-empty">Enter an allowlisted PNG, JPEG, GIF, BMP, or WebP path to inspect or fix safely.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="rewind" aria-label="Rewind, Focus Modes and Automations" hidden>

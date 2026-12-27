@@ -3454,7 +3454,7 @@
     privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
-    files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive()],
+    files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
     rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
@@ -8507,6 +8507,282 @@
       if (ev.key === "Enter") {
         ev.preventDefault();
         runCalcEval();
+      }
+    });
+  }
+
+
+  // --- Upgrade 45: Safe Batch File Renamer + Photo & Image Quick-Fixer (ADR 0119) ---
+  let lastRenameToken = "";
+  let lastImageToken = "";
+
+  function setRenameStatus(msg, isError) {
+    const el = $("cc-rename-status");
+    if (!el) return;
+    el.textContent = String(msg || "");
+    el.hidden = !msg;
+    el.classList.toggle("err", Boolean(isError));
+  }
+
+  function renderRenameBox(summary, changes, batches) {
+    const box = $("cc-rename-box");
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    if (summary) {
+      const p = document.createElement("p");
+      p.className = "cc-meta";
+      p.textContent = String(summary);
+      frag.appendChild(p);
+    }
+    if (Array.isArray(changes) && changes.length) {
+      const ul = document.createElement("ul");
+      ul.className = "cc-list";
+      for (const ch of changes.slice(0, 20)) {
+        const li = document.createElement("li");
+        li.className = "cc-item";
+        li.textContent = String(ch.old_name || "") + " -> " + String(ch.new_name || "");
+        ul.appendChild(li);
+      }
+      frag.appendChild(ul);
+    } else if (Array.isArray(batches) && batches.length) {
+      const ul = document.createElement("ul");
+      ul.className = "cc-list";
+      for (const b of batches.slice(0, 6)) {
+        const li = document.createElement("li");
+        li.className = "cc-item";
+        const state = b.undone ? "undone" : "applied";
+        li.textContent = String(b.batch_id || "") + " (" + String(b.rule || "") + ", " + String(b.renamed_count || 0) + " files, " + state + ")";
+        ul.appendChild(li);
+      }
+      frag.appendChild(ul);
+    }
+    box.replaceChildren(frag);
+  }
+
+  async function loadRenameHistoryLive() {
+    try {
+      const res = await fetchJson("/api/rename/history");
+      if (res && res.ok) {
+        const badge = $("cc-rename-badge");
+        if (badge) badge.textContent = String(res.count || 0) + " batches";
+        if (Array.isArray(res.batches) && res.batches.length) {
+          renderRenameBox("Recent local rename batches (100% undoable):", [], res.batches);
+        }
+      }
+    } catch (_err) {
+      // keep idle state
+    }
+  }
+
+  const rnPreviewBtn = $("cc-rename-preview-btn");
+  const rnRunBtn = $("cc-rename-run-btn");
+  const rnUndoBtn = $("cc-rename-undo-btn");
+
+  if (rnPreviewBtn) {
+    rnPreviewBtn.addEventListener("click", async () => {
+      const folder = String(($("cc-rename-folder-input") || {}).value || "").trim();
+      const rule = String(($("cc-rename-rule-select") || {}).value || "clean_names");
+      const arg1 = String(($("cc-rename-arg1-input") || {}).value || "");
+      const arg2 = String(($("cc-rename-arg2-input") || {}).value || "");
+      if (!folder) {
+        setRenameStatus("Enter an allowlisted folder path first.", true);
+        return;
+      }
+      const payload = { folder_path: folder, rule };
+      if (rule === "find_replace") { payload.find = arg1; payload.replace = arg2; }
+      if (rule === "prefix") { payload.prefix = arg1; }
+      if (rule === "suffix") { payload.suffix = arg1; }
+      if (rule === "number_sequence") { payload.base = arg1 || "item"; }
+      setRenameStatus("Previewing rename...", false);
+      try {
+        const res = await fetchJson("/api/rename/preview", { method: "POST", body: JSON.stringify(payload) });
+        if (!res.ok) {
+          lastRenameToken = "";
+          if (rnRunBtn) rnRunBtn.hidden = true;
+          setRenameStatus(String(res.error || "Could not preview rename."), true);
+          return;
+        }
+        lastRenameToken = String(res.confirm_token || "");
+        if (rnRunBtn) rnRunBtn.hidden = !lastRenameToken;
+        setRenameStatus(String(res.summary || "Preview ready."), false);
+        renderRenameBox(res.summary, res.changes || [], []);
+      } catch (err) {
+        setRenameStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (rnRunBtn) {
+    rnRunBtn.addEventListener("click", async () => {
+      if (!lastRenameToken) return;
+      setRenameStatus("Applying batch rename...", false);
+      try {
+        const res = await fetchJson("/api/rename/run", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastRenameToken }),
+        });
+        lastRenameToken = "";
+        rnRunBtn.hidden = true;
+        if (!res.ok) {
+          setRenameStatus(String(res.error || "Rename failed."), true);
+          return;
+        }
+        setRenameStatus(String(res.summary || "Batch renamed."), false);
+        renderRenameBox(res.summary, res.changes || [], []);
+        loadRenameHistoryLive();
+      } catch (err) {
+        setRenameStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (rnUndoBtn) {
+    rnUndoBtn.addEventListener("click", async () => {
+      setRenameStatus("Undoing last rename batch...", false);
+      try {
+        const res = await fetchJson("/api/rename/undo", { method: "POST", body: JSON.stringify({}) });
+        if (!res.ok) {
+          setRenameStatus(String(res.error || "Nothing to undo."), true);
+          return;
+        }
+        setRenameStatus(String(res.summary || "Restored original names."), false);
+        loadRenameHistoryLive();
+      } catch (err) {
+        setRenameStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  function setImageStatus(msg, isError) {
+    const el = $("cc-image-status");
+    if (!el) return;
+    el.textContent = String(msg || "");
+    el.hidden = !msg;
+    el.classList.toggle("err", Boolean(isError));
+  }
+
+  function renderImageBox(summary, lines) {
+    const box = $("cc-image-box");
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    const p = document.createElement("p");
+    p.className = "cc-meta";
+    p.textContent = String(summary || "");
+    frag.appendChild(p);
+    if (Array.isArray(lines) && lines.length) {
+      const ul = document.createElement("ul");
+      ul.className = "cc-list";
+      for (const line of lines) {
+        const li = document.createElement("li");
+        li.className = "cc-item";
+        li.textContent = String(line);
+        ul.appendChild(li);
+      }
+      frag.appendChild(ul);
+    }
+    box.replaceChildren(frag);
+  }
+
+  const imgInspectBtn = $("cc-image-inspect-btn");
+  const imgPreviewBtn = $("cc-image-preview-btn");
+  const imgRunBtn = $("cc-image-run-btn");
+  const imgUndoBtn = $("cc-image-undo-btn");
+
+  if (imgInspectBtn) {
+    imgInspectBtn.addEventListener("click", async () => {
+      const p = String(($("cc-image-path-input") || {}).value || "").trim();
+      if (!p) { setImageStatus("Enter an allowlisted image path first.", true); return; }
+      setImageStatus("Inspecting image header...", false);
+      try {
+        const res = await fetchJson("/api/image/inspect", { method: "POST", body: JSON.stringify({ image_path: p }) });
+        if (!res.ok) {
+          setImageStatus(String(res.error || "Could not inspect image."), true);
+          return;
+        }
+        setImageStatus(String(res.summary || "Inspected."), false);
+        renderImageBox(res.summary, [
+          "Format: " + String(res.format || ""),
+          "Dimensions: " + String(res.width || 0) + " x " + String(res.height || 0) + " px (" + String(res.megapixels || 0) + " MP)",
+          "File size: " + String(res.human_size || ""),
+        ]);
+      } catch (err) {
+        setImageStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (imgPreviewBtn) {
+    imgPreviewBtn.addEventListener("click", async () => {
+      const p = String(($("cc-image-path-input") || {}).value || "").trim();
+      const action = String(($("cc-image-action-select") || {}).value || "resize");
+      const dimVal = String(($("cc-image-dim-input") || {}).value || "").trim();
+      const paramVal = String(($("cc-image-param-input") || {}).value || "").trim();
+      if (!p) { setImageStatus("Enter an allowlisted image path first.", true); return; }
+      const payload = { image_path: p, action };
+      if (action === "resize" && dimVal) {
+        payload.max_width = Number(dimVal);
+        payload.max_height = Number(dimVal);
+      }
+      if (action === "rotate" && paramVal) { payload.degrees = Number(paramVal); }
+      if (action === "compress" && paramVal) { payload.quality = Number(paramVal); }
+      setImageStatus("Preparing preview...", false);
+      try {
+        const res = await fetchJson("/api/image/preview", { method: "POST", body: JSON.stringify(payload) });
+        if (!res.ok) {
+          lastImageToken = "";
+          if (imgRunBtn) imgRunBtn.hidden = true;
+          setImageStatus(String(res.error || "Could not preview fix."), true);
+          return;
+        }
+        lastImageToken = String(res.confirm_token || "");
+        if (imgRunBtn) imgRunBtn.hidden = !lastImageToken;
+        setImageStatus(String(res.summary || "Preview ready."), false);
+        renderImageBox(res.summary, [
+          "Output copy: " + String(res.output_name || ""),
+          "Estimated size: " + String(res.estimated_width || 0) + " x " + String(res.estimated_height || 0) + " px",
+        ]);
+      } catch (err) {
+        setImageStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (imgRunBtn) {
+    imgRunBtn.addEventListener("click", async () => {
+      if (!lastImageToken) return;
+      setImageStatus("Saving fixed copy...", false);
+      try {
+        const res = await fetchJson("/api/image/run", { method: "POST", body: JSON.stringify({ confirm_token: lastImageToken }) });
+        lastImageToken = "";
+        imgRunBtn.hidden = true;
+        if (!res.ok) {
+          setImageStatus(String(res.error || "Image fix failed."), true);
+          return;
+        }
+        setImageStatus(String(res.summary || "Saved copy."), false);
+        renderImageBox(res.summary, [
+          "Undo ID: " + String(res.undo_id || ""),
+          "Saved copy: " + String(res.output_path || ""),
+        ]);
+      } catch (err) {
+        setImageStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (imgUndoBtn) {
+    imgUndoBtn.addEventListener("click", async () => {
+      setImageStatus("Moving last fixed copy to SiOS trash...", false);
+      try {
+        const res = await fetchJson("/api/image/undo", { method: "POST", body: JSON.stringify({}) });
+        if (!res.ok) {
+          setImageStatus(String(res.error || "Nothing to undo."), true);
+          return;
+        }
+        setImageStatus(String(res.summary || "Moved to trash."), false);
+        renderImageBox(res.summary, []);
+      } catch (err) {
+        setImageStatus(String(err && err.message ? err.message : err), true);
       }
     });
   }

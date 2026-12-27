@@ -1336,6 +1336,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_clip_doc_get(path, query)
             or self._handle_notes_dupes_get(path, query)
             or self._handle_archive_calc_get(path)
+            or self._handle_rename_image_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1526,6 +1527,60 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.archive_calc_api import post_calc_eval_api
 
             status, payload = post_calc_eval_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_rename_image_get(self, path: str) -> bool:
+        if path == "/api/rename/history":
+            from sios.ui.rename_image_api import get_rename_history_api
+
+            status, payload = get_rename_history_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_rename_image_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/rename/preview":
+            from sios.ui.rename_image_api import post_rename_preview_api
+
+            status, payload = post_rename_preview_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/rename/run":
+            from sios.ui.rename_image_api import post_rename_run_api
+
+            status, payload = post_rename_run_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/rename/undo":
+            from sios.ui.rename_image_api import post_rename_undo_api
+
+            status, payload = post_rename_undo_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/image/inspect":
+            from sios.ui.rename_image_api import post_image_inspect_api
+
+            status, payload = post_image_inspect_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/image/preview":
+            from sios.ui.rename_image_api import post_image_preview_api
+
+            status, payload = post_image_preview_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/image/run":
+            from sios.ui.rename_image_api import post_image_run_api
+
+            status, payload = post_image_run_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/image/undo":
+            from sios.ui.rename_image_api import post_image_undo_api
+
+            status, payload = post_image_undo_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2579,6 +2634,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_clip_doc_post(path, data)
             or self._handle_notes_dupes_post(path, data)
             or self._handle_archive_calc_post(path, data)
+            or self._handle_rename_image_post(path, data)
         )
 
     def do_POST(self) -> None:

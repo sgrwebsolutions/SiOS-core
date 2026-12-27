@@ -2126,6 +2126,81 @@ def _route_archive_and_calc(
 
     return None
 
+
+def _route_rename_and_image(
+    text: str, low: str, base_dir: Path
+) -> ChatRouteResult | None:
+    """Read-only / preview plain-English intents for Batch Renamer & Image Quick-Fixer (ADR 0119)."""
+    m_rn = re.search(
+        r"\b(?:batch\s+rename|rename\s+files\s+in|clean\s+(?:up\s+)?filenames(?:\s+in)?)\b(?:\s+(.+))?$",
+        text,
+        re.I,
+    )
+    if m_rn:
+        target = str(m_rn.group(1) or "").strip().strip("'\"?!")
+        if target:
+            from sios.core.batch_renamer import preview_batch_rename
+
+            res = preview_batch_rename(target, "clean_names", sios_home=base_dir)
+            if res.get("ok"):
+                reply = (
+                    f"{res.get('summary', '')} "
+                    "Open Files -> Safe Batch File Renamer to review or apply."
+                )
+            else:
+                reply = (
+                    f"{res.get('error', 'Could not preview batch rename.')} "
+                    "Open Files -> Safe Batch File Renamer to pick an allowlisted folder."
+                )
+            return _result(
+                reply,
+                "batch_rename_preview",
+                "files",
+                {"read_only": True, "mutated": False, "rename_preview": res},
+            )
+        return _result(
+            "Open Files -> Safe Batch File Renamer (or run 'sios rename preview --folder <path> --rule clean_names') to preview safe, 100% undoable filename cleanup.",
+            "batch_rename_preview",
+            "files",
+            {"read_only": True, "mutated": False},
+        )
+
+    m_img = re.search(
+        r"\b(?:check\s+image\s+size|inspect\s+(?:the\s+)?(?:image|photo)|resize\s+(?:the\s+)?(?:image|photo)|rotate\s+(?:the\s+)?(?:image|photo)|compress\s+(?:the\s+)?(?:image|photo))\b(?:\s+(.+))?$",
+        text,
+        re.I,
+    )
+    if m_img:
+        target = str(m_img.group(1) or "").strip().strip("'\"?!")
+        if target:
+            from sios.core.image_helper import inspect_image
+
+            res = inspect_image(target, sios_home=base_dir)
+            if res.get("ok"):
+                reply = (
+                    f"{res.get('summary', '')} "
+                    "Open Files -> Photo & Image Quick-Fixer to resize, rotate, or compress a copy (originals are never overwritten)."
+                )
+            else:
+                reply = (
+                    f"{res.get('error', 'Could not inspect image.')} "
+                    "Open Files -> Photo & Image Quick-Fixer to pick an allowlisted photo."
+                )
+            return _result(
+                reply,
+                "image_inspect",
+                "files",
+                {"read_only": True, "mutated": False, "image": res},
+            )
+        return _result(
+            "Open Files -> Photo & Image Quick-Fixer (or run 'sios image inspect <path>') to check dimensions or safely resize, rotate, or compress a copy without overwriting your original.",
+            "image_inspect",
+            "files",
+            {"read_only": True, "mutated": False},
+        )
+
+    return None
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -2140,6 +2215,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_clipboard_and_doc_reader,
     _route_notes_and_duplicates,
     _route_archive_and_calc,
+    _route_rename_and_image,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,

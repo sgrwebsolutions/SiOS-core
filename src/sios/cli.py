@@ -1151,6 +1151,106 @@ def cmd_calc(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def cmd_rename(args: argparse.Namespace) -> int:
+    """Plain-English Safe Batch File Renamer (ADR 0119)."""
+    from sios.core.batch_renamer import (
+        execute_batch_rename,
+        get_rename_history,
+        preview_batch_rename,
+        undo_batch_rename,
+    )
+
+    action = str(getattr(args, "action", "history") or "history").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "history":
+        res = get_rename_history()
+    elif action == "preview":
+        folder = str(getattr(args, "folder", "") or "").strip()
+        rule = str(getattr(args, "rule", "clean_names") or "clean_names").strip()
+        res = preview_batch_rename(
+            folder,
+            rule,
+            find=str(getattr(args, "find", "") or ""),
+            replace=str(getattr(args, "replace", "") or ""),
+            case_sensitive=bool(getattr(args, "case_sensitive", False)),
+            prefix=str(getattr(args, "prefix", "") or ""),
+            suffix=str(getattr(args, "suffix", "") or ""),
+            base=str(getattr(args, "base", "") or ""),
+            start=int(getattr(args, "start", 1)),
+            pad=int(getattr(args, "pad", 2)),
+            max_files=int(getattr(args, "max_files", 200)),
+        )
+        if res.get("ok") and bool(getattr(args, "yes", False)) and res.get("confirm_token"):
+            res = execute_batch_rename(str(res["confirm_token"]))
+    elif action == "run":
+        tok = str(getattr(args, "token", "") or "").strip()
+        res = execute_batch_rename(tok)
+    elif action == "undo":
+        bid = str(getattr(args, "batch_id", "") or "").strip() or None
+        res = undo_batch_rename(batch_id=bid)
+    else:
+        res = {"ok": False, "error": f"Unknown rename action: {action}"}
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Rename command failed')}")
+        return 1
+    _print(str(res.get("summary") or f"{res.get('count', 0)} rename batch(es) in history."))
+    return 0
+
+
+def cmd_image(args: argparse.Namespace) -> int:
+    """Everyday Photo & Image Quick-Fixer (ADR 0119)."""
+    from sios.core.image_helper import (
+        execute_image_fix,
+        inspect_image,
+        preview_image_fix,
+        undo_image_fix,
+    )
+
+    action = str(getattr(args, "action", "inspect") or "inspect").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    target = str(getattr(args, "path", "") or getattr(args, "file", "") or "").strip()
+
+    if action == "inspect":
+        res = inspect_image(target)
+    elif action == "preview":
+        fix_op = str(getattr(args, "op", "resize") or "resize").strip()
+        out_dir = str(getattr(args, "output_dir", "") or "").strip() or None
+        res = preview_image_fix(
+            target,
+            fix_op,
+            max_width=getattr(args, "max_width", None),
+            max_height=getattr(args, "max_height", None),
+            degrees=int(getattr(args, "degrees", 90)),
+            quality=int(getattr(args, "quality", 82)),
+            output_dir=out_dir,
+        )
+        if res.get("ok") and bool(getattr(args, "yes", False)) and res.get("confirm_token"):
+            res = execute_image_fix(str(res["confirm_token"]))
+    elif action == "run":
+        tok = str(getattr(args, "token", "") or "").strip()
+        res = execute_image_fix(tok)
+    elif action == "undo":
+        uid = str(getattr(args, "undo_id", "") or "").strip() or None
+        res = undo_image_fix(undo_id=uid)
+    else:
+        res = {"ok": False, "error": f"Unknown image action: {action}"}
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Image command failed')}")
+        return 1
+    _print(str(res.get("summary") or "Done."))
+    return 0
+
+
 def cmd_safe_share(args: argparse.Namespace) -> int:
     """Safe Share Privacy Scrubber — inspect photo metadata, make a clean copy, or undo (ADR 0113)."""
     from sios.core.safe_share import (
@@ -2799,6 +2899,41 @@ def _register_everyday_tools_subparsers(sub: argparse._SubParsersAction[argparse
     p_calc.add_argument("--history", action="store_true", help="Show recent local calculations")
     p_calc.add_argument("--json", action="store_true")
     p_calc.set_defaults(func=cmd_calc)
+
+    p_rn = sub.add_parser("rename", help="Plain-English Safe Batch File Renamer (preview, run, undo, history)")
+    p_rn.add_argument("action", nargs="?", default="history", choices=["preview", "run", "undo", "history"])
+    p_rn.add_argument("--folder", default="", help="Allowlisted folder path")
+    p_rn.add_argument("--rule", default="clean_names", choices=["clean_names", "find_replace", "prefix", "suffix", "number_sequence"])
+    p_rn.add_argument("--find", default="", help="Literal text to find (find_replace)")
+    p_rn.add_argument("--replace", default="", help="Replacement text (find_replace)")
+    p_rn.add_argument("--case-sensitive", action="store_true")
+    p_rn.add_argument("--prefix", default="", help="Prefix to add")
+    p_rn.add_argument("--suffix", default="", help="Suffix to add before extension")
+    p_rn.add_argument("--base", default="", help="Base name for number_sequence")
+    p_rn.add_argument("--start", type=int, default=1)
+    p_rn.add_argument("--pad", type=int, default=2)
+    p_rn.add_argument("--max-files", type=int, default=200)
+    p_rn.add_argument("--token", default="", help="Single-use confirm_token from preview")
+    p_rn.add_argument("--yes", action="store_true", help="Confirm and apply immediately after preview")
+    p_rn.add_argument("--batch-id", default="", help="Specific batch_id for undo")
+    p_rn.add_argument("--json", action="store_true")
+    p_rn.set_defaults(func=cmd_rename)
+
+    p_img = sub.add_parser("image", help="Everyday Photo & Image Quick-Fixer (inspect, preview, run, undo)")
+    p_img.add_argument("action", nargs="?", default="inspect", choices=["inspect", "preview", "run", "undo"])
+    p_img.add_argument("file", nargs="?", default="", help="Allowlisted image path")
+    p_img.add_argument("--path", default="", help="Allowlisted image path")
+    p_img.add_argument("--op", default="resize", choices=["resize", "rotate", "compress"])
+    p_img.add_argument("--max-width", type=int, default=None)
+    p_img.add_argument("--max-height", type=int, default=None)
+    p_img.add_argument("--degrees", type=int, default=90, choices=[90, 180, 270])
+    p_img.add_argument("--quality", type=int, default=82)
+    p_img.add_argument("--output-dir", default="", help="Optional allowlisted output folder")
+    p_img.add_argument("--token", default="", help="Single-use confirm_token from preview")
+    p_img.add_argument("--yes", action="store_true", help="Confirm and run immediately after preview")
+    p_img.add_argument("--undo-id", default="", help="Specific undo_id for undo")
+    p_img.add_argument("--json", action="store_true")
+    p_img.set_defaults(func=cmd_image)
 
 
 def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
