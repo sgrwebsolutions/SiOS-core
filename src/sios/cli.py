@@ -842,6 +842,77 @@ def cmd_checkup(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_focus(args: argparse.Namespace) -> int:
+    """Focus & Distraction Shield — status, start, or stop reversible focus sessions (ADR 0115)."""
+    from sios.core.focus_shield import (
+        get_focus_status,
+        start_focus_session,
+        stop_focus_session,
+    )
+
+    action = str(getattr(args, "action", None) or "status").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    if action == "start":
+        res = start_focus_session(
+            minutes=int(getattr(args, "minutes", 25)),
+            label=str(getattr(args, "label", None) or "Deep Focus"),
+            preset=str(getattr(args, "preset", None) or "quiet"),
+        )
+    elif action == "stop":
+        res = stop_focus_session(reason=str(getattr(args, "reason", None) or "user_ended"))
+    else:
+        res = get_focus_status()
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Focus Shield failed')}")
+        return 1
+    _print(str(res.get("summary") or ""))
+    return 0
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    """Instant Everyday File Converter — list formats, preview, run, or undo (ADR 0115)."""
+    from sios.core.file_converter import (
+        execute_conversion,
+        list_supported_conversions,
+        preview_conversion,
+        undo_conversion,
+    )
+
+    action = str(getattr(args, "action", None) or "formats").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    if action == "preview":
+        res = preview_conversion(
+            str(getattr(args, "source", None) or ""),
+            str(getattr(args, "to", None) or ""),
+            output_dir=getattr(args, "output_dir", None),
+        )
+    elif action == "run":
+        res = execute_conversion(str(getattr(args, "token", None) or ""))
+    elif action == "undo":
+        res = undo_conversion(str(getattr(args, "undo_id", None) or ""))
+    else:
+        res = list_supported_conversions()
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Conversion failed')}")
+        return 1
+    _print(str(res.get("summary") or ""))
+    if action == "preview" and res.get("confirm_token"):
+        _print(f"Confirm token: {res['confirm_token']}")
+    if action == "run" and res.get("undo_id"):
+        _print(f"Undo ID: {res['undo_id']}")
+    return 0
+
+
 def cmd_safe_share(args: argparse.Namespace) -> int:
     """Safe Share Privacy Scrubber — inspect photo metadata, make a clean copy, or undo (ADR 0113)."""
     from sios.core.safe_share import (
@@ -2549,6 +2620,25 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_ck = sub.add_parser("checkup", help="Run a unified, read-only plain-English OS checkup across all 4 pillars")
     p_ck.add_argument("--json", action="store_true")
     p_ck.set_defaults(func=cmd_checkup)
+
+    p_foc = sub.add_parser("focus", help="Focus & Distraction Shield (status, start, stop)")
+    p_foc.add_argument("action", nargs="?", default="status", choices=["status", "start", "stop"])
+    p_foc.add_argument("--minutes", type=int, default=25, help="Focus duration in minutes (5-240)")
+    p_foc.add_argument("--label", default="Deep Focus", help="Session label")
+    p_foc.add_argument("--preset", default="quiet", choices=["quiet", "deep", "reading"])
+    p_foc.add_argument("--reason", default="user_ended", help="Stop reason")
+    p_foc.add_argument("--json", action="store_true")
+    p_foc.set_defaults(func=cmd_focus)
+
+    p_conv = sub.add_parser("convert", help="Instant Everyday File Converter (formats, preview, run, undo)")
+    p_conv.add_argument("action", nargs="?", default="formats", choices=["formats", "preview", "run", "undo"])
+    p_conv.add_argument("--source", default="", help="Source file path inside standard user folders")
+    p_conv.add_argument("--to", default="", help="Target format (txt, html, md, json, csv, png, jpg, webp, bmp)")
+    p_conv.add_argument("--output-dir", default=None, help="Optional allowlisted output folder")
+    p_conv.add_argument("--token", default="", help="Single-use confirm_token from preview")
+    p_conv.add_argument("--undo-id", default="", help="Undo ID from a previous conversion")
+    p_conv.add_argument("--json", action="store_true")
+    p_conv.set_defaults(func=cmd_convert)
 
 
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")

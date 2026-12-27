@@ -3454,8 +3454,8 @@
     privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
-    files: () => [loadFilesIndexSummary(), loadStorageScanLive()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive()],
+    files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
@@ -7380,6 +7380,220 @@
   const checkupRunBtn = $("cc-checkup-run-btn");
   if (checkupRunBtn) {
     checkupRunBtn.addEventListener("click", () => { loadOsCheckupLive(true); });
+  }
+
+  // --- Upgrade 41: Focus & Distraction Shield + Everyday File Converter (ADR 0115, lazy & DOM-safe) ---
+  function setFocusShieldStatus(msg, isErr) {
+    setBoxStatus("cc-focus-shield-status", msg, Boolean(isErr));
+  }
+
+  function renderFocusShield(data) {
+    const box = $("cc-focus-shield-box");
+    const badge = $("cc-focus-shield-badge");
+    if (!box) return;
+    if (!data || !data.ok) {
+      if (badge) {
+        badge.textContent = "unavailable";
+        badge.className = "badge off";
+      }
+      box.replaceChildren(el("p", "cc-empty", "Could not load Focus Shield status right now."));
+      return;
+    }
+    const active = Boolean(data.active);
+    if (badge) {
+      badge.textContent = active ? ("active • " + String(data.remaining_human || "")) : "off";
+      badge.className = active ? "badge ok" : "badge off";
+    }
+    const frag = document.createDocumentFragment();
+    frag.appendChild(el("p", "cc-meta", String(data.summary || "")));
+
+    const hist = Array.isArray(data.history) ? data.history.slice(0, 5) : [];
+    if (hist.length) {
+      const list = el("div", "cc-list");
+      list.appendChild(el("strong", "", "Recent Focus Sessions"));
+      for (const item of hist) {
+        const mins = Math.max(1, Math.round(Number(item.elapsed_seconds || 0) / 60));
+        const txt = String(item.label || "Deep Focus") + " (" + String(item.preset || "quiet") + ") • " + mins + "m • " + String(item.reason || "ended");
+        list.appendChild(el("p", "cc-meta", "• " + txt));
+      }
+      frag.appendChild(list);
+    }
+    box.replaceChildren(frag);
+  }
+
+  async function loadFocusShieldLive() {
+    try {
+      const data = await fetchJson("/api/focus");
+      renderFocusShield(data);
+    } catch (err) {
+      const box = $("cc-focus-shield-box");
+      if (box) box.replaceChildren(el("p", "cc-empty", "Could not load Focus Shield status."));
+    }
+  }
+
+  const focusStartBtn = $("cc-focus-start-btn");
+  if (focusStartBtn) {
+    focusStartBtn.addEventListener("click", async () => {
+      const minsEl = $("cc-focus-minutes-input");
+      const labelEl = $("cc-focus-label-input");
+      const presetEl = $("cc-focus-preset-select");
+      const minutes = minsEl ? Number(minsEl.value || 25) : 25;
+      const label = labelEl ? String(labelEl.value || "Deep Focus") : "Deep Focus";
+      const preset = presetEl ? String(presetEl.value || "quiet") : "quiet";
+      setFocusShieldStatus("Starting Focus Shield...", false);
+      try {
+        const res = await fetchJson("/api/focus/start", {
+          method: "POST",
+          body: JSON.stringify({ minutes, label, preset }),
+        });
+        renderFocusShield(res);
+        setFocusShieldStatus(String(res.summary || "Focus Shield started."), false);
+      } catch (err) {
+        setFocusShieldStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const focusStopBtn = $("cc-focus-stop-btn");
+  if (focusStopBtn) {
+    focusStopBtn.addEventListener("click", async () => {
+      setFocusShieldStatus("Stopping Focus Shield and restoring settings...", false);
+      try {
+        const res = await fetchJson("/api/focus/stop", {
+          method: "POST",
+          body: JSON.stringify({ reason: "user_ended" }),
+        });
+        renderFocusShield(res);
+        setFocusShieldStatus(String(res.summary || "Focus Shield stopped."), false);
+      } catch (err) {
+        setFocusShieldStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  let lastConvertToken = "";
+  let lastConvertUndoId = "";
+
+  function setConvertStatus(msg, isErr) {
+    setBoxStatus("cc-convert-status", msg, Boolean(isErr));
+  }
+
+  function renderConvertBox(lines) {
+    const box = $("cc-convert-result-box");
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    for (const line of lines) {
+      frag.appendChild(el("p", "cc-meta", String(line)));
+    }
+    box.replaceChildren(frag);
+  }
+
+  async function loadConvertFormatsLive() {
+    const badge = $("cc-convert-formats-badge");
+    try {
+      const data = await fetchJson("/api/convert/formats");
+      const convs = Array.isArray(data.conversions) ? data.conversions.filter((c) => c.available) : [];
+      if (badge) {
+        badge.textContent = convs.length + " offline";
+        badge.className = "badge ok";
+      }
+      renderConvertBox([String(data.summary || "Offline conversions ready.")]);
+    } catch (err) {
+      if (badge) {
+        badge.textContent = "unavailable";
+        badge.className = "badge off";
+      }
+    }
+  }
+
+  const convertPreviewBtn = $("cc-convert-preview-btn");
+  if (convertPreviewBtn) {
+    convertPreviewBtn.addEventListener("click", async () => {
+      const srcEl = $("cc-convert-source-input");
+      const dstEl = $("cc-convert-target-select");
+      const runBtn = $("cc-convert-run-btn");
+      lastConvertToken = "";
+      if (runBtn) runBtn.hidden = true;
+      const source_path = srcEl ? String(srcEl.value || "").trim() : "";
+      const target_format = dstEl ? String(dstEl.value || "txt").trim() : "txt";
+      if (!source_path) {
+        setConvertStatus("Enter a file path inside Desktop, Documents, Downloads, Pictures, Music, or Videos.", true);
+        return;
+      }
+      setConvertStatus("Checking file and building safe preview...", false);
+      try {
+        const res = await fetchJson("/api/convert/preview", {
+          method: "POST",
+          body: JSON.stringify({ source_path, target_format }),
+        });
+        if (!res.ok) {
+          setConvertStatus(String(res.error || "Conversion preview refused."), true);
+          return;
+        }
+        lastConvertToken = String(res.confirm_token || "");
+        if (runBtn && lastConvertToken) runBtn.hidden = false;
+        renderConvertBox([
+          String(res.summary || "Preview ready."),
+          "Output: " + String(res.output_path || ""),
+        ]);
+        setConvertStatus("Preview ready. Click Convert Now to create the new file.", false);
+      } catch (err) {
+        setConvertStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const convertRunBtn = $("cc-convert-run-btn");
+  if (convertRunBtn) {
+    convertRunBtn.addEventListener("click", async () => {
+      const undoBtn = $("cc-convert-undo-btn");
+      if (!lastConvertToken) {
+        setConvertStatus("Preview a conversion first.", true);
+        return;
+      }
+      setConvertStatus("Converting offline...", false);
+      try {
+        const res = await fetchJson("/api/convert/run", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastConvertToken }),
+        });
+        lastConvertToken = "";
+        convertRunBtn.hidden = true;
+        if (!res.ok) {
+          setConvertStatus(String(res.error || "Conversion failed."), true);
+          return;
+        }
+        lastConvertUndoId = String(res.undo_id || "");
+        if (undoBtn && lastConvertUndoId) undoBtn.hidden = false;
+        renderConvertBox([
+          String(res.summary || "Conversion complete."),
+          "Saved to: " + String(res.output_path || ""),
+        ]);
+        setConvertStatus("Done! Original file untouched.", false);
+      } catch (err) {
+        setConvertStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const convertUndoBtn = $("cc-convert-undo-btn");
+  if (convertUndoBtn) {
+    convertUndoBtn.addEventListener("click", async () => {
+      if (!lastConvertUndoId) return;
+      setConvertStatus("Undoing last conversion...", false);
+      try {
+        const res = await fetchJson("/api/convert/undo", {
+          method: "POST",
+          body: JSON.stringify({ undo_id: lastConvertUndoId }),
+        });
+        lastConvertUndoId = "";
+        convertUndoBtn.hidden = true;
+        renderConvertBox([String(res.summary || "Undone.")]);
+        setConvertStatus(String(res.summary || "Conversion undone."), false);
+      } catch (err) {
+        setConvertStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };

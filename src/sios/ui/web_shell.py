@@ -1332,6 +1332,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_guardian_forge_get(path, query)
             or self._handle_device_phrasebook_get(path, query)
             or self._handle_checkup_get(path)
+            or self._handle_focus_convert_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1341,6 +1342,60 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = get_os_checkup_api(
                 self.bridge.base_dir,
                 home_dir=self.bridge.user_root,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_focus_convert_get(self, path: str) -> bool:
+        if path == "/api/focus":
+            from sios.ui.focus_convert_api import get_focus_api
+
+            status, payload = get_focus_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/convert/formats":
+            from sios.ui.focus_convert_api import get_convert_formats_api
+
+            status, payload = get_convert_formats_api()
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_focus_convert_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/focus/start":
+            from sios.ui.focus_convert_api import post_focus_start_api
+
+            status, payload = post_focus_start_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/focus/stop":
+            from sios.ui.focus_convert_api import post_focus_stop_api
+
+            status, payload = post_focus_stop_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/convert/preview":
+            from sios.ui.focus_convert_api import post_convert_preview_api
+
+            status, payload = post_convert_preview_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/convert/run":
+            from sios.ui.focus_convert_api import post_convert_run_api
+
+            status, payload = post_convert_run_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/convert/undo":
+            from sios.ui.focus_convert_api import post_convert_undo_api
+
+            status, payload = post_convert_undo_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
             self._send_json(status, payload)
             return True
@@ -2323,6 +2378,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_resume_finder_post(path, data)
             or self._handle_organize_ready_post(path, data)
             or self._handle_habits_catchup_post(path, data)
+            or self._handle_focus_convert_post(path, data)
         )
 
     def do_POST(self) -> None:

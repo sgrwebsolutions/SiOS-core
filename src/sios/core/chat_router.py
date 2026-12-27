@@ -1798,6 +1798,76 @@ def _route_os_checkup(text: str, low: str, base_dir: Path) -> ChatRouteResult | 
     )
 
 
+def _route_focus_and_converter(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route read-only/preview intents for Focus Shield and Everyday File Converter (ADR 0115)."""
+    focus_status_pat = (
+        r"\bfocus\s+(?:mode|shield)\s+status\b"
+        r"|\bhow\s+long\s+(?:is\s+)?left\s+in\s+focus(?:\s+mode|\s+shield)?\b"
+        r"|\bam\s+i\s+in\s+focus(?:\s+mode|\s+shield)?\b"
+        r"|\bcheck\s+focus\s+(?:mode|shield)\b"
+    )
+    if re.search(focus_status_pat, low):
+        from sios.core.focus_shield import get_focus_status
+
+        st = get_focus_status(base_dir=base_dir)
+        return _result(
+            str(st.get("summary") or "Focus Shield status ready."),
+            "focus_shield_status",
+            "rewind",
+            {"read_only": True, "mutated": False, "focus": st},
+        )
+
+    focus_start_pat = (
+        r"\bhelp\s+me\s+focus\b"
+        r"|\bstart\s+(?:a\s+)?focus\s+(?:session|shield|mode)\s+for\s+\d+"
+        r"|\bfocus\s+shield\s+for\s+\d+"
+    )
+    if re.search(focus_start_pat, low):
+        m_min = re.search(r"\b(\d{1,3})\s*(?:min|mins|minute|minutes)\b", low)
+        mins = int(m_min.group(1)) if m_min else 25
+        mins = max(5, min(240, mins))
+        preset = "reading" if "read" in low or "study" in low else ("deep" if "deep" in low else "quiet")
+        reply = (
+            f"Ready to start Focus Shield for {mins} minutes ({preset} preset). "
+            "It will mute distractions and snapshot your current settings so everything restores cleanly when done. "
+            f"Open Rewind & Focus -> Focus & Distraction Shield or run `sios focus start --minutes {mins} --preset {preset}` to start."
+        )
+        return _result(
+            reply,
+            "focus_shield_preview",
+            "rewind",
+            {
+                "read_only": True,
+                "mutated": False,
+                "preview": {"minutes": mins, "preset": preset},
+            },
+        )
+
+    conv_pat = (
+        r"\bwhat\s+file\s+conversions?\s+can\s+you\s+do\b"
+        r"|\bsupported\s+file\s+conversions?\b"
+        r"|\bfile\s+converter\b"
+        r"|\bconvert\s+(?:a\s+|my\s+)?file\b"
+    )
+    if re.search(conv_pat, low):
+        from sios.core.file_converter import list_supported_conversions
+
+        info = list_supported_conversions()
+        reply = (
+            f"Everyday File Converter works 100% offline without overwriting originals. "
+            f"{info.get('summary', '')} "
+            "Open Files -> Everyday File Converter (or run `sios convert preview --source <path> --to <fmt>`) to preview before converting."
+        )
+        return _result(
+            reply,
+            "file_converter_info",
+            "files",
+            {"read_only": True, "mutated": False, "converter": info},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1808,6 +1878,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_human_shortcuts,
     _route_devices_and_phrasebook,
     _route_os_checkup,
+    _route_focus_and_converter,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
