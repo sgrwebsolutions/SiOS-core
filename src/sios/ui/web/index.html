@@ -214,10 +214,12 @@ body.reduced-motion .glass-orb-img { animation: none; }
 
   <form id="chat-form" class="glass-bar-form" role="search" aria-label="Ask SiOS">
     <input id="chat-input" class="glass-bar-input" type="text" placeholder="What do you want to do today?" aria-label="What do you want to do today?" autocomplete="off">
+    <button id="chat-plan-btn" class="mini-btn" type="button" title="Preview as a step-by-step plan">Plan</button>
     <button id="chat-submit" class="glass-bar-submit" type="submit">Go</button>
   </form>
 
   <div id="reply-banner" class="reply-banner" role="status" aria-live="polite"></div>
+  <section id="plan-card-host" class="plan-card-host" aria-label="Task Plan Preview" hidden></section>
 
   <div class="quick-chips" role="group" aria-label="Quick intents">
     <button type="button" class="pill-btn" data-prompt="what did you improve this week?">Self-Improvements</button>
@@ -480,7 +482,19 @@ body.reduced-motion .glass-orb-img { animation: none; }
     if (d.card === "games" && d.data) $("games-text").textContent = `${d.data.game}: ${d.data.prompt}`;
     if (d.card === "open_anything" && d.data) $("open-text").textContent = d.data.recommended_action || d.data.message || "";
     if (d.card === "ants_privacy" && d.data) $("ants-text").textContent = d.data.explanation;
+    if (d.card === "task_plan" && d.data && d.data.plan && window.__siosControlCenter && window.__siosControlCenter.renderPlanCard) {
+      window.__siosControlCenter.renderPlanCard(d.data.plan);
+    }
   };
+  if ($("chat-plan-btn")) {
+    $("chat-plan-btn").addEventListener("click", () => {
+      const val = ($("chat-input").value || "").trim();
+      if (!val) return;
+      if (window.__siosControlCenter && window.__siosControlCenter.previewPlanRequest) {
+        window.__siosControlCenter.previewPlanRequest(val);
+      }
+    });
+  }
   $("chat-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const val = $("chat-input").value;

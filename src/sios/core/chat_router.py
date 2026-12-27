@@ -923,6 +923,79 @@ def _route_interface_mode(text: str, low: str, base_dir: Path) -> ChatRouteResul
     return _result(reply, "interface_mode_switch", "", data)
 
 
+def _route_task_planner(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route plain-English task plan previews, recent plans, and undo requests (ADR 0100)."""
+    from sios.core.task_planner import build_task_plan, list_recent_plans
+
+    if re.search(r"\bundo\s+(my\s+)?(last\s+)?plan\b", low):
+        recent = list_recent_plans(limit=25, base_dir=base_dir)
+        undoable = next((p for p in recent if p.get("undo_available")), None)
+        if undoable is None:
+            return _result(
+                "There is no recent plan available to undo right now.",
+                "task_plan_undo_preview",
+                "",
+                {"read_only": True, "mutated": False, "plan": None},
+            )
+        reply = (
+            f"Ready to undo '{undoable.get('goal', '')}' ({undoable.get('plan_id', '')}). "
+            "Use the Undo button on the step card (two-step confirmation) or run 'sios plan --undo'."
+        )
+        return _result(
+            reply,
+            "task_plan_undo_preview",
+            "",
+            {"read_only": True, "mutated": False, "plan": undoable},
+        )
+
+    if re.search(r"\b(show|list|view)\s+(my\s+)?recent\s+plans\b|^recent\s+plans\??$", low):
+        recent = list_recent_plans(limit=10, base_dir=base_dir)
+        if not recent:
+            return _result(
+                "No task plans have been previewed or run yet. Try 'set up focus mode' or 'prepare a workspace for ProjectAlpha'.",
+                "task_plan_recent",
+                "",
+                {"read_only": True, "mutated": False, "plans": []},
+            )
+        lines = [
+            f"{p.get('goal', '')} [{p.get('status', 'preview')}{', undo available' if p.get('undo_available') else ''}]"
+            for p in recent[:5]
+        ]
+        reply = f"Recent plans ({len(recent)}): " + "; ".join(lines) + "."
+        return _result(
+            reply,
+            "task_plan_recent",
+            "",
+            {"read_only": True, "mutated": False, "plans": recent},
+        )
+
+    is_plan_trigger = bool(
+        re.match(r"^plan\s*[:]", low)
+        or re.search(r"\b(make|create|build|preview|show)\s+(a\s+)?(step[- ]by[- ]step\s+)?plan\b", low)
+        or re.search(r"\b(clean\s*up|organi[sz]e)\b.*\b(by\s+type|and\s+find\s+large\s+files)\b", low)
+        or re.search(r"\bfind\s+large\s+files\b", low)
+        or re.search(r"\b(set\s+up\s+focus\s+mode|prepare\s+for\s+focus)\b", low)
+        or re.search(r"\b(prepare|create|set\s+up)\s+(a\s+)?(project\s+)?workspace\s+for\s+\S+", low)
+    )
+    if not is_plan_trigger:
+        return None
+
+    plan = build_task_plan(text, base_dir=base_dir, persist=True)
+    step_list = "; ".join(f"{idx}. {s.title}" for idx, s in enumerate(plan.steps, start=1))
+    if plan.status == "blocked":
+        reply = plan.summary
+    elif plan.requires_confirmation:
+        reply = f"Plan preview ({len(plan.steps)} step(s)): {step_list}. Review the step card and confirm before running."
+    else:
+        reply = f"Plan preview ({len(plan.steps)} step(s), read-only): {step_list}."
+    return _result(
+        reply,
+        "task_plan_preview",
+        "",
+        {"read_only": True, "mutated": False, "plan": plan.to_dict()},
+    )
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -931,6 +1004,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_recovery,
     _route_manual_helper,
     _route_interface_mode,
+    _route_task_planner,
     _route_goal_recipes,
     _route_action_journal,
     _route_quick_settings,

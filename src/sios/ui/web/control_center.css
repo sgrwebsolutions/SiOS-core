@@ -555,3 +555,90 @@ html[data-text-scaled="true"] body {
   background: rgba(255, 255, 255, 0.45);
   border: 1px solid rgba(255, 255, 255, 0.6);
 }
+
+/* Inline Breath Task Planner Step Card (ADR 0100) */
+.plan-card-host {
+  width: min(680px, 100%);
+  max-width: 100%;
+  margin: 10px auto 0;
+  box-sizing: border-box;
+}
+.plan-card {
+  background: var(--glass-bg, rgba(255, 255, 255, 0.72));
+  border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.8));
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: 0 10px 30px rgba(24, 34, 68, 0.08);
+  backdrop-filter: blur(18px);
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.plan-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.plan-card-title-wrap {
+  min-width: 0;
+}
+.plan-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary, #171a26);
+}
+.plan-card-summary {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary, #4a5168);
+}
+.plan-steps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.plan-step-row {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(120, 134, 180, 0.18);
+}
+.plan-step-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.plan-step-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #171a26);
+}
+.plan-step-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-secondary, #4a5168);
+}
+.plan-step-detail {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent, #4353d8);
+}
+.plan-status-msg {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-primary, #171a26);
+}
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}

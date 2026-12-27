@@ -390,6 +390,8 @@ class BreathShellBridge:
             out.update({"action": "show_card", "card": "self_improve"})
         elif routed.intent == "interface_mode_switch":
             out.update({"action": routed.data.get("action", "reply"), "interface_mode": routed.data.get("mode", "talk")})
+        elif routed.intent in ("task_plan_preview", "task_plan_undo_preview"):
+            out.update({"action": "show_card", "card": "task_plan"})
         return out
 
     def handle_chat(self, text: str, lang: str = "en") -> dict[str, Any]:
@@ -1305,6 +1307,73 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _dispatch_feature_get(self, path: str, query: str) -> bool:
+        return (
+            self._handle_profiles_access_get(path)
+            or self._handle_importer_comfort_get(path)
+            or self._handle_personal_trust_get(path)
+            or self._handle_quick_journal_get(path, query)
+            or self._handle_helper_recipes_get(path)
+            or self._handle_perf_recovery_get(path)
+            or self._handle_hive_explorer_get(path)
+            or self._handle_live_setup_get(path)
+            or self._handle_task_planner_get(path, query)
+        )
+
+    def _handle_task_planner_get(self, path: str, query: str) -> bool:
+        if path == "/api/plan/recent":
+            from sios.ui.task_planner_api import get_recent_task_plans
+
+            qs = parse_qs(query or "")
+            raw_limit = (qs.get("limit") or ["10"])[0]
+            try:
+                limit = int(raw_limit)
+            except (TypeError, ValueError):
+                limit = 10
+            status, payload = get_recent_task_plans(self.bridge.base_dir, limit=limit)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_task_planner_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/plan/preview":
+            from sios.ui.task_planner_api import preview_task_plan
+
+            status, payload = preview_task_plan(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/plan/execute":
+            from sios.ui.task_planner_api import execute_task_plan
+
+            merged = dict(data)
+            if not merged.get("confirm_token"):
+                tok = self._extract_approval_token(data)
+                if tok:
+                    merged["confirm_token"] = tok
+            status, payload = execute_task_plan(
+                self.bridge.base_dir,
+                merged,
+                confirm_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/plan/undo":
+            from sios.ui.task_planner_api import undo_task_plan
+
+            merged = dict(data)
+            if not merged.get("confirm_token"):
+                tok = self._extract_approval_token(data)
+                if tok:
+                    merged["confirm_token"] = tok
+            status, payload = undo_task_plan(
+                self.bridge.base_dir,
+                merged,
+                confirm_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_live_setup_get(self, path: str) -> bool:
         if path == "/api/interface/mode":
             from sios.core.workspace_mode import get_interface_mode
@@ -1658,21 +1727,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_games_devices_clipboard_get(path, parsed.query):
             return
-        if self._handle_profiles_access_get(path):
-            return
-        if self._handle_importer_comfort_get(path):
-            return
-        if self._handle_personal_trust_get(path):
-            return
-        if self._handle_quick_journal_get(path, parsed.query):
-            return
-        if self._handle_helper_recipes_get(path):
-            return
-        if self._handle_perf_recovery_get(path):
-            return
-        if self._handle_hive_explorer_get(path):
-            return
-        if self._handle_live_setup_get(path):
+        if self._dispatch_feature_get(path, parsed.query):
             return
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
@@ -1743,6 +1798,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_hive_explorer_post(path, data):
             return
         if self._handle_live_setup_post(path, data):
+            return
+        if self._handle_task_planner_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

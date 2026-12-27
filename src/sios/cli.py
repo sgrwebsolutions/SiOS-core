@@ -304,6 +304,52 @@ def cmd_interface(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_plan(args: argparse.Namespace) -> int:
+    from sios.core.task_planner import build_task_plan, execute_plan, undo_plan
+
+    as_json = bool(getattr(args, "json", False))
+    undo_arg = getattr(args, "undo", None)
+    if undo_arg is not None:
+        target_id = None if undo_arg == "__LATEST__" else str(undo_arg)
+        res = undo_plan(target_id)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(str(res.get("summary") or ""))
+        return 0 if res.get("ok") else 1
+
+    request_text = " ".join(getattr(args, "request", None) or []).strip()
+    if not request_text:
+        msg = "Please provide a request, e.g. sios plan 'clean up my Downloads by type'"
+        if as_json:
+            _print(json.dumps({"ok": False, "error": msg}, indent=2))
+        else:
+            _print(msg)
+        return 2
+
+    plan = build_task_plan(request_text, persist=True)
+    should_exec = bool(getattr(args, "execute", False)) and not bool(getattr(args, "dry_run", False))
+    if should_exec:
+        if plan.status == "blocked":
+            if as_json:
+                _print(json.dumps({"ok": False, "blocked": True, "plan": plan.to_dict()}, indent=2))
+            else:
+                _print(plan.summary)
+            return 1
+        plan = execute_plan(plan, confirmed=plan.requires_confirmation)
+
+    if as_json:
+        _print(json.dumps({"ok": plan.status != "blocked", "plan": plan.to_dict()}, indent=2))
+    else:
+        _print(f"Plan {plan.plan_id} [{plan.status}]: {plan.summary}")
+        for idx, step in enumerate(plan.steps, start=1):
+            detail = f" — {step.detail}" if step.detail else ""
+            _print(f"  {idx}. [{step.status}] {step.title}{detail}")
+        if plan.undo_available:
+            _print(f"Undo available: sios plan --undo {plan.plan_id}")
+    return 0 if plan.status != "blocked" else 1
+
+
 def cmd_remote(args: argparse.Namespace) -> int:
     if args.url is None:
         cfg = load_config()
@@ -1285,6 +1331,14 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_iface.add_argument("value", nargs="?", choices=["talk", "hybrid", "manual"])
     p_iface.add_argument("--json", action="store_true", help="Output JSON")
     p_iface.set_defaults(func=cmd_interface)
+
+    p_plan = sub.add_parser("plan", help="Preview, execute, or undo a plain-English multi-step task plan")
+    p_plan.add_argument("request", nargs="*", help="Plain-English task request")
+    p_plan.add_argument("--execute", action="store_true", help="Execute the previewed plan")
+    p_plan.add_argument("--dry-run", action="store_true", help="Preview only without executing")
+    p_plan.add_argument("--undo", nargs="?", const="__LATEST__", default=None, metavar="PLAN_ID", help="Undo a recent plan (or latest)")
+    p_plan.add_argument("--json", action="store_true", help="Output JSON")
+    p_plan.set_defaults(func=cmd_plan)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

@@ -4239,5 +4239,169 @@
     return true;
   };
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles };
+  const renderPlanCard = (plan) => {
+    const host = $("plan-card-host");
+    if (!host || !plan || typeof plan !== "object") return;
+
+    const card = el("article", "plan-card");
+    card.setAttribute("data-plan-id", String(plan.plan_id || ""));
+    card.setAttribute("data-plan-status", String(plan.status || "preview"));
+
+    const head = el("div", "plan-card-head");
+    const titleWrap = el("div", "plan-card-title-wrap");
+    titleWrap.appendChild(el("h3", "plan-card-title", String(plan.goal || "Task Plan")));
+    titleWrap.appendChild(el("p", "plan-card-summary", String(plan.summary || "")));
+    const statusText = String(plan.status || "preview");
+    const statusClass =
+      statusText === "done" ? "badge on" :
+      statusText === "blocked" ? "badge off" :
+      statusText === "undone" ? "badge" : "badge cc-badge-warn";
+    head.appendChild(titleWrap);
+    head.appendChild(el("span", statusClass, statusText.toUpperCase()));
+    card.appendChild(head);
+
+    const list = el("ol", "plan-steps-list");
+    const steps = Array.isArray(plan.steps) ? plan.steps : [];
+    steps.forEach((step, idxNum) => {
+      const li = el("li", "plan-step-row");
+      li.setAttribute("data-step-status", String(step.status || "pending"));
+      const top = el("div", "plan-step-top");
+      top.appendChild(el("span", "plan-step-title", String(idxNum + 1) + ". " + String(step.title || "Step")));
+      const st = String(step.status || "pending");
+      const stCls = st === "done" ? "badge on" : (st === "blocked" ? "badge off" : "badge");
+      top.appendChild(el("span", stCls, st));
+      li.appendChild(top);
+      if (step.description) {
+        li.appendChild(el("div", "plan-step-desc", String(step.description)));
+      }
+      if (step.detail) {
+        li.appendChild(el("div", "plan-step-detail", String(step.detail)));
+      }
+      list.appendChild(li);
+    });
+    card.appendChild(list);
+
+    const statusLine = el("div", "plan-status-msg", String(plan.result_summary || ""));
+    if (!plan.result_summary) statusLine.hidden = true;
+    card.appendChild(statusLine);
+
+    const actions = el("div", "plan-actions");
+
+    if (statusText === "preview") {
+      const runBtn = el("button", "glass-bar-submit", "Run plan");
+      runBtn.type = "button";
+      runBtn.id = "plan-run-btn";
+      runBtn.addEventListener("click", async () => {
+        runBtn.disabled = true;
+        try {
+          let confirmToken = "";
+          if (plan.requires_confirmation) {
+            const approved = await requestInteractiveConfirmation({
+              action: "plan_execute",
+              target: String(plan.plan_id || ""),
+              summary: String(plan.summary || "Run this multi-step plan"),
+              title: "Confirm Task Plan",
+            });
+            if (!approved) {
+              runBtn.disabled = false;
+              return;
+            }
+            confirmToken = approved;
+          }
+          const body = { plan_id: String(plan.plan_id || "") };
+          if (confirmToken) body.confirm_token = confirmToken;
+          const res = await fetchJson("/api/plan/execute", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (res && res.plan) {
+            renderPlanCard(res.plan);
+          }
+        } catch (err) {
+          statusLine.hidden = false;
+          statusLine.textContent = "Could not run plan: " + String(err && err.message ? err.message : err);
+          runBtn.disabled = false;
+        }
+      });
+      actions.appendChild(runBtn);
+    }
+
+    if (plan.undo_available) {
+      const undoBtn = el("button", "mini-btn", "Undo");
+      undoBtn.type = "button";
+      undoBtn.id = "plan-undo-btn";
+      undoBtn.addEventListener("click", async () => {
+        undoBtn.disabled = true;
+        try {
+          const approved = await requestInteractiveConfirmation({
+            action: "plan_undo",
+            target: String(plan.plan_id || "latest"),
+            summary: "Undo: " + String(plan.summary || "Restore prior state"),
+            title: "Confirm Plan Undo",
+          });
+          if (!approved) {
+            undoBtn.disabled = false;
+            return;
+          }
+          const res = await fetchJson("/api/plan/undo", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ plan_id: String(plan.plan_id || ""), confirm_token: approved }),
+          });
+          if (res && res.plan) {
+            renderPlanCard(res.plan);
+          } else {
+            statusLine.hidden = false;
+            statusLine.textContent = String((res && res.summary) || "Undone.");
+          }
+        } catch (err) {
+          statusLine.hidden = false;
+          statusLine.textContent = "Undo failed: " + String(err && err.message ? err.message : err);
+          undoBtn.disabled = false;
+        }
+      });
+      actions.appendChild(undoBtn);
+    }
+
+    const cancelBtn = el("button", "mini-btn", statusText === "preview" ? "Cancel" : "Close");
+    cancelBtn.type = "button";
+    cancelBtn.id = "plan-cancel-btn";
+    cancelBtn.addEventListener("click", () => {
+      host.hidden = true;
+      host.replaceChildren();
+    });
+    actions.appendChild(cancelBtn);
+
+    card.appendChild(actions);
+    host.replaceChildren(card);
+    host.hidden = false;
+  };
+
+  const previewPlanRequest = async (requestText) => {
+    const clean = String(requestText || "").trim();
+    if (!clean) return null;
+    try {
+      const res = await fetchJson("/api/plan/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request: clean }),
+      });
+      if (res && res.plan) {
+        renderPlanCard(res.plan);
+        return res.plan;
+      }
+    } catch (err) {
+      const host = $("plan-card-host");
+      if (host) {
+        const box = el("article", "plan-card");
+        box.appendChild(el("p", "plan-status-msg", "Plan preview failed: " + String(err && err.message ? err.message : err)));
+        host.replaceChildren(box);
+        host.hidden = false;
+      }
+    }
+    return null;
+  };
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();
