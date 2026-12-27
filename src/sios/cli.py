@@ -2406,15 +2406,48 @@ def cmd_open(args: argparse.Namespace) -> int:
     return 0 if result.ok else 1
 
 
-def cmd_recipes(_: argparse.Namespace) -> int:
-    from sios.opener.recipes import load_recipes
+def cmd_recipes(args: argparse.Namespace) -> int:
+    """List Personal Plain-English Recipes (ADR 0127), or opener recipes with --opener."""
+    if getattr(args, "opener", False):
+        from sios.opener.recipes import load_recipes
 
-    items = load_recipes()
-    if not items:
-        _print("No recipes saved yet.")
-    for key, r in sorted(items.items()):
-        _print(f"{key}: {r.get('strategy')}" + (f" ({r['package']})" if r.get("package") else "") + f" [{r.get('verified_tier')} hardware]")
+        items = load_recipes()
+        if getattr(args, "json", False):
+            _print(json.dumps({"ok": True, "recipes": items}, indent=2))
+            return 0
+        if not items:
+            _print("No opener recipes saved yet.")
+        for key, r in sorted(items.items()):
+            _print(f"{key}: {r.get('strategy')}" + (f" ({r['package']})" if r.get("package") else "") + f" [{r.get('verified_tier')} hardware]")
+        return 0
+
+    from sios.core.personal_recipes import list_recipes
+
+    res = list_recipes()
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+        return 0
+    _print(f"Personal Recipes ({res['count']} total: {res['builtin_count']} built-in, {res['custom_count']} custom):")
+    for r in res.get("recipes") or []:
+        tag = "built-in" if r.get("builtin") else "custom"
+        _print(f"  - {r['name']} ({r['id']}, {tag}): {r.get('description') or r.get('prompt')}")
     return 0
+
+
+def cmd_run_recipe(args: argparse.Namespace) -> int:
+    """Preview or run a Personal Plain-English Recipe (ADR 0127)."""
+    from sios.core.personal_recipes import preview_recipe, run_recipe
+
+    target = " ".join(getattr(args, "name", None) or []).strip()
+    if getattr(args, "preview", False):
+        res = preview_recipe(target)
+    else:
+        res = run_recipe(target, confirm_token=getattr(args, "confirm_token", None))
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    _print(str(res.get("plain_summary") or res.get("message") or "Done."))
+    return 0 if res.get("ok") else 1
 
 
 def cmd_drivers(args: argparse.Namespace) -> int:
@@ -3313,8 +3346,17 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_imp.add_argument("--undo", action="store_true", help="Undo the last old-OS file import")
     p_imp.set_defaults(func=cmd_import_files)
 
-    p_recipes = sub.add_parser("recipes", help="Show saved open-anything recipes")
+    p_recipes = sub.add_parser("recipes", help="List Personal Plain-English Recipes & One-Click Workflows")
+    p_recipes.add_argument("--json", action="store_true", help="Output JSON")
+    p_recipes.add_argument("--opener", action="store_true", help="List saved open-anything file recipes instead")
     p_recipes.set_defaults(func=cmd_recipes)
+
+    p_run_recipe = sub.add_parser("run-recipe", help="Preview or run a Personal Plain-English Recipe by name or ID")
+    p_run_recipe.add_argument("name", nargs="+", help="Recipe name or ID (e.g. 'Morning Brief' or morning-brief)")
+    p_run_recipe.add_argument("--preview", action="store_true", help="Preview steps without executing")
+    p_run_recipe.add_argument("--confirm-token", dest="confirm_token", help="Single-use confirmation token for mutating recipes")
+    p_run_recipe.add_argument("--json", action="store_true", help="Output JSON")
+    p_run_recipe.set_defaults(func=cmd_run_recipe)
 
     p_comfort = sub.add_parser("comfort", help="No-lag mode: show how much the AI uses, or set quiet/balanced/turbo")
     p_comfort.add_argument("value", nargs="?", help="quiet, balanced or turbo")

@@ -3458,7 +3458,7 @@
     rewind: () => [loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
-    memory: () => [loadMemoryLive(), loadPersonalLive()],
+    memory: () => [loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
     "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive(), loadCompatTunerLive(), loadDevicePhrasebookLive()],
     profiles: () => [loadProfilesLive(), loadAccessibilityLive()],
@@ -9678,6 +9678,161 @@
         executePaletteItem(paletteItems[paletteSelectedIdx]);
       }
     });
+  }
+
+
+  const renderPersonalRecipeOutput = (data) => {
+    const outEl = $("cc-personal-recipes-output");
+    if (!outEl) return;
+    if (!data) {
+      outEl.replaceChildren();
+      return;
+    }
+    const box = el("div", "cc-row");
+    const main = el("div", "cc-row-main");
+    const rec = (data && data.recipe) || {};
+    const heading = data.requires_confirmation
+      ? "Preview (confirmation required): " + String(rec.name || "Recipe")
+      : "Result: " + String(rec.name || "Recipe");
+    main.appendChild(el("strong", "", heading));
+    const lines = String(data.plain_summary || data.message || "").split("\n").filter(Boolean);
+    for (const line of lines.slice(0, 8)) {
+      main.appendChild(el("div", "cc-meta", line));
+    }
+    box.appendChild(main);
+    if (data.requires_confirmation && data.confirm_token && rec.id) {
+      const actions = el("div", "cc-actions-row");
+      const confBtn = el("button", "mini-btn", "Confirm & Run");
+      confBtn.type = "button";
+      confBtn.addEventListener("click", async () => {
+        try {
+          const confirmed = await fetchJson("/api/recipes/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: String(rec.id), confirm_token: String(data.confirm_token) }),
+          });
+          renderPersonalRecipeOutput(confirmed);
+          showStatus("cc-personal-recipes-status", "Confirmed and ran '" + String(rec.name || rec.id) + "'.", false);
+          await loadPersonalRecipesLive();
+        } catch (err) {
+          showStatus("cc-personal-recipes-status", "Confirm failed: " + String((err && err.message) || err), true);
+        }
+      });
+      actions.appendChild(confBtn);
+      box.appendChild(actions);
+    }
+    outEl.replaceChildren(box);
+  };
+
+  const renderPersonalRecipes = (data) => {
+    const badgeEl = $("cc-personal-recipes-badge");
+    const listEl = $("cc-personal-recipes-list");
+    const recipes = Array.isArray(data && data.recipes) ? data.recipes : [];
+    if (badgeEl) {
+      badgeEl.textContent = String(recipes.length) + " recipe" + (recipes.length === 1 ? "" : "s");
+    }
+    if (!listEl) return;
+    if (!recipes.length) {
+      listEl.replaceChildren(el("p", "cc-empty", "No personal recipes saved yet."));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const rec of recipes) {
+      const row = el("div", "cc-row");
+      const main = el("div", "cc-row-main");
+      const titleLine = String(rec.name || "") + (rec.builtin ? " (built-in)" : " (custom)");
+      main.appendChild(el("strong", "", titleLine));
+      const desc = String(rec.description || rec.prompt || "");
+      const runs = Number(rec.run_count || 0);
+      main.appendChild(el("div", "cc-meta", desc + (runs > 0 ? " · ran " + runs + "x" : "")));
+      row.appendChild(main);
+      const actions = el("div", "cc-actions-row");
+      const runBtn = el("button", "mini-btn", "Run");
+      runBtn.type = "button";
+      runBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/recipes/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: String(rec.id || "") }),
+          });
+          renderPersonalRecipeOutput(res);
+          const msg = res && res.requires_confirmation
+            ? "Preview ready — click Confirm & Run to proceed."
+            : "Ran '" + String(rec.name || "") + "'.";
+          showStatus("cc-personal-recipes-status", msg, false);
+          if (res && res.executed) await loadPersonalRecipesLive();
+        } catch (err) {
+          showStatus("cc-personal-recipes-status", "Run failed: " + String((err && err.message) || err), true);
+        }
+      });
+      actions.appendChild(runBtn);
+      if (!rec.builtin) {
+        const delBtn = el("button", "mini-btn", "Delete");
+        delBtn.type = "button";
+        delBtn.addEventListener("click", async () => {
+          try {
+            await fetchJson("/api/recipes/delete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: String(rec.id || "") }),
+            });
+            showStatus("cc-personal-recipes-status", "Deleted '" + String(rec.name || "") + "'.", false);
+            await loadPersonalRecipesLive();
+          } catch (err) {
+            showStatus("cc-personal-recipes-status", "Delete failed: " + String((err && err.message) || err), true);
+          }
+        });
+        actions.appendChild(delBtn);
+      }
+      row.appendChild(actions);
+      frag.appendChild(row);
+    }
+    listEl.replaceChildren(frag);
+  };
+
+  const loadPersonalRecipesLive = async () => {
+    const card = $("cc-personal-recipes-card");
+    if (!card) return;
+    try {
+      const data = await fetchJson("/api/recipes");
+      renderPersonalRecipes(data);
+    } catch (err) {
+      showStatus("cc-personal-recipes-status", "Could not load recipes: " + String((err && err.message) || err), true);
+    }
+  };
+
+  const personalRecipesForm = $("cc-personal-recipes-form");
+  if (personalRecipesForm) {
+    personalRecipesForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const nameEl = $("cc-personal-recipe-name");
+      const promptEl = $("cc-personal-recipe-prompt");
+      const name = nameEl ? nameEl.value.trim() : "";
+      const prompt = promptEl ? promptEl.value.trim() : "";
+      if (!name || !prompt) {
+        showStatus("cc-personal-recipes-status", "Enter both a recipe name and plain-English steps.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/recipes/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, prompt }),
+        });
+        if (nameEl) nameEl.value = "";
+        if (promptEl) promptEl.value = "";
+        showStatus("cc-personal-recipes-status", String((res && res.message) || "Recipe saved."), false);
+        await loadPersonalRecipesLive();
+      } catch (err) {
+        showStatus("cc-personal-recipes-status", "Save failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const personalRecipesRefreshBtn = $("cc-personal-recipes-refresh-btn");
+  if (personalRecipesRefreshBtn) {
+    personalRecipesRefreshBtn.addEventListener("click", () => loadPersonalRecipesLive());
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };

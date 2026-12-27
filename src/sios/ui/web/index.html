@@ -1829,6 +1829,24 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </section>
 
     <section class="cc-panel" data-cc-panel="memory" role="tabpanel" hidden>
+      <div class="cc-section" id="cc-personal-recipes-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Personal Recipes &amp; One-Click Workflows</h3>
+          <span class="badge" id="cc-personal-recipes-badge">ready</span>
+        </div>
+        <p class="cc-meta">Save and run multi-step plain-English routines safely through SiOS — no code or shell commands needed.</p>
+        <div id="cc-personal-recipes-list"><p class="cc-empty">Open Memory &amp; Habits to load your personal recipes.</p></div>
+        <div id="cc-personal-recipes-output"></div>
+        <form id="cc-personal-recipes-form" class="cc-inline-form" autocomplete="off">
+          <input type="text" id="cc-personal-recipe-name" class="cc-input" maxlength="80" placeholder="Recipe name (e.g. Evening Check)" aria-label="Recipe name">
+          <input type="text" id="cc-personal-recipe-prompt" class="cc-input" maxlength="280" placeholder="Plain-English steps (e.g. check my pc health and check battery)" aria-label="Recipe prompt">
+          <button type="submit" class="mini-btn" id="cc-personal-recipe-save-btn">Save Recipe</button>
+        </form>
+        <div class="cc-actions-row">
+          <button type="button" class="mini-btn" id="cc-personal-recipes-refresh-btn">Refresh Recipes</button>
+        </div>
+        <div id="cc-personal-recipes-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+      </div>
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Adaptive Local Memory</h3>

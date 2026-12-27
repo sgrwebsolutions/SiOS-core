@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "personal_recipes",
+        "label": "Personal Plain-English Recipes",
+        "category": "memory",
+        "mode": "read_only",
+        "description": "Lists, previews, and runs saved plain-English multi-step workflows (Morning Brief, Deep Work, Game Readiness, or custom recipes).",
+        "example": "run recipe Morning Brief",
+        "cli_hint": "sios recipes",
+    },
+    {
         "id": "command_palette",
         "label": "Ask Anything Command Palette",
         "category": "health",
@@ -248,6 +257,13 @@ _LEADING_FILLER_RE = re.compile(
 )
 
 _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "personal_recipes",
+        re.compile(
+            r"\b(?:(?:show|list)\s+(?:my\s+)?personal\s+recipes|personal\s+recipes|plain[- ]english\s+recipes|(?:run|preview)\s+(?:personal\s+)?(?:recipe|workflow)\s+\S+|(?:show|list)\s+(?:my\s+)?workflows?)\b",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "focus_start",
         re.compile(
@@ -581,6 +597,28 @@ def _run_readonly_capability(
         data = get_phrasebook(base_dir=base)
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
+        return summary, data
+
+    if cap_id == "personal_recipes":
+        from sios.core.personal_recipes import list_recipes, preview_recipe, run_recipe
+
+        m_rec = re.search(
+            r"\b(run|preview)\s+(?:personal\s+)?(?:recipe|workflow)\s+(.+)$",
+            clause,
+            flags=re.IGNORECASE,
+        )
+        if m_rec:
+            verb = m_rec.group(1).lower()
+            target = m_rec.group(2).strip(" ?.!\"'")
+            if verb == "preview":
+                data = preview_recipe(target, sios_home=base, home_dir=home_dir)
+            else:
+                data = run_recipe(target, sios_home=base, home_dir=home_dir)
+            summary = str(data.get("plain_summary") or data.get("message") or "Personal recipe ready.")
+            return summary, data
+        data = list_recipes(sios_home=base)
+        names = [str(r.get("name") or "") for r in (data.get("recipes") or [])[:5]]
+        summary = f"You have {data.get('count', 0)} personal recipe(s): " + ", ".join(names) + "."
         return summary, data
 
     if cap_id == "command_palette":

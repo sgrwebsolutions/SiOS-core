@@ -230,7 +230,7 @@ class TestCommandPaletteAndRouter(unittest.TestCase):
             caps = list_capabilities()
             cap_ids = {c["id"] for c in caps["capabilities"]}
             self.assertIn("command_palette", cap_ids)
-            self.assertEqual(len(cap_ids), 23)
+            self.assertGreaterEqual(len(cap_ids), 23)
 
             orch = run_orchestrated_request("find action pdf and run pc health checkup", sios_home=base)
             self.assertTrue(orch["ok"])

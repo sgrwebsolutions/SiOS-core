@@ -2245,6 +2245,54 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_personal_recipes(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route read-only/preview Personal Plain-English Recipes asks (ADR 0127)."""
+    m_run = re.match(
+        r"^(run|preview)\s+(?:personal\s+)?(?:recipe|workflow)\s+(.+)$",
+        text.strip(),
+        re.I,
+    )
+    if m_run:
+        from sios.core.personal_recipes import preview_recipe, run_recipe
+
+        verb = m_run.group(1).lower()
+        target = m_run.group(2).strip(" ?.!\"'")
+        res = (
+            preview_recipe(target, sios_home=base_dir)
+            if verb == "preview"
+            else run_recipe(target, sios_home=base_dir)
+        )
+        reply = str(res.get("plain_summary") or res.get("message") or "Personal recipe checked.")
+        intent = "personal_recipe_preview" if (verb == "preview" or res.get("requires_confirmation")) else "personal_recipe_run"
+        return _result(
+            reply,
+            intent,
+            "memory",
+            {"read_only": True, "mutated": False, **res},
+        )
+
+    if re.search(
+        r"\b(?:(?:show|list)\s+(?:my\s+)?personal\s+recipes|my\s+personal\s+recipes|personal\s+recipes|plain[- ]english\s+recipes|(?:show|list)\s+(?:my\s+)?workflows?|my\s+workflows?)\b",
+        low,
+    ):
+        from sios.core.personal_recipes import list_recipes
+
+        res = list_recipes(sios_home=base_dir)
+        names = [str(r.get("name") or "") for r in (res.get("recipes") or [])[:6]]
+        reply = (
+            f"Personal Recipes ({res.get('count', 0)} ready): "
+            + ", ".join(names)
+            + ". Ask 'run recipe Morning Brief' or open Memory & Habits -> Personal Recipes."
+        )
+        return _result(
+            reply,
+            "personal_recipes_list",
+            "memory",
+            {"read_only": True, "mutated": False, **res},
+        )
+    return None
+
+
 def _route_command_palette(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route read-only Command Palette ('find action ...', 'search commands ...', 'open command palette') asks (ADR 0126)."""
     m = re.match(
@@ -2420,6 +2468,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_compound_orchestrator,
     _route_command_palette,
+    _route_personal_recipes,
     _route_smart_home_hub,
     _route_perf_diet,
     _route_safe_recovery,

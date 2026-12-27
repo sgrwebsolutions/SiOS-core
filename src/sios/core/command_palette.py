@@ -38,6 +38,13 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Plain-English synonyms, starter prompts, Control Center tabs, and base priority
 # for each human_orchestrator capability.
 _CAPABILITY_META: dict[str, dict[str, Any]] = {
+    "personal_recipes": {
+        "title": "Personal Plain-English Recipes & Workflows",
+        "prompt": "show personal recipes",
+        "tab": "memory",
+        "priority": 20,
+        "keywords": ["recipe", "recipes", "workflow", "workflows", "routine", "morning brief", "deep work", "game readiness"],
+    },
     "command_palette": {
         "title": "Ask Anything Command Palette",
         "prompt": "open command palette",
@@ -551,6 +558,38 @@ def _collect_quick_action_items(sios_home: Path | str | None) -> list[dict[str, 
     return items
 
 
+def _collect_recipe_items(sios_home: Path | str | None) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    try:
+        from sios.core.personal_recipes import list_recipes
+
+        res = list_recipes(sios_home=sios_home)
+        for rec in (res.get("recipes") or [])[:34]:
+            rid = _scrub_text(rec.get("id"), max_len=48)
+            name = _scrub_text(rec.get("name"), max_len=72)
+            desc = _scrub_text(rec.get("description") or rec.get("prompt"), max_len=140)
+            prompt = _scrub_text(rec.get("prompt"), max_len=160)
+            if not rid or not name:
+                continue
+            is_builtin = bool(rec.get("builtin"))
+            prefix = "Built-in recipe" if is_builtin else "Custom recipe"
+            items.append(
+                {
+                    "id": f"recipe:{rid}",
+                    "kind": "recipe",
+                    "title": name,
+                    "subtitle": f"{prefix}: {desc}" if desc else prefix,
+                    "prompt": f"run recipe {name}",
+                    "tab": "memory",
+                    "priority": 19.0 if is_builtin else 18.0,
+                    "keywords": ["recipe", "workflow", "routine", rid, name.lower(), prompt.lower()],
+                }
+            )
+    except (ImportError, OSError, RuntimeError, ValueError):
+        pass
+    return items
+
+
 def _collect_note_items(sios_home: Path | str | None) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     try:
@@ -677,6 +716,7 @@ def search_palette(
         *_collect_capability_items(),
         *_collect_app_items(sios_home),
         *_collect_moment_items(sios_home),
+        *_collect_recipe_items(sios_home),
         *_collect_quick_action_items(sios_home),
         *_collect_note_items(sios_home),
         *_collect_static_items(),

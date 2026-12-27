@@ -1343,6 +1343,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_continuity_get(path)
             or self._handle_smart_home_get(path)
             or self._handle_command_palette_get(path, query)
+            or self._handle_personal_recipes_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1613,6 +1614,40 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.command_palette_api import post_palette_pick_api
 
             status, payload = post_palette_pick_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_personal_recipes_get(self, path: str) -> bool:
+        if path == "/api/recipes":
+            from sios.ui.personal_recipes_api import get_recipes_api
+
+            status, payload = get_recipes_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_personal_recipes_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/recipes/save":
+            from sios.ui.personal_recipes_api import post_recipes_save_api
+
+            status, payload = post_recipes_save_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/recipes/delete":
+            from sios.ui.personal_recipes_api import post_recipes_delete_api
+
+            status, payload = post_recipes_delete_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/recipes/run":
+            from sios.ui.personal_recipes_api import post_recipes_run_api
+
+            status, payload = post_recipes_run_api(
+                self.bridge.base_dir,
+                data,
+                home_dir=self.bridge.user_root,
+            )
             self._send_json(status, payload)
             return True
         return False
@@ -2855,6 +2890,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_continuity_post(path, data)
             or self._handle_smart_home_post(path, data)
             or self._handle_command_palette_post(path, data)
+            or self._handle_personal_recipes_post(path, data)
         )
 
     def _dispatch_core_chat_post(self, path: str, data: dict[str, Any]) -> bool:
