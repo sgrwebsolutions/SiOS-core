@@ -1327,6 +1327,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_troubleshoot_companion_get(path)
             or self._handle_human_settings_get(path)
             or self._handle_habits_catchup_get(path)
+            or self._handle_privacy_import_get(path)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1553,6 +1554,52 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.organize_ready_api import post_ready_check_api
 
             status, payload = post_ready_check_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_privacy_import_get(self, path: str) -> bool:
+        if path == "/api/privacy/receipt":
+            from sios.ui.privacy_import_api import get_privacy_receipt_api
+
+            status, payload = get_privacy_receipt_api(
+                self.bridge.base_dir, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_privacy_import_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/privacy/receipt/export":
+            from sios.ui.privacy_import_api import post_privacy_receipt_export_api
+
+            status, payload = post_privacy_receipt_export_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/import/preview":
+            from sios.ui.privacy_import_api import post_import_preview_api
+
+            status, payload = post_import_preview_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/import/apply":
+            from sios.ui.privacy_import_api import post_import_apply_api
+
+            status, payload = post_import_apply_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/import/undo":
+            from sios.ui.privacy_import_api import post_import_undo_api
+
+            status, payload = post_import_undo_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
             self._send_json(status, payload)
@@ -2105,6 +2152,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_games_devices_clipboard_post(path, data)
             or self._handle_resume_post(path, data)
             or self._handle_profiles_access_post(path, data)
+            or self._handle_privacy_import_post(path, data)
             or self._handle_importer_comfort_post(path, data)
             or self._handle_personal_trust_post(path, data)
             or self._handle_quick_journal_post(path, data)

@@ -356,9 +356,16 @@ def _count_key_files(base_dir: Path) -> tuple[int, int]:
 
 
 def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    pat = r"privacy receipt|talking to the internet|network privacy|privacy status|check (my )?privacy|show (my )?privacy"
+    pat = (
+        r"privacy receipt|prove (my )?privacy|verify (my )?privacy"
+        r"|what(?: data)? leaves my (?:pc|computer)|talking to the internet"
+        r"|network privacy|privacy status|check (my )?privacy|show (my )?privacy"
+    )
     if not re.search(pat, low):
         return None
+    if re.search(r"\b(?:ants|hive)\b", low):
+        return None
+    from sios.core.privacy_receipt import generate_privacy_receipt
     from sios.modes import current_mode
     from sios.privacy.kernel_monitor import collect_kernel_network_snapshot
     from sios.security.key_sealing import KeySealManager
@@ -367,14 +374,17 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     sealed, plaintext = _count_key_files(base_dir)
     backend = KeySealManager(base_dir=base_dir).backend_name
     mode = current_mode()
+    receipt = generate_privacy_receipt(base_dir=base_dir)
     reply = (
-        f"Privacy receipt (mode: {mode}). {net.get('summary', '')} "
+        f"Privacy receipt (mode: {mode}, SHA-256: {str(receipt.get('receipt_sha256') or '')[:12]}). "
+        f"{receipt.get('plain_english_summary', '')} {net.get('summary', '')} "
         f"Sealed key envelopes: {sealed}; legacy plaintext keys: {plaintext}; sealing backend: {backend}."
     )
     data = {
         "mode": mode,
         "kernel_network": net,
         "key_sealing": {"backend": backend, "sealed_envelopes": sealed, "legacy_plaintext_keys": plaintext},
+        "privacy_receipt": receipt,
     }
     return _result(reply, "privacy_receipt", "privacy", data)
 
@@ -573,7 +583,7 @@ def _route_profiles_access(text: str, low: str, base_dir: Path) -> ChatRouteResu
 
 def _route_old_os_import(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(
-        r"\bimport (?:my |the )?(?:files |data )?(?:from )?(?:windows|macos|mac|linux|ubuntu|old os|old system)\b"
+        r"\bimport (?:my |the )?(?:files |data )?(?:from (?:my |the )?)?(?:windows|macos|mac|linux|ubuntu|old os|old system)\b"
         r"|\bbring (?:my |the )?old (?:os |system |computer )?(?:files|bookmarks|data)(?: over)?\b"
         r"|\bimport (?:my )?old (?:os )?(?:files|bookmarks|data)\b|\bold[- ]os (?:file )?import\b"
         r"|\bimport from (?:my )?old\b",

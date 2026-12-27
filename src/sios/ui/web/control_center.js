@@ -3451,7 +3451,7 @@
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive()],
-    privacy: () => [loadPrivacyLive()],
+    privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive()],
@@ -6116,6 +6116,221 @@
         await loadCatchupLive();
       } catch (err) {
         setCatchupStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+
+  // --- Privacy Proof Receipt & Optional Old-OS Import (Privacy tab, ADR 0109) ---
+  let pendingReceiptExportToken = "";
+  let pendingOldOsImportToken = "";
+
+  function setPrStatus(msg, isError) {
+    const box = $("cc-pr-status-msg");
+    if (!box) return;
+    if (!msg) {
+      box.textContent = "";
+      box.hidden = true;
+      return;
+    }
+    box.textContent = String(msg);
+    box.classList.toggle("err", Boolean(isError));
+    box.hidden = false;
+  }
+
+  function setOldOsStatus(msg, isError) {
+    const box = $("cc-oldos-status-msg");
+    if (!box) return;
+    if (!msg) {
+      box.textContent = "";
+      box.hidden = true;
+      return;
+    }
+    box.textContent = String(msg);
+    box.classList.toggle("err", Boolean(isError));
+    box.hidden = false;
+  }
+
+  function renderPrivacyReceipt(data) {
+    const summaryEl = $("cc-pr-summary");
+    const badgeEl = $("cc-pr-status-badge");
+    const listEl = $("cc-pr-checks-list");
+    if (!listEl) return;
+    if (!data || !data.ok) {
+      const p = el("p", "cc-empty", "Privacy receipt unavailable.");
+      listEl.replaceChildren(p);
+      return;
+    }
+    if (summaryEl) {
+      summaryEl.textContent = String(data.plain_english_summary || "");
+    }
+    if (badgeEl) {
+      const status = String(data.overall_status || "PASS");
+      badgeEl.textContent = status + " · " + String(data.receipt_sha256 || "").slice(0, 12);
+    }
+    const wrap = el("div", "cc-list");
+    const fpRow = el("div", "cc-item");
+    fpRow.appendChild(el("div", "cc-item-title", "SHA-256 Fingerprint"));
+    fpRow.appendChild(el("div", "cc-item-sub", String(data.receipt_sha256 || "")));
+    wrap.appendChild(fpRow);
+
+    const checks = Array.isArray(data.checks) ? data.checks : [];
+    checks.forEach((chk) => {
+      const row = el("div", "cc-item");
+      row.appendChild(el("div", "cc-item-title", "[" + String(chk.status || "") + "] " + String(chk.label || "")));
+      row.appendChild(el("div", "cc-item-sub", String(chk.detail || "")));
+      wrap.appendChild(row);
+    });
+    listEl.replaceChildren(wrap);
+  }
+
+  async function loadPrivacyReceiptLive() {
+    const listEl = $("cc-pr-checks-list");
+    if (!listEl) return;
+    try {
+      const data = await fetchJson("/api/privacy/receipt");
+      renderPrivacyReceipt(data);
+    } catch (err) {
+      setPrStatus("Could not load privacy receipt: " + String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  const prRefreshBtn = $("cc-pr-refresh-btn");
+  if (prRefreshBtn) {
+    prRefreshBtn.addEventListener("click", () => {
+      setPrStatus("", false);
+      loadPrivacyReceiptLive();
+    });
+  }
+
+  const prExportBtn = $("cc-pr-export-btn");
+  const prExportConfirmBtn = $("cc-pr-export-confirm-btn");
+  if (prExportBtn) {
+    prExportBtn.addEventListener("click", async () => {
+      setPrStatus("", false);
+      try {
+        const res = await fetchJson("/api/privacy/receipt/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        if (res && res.ok && res.confirm_token) {
+          pendingReceiptExportToken = String(res.confirm_token);
+          if (prExportConfirmBtn) prExportConfirmBtn.hidden = false;
+          setPrStatus(String(res.message || "Click Confirm Export to write to Documents."), false);
+        } else {
+          setPrStatus(String((res && res.message) || "Export step 1 failed."), true);
+        }
+      } catch (err) {
+        setPrStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (prExportConfirmBtn) {
+    prExportConfirmBtn.addEventListener("click", async () => {
+      if (!pendingReceiptExportToken) return;
+      const tok = pendingReceiptExportToken;
+      pendingReceiptExportToken = "";
+      prExportConfirmBtn.hidden = true;
+      try {
+        const res = await fetchJson("/api/privacy/receipt/export", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: tok }),
+        });
+        setPrStatus(String((res && res.message) || "Exported."), !(res && res.ok));
+      } catch (err) {
+        setPrStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  function renderOldOsPreview(data) {
+    const box = $("cc-oldos-preview-box");
+    const applyBtn = $("cc-oldos-apply-btn");
+    if (!box) return;
+    const wrap = el("div", "cc-list");
+    const head = el("div", "cc-item");
+    head.appendChild(el("div", "cc-item-title", String(data.summary || "")));
+    head.appendChild(el("div", "cc-item-sub", "Skipped sensitive/hidden/symlink entries: " + String(data.skipped_count || 0)));
+    wrap.appendChild(head);
+
+    const byCat = data.by_category || {};
+    Object.keys(byCat).forEach((cat) => {
+      const info = byCat[cat] || {};
+      if ((info.file_count || 0) > 0) {
+        const row = el("div", "cc-item");
+        row.appendChild(el("div", "cc-item-title", String(cat)));
+        row.appendChild(el("div", "cc-item-sub", String(info.file_count) + " file(s) (" + String(info.total_bytes) + " bytes)"));
+        wrap.appendChild(row);
+      }
+    });
+    box.replaceChildren(wrap);
+    if (applyBtn) {
+      applyBtn.hidden = !(data.confirm_token && (data.total_files || 0) > 0);
+    }
+  }
+
+  const oldOsPreviewBtn = $("cc-oldos-preview-btn");
+  if (oldOsPreviewBtn) {
+    oldOsPreviewBtn.addEventListener("click", async () => {
+      const input = $("cc-oldos-source-input");
+      const src = input ? String(input.value || "").trim() : "";
+      setOldOsStatus("", false);
+      pendingOldOsImportToken = "";
+      try {
+        const res = await fetchJson("/api/import/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_root: src }),
+        });
+        if (res && res.ok) {
+          pendingOldOsImportToken = String(res.confirm_token || "");
+          renderOldOsPreview(res);
+          setOldOsStatus(String(res.summary || "Preview ready."), false);
+        } else {
+          setOldOsStatus(String((res && res.message) || "Preview rejected."), true);
+        }
+      } catch (err) {
+        setOldOsStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const oldOsApplyBtn = $("cc-oldos-apply-btn");
+  if (oldOsApplyBtn) {
+    oldOsApplyBtn.addEventListener("click", async () => {
+      if (!pendingOldOsImportToken) return;
+      const tok = pendingOldOsImportToken;
+      pendingOldOsImportToken = "";
+      oldOsApplyBtn.hidden = true;
+      try {
+        const res = await fetchJson("/api/import/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: tok }),
+        });
+        setOldOsStatus(String((res && res.message) || "Import finished."), !(res && res.ok));
+      } catch (err) {
+        setOldOsStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const oldOsUndoBtn = $("cc-oldos-undo-btn");
+  if (oldOsUndoBtn) {
+    oldOsUndoBtn.addEventListener("click", async () => {
+      setOldOsStatus("", false);
+      try {
+        const res = await fetchJson("/api/import/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        setOldOsStatus(String((res && res.message) || "Undo completed."), !(res && res.ok));
+      } catch (err) {
+        setOldOsStatus(String(err && err.message ? err.message : err), true);
       }
     });
   }

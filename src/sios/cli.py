@@ -721,6 +721,78 @@ def cmd_catchup(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_privacy_receipt(args: argparse.Namespace) -> int:
+    """Verifiable 'Prove My Privacy' Receipt & Export (ADR 0109, lazy-imported)."""
+    from sios.core.privacy_receipt import (
+        export_privacy_receipt,
+        generate_privacy_receipt,
+        request_export_receipt,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    do_export = bool(getattr(args, "export", False))
+
+    if do_export:
+        step1 = request_export_receipt()
+        if not step1.get("ok"):
+            res = step1
+        else:
+            res = export_privacy_receipt(str(step1.get("confirm_token") or ""))
+    else:
+        res = generate_privacy_receipt()
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if do_export:
+        _print(str(res.get("message") or ""))
+        if res.get("receipt_sha256"):
+            _print(f"SHA-256: {res['receipt_sha256']}")
+        return 0 if res.get("ok") else 1
+
+    _print(str(res.get("plain_english_summary") or ""))
+    _print(f"Overall: {res.get('overall_status')} | SHA-256: {res.get('receipt_sha256')}")
+    for chk in res.get("checks") or []:
+        _print(f"  [{chk.get('status')}] {chk.get('label')}: {chk.get('detail')}")
+    return 0 if res.get("ok") else 1
+
+
+def cmd_import_old_os(args: argparse.Namespace) -> int:
+    """Optional, read-only-first Old-OS File Importer with Undo (ADR 0109, lazy-imported)."""
+    from sios.core.old_os_import import (
+        apply_old_os_import,
+        preview_old_os_import,
+        undo_old_os_import,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    do_undo = bool(getattr(args, "undo", False))
+    do_apply = bool(getattr(args, "apply", False))
+    source_root = str(getattr(args, "source_root", None) or "").strip()
+    raw_cats = getattr(args, "categories", None)
+    cats = [c.strip() for c in str(raw_cats).split(",") if c.strip()] if raw_cats else None
+
+    if do_undo:
+        batch_id = source_root if source_root else None
+        res = undo_old_os_import(batch_id)
+    elif do_apply:
+        prev = preview_old_os_import(source_root, categories=cats)
+        if not prev.get("ok"):
+            res = prev
+        else:
+            res = apply_old_os_import(str(prev.get("confirm_token") or ""))
+    else:
+        res = preview_old_os_import(source_root, categories=cats)
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    _print(str(res.get("message") or res.get("summary") or ""))
+    return 0 if res.get("ok") else 1
+
+
 def cmd_fix(args: argparse.Namespace) -> int:
     """Plain-English Fix-It troubleshooter (ADR 0104, lazy-imported)."""
     from sios.core.troubleshooter import diagnose
@@ -1867,6 +1939,19 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_catch.add_argument("catchup_args", nargs="*", help="Item text for 'add'")
     p_catch.add_argument("--json", action="store_true", help="Output JSON")
     p_catch.set_defaults(func=cmd_catchup)
+
+    p_pr = sub.add_parser("privacy-receipt", help="Generate or export a verifiable Privacy Proof Receipt")
+    p_pr.add_argument("--export", action="store_true", help="Export receipt text file to ~/Documents/")
+    p_pr.add_argument("--json", action="store_true", help="Output JSON")
+    p_pr.set_defaults(func=cmd_privacy_receipt)
+
+    p_imp = sub.add_parser("import-old-os", help="Optional read-only preview, copy, or undo of old-OS user folders")
+    p_imp.add_argument("source_root", nargs="?", default="", help="Path to old-OS user folder (or batch_id with --undo)")
+    p_imp.add_argument("--categories", default=None, help="Comma-separated folders: Documents,Downloads,Pictures,Music,Videos,Desktop")
+    p_imp.add_argument("--apply", action="store_true", help="Copy previewed files into Imported-From-Old-OS/")
+    p_imp.add_argument("--undo", action="store_true", help="Undo the most recent (or specified) import batch")
+    p_imp.add_argument("--json", action="store_true", help="Output JSON")
+    p_imp.set_defaults(func=cmd_import_old_os)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

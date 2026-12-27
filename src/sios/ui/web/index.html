@@ -777,6 +777,38 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-trust-result"><p class="cc-empty">Enter an artifact path and press Verify Artifact.</p></div>
       </div>
+      <div class="cc-section" id="cc-privacy-receipt-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Privacy Proof Receipt &amp; Optional Old-OS Import</h3>
+          <span class="badge cc-badge-ok" id="cc-pr-status-badge">LOCAL-ONLY</span>
+        </div>
+        <p class="cc-meta" id="cc-pr-summary">Open this tab to generate your live SHA-256 Privacy Proof Receipt.</p>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-pr-refresh-btn" class="mini-btn">Refresh Receipt</button>
+          <button type="button" id="cc-pr-export-btn" class="glass-bar-submit">Export Receipt to Documents</button>
+          <button type="button" id="cc-pr-export-confirm-btn" class="glass-bar-submit" hidden>Confirm Export</button>
+        </div>
+        <div id="cc-pr-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-pr-checks-list"><p class="cc-empty">No receipt loaded yet.</p></div>
+        <hr class="cc-divider">
+        <div class="cc-section-head">
+          <h4 class="cc-section-title">Optional Old-OS File Import (Read-Only First)</h4>
+          <span class="badge">REVERSIBLE</span>
+        </div>
+        <p class="cc-meta">100% optional, copy-only, never touches your old OS, skips secrets &amp; symlinks, and includes one-click Undo.</p>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-oldos-source-input" class="cc-input" type="text" placeholder="Mounted old-OS user folder (e.g. /mnt/old-os/Users/Alex)" aria-label="Old-OS user folder path" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-oldos-preview-btn" class="glass-bar-submit">Preview Copy</button>
+            <button type="button" id="cc-oldos-apply-btn" class="glass-bar-submit" hidden>Confirm Copy</button>
+            <button type="button" id="cc-oldos-undo-btn" class="mini-btn">Undo Last Import</button>
+          </div>
+          <div id="cc-oldos-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-oldos-preview-box"><p class="cc-empty">Enter an old-OS user folder to preview eligible files without copying anything.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="apps" aria-label="Local Apps" hidden>
