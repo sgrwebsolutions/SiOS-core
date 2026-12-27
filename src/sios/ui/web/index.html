@@ -1049,6 +1049,47 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
       </div>
 
+      <div class="cc-section" id="cc-habits-catchup-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Personal Habits &amp; Offline Catch-Up</h3>
+          <span class="badge off" id="cc-habits-badge">0 habits</span>
+        </div>
+        <p class="cc-meta">Automate safe, reversible everyday habits in plain English — no cron, no scripts, no sudo.</p>
+        <form id="cc-habit-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-habit-input" class="cc-input" type="text" placeholder="e.g. every evening turn on warm screen" aria-label="New personal habit in plain English" autocomplete="off">
+            <button type="submit" id="cc-habit-add-btn" class="mini-btn">Save Habit</button>
+          </div>
+        </form>
+        <div class="cc-actions-row" style="margin-top:6px;">
+          <button type="button" class="mini-btn cc-habit-chip" data-habit-text="every evening turn on warm screen">Warm screen evenings</button>
+          <button type="button" class="mini-btn cc-habit-chip" data-habit-text="every week run a health check">Weekly health check</button>
+          <button type="button" class="mini-btn cc-habit-chip" data-habit-text="every Sunday preview Downloads cleanup">Sunday cleanup preview</button>
+        </div>
+        <div id="cc-habit-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-habits-list"><p class="cc-empty">Open Rewind &amp; Focus to load your personal habits.</p></div>
+
+        <div id="cc-catchup-subsection" style="margin-top:14px;">
+          <div class="cc-section-head">
+            <h4 class="cc-section-title" style="font-size:0.95rem;">Weeks Offline, Then Catch Up</h4>
+            <span class="badge off" id="cc-catchup-conn-badge">local</span>
+          </div>
+          <p class="cc-meta">Queue safe local checks, read-only previews, or reminders while offline, then review everything in one calm Welcome-Back briefing.</p>
+          <form id="cc-catchup-form" class="cc-app-form">
+            <div class="cc-app-row">
+              <input id="cc-catchup-input" class="cc-input" type="text" placeholder="e.g. remember to check my system health when back online" aria-label="Queue an offline catch-up item" autocomplete="off">
+              <button type="submit" id="cc-catchup-add-btn" class="mini-btn">Queue Item</button>
+            </div>
+          </form>
+          <div class="cc-actions-row" style="margin-top:6px;">
+            <button type="button" id="cc-catchup-run-btn" class="glass-bar-submit">Run Catch-Up Briefing</button>
+            <button type="button" id="cc-catchup-clear-btn" class="mini-btn">Clear Completed</button>
+          </div>
+          <div id="cc-catchup-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+          <div id="cc-catchup-list"><p class="cc-empty">Open Rewind &amp; Focus to load your catch-up queue.</p></div>
+        </div>
+      </div>
+
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Rewind Time-Machine</h3>

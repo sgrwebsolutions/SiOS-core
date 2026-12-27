@@ -1435,6 +1435,85 @@ def _route_organizer_and_ready(text: str, low: str, base_dir: Path) -> ChatRoute
     return None
 
 
+def _route_habits_and_catchup(
+    text: str,
+    low: str,
+    base_dir: Path,
+) -> "ChatRouteResult | None":
+    # 1. List personal habits
+    if re.search(r"\b(?:list|show|view|what\s+are)\s+(?:my\s+)?(?:personal\s+)?habits\b", low):
+        from sios.core.human_habits import list_habits
+
+        res = list_habits(base_dir=base_dir)
+        habits = res.get("habits") or []
+        if habits:
+            lines = [str(res.get("summary") or "")]
+            for h in habits[:8]:
+                state = "active" if h.get("enabled", True) else "paused"
+                lines.append(f"- {h.get('title')} ({state})")
+            reply = " ".join(lines)
+        else:
+            reply = str(res.get("summary") or "No personal habits saved yet.")
+        return _result(
+            reply,
+            "habits_list",
+            "rewind",
+            {"read_only": True, "mutated": False, "habits": res},
+        )
+
+    # 2. Run Welcome-Back Catch-Up Briefing: "catch me up", "run catch-up briefing", "welcome back briefing"
+    if re.search(
+        r"\b(?:catch\s+me\s+up|run\s+(?:my\s+)?catch[- ]?up(?:\s+briefing)?|welcome\s+back\s+briefing|offline\s+catch[- ]?up\s+briefing)\b",
+        low,
+    ):
+        from sios.core.offline_catchup import run_catchup_briefing
+
+        res = run_catchup_briefing(base_dir=base_dir)
+        reply = str(res.get("headline") or "")
+        for item in (res.get("results") or [])[:5]:
+            reply += f" [{item.get('kind_label')}: {item.get('result_summary')}]"
+        return _result(
+            reply,
+            "catchup_briefing",
+            "rewind",
+            {"read_only": False, "mutated": bool(res.get("reviewed_count")), "catchup": res},
+        )
+
+    # 3. Queue an offline catch-up item: "when I'm back online remind me to ...", "queue ... when back online"
+    if re.search(
+        r"\b(?:when\s+(?:i'?m\s+)?(?:back\s+)?online|while\s+offline|for\s+(?:my\s+)?catch[- ]?up|queue\s+(?:a\s+|an\s+)?.+\b(?:catch[- ]?up|online|cleanup\s+preview|health\s+check))\b",
+        low,
+    ):
+        from sios.core.offline_catchup import queue_catchup_item
+
+        res = queue_catchup_item(text, base_dir=base_dir)
+        reply = str(res.get("message") or "")
+        return _result(
+            reply,
+            "catchup_queue",
+            "rewind",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "catchup": res},
+        )
+
+    # 4. Create a plain-English personal habit: "every evening turn on warm screen", "every Sunday preview Downloads cleanup", ...
+    if re.search(
+        r"\b(?:every\s+(?:morning|evening|night|day|week|sunday|monday|tuesday|wednesday|thursday|friday|saturday)|each\s+(?:morning|evening|day|week)|create\s+(?:a\s+)?(?:personal\s+)?habit|add\s+(?:a\s+)?(?:personal\s+)?habit)\b",
+        low,
+    ):
+        from sios.core.human_habits import create_habit
+
+        res = create_habit(text, base_dir=base_dir)
+        reply = str(res.get("message") or "")
+        return _result(
+            reply,
+            "habit_create",
+            "rewind",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "habit": res},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1443,6 +1522,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_recovery,
     _route_manual_helper,
     _route_human_shortcuts,
+    _route_habits_and_catchup,
     _route_storage_cleanup,
     _route_troubleshooter_and_companion,
     _route_human_settings_and_explainer,

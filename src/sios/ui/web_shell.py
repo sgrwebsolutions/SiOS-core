@@ -1326,6 +1326,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_storage_drop_get(path, query)
             or self._handle_troubleshoot_companion_get(path)
             or self._handle_human_settings_get(path)
+            or self._handle_habits_catchup_get(path)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1554,6 +1555,70 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = post_ready_check_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_habits_catchup_get(self, path: str) -> bool:
+        if path == "/api/habits":
+            from sios.ui.habits_catchup_api import get_habits_api
+
+            status, payload = get_habits_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/catchup":
+            from sios.ui.habits_catchup_api import get_catchup_api
+
+            status, payload = get_catchup_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_habits_catchup_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/habits/create":
+            from sios.ui.habits_catchup_api import post_habits_create_api
+
+            status, payload = post_habits_create_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/habits/toggle":
+            from sios.ui.habits_catchup_api import post_habits_toggle_api
+
+            status, payload = post_habits_toggle_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/habits/run":
+            from sios.ui.habits_catchup_api import post_habits_run_api
+
+            status, payload = post_habits_run_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/habits/delete":
+            from sios.ui.habits_catchup_api import post_habits_delete_api
+
+            status, payload = post_habits_delete_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/catchup/queue":
+            from sios.ui.habits_catchup_api import post_catchup_queue_api
+
+            status, payload = post_catchup_queue_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/catchup/run":
+            from sios.ui.habits_catchup_api import post_catchup_run_api
+
+            status, payload = post_catchup_run_api(
+                self.bridge.base_dir, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/catchup/clear":
+            from sios.ui.habits_catchup_api import post_catchup_clear_api
+
+            status, payload = post_catchup_clear_api(self.bridge.base_dir)
             self._send_json(status, payload)
             return True
         return False
@@ -2055,6 +2120,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_human_settings_post(path, data)
             or self._handle_resume_finder_post(path, data)
             or self._handle_organize_ready_post(path, data)
+            or self._handle_habits_catchup_post(path, data)
         )
 
     def do_POST(self) -> None:

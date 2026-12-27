@@ -3455,7 +3455,7 @@
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
@@ -5844,6 +5844,281 @@
       runReadyCheck(tgt);
     });
   });
+
+  // --- Upgrade 34: Personal Habits & Offline Catch-Up (ADR 0108, lazy & DOM-safe) ---
+  const pendingHabitDeletes = new Map();
+
+  function setHabitStatus(msg, isError) {
+    const box = $("cc-habit-status");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.hidden = !msg;
+    box.className = "cc-status-msg" + (isError ? " err" : " ok");
+  }
+
+  function setCatchupStatus(msg, isError) {
+    const box = $("cc-catchup-status");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.hidden = !msg;
+    box.className = "cc-status-msg" + (isError ? " err" : " ok");
+  }
+
+  function renderHabitsList(data) {
+    const listBox = $("cc-habits-list");
+    const badge = $("cc-habits-badge");
+    const habits = (data && Array.isArray(data.habits)) ? data.habits : [];
+    if (badge) {
+      badge.textContent = habits.length + " habit" + (habits.length === 1 ? "" : "s");
+      badge.className = "badge " + (habits.length > 0 ? "ok" : "off");
+    }
+    if (!listBox) return;
+    if (!habits.length) {
+      listBox.replaceChildren(el("p", "cc-empty", "No personal habits saved yet. Try a suggestion above or type one in plain English."));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    habits.forEach((h) => {
+      const hid = String(h.id || "");
+      const enabled = h.enabled !== false;
+      const row = el("div", "cc-row");
+      const info = el("div", "cc-row-main");
+      const titleEl = el("div", "cc-row-title", String(h.title || h.request_text || hid));
+      const metaText = (enabled ? "Active" : "Paused")
+        + (h.last_result_summary ? " • Last: " + String(h.last_result_summary) : " • Ready to run");
+      const metaEl = el("div", "cc-row-sub", metaText);
+      info.appendChild(titleEl);
+      info.appendChild(metaEl);
+
+      const actions = el("div", "cc-row-actions");
+      const runBtn = el("button", "mini-btn", "Run Now");
+      runBtn.type = "button";
+      runBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/habits/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ habit_id: hid }),
+          });
+          setHabitStatus(String((res && (res.summary || res.message)) || "Habit ran."), !(res && res.ok));
+          await loadHabitsLive();
+        } catch (err) {
+          setHabitStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+
+      const toggleBtn = el("button", "mini-btn", enabled ? "Pause" : "Enable");
+      toggleBtn.type = "button";
+      toggleBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/habits/toggle", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ habit_id: hid, enabled: !enabled }),
+          });
+          setHabitStatus(String((res && res.message) || "Updated habit."), !(res && res.ok));
+          await loadHabitsLive();
+        } catch (err) {
+          setHabitStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+
+      const hasTok = pendingHabitDeletes.has(hid);
+      const delBtn = el("button", "mini-btn", hasTok ? "Confirm Delete" : "Delete");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", async () => {
+        try {
+          const tok = pendingHabitDeletes.get(hid) || "";
+          if (!tok) {
+            const step1 = await fetchJson("/api/habits/delete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ habit_id: hid }),
+            });
+            if (step1 && step1.confirm_token) {
+              pendingHabitDeletes.set(hid, String(step1.confirm_token));
+              setHabitStatus("Click 'Confirm Delete' to permanently remove this habit.", false);
+              renderHabitsList(data);
+            }
+            return;
+          }
+          pendingHabitDeletes.delete(hid);
+          const step2 = await fetchJson("/api/habits/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ habit_id: hid, confirm_token: tok }),
+          });
+          setHabitStatus(String((step2 && step2.message) || "Deleted habit."), !(step2 && step2.ok));
+          await loadHabitsLive();
+        } catch (err) {
+          pendingHabitDeletes.delete(hid);
+          setHabitStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+
+      actions.appendChild(runBtn);
+      actions.appendChild(toggleBtn);
+      actions.appendChild(delBtn);
+      row.appendChild(info);
+      row.appendChild(actions);
+      frag.appendChild(row);
+    });
+    listBox.replaceChildren(frag);
+  }
+
+  async function loadHabitsLive() {
+    const listBox = $("cc-habits-list");
+    if (!listBox) return;
+    try {
+      const data = await fetchJson("/api/habits");
+      renderHabitsList(data);
+    } catch (err) {
+      renderError(listBox, "Personal habits unavailable", err);
+    }
+  }
+
+  function renderCatchupState(data) {
+    const listBox = $("cc-catchup-list");
+    const badge = $("cc-catchup-conn-badge");
+    const conn = (data && data.connectivity) || {};
+    if (badge) {
+      badge.textContent = String(conn.label || "Local");
+      badge.className = "badge " + (conn.online ? "ok" : "off");
+    }
+    if (!listBox) return;
+    const pending = (data && Array.isArray(data.pending_items)) ? data.pending_items : [];
+    const completed = (data && Array.isArray(data.completed_items)) ? data.completed_items : [];
+    const frag = document.createDocumentFragment();
+
+    if (data && data.plain_status) {
+      frag.appendChild(el("p", "cc-meta", String(data.plain_status)));
+    }
+    if (!pending.length && !completed.length) {
+      frag.appendChild(el("p", "cc-empty", "Your catch-up queue is clear. Add a reminder or safe check above."));
+      listBox.replaceChildren(frag);
+      return;
+    }
+    pending.forEach((it) => {
+      const row = el("div", "cc-row");
+      const info = el("div", "cc-row-main");
+      info.appendChild(el("div", "cc-row-title", String(it.text || "")));
+      info.appendChild(el("div", "cc-row-sub", "Pending • " + String(it.kind_label || it.kind || "")));
+      row.appendChild(info);
+      frag.appendChild(row);
+    });
+    completed.slice(-5).forEach((it) => {
+      const row = el("div", "cc-row");
+      const info = el("div", "cc-row-main");
+      info.appendChild(el("div", "cc-row-title", String(it.text || "")));
+      info.appendChild(el("div", "cc-row-sub", "Reviewed • " + String(it.result_summary || "")));
+      row.appendChild(info);
+      frag.appendChild(row);
+    });
+    listBox.replaceChildren(frag);
+  }
+
+  async function loadCatchupLive() {
+    const listBox = $("cc-catchup-list");
+    if (!listBox) return;
+    try {
+      const data = await fetchJson("/api/catchup");
+      renderCatchupState(data);
+    } catch (err) {
+      renderError(listBox, "Offline catch-up unavailable", err);
+    }
+  }
+
+  const habitForm = $("cc-habit-form");
+  if (habitForm) {
+    habitForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const inp = $("cc-habit-input");
+      const txt = inp ? String(inp.value || "").trim() : "";
+      if (!txt) {
+        setHabitStatus("Type a plain-English habit first.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/habits/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: txt }),
+        });
+        setHabitStatus(String((res && res.message) || "Habit saved."), !(res && res.ok));
+        if (res && res.ok && inp) inp.value = "";
+        await loadHabitsLive();
+      } catch (err) {
+        setHabitStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  document.querySelectorAll(".cc-habit-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const txt = chip.getAttribute("data-habit-text") || "";
+      const inp = $("cc-habit-input");
+      if (inp) inp.value = txt;
+    });
+  });
+
+  const catchupForm = $("cc-catchup-form");
+  if (catchupForm) {
+    catchupForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const inp = $("cc-catchup-input");
+      const txt = inp ? String(inp.value || "").trim() : "";
+      if (!txt) {
+        setCatchupStatus("Type a safe reminder or check to queue first.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/catchup/queue", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: txt }),
+        });
+        setCatchupStatus(String((res && res.message) || "Queued."), !(res && res.ok));
+        if (res && res.ok && inp) inp.value = "";
+        await loadCatchupLive();
+      } catch (err) {
+        setCatchupStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const catchupRunBtn = $("cc-catchup-run-btn");
+  if (catchupRunBtn) {
+    catchupRunBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/catchup/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        setCatchupStatus(String((res && res.headline) || "Briefing complete."), !(res && res.ok));
+        await loadCatchupLive();
+      } catch (err) {
+        setCatchupStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const catchupClearBtn = $("cc-catchup-clear-btn");
+  if (catchupClearBtn) {
+    catchupClearBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/catchup/clear", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        setCatchupStatus(String((res && res.message) || "Cleared."), !(res && res.ok));
+        await loadCatchupLive();
+      } catch (err) {
+        setCatchupStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

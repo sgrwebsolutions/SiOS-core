@@ -613,6 +613,114 @@ def cmd_ready(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_habit(args: argparse.Namespace) -> int:
+    """Plain-English Personal Habits (ADR 0108, lazy-imported)."""
+    from sios.core.human_habits import (
+        create_habit,
+        delete_habit,
+        list_habits,
+        request_delete_habit,
+        run_habit_now,
+        toggle_habit,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    action = str(getattr(args, "habit_action", None) or "list").strip().lower()
+    rest = list(getattr(args, "habit_args", None) or [])
+
+    if action == "list":
+        res = list_habits()
+    elif action == "create":
+        req_text = " ".join(str(x) for x in rest).strip()
+        res = create_habit(req_text)
+    elif action == "run":
+        hid = str(rest[0]).strip() if rest else ""
+        res = run_habit_now(hid)
+    elif action == "toggle":
+        hid = str(rest[0]).strip() if rest else ""
+        if bool(getattr(args, "off", False)):
+            enabled = False
+        elif bool(getattr(args, "on", False)):
+            enabled = True
+        else:
+            enabled = True
+        res = toggle_habit(hid, enabled)
+    elif action == "delete":
+        hid = str(rest[0]).strip() if rest else ""
+        if bool(getattr(args, "confirm", False)):
+            step1 = request_delete_habit(hid)
+            if step1.get("ok") and step1.get("confirm_token"):
+                res = delete_habit(hid, str(step1["confirm_token"]))
+            else:
+                res = step1
+        else:
+            res = request_delete_habit(hid)
+    else:
+        # Treat unknown action as natural-language create request if multiple words
+        req_text = " ".join([action] + [str(x) for x in rest]).strip()
+        res = create_habit(req_text)
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if action == "list" and res.get("ok"):
+        _print(str(res.get("summary") or ""))
+        for h in res.get("habits") or []:
+            state = "on" if h.get("enabled", True) else "paused"
+            _print(f"  - [{h.get('id')}] ({state}) {h.get('title')}")
+        return 0
+
+    _print(str(res.get("message") or res.get("summary") or ""))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_catchup(args: argparse.Namespace) -> int:
+    """'Weeks Offline, Then Catch Up' Queue & Briefing (ADR 0108, lazy-imported)."""
+    from sios.core.offline_catchup import (
+        clear_completed_catchup,
+        get_catchup_status,
+        queue_catchup_item,
+        run_catchup_briefing,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    action = str(getattr(args, "catchup_action", None) or "status").strip().lower()
+    rest = list(getattr(args, "catchup_args", None) or [])
+
+    if action == "status":
+        res = get_catchup_status()
+    elif action == "add":
+        text = " ".join(str(x) for x in rest).strip()
+        res = queue_catchup_item(text)
+    elif action == "run":
+        res = run_catchup_briefing()
+    elif action == "clear":
+        res = clear_completed_catchup()
+    else:
+        text = " ".join([action] + [str(x) for x in rest]).strip()
+        res = queue_catchup_item(text)
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if action == "status" and res.get("ok"):
+        _print(str(res.get("plain_status") or ""))
+        for it in res.get("pending_items") or []:
+            _print(f"  - [{it.get('kind_label')}] {it.get('text')}")
+        return 0
+
+    if action == "run" and res.get("ok"):
+        _print(str(res.get("headline") or ""))
+        for r in res.get("results") or []:
+            _print(f"  - {r.get('kind_label')}: {r.get('result_summary')}")
+        return 0
+
+    _print(str(res.get("message") or res.get("headline") or res.get("plain_status") or ""))
+    return 0 if res.get("ok") else 1
+
+
 def cmd_fix(args: argparse.Namespace) -> int:
     """Plain-English Fix-It troubleshooter (ADR 0104, lazy-imported)."""
     from sios.core.troubleshooter import diagnose
@@ -1744,6 +1852,21 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_ready.add_argument("target", nargs="+", help="App, game, or file target, e.g. firefox, blender, mygame.exe")
     p_ready.add_argument("--json", action="store_true", help="Output JSON")
     p_ready.set_defaults(func=cmd_ready)
+
+    p_habit = sub.add_parser("habit", help="Manage safe plain-English personal habits")
+    p_habit.add_argument("habit_action", nargs="?", default="list", help="list | create | run | toggle | delete")
+    p_habit.add_argument("habit_args", nargs="*", help="Habit text or habit id")
+    p_habit.add_argument("--on", action="store_true", help="Enable habit when toggling")
+    p_habit.add_argument("--off", action="store_true", help="Pause habit when toggling")
+    p_habit.add_argument("--confirm", action="store_true", help="Confirm deleting a habit")
+    p_habit.add_argument("--json", action="store_true", help="Output JSON")
+    p_habit.set_defaults(func=cmd_habit)
+
+    p_catch = sub.add_parser("catchup", help="Offline catch-up queue and welcome-back briefing")
+    p_catch.add_argument("catchup_action", nargs="?", default="status", help="status | add | run | clear")
+    p_catch.add_argument("catchup_args", nargs="*", help="Item text for 'add'")
+    p_catch.add_argument("--json", action="store_true", help="Output JSON")
+    p_catch.set_defaults(func=cmd_catchup)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")
