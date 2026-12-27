@@ -821,6 +821,74 @@ def cmd_check_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_devices(args: argparse.Namespace) -> int:
+    """Plain-English Connected Device Helper — USB drives, displays, cameras, Bluetooth, audio (ADR 0112)."""
+    from sios.core.device_helper import get_connected_devices_summary
+
+    res = get_connected_devices_summary()
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+        return 0
+    _print(res["summary"])
+    if res["usb_drives"]:
+        _print("Removable drives:")
+        for d in res["usb_drives"]:
+            where = d["mount_path"] if d["mounted"] else "not mounted"
+            _print(f"  - {d['label']} ({d['human_size']}, {where})")
+    if res["displays"]:
+        _print("Displays:")
+        for disp in res["displays"]:
+            _print(f"  - {disp['connector']}: {disp['resolution']}")
+    if res["cameras"]:
+        _print("Cameras:")
+        for cam in res["cameras"]:
+            _print(f"  - {cam['label']} ({cam['device_path']})")
+    if res["next_steps"]:
+        _print("Next steps:")
+        for step in res["next_steps"]:
+            _print(f"  - {step}")
+    return 0
+
+
+def cmd_phrases(args: argparse.Namespace) -> int:
+    """Offline 'What Can I Ask?' Human Phrasebook (ADR 0112)."""
+    from sios.core.phrasebook import get_phrasebook, search_phrases
+
+    query_parts = getattr(args, "query", None) or []
+    query = " ".join(query_parts).strip()
+    mode = getattr(args, "mode", None)
+    limit = int(getattr(args, "limit", 12) or 12)
+    as_json = bool(getattr(args, "json", False))
+
+    if query:
+        res = search_phrases(query, limit=limit, mode=mode)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        matches = res.get("matches") or []
+        if not matches:
+            _print(f"No phrases matched '{query}'. Try: sios phrases")
+            return 0
+        _print(f"Found {len(matches)} phrase(s) for '{query}' ({res['mode_label']} mode):")
+        for m in matches:
+            _print(f"  - \"{m['phrase']}\" [{m['category']}] — {m['description']}")
+        return 0
+
+    res = get_phrasebook(mode=mode)
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0
+    _print(res["summary"])
+    _print(f"Starter phrases for {res['mode_label']} mode:")
+    for item in res.get("starter_phrases") or []:
+        _print(f"  - \"{item['phrase']}\" [{item['category']}]")
+    for cat in res.get("categories") or []:
+        _print(f"\n{cat['label']} ({cat['count']}):")
+        for p in cat["phrases"]:
+            _print(f"  - \"{p['phrase']}\" — {p['description']}")
+    return 0
+
+
 def cmd_minitool(args: argparse.Namespace) -> int:
     """Offline Mini-Tool Maker — create, list, or delete sandboxed single-file mini-apps (ADR 0111)."""
     from sios.core.mini_tool_forge import (
@@ -2348,6 +2416,17 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_comfort.add_argument("value", nargs="?", help="quiet, balanced or turbo")
     p_comfort.add_argument("--json", action="store_true", help="Show the detailed measurements")
     p_comfort.set_defaults(func=cmd_comfort)
+
+    p_dev = sub.add_parser("devices", help="Plain-English summary of connected USB drives, displays, cameras, Bluetooth, and audio")
+    p_dev.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_dev.set_defaults(func=cmd_devices)
+
+    p_phr = sub.add_parser("phrases", help="Offline 'What Can I Ask?' Human Phrasebook across 7 everyday categories")
+    p_phr.add_argument("query", nargs="*", help="Optional search words (e.g. usb, undo, pomodoro, tidy)")
+    p_phr.add_argument("--mode", choices=("talk", "hybrid", "manual"), help="Highlight starter phrases for a specific mode")
+    p_phr.add_argument("--limit", type=int, default=12, help="Max search results to show")
+    p_phr.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_phr.set_defaults(func=cmd_phrases)
 
     p_chk = sub.add_parser("check-download", help="Inspect a downloaded file for spoofing/zip-slip or quarantine/restore it")
     p_chk.add_argument("path", nargs="?", help="File path inside Downloads, Desktop, Documents, Pictures, Music, or Videos")

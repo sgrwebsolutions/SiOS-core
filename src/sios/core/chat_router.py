@@ -1646,6 +1646,65 @@ def _route_guardian_and_minitools(text: str, low: str, base_dir: Path) -> ChatRo
     return None
 
 
+def _route_devices_and_phrasebook(
+    text: str,
+    low: str,
+    base_dir: Path,
+) -> "ChatRouteResult | None":
+    if re.search(
+        r"\bwhat(?:'s|s|\s+is)\s+plugged\s+into\s+(?:my\s+)?(?:pc|computer|laptop|machine)\b"
+        r"|\b(?:show|list|check)\s+(?:my\s+)?(?:usb\s+drives?|removable\s+drives?|connected\s+devices|plugged\s+in\s+devices)\b"
+        r"|\b(?:is\s+my\s+(?:webcam|camera)\s+detected|check\s+my\s+(?:webcam|camera|monitors?|displays?))\b"
+        r"|\bwhat\s+(?:monitors?|displays?)\s+are\s+connected\b",
+        low,
+    ):
+        from sios.core.device_helper import answer_device_question
+
+        res = answer_device_question(text)
+        return _result(
+            res["answer"],
+            "connected_devices_helper",
+            "games-devices",
+            {
+                "read_only": True,
+                "mutated": False,
+                "focus": res["focus"],
+                "counts": res["counts"],
+            },
+        )
+
+    if re.search(
+        r"\bwhat\s+can\s+i\s+ask(?:\s+sios)?\b"
+        r"|\b(?:show|open)\s+(?:the\s+)?(?:human\s+)?phrasebook\b"
+        r"|\bhuman\s+phrasebook\b"
+        r"|\bwhat\s+can\s+sios\s+do\b",
+        low,
+    ):
+        from sios.core.phrasebook import get_phrasebook
+
+        pb = get_phrasebook(base_dir=base_dir)
+        starters = [p["phrase"] for p in pb["starter_phrases"][:5]]
+        reply = (
+            f"{pb['summary']} Try asking: "
+            + ", ".join(f'"{s}"' for s in starters)
+            + ". Open Games & Devices -> Connected Devices & What Can I Ask? to browse all 7 categories."
+        )
+        return _result(
+            reply,
+            "human_phrasebook",
+            "games-devices",
+            {
+                "read_only": True,
+                "mutated": False,
+                "mode": pb["mode"],
+                "total_categories": pb["total_categories"],
+                "total_phrases": pb["total_phrases"],
+            },
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1654,6 +1713,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_recovery,
     _route_manual_helper,
     _route_human_shortcuts,
+    _route_devices_and_phrasebook,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
     _route_habits_and_catchup,

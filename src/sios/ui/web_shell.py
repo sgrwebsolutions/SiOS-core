@@ -1330,6 +1330,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_privacy_import_get(path)
             or self._handle_rewind_welcome_get(path)
             or self._handle_guardian_forge_get(path, query)
+            or self._handle_device_phrasebook_get(path, query)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1567,6 +1568,21 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.guardian_forge_api import get_minitools_api
 
             status, payload = get_minitools_api(self.bridge.base_dir, query)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_device_phrasebook_get(self, path: str, query: dict[str, list[str]]) -> bool:
+        if path == "/api/devices/summary":
+            from sios.ui.device_phrasebook_api import get_devices_summary_api
+
+            status, payload = get_devices_summary_api(query)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/phrasebook":
+            from sios.ui.device_phrasebook_api import get_phrasebook_api
+
+            status, payload = get_phrasebook_api(self.bridge.base_dir, query)
             self._send_json(status, payload)
             return True
         return False

@@ -3460,7 +3460,7 @@
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
-    "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive(), loadCompatTunerLive()],
+    "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive(), loadCompatTunerLive(), loadDevicePhrasebookLive()],
     profiles: () => [loadProfilesLive(), loadAccessibilityLive()],
   };
 
@@ -6895,6 +6895,217 @@
       } catch (err) {
         setMiniToolStatus(String(err && err.message ? err.message : err), true);
       }
+    });
+  }
+
+  // --- Connected Devices & Offline Human Phrasebook (Games & Devices tab, ADR 0112) ---
+  function setPhraseStatus(msg, isError) {
+    const box = $("cc-phrase-status");
+    if (!box) return;
+    if (!msg) {
+      box.textContent = "";
+      box.hidden = true;
+      box.classList.remove("err");
+      return;
+    }
+    box.textContent = String(msg);
+    box.classList.toggle("err", Boolean(isError));
+    box.hidden = false;
+  }
+
+  function fillBreathInputWithPhrase(phrase) {
+    const text = String(phrase || "").trim();
+    if (!text) return;
+    const mainInput = $("chat-input");
+    if (mainInput) {
+      mainInput.value = text;
+      mainInput.dispatchEvent(new Event("input", { bubbles: true }));
+      try { mainInput.focus(); } catch (_e) {}
+    }
+    const hybridInput = $("hybrid-chat-input");
+    if (hybridInput) {
+      hybridInput.value = text;
+      hybridInput.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    setPhraseStatus('Filled in Breath bar: "' + text + '" — press Go to run.', false);
+  }
+
+  function makePhraseChip(item) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mini-btn cc-phrase-chip";
+    btn.dataset.phrase = String(item.phrase || "");
+    btn.title = String(item.description || "");
+    btn.textContent = String(item.phrase || "");
+    btn.addEventListener("click", () => fillBreathInputWithPhrase(item.phrase));
+    return btn;
+  }
+
+  function renderConnectedDevices(data) {
+    const badge = $("cc-dev-count-badge");
+    const summaryEl = $("cc-dev-summary");
+    const listEl = $("cc-dev-list");
+    const stepsEl = $("cc-dev-next-steps");
+    if (!listEl) return;
+
+    const counts = (data && data.counts) || {};
+    const total =
+      Number(counts.usb_drives || 0) +
+      Number(counts.displays || 0) +
+      Number(counts.cameras || 0) +
+      Number(counts.bluetooth_adapters || 0) +
+      Number(counts.audio_outputs || 0);
+    if (badge) badge.textContent = total === 1 ? "1 device" : String(total) + " devices";
+    if (summaryEl) {
+      summaryEl.textContent = String((data && data.summary) || "Unable to read connected devices.");
+    }
+
+    while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+
+    const addGroup = (title, items, emptyText) => {
+      const row = document.createElement("div");
+      row.className = "cc-item-row";
+      const main = document.createElement("div");
+      main.className = "cc-item-main";
+      const strong = document.createElement("strong");
+      strong.textContent = title;
+      main.appendChild(strong);
+      if (!items.length) {
+        const sub = document.createElement("div");
+        sub.className = "cc-meta";
+        sub.textContent = emptyText;
+        main.appendChild(sub);
+      } else {
+        for (const text of items) {
+          const sub = document.createElement("div");
+          sub.className = "cc-meta";
+          sub.textContent = text;
+          main.appendChild(sub);
+        }
+      }
+      row.appendChild(main);
+      listEl.appendChild(row);
+    };
+
+    const usbItems = (Array.isArray(data && data.usb_drives) ? data.usb_drives : []).map((d) => {
+      const where = d.mounted ? "mounted at " + String(d.mount_path || "") : "not mounted yet";
+      return String(d.label || d.name || "USB drive") + " (" + String(d.human_size || "") + ", " + where + ")";
+    });
+    addGroup("USB & Removable Drives", usbItems, "No removable USB drives plugged in.");
+
+    const dispItems = (Array.isArray(data && data.displays) ? data.displays : []).map(
+      (d) => String(d.connector || d.id || "Display") + " — " + String(d.resolution || "")
+    );
+    addGroup("Displays", dispItems, String((data && data.display_summary) || "No physical display detected on this headless host."));
+
+    const camItems = (Array.isArray(data && data.cameras) ? data.cameras : []).map(
+      (c) => String(c.label || c.name || "Camera") + " (" + String(c.device_path || "") + ")"
+    );
+    const btItems = (Array.isArray(data && data.bluetooth) ? data.bluetooth : []).map(
+      (b) => String(b.label || b.name || "Bluetooth")
+    );
+    const audio = (data && data.audio) || {};
+    const audioLines = [];
+    if (audio.note) audioLines.push(String(audio.note));
+    addGroup("Cameras, Bluetooth & Audio", camItems.concat(btItems, audioLines), "No cameras, Bluetooth adapters, or audio daemon detected.");
+
+    if (stepsEl) {
+      const steps = Array.isArray(data && data.next_steps) ? data.next_steps : [];
+      stepsEl.textContent = steps.length ? "Next steps: " + steps.join(" • ") : "";
+    }
+  }
+
+  function renderPhrasebookData(data, isSearch) {
+    const modeBadge = $("cc-phrase-mode-badge");
+    const chipsEl = $("cc-phrase-chips");
+    const catsEl = $("cc-phrase-categories");
+    if (modeBadge && data && data.mode_label) {
+      modeBadge.textContent = String(data.mode_label) + " mode";
+    }
+    if (chipsEl) {
+      while (chipsEl.firstChild) chipsEl.removeChild(chipsEl.firstChild);
+      const list = isSearch
+        ? (Array.isArray(data && data.matches) ? data.matches : [])
+        : (Array.isArray(data && data.starter_phrases) ? data.starter_phrases : []);
+      if (!list.length) {
+        const empty = document.createElement("span");
+        empty.className = "cc-meta";
+        empty.textContent = isSearch ? "No matching phrases found. Try 'usb', 'undo', 'pomodoro', or 'tidy'." : "No starter phrases available.";
+        chipsEl.appendChild(empty);
+      } else {
+        for (const item of list) {
+          chipsEl.appendChild(makePhraseChip(item));
+        }
+      }
+    }
+    if (catsEl && !isSearch) {
+      while (catsEl.firstChild) catsEl.removeChild(catsEl.firstChild);
+      const cats = Array.isArray(data && data.categories) ? data.categories : [];
+      for (const cat of cats) {
+        const row = document.createElement("div");
+        row.className = "cc-item-row";
+        const main = document.createElement("div");
+        main.className = "cc-item-main";
+        const head = document.createElement("strong");
+        head.textContent = String(cat.label || "") + " (" + String(cat.count || 0) + ")";
+        main.appendChild(head);
+        const chipRow = document.createElement("div");
+        chipRow.className = "cc-btn-row";
+        chipRow.style.marginTop = "4px";
+        chipRow.style.flexWrap = "wrap";
+        chipRow.style.gap = "6px";
+        for (const item of (Array.isArray(cat.phrases) ? cat.phrases : [])) {
+          chipRow.appendChild(makePhraseChip(item));
+        }
+        main.appendChild(chipRow);
+        row.appendChild(main);
+        catsEl.appendChild(row);
+      }
+    }
+  }
+
+  async function loadConnectedDevicesLive() {
+    try {
+      const data = await fetchJson("/api/devices/summary");
+      renderConnectedDevices(data);
+    } catch (err) {
+      const summaryEl = $("cc-dev-summary");
+      if (summaryEl) summaryEl.textContent = String(err && err.message ? err.message : err);
+    }
+  }
+
+  async function loadPhrasebookLive(queryText) {
+    const q = String(queryText || "").trim();
+    const url = q ? "/api/phrasebook?q=" + encodeURIComponent(q) + "&limit=12" : "/api/phrasebook";
+    try {
+      const data = await fetchJson(url);
+      renderPhrasebookData(data, Boolean(q));
+      if (q) {
+        const n = Number((data && data.total_matches) || 0);
+        setPhraseStatus('Found ' + String(n) + ' phrase(s) for "' + q + '". Tap any chip to fill chat.', false);
+      }
+    } catch (err) {
+      setPhraseStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  async function loadDevicePhrasebookLive() {
+    await Promise.allSettled([loadConnectedDevicesLive(), loadPhrasebookLive("")]);
+  }
+
+  const devRefreshBtn = $("cc-dev-refresh-btn");
+  if (devRefreshBtn) {
+    devRefreshBtn.addEventListener("click", () => {
+      loadConnectedDevicesLive();
+    });
+  }
+
+  const phraseSearchForm = $("cc-phrase-search-form");
+  if (phraseSearchForm) {
+    phraseSearchForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const inp = $("cc-phrase-search-input");
+      loadPhrasebookLive(inp ? inp.value : "");
     });
   }
 

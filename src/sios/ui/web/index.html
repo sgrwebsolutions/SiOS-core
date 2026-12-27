@@ -1720,6 +1720,34 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </form>
         <div id="cc-compat-result" class="cc-preview-card" style="margin-top:10px;" hidden></div>
       </div>
+
+      <div class="cc-section" id="cc-device-phrasebook-card">
+        <div class="cc-section-head">
+          <h3>Connected Devices &amp; What Can I Ask?</h3>
+          <span class="badge" id="cc-dev-count-badge">Open to check</span>
+        </div>
+        <p class="cc-meta" id="cc-dev-summary">Open this tab to check USB drives, monitors, cameras, Bluetooth, and audio in plain English.</p>
+        <div class="cc-btn-row" style="margin-top:6px;">
+          <button type="button" class="mini-btn" id="cc-dev-refresh-btn">Refresh Devices</button>
+        </div>
+        <div id="cc-dev-list" class="cc-list" style="margin-top:8px;"></div>
+        <div id="cc-dev-next-steps" class="cc-meta" style="margin-top:6px;"></div>
+
+        <hr style="margin:14px 0; border:0; border-top:1px solid rgba(24,26,36,0.1);" />
+
+        <div class="cc-section-head">
+          <h4 style="margin:0;">What Can I Ask? (Offline Phrasebook)</h4>
+          <span class="badge" id="cc-phrase-mode-badge">Hybrid mode</span>
+        </div>
+        <p class="cc-meta">Tap any plain-English phrase to fill the Breath bar — 100% offline across 7 everyday categories.</p>
+        <form id="cc-phrase-search-form" class="cc-inline-form" style="margin-top:8px;">
+          <input type="text" id="cc-phrase-search-input" class="cc-input" placeholder="Search what you can ask (e.g. usb, undo, pomodoro, tidy)…" aria-label="Search offline phrasebook" autocomplete="off" />
+          <button type="submit" id="cc-phrase-search-btn" class="mini-btn">Search</button>
+        </form>
+        <div id="cc-phrase-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-phrase-chips" class="cc-btn-row" style="margin-top:8px; flex-wrap:wrap; gap:6px;"></div>
+        <div id="cc-phrase-categories" class="cc-list" style="margin-top:10px;"></div>
+      </div>
     </section>
     <section class="cc-panel" role="tabpanel" data-cc-panel="profiles" aria-label="Local Profiles and Accessibility" hidden>
       <div class="cc-section" id="cc-profiles-card">
