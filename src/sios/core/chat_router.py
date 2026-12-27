@@ -1369,6 +1369,72 @@ def _route_smart_resume_and_finder(text: str, low: str, base_dir: Path) -> ChatR
     return None
 
 
+def _route_organizer_and_ready(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route Smart Folder Organizer and Pre-Flight Ready-to-Run Check phrases (ADR 0107)."""
+    # 1. Undo folder organize
+    if re.search(
+        r"\bundo\s+(?:my\s+)?(?:last\s+)?(?:folder\s+)?(?:organize|organization|tidy|tidying)\b",
+        low,
+    ):
+        from sios.core.folder_organizer import undo_organization
+
+        res = undo_organization(base_dir=base_dir)
+        return _result(
+            str(res.get("summary") or res.get("message") or ""),
+            "folder_organize_undo",
+            "rewind",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "organize": res},
+        )
+
+    # 2. Organize / tidy a safe user folder (dry-run preview only — never auto-moves from chat)
+    m_org = re.search(
+        r"\b(?:organize|tidy(?:\s+up)?|sort)\s+(?:my\s+)?(downloads|desktop|documents|pictures|music|videos)\b",
+        low,
+    )
+    if m_org:
+        from sios.core.folder_organizer import plan_organization
+
+        folder = m_org.group(1).capitalize()
+        res = plan_organization(folder, base_dir=base_dir)
+        reply = str(res.get("summary") or res.get("message") or "")
+        if res.get("ok") and res.get("file_count", 0) > 0:
+            reply += " Open Control Center -> Rewind & Focus or run 'sios organize " + folder + " --apply' to confirm."
+        return _result(
+            reply,
+            "folder_organize_preview",
+            "rewind",
+            {"read_only": True, "mutated": False, "organize": res},
+        )
+
+    # 3. Pre-flight readiness check: "is <app> ready to run", "am I ready to run <target>", "ready to run <target>"
+    m_ready = re.search(
+        r"\bis\s+([A-Za-z0-9._ -]{1,60}?)\s+ready\s+to\s+(?:run|open|launch|play)\b",
+        text,
+        re.I,
+    ) or re.search(
+        r"\b(?:am\s+i\s+)?ready\s+to\s+(?:run|open|launch|play)\s+([A-Za-z0-9._ -]{1,60})",
+        text,
+        re.I,
+    )
+    if m_ready:
+        from sios.core.ready_launcher import check_ready
+
+        target = m_ready.group(1).strip(" ?!.")
+        if target:
+            res = check_ready(target, base_dir=base_dir)
+            reply = str(res.get("prompt") or res.get("summary") or "")
+            if res.get("power_profile_tip"):
+                reply += " " + str(res["power_profile_tip"])
+            return _result(
+                reply,
+                "ready_check",
+                "rewind",
+                {"read_only": True, "mutated": False, "ready": res},
+            )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1381,6 +1447,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_troubleshooter_and_companion,
     _route_human_settings_and_explainer,
     _route_smart_resume_and_finder,
+    _route_organizer_and_ready,
     _route_interface_mode,
     _route_task_planner,
     _route_compat_tuner,

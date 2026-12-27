@@ -1005,6 +1005,50 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
       </div>
 
+      <div class="cc-section" id="cc-organize-ready-section">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Tidy Folders &amp; Ready-to-Run Check</h3>
+          <span class="badge off" id="cc-org-badge">reversible</span>
+        </div>
+        <p class="cc-meta">Tidy messy safe folders into clean categories with dry-run preview and one-click Undo, or check if an app or game is ready to run.</p>
+        <div class="cc-app-row" style="margin-top:6px;">
+          <select id="cc-org-folder" class="cc-input" aria-label="Safe folder to organize">
+            <option value="Downloads">Downloads</option>
+            <option value="Desktop">Desktop</option>
+            <option value="Documents">Documents</option>
+            <option value="Pictures">Pictures</option>
+            <option value="Music">Music</option>
+            <option value="Videos">Videos</option>
+          </select>
+          <button type="button" id="cc-org-preview-btn" class="mini-btn">Preview Tidy</button>
+          <button type="button" id="cc-org-apply-btn" class="glass-bar-submit" disabled>Confirm &amp; Tidy</button>
+          <button type="button" id="cc-org-undo-btn" class="mini-btn">Undo Last Tidy</button>
+        </div>
+        <div id="cc-org-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-org-results"><p class="cc-empty">Choose a safe folder and click Preview Tidy to see the plan before any file moves.</p></div>
+
+        <div id="cc-ready-check-section" style="margin-top:14px;">
+          <div class="cc-section-head">
+            <h4 class="cc-section-title" style="font-size:0.95rem;">Ready-to-Run Pre-Flight Check</h4>
+            <span class="badge off" id="cc-ready-badge">idle</span>
+          </div>
+          <p class="cc-meta">Checks real local runtimes, hardware fit, power profile, and free disk space — zero silent installs.</p>
+          <form id="cc-ready-form" class="cc-app-form">
+            <div class="cc-app-row">
+              <input id="cc-ready-input" class="cc-input" type="text" placeholder="e.g. python3, firefox, blender, mygame.exe" aria-label="App or game to check readiness" autocomplete="off">
+              <button type="submit" id="cc-ready-btn" class="mini-btn">Check Readiness</button>
+            </div>
+          </form>
+          <div class="cc-actions-row" style="margin-top:6px;">
+            <button type="button" class="mini-btn cc-ready-chip" data-ready-target="python3">python3</button>
+            <button type="button" class="mini-btn cc-ready-chip" data-ready-target="firefox">firefox</button>
+            <button type="button" class="mini-btn cc-ready-chip" data-ready-target="mygame.exe">mygame.exe</button>
+          </div>
+          <div id="cc-ready-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+          <div id="cc-ready-result"><p class="cc-empty">Enter an app, game, or file name to run a pre-flight check.</p></div>
+        </div>
+      </div>
+
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Rewind Time-Machine</h3>

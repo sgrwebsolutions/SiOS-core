@@ -551,6 +551,68 @@ def cmd_find(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_organize(args: argparse.Namespace) -> int:
+    """Reversible Smart Folder Organizer (ADR 0107, lazy-imported)."""
+    from sios.core.folder_organizer import (
+        apply_organization,
+        plan_organization,
+        undo_organization,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    do_undo = bool(getattr(args, "undo", False))
+    do_apply = bool(getattr(args, "apply", False))
+    folder = str(getattr(args, "folder", None) or "").strip()
+
+    if do_undo:
+        res = undo_organization()
+    elif not folder:
+        res = {
+            "ok": False,
+            "error": "missing_folder",
+            "message": "Specify a safe folder to organize (e.g. 'sios organize Downloads') or pass '--undo'.",
+        }
+    else:
+        preview = plan_organization(folder)
+        if do_apply and preview.get("ok") and preview.get("confirm_token"):
+            res = apply_organization(str(preview["confirm_token"]))
+        else:
+            res = preview
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    _print(str(res.get("summary") or res.get("message") or ""))
+    for m in (res.get("moves") or [])[:25]:
+        name = m.get("name") or m.get("original_name") or ""
+        cat = m.get("category") or "Other"
+        final_name = m.get("final_name") or name
+        _print(f"  - {name} -> {cat}/{final_name}")
+    return 0 if res.get("ok") else 1
+
+
+def cmd_ready(args: argparse.Namespace) -> int:
+    """'Everything Is Ready — Open Now?' pre-flight readiness check (ADR 0107, lazy-imported)."""
+    from sios.core.ready_launcher import check_ready
+
+    parts = list(getattr(args, "target", None) or [])
+    target = " ".join(str(p) for p in parts).strip()
+    as_json = bool(getattr(args, "json", False))
+
+    res = check_ready(target)
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    _print(str(res.get("prompt") or res.get("summary") or ""))
+    if res.get("power_profile_tip"):
+        _print(f"  Tip: {res['power_profile_tip']}")
+    for step in res.get("next_steps") or []:
+        _print(f"  - {step}")
+    return 0 if res.get("ok") else 1
+
+
 def cmd_fix(args: argparse.Namespace) -> int:
     """Plain-English Fix-It troubleshooter (ADR 0104, lazy-imported)."""
     from sios.core.troubleshooter import diagnose
@@ -1670,6 +1732,18 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_find.add_argument("--limit", type=int, default=10, help="Maximum matches to return (1-50)")
     p_find.add_argument("--json", action="store_true", help="Output JSON")
     p_find.set_defaults(func=cmd_find)
+
+    p_org = sub.add_parser("organize", help="Tidy a safe user folder with dry-run preview and one-click Undo")
+    p_org.add_argument("folder", nargs="?", help="Safe folder name (Downloads, Desktop, Documents, Pictures, Music, Videos)")
+    p_org.add_argument("--apply", action="store_true", help="Confirm and apply the planned folder tidy")
+    p_org.add_argument("--undo", action="store_true", help="Undo the most recent folder tidy")
+    p_org.add_argument("--json", action="store_true", help="Output JSON")
+    p_org.set_defaults(func=cmd_organize)
+
+    p_ready = sub.add_parser("ready", help="Pre-flight readiness check for an app, game, or file")
+    p_ready.add_argument("target", nargs="+", help="App, game, or file target, e.g. firefox, blender, mygame.exe")
+    p_ready.add_argument("--json", action="store_true", help="Output JSON")
+    p_ready.set_defaults(func=cmd_ready)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

@@ -5653,5 +5653,197 @@
     });
   });
 
+  // ---- Upgrade 33: Smart Folder Organizer & Ready-to-Run Pre-Flight Check (ADR 0107) ----
+  let pendingOrgConfirmToken = "";
+
+  function setOrgStatus(msg, isErr) {
+    const box = $("cc-org-status");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.className = "cc-status-msg" + (isErr ? " err" : "");
+    box.hidden = !msg;
+  }
+
+  function setReadyStatus(msg, isErr) {
+    const box = $("cc-ready-status");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.className = "cc-status-msg" + (isErr ? " err" : "");
+    box.hidden = !msg;
+  }
+
+  function renderOrgPreview(data) {
+    const box = $("cc-org-results");
+    const badgeEl = $("cc-org-badge");
+    const applyBtn = $("cc-org-apply-btn");
+    if (!box) return;
+    const moves = Array.isArray(data && data.moves) ? data.moves : [];
+    pendingOrgConfirmToken = data && data.confirm_token ? String(data.confirm_token) : "";
+    if (applyBtn) applyBtn.disabled = !pendingOrgConfirmToken;
+    if (badgeEl) {
+      badgeEl.textContent = moves.length ? String(moves.length) + " to tidy" : "tidy";
+      badgeEl.className = "badge" + (moves.length ? " ok" : " off");
+    }
+    if (!moves.length) {
+      box.replaceChildren(el("p", "cc-empty", String((data && data.summary) || "Folder is already tidy.")));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    moves.slice(0, 25).forEach((m) => {
+      const card = el("div", "cc-list-card");
+      const row = el("div", "cc-list-row");
+      row.appendChild(el("strong", "", String(m.name || m.original_name || "")));
+      row.appendChild(badge(String(m.category || "Other"), "ok"));
+      card.appendChild(row);
+      card.appendChild(el("div", "cc-meta", "-> " + String(m.category || "Other") + "/" + String(m.final_name || m.name || "")));
+      frag.appendChild(card);
+    });
+    box.replaceChildren(frag);
+  }
+
+  function renderReadyResult(data) {
+    const box = $("cc-ready-result");
+    const badgeEl = $("cc-ready-badge");
+    if (!box) return;
+    const isReady = Boolean(data && data.ready);
+    if (badgeEl) {
+      badgeEl.textContent = isReady ? "Ready" : "Needs attention";
+      badgeEl.className = "badge" + (isReady ? " ok" : " off");
+    }
+    const card = el("div", "cc-list-card");
+    const head = el("div", "cc-list-row");
+    head.appendChild(el("strong", "", String((data && data.target) || "")));
+    head.appendChild(badge(isReady ? "Ready to run" : "Not ready", isReady ? "ok" : "off"));
+    card.appendChild(head);
+    card.appendChild(el("div", "cc-meta", String((data && data.prompt) || "")));
+    if (data && data.power_profile_tip) {
+      card.appendChild(el("div", "cc-meta", String(data.power_profile_tip)));
+    }
+    const steps = Array.isArray(data && data.next_steps) ? data.next_steps : [];
+    if (steps.length) {
+      const ul = document.createElement("ul");
+      ul.className = "cc-meta";
+      steps.forEach((s) => {
+        const li = document.createElement("li");
+        li.textContent = String(s || "");
+        ul.appendChild(li);
+      });
+      card.appendChild(ul);
+    }
+    box.replaceChildren(card);
+  }
+
+  const orgPreviewBtn = $("cc-org-preview-btn");
+  if (orgPreviewBtn) {
+    orgPreviewBtn.addEventListener("click", async () => {
+      const sel = $("cc-org-folder");
+      const folder = sel ? String(sel.value || "Downloads") : "Downloads";
+      try {
+        const data = await fetchJson("/api/files/organize/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ folder }),
+        });
+        setOrgStatus(String((data && data.summary) || ""), false);
+        renderOrgPreview(data);
+      } catch (err) {
+        pendingOrgConfirmToken = "";
+        const applyBtn = $("cc-org-apply-btn");
+        if (applyBtn) applyBtn.disabled = true;
+        setOrgStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const orgApplyBtn = $("cc-org-apply-btn");
+  if (orgApplyBtn) {
+    orgApplyBtn.addEventListener("click", async () => {
+      if (!pendingOrgConfirmToken) {
+        setOrgStatus("Run Preview Tidy first to confirm what will move.", true);
+        return;
+      }
+      const tokenToUse = pendingOrgConfirmToken;
+      pendingOrgConfirmToken = "";
+      orgApplyBtn.disabled = true;
+      try {
+        const data = await fetchJson("/api/files/organize/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: tokenToUse }),
+        });
+        setOrgStatus(String((data && data.summary) || "Folder tidied."), false);
+        const box = $("cc-org-results");
+        if (box) box.replaceChildren(el("p", "cc-empty", String((data && data.summary) || "Folder tidied.")));
+        const badgeEl = $("cc-org-badge");
+        if (badgeEl) {
+          badgeEl.textContent = "tidied";
+          badgeEl.className = "badge ok";
+        }
+      } catch (err) {
+        setOrgStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const orgUndoBtn = $("cc-org-undo-btn");
+  if (orgUndoBtn) {
+    orgUndoBtn.addEventListener("click", async () => {
+      try {
+        const data = await fetchJson("/api/files/organize/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        setOrgStatus(String((data && data.summary) || "Undone."), false);
+        const box = $("cc-org-results");
+        if (box) box.replaceChildren(el("p", "cc-empty", String((data && data.summary) || "Undone.")));
+        const badgeEl = $("cc-org-badge");
+        if (badgeEl) {
+          badgeEl.textContent = "restored";
+          badgeEl.className = "badge ok";
+        }
+      } catch (err) {
+        setOrgStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  async function runReadyCheck(target) {
+    const clean = String(target || "").trim();
+    if (!clean) {
+      setReadyStatus("Enter an app, game, or file name first.", true);
+      return;
+    }
+    try {
+      const data = await fetchJson("/api/ready/check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: clean }),
+      });
+      setReadyStatus(String((data && data.prompt) || ""), false);
+      renderReadyResult(data);
+    } catch (err) {
+      setReadyStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  const readyForm = $("cc-ready-form");
+  if (readyForm) {
+    readyForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const inp = $("cc-ready-input");
+      runReadyCheck(inp ? inp.value : "");
+    });
+  }
+
+  document.querySelectorAll(".cc-ready-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const tgt = chip.getAttribute("data-ready-target") || "";
+      const inp = $("cc-ready-input");
+      if (inp) inp.value = tgt;
+      runReadyCheck(tgt);
+    });
+  });
+
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

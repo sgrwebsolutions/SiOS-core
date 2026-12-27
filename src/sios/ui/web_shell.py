@@ -1523,6 +1523,41 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_organize_ready_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/files/organize/preview":
+            from sios.ui.organize_ready_api import post_organize_preview_api
+
+            status, payload = post_organize_preview_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/files/organize/apply":
+            from sios.ui.organize_ready_api import post_organize_apply_api
+
+            status, payload = post_organize_apply_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/files/organize/undo":
+            from sios.ui.organize_ready_api import post_organize_undo_api
+
+            status, payload = post_organize_undo_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/ready/check":
+            from sios.ui.organize_ready_api import post_ready_check_api
+
+            status, payload = post_ready_check_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_shortcuts_get(self, path: str) -> bool:
         if path == "/api/shortcuts/list":
             from sios.ui.shortcuts_api import get_shortcuts_list
@@ -2019,6 +2054,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_troubleshoot_companion_post(path, data)
             or self._handle_human_settings_post(path, data)
             or self._handle_resume_finder_post(path, data)
+            or self._handle_organize_ready_post(path, data)
         )
 
     def do_POST(self) -> None:
