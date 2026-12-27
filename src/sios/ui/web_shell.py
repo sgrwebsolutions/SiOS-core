@@ -1318,7 +1318,32 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_hive_explorer_get(path)
             or self._handle_live_setup_get(path)
             or self._handle_task_planner_get(path, query)
+            or self._handle_compat_get(path)
         )
+
+    def _handle_compat_get(self, path: str) -> bool:
+        if path == "/api/compat/profile":
+            from sios.ui.compat_api import get_compat_profile
+
+            status, payload = get_compat_profile(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_compat_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/compat/profile":
+            from sios.ui.compat_api import update_compat_profile
+
+            status, payload = update_compat_profile(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/compat/check":
+            from sios.ui.compat_api import check_compat_target
+
+            status, payload = check_compat_target(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
 
     def _handle_task_planner_get(self, path: str, query: str) -> bool:
         if path == "/api/plan/recent":
@@ -1759,6 +1784,26 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"error": "not_found"})
 
+    def _dispatch_feature_post(self, path: str, data: dict[str, Any]) -> bool:
+        return (
+            self._handle_confirm_post(path, data)
+            or self._handle_backup_phone_offline_post(path, data)
+            or self._handle_memory_post(path, data)
+            or self._handle_self_improve_updates_post(path, data)
+            or self._handle_games_devices_clipboard_post(path, data)
+            or self._handle_resume_post(path, data)
+            or self._handle_profiles_access_post(path, data)
+            or self._handle_importer_comfort_post(path, data)
+            or self._handle_personal_trust_post(path, data)
+            or self._handle_quick_journal_post(path, data)
+            or self._handle_helper_recipes_post(path, data)
+            or self._handle_perf_recovery_post(path, data)
+            or self._handle_hive_explorer_post(path, data)
+            or self._handle_live_setup_post(path, data)
+            or self._handle_task_planner_post(path, data)
+            or self._handle_compat_post(path, data)
+        )
+
     def do_POST(self) -> None:
         if not self._check_origin_and_host():
             self._send_json(403, {"ok": False, "error": "forbidden_origin"})
@@ -1771,35 +1816,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if data is None:
             self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
             return
-        if self._handle_confirm_post(path, data):
-            return
-        if self._handle_backup_phone_offline_post(path, data):
-            return
-        if self._handle_memory_post(path, data):
-            return
-        if self._handle_self_improve_updates_post(path, data):
-            return
-        if self._handle_games_devices_clipboard_post(path, data):
-            return
-        if self._handle_resume_post(path, data):
-            return
-        if self._handle_profiles_access_post(path, data):
-            return
-        if self._handle_importer_comfort_post(path, data):
-            return
-        if self._handle_personal_trust_post(path, data):
-            return
-        if self._handle_quick_journal_post(path, data):
-            return
-        if self._handle_helper_recipes_post(path, data):
-            return
-        if self._handle_perf_recovery_post(path, data):
-            return
-        if self._handle_hive_explorer_post(path, data):
-            return
-        if self._handle_live_setup_post(path, data):
-            return
-        if self._handle_task_planner_post(path, data):
+        if self._dispatch_feature_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

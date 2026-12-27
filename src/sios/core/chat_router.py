@@ -996,6 +996,61 @@ def _route_task_planner(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     )
 
 
+def _route_compat_tuner(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route PC tuning (eco/balanced/full) and universal app/file compatibility checks (ADR 0101)."""
+    from sios.core.compat_runner import resolve_compat
+    from sios.core.hardware_tuner import get_tuning_profile, set_tuning_profile
+
+    if re.search(r"\b(save\s+battery|eco\s+mode|switch\s+to\s+eco|battery\s+saver)\b", low):
+        state = set_tuning_profile("eco", base_dir, source="chat")
+        return _result(
+            state["plain_summary"],
+            "hardware_tune_switch",
+            "games-devices",
+            {"mutated": True, **state},
+        )
+    if re.search(r"\b(full\s+power(\s+mode)?|max\s+performance(\s+mode)?|switch\s+to\s+full\s+power)\b", low):
+        state = set_tuning_profile("full", base_dir, source="chat")
+        return _result(
+            state["plain_summary"],
+            "hardware_tune_switch",
+            "games-devices",
+            {"mutated": True, **state},
+        )
+    if re.search(r"\b(balanced\s+mode|switch\s+to\s+balanced)\b", low):
+        state = set_tuning_profile("balanced", base_dir, source="chat")
+        return _result(
+            state["plain_summary"],
+            "hardware_tune_switch",
+            "games-devices",
+            {"mutated": True, **state},
+        )
+    if re.search(r"\bwhat\s+can\s+(?:this|my)\s+pc\s+run\b", low):
+        state = get_tuning_profile(base_dir)
+        reply = f"{state['what_this_pc_can_run']} Current tuning: {state['label']}."
+        return _result(
+            reply,
+            "hardware_capabilities",
+            "games-devices",
+            {"read_only": True, "mutated": False, **state},
+        )
+    m = re.search(r"\bcan\s+(?:my|this)\s+pc\s+run\s+(.+?)[?!.]*$", text.strip(), re.IGNORECASE)
+    if m:
+        target = m.group(1).strip()
+        if target:
+            advice = resolve_compat(target, base_dir=base_dir)
+            reply = advice.plain_summary
+            if advice.hardware_note and advice.hardware_note not in reply:
+                reply = f"{reply} {advice.hardware_note}"
+            return _result(
+                reply,
+                "compat_check",
+                "games-devices",
+                {"read_only": True, "mutated": False, "advice": advice.to_dict()},
+            )
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1005,6 +1060,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_manual_helper,
     _route_interface_mode,
     _route_task_planner,
+    _route_compat_tuner,
     _route_goal_recipes,
     _route_action_journal,
     _route_quick_settings,

@@ -350,6 +350,40 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0 if plan.status != "blocked" else 1
 
 
+def cmd_run_check(args: argparse.Namespace) -> int:
+    from sios.core.compat_runner import resolve_compat
+
+    target = " ".join(getattr(args, "target", None) or []).strip()
+    advice = resolve_compat(target)
+    if getattr(args, "json", False):
+        _print(json.dumps({"ok": not advice.blocked, "advice": advice.to_dict()}, indent=2))
+    else:
+        _print(f"[{advice.strategy} | {advice.hardware_tier} PC / {advice.hardware_fit}] {advice.plain_summary}")
+        if advice.missing_runtimes:
+            _print("Missing runtimes (install on demand only): " + ", ".join(advice.missing_runtimes))
+        for idx, step in enumerate(advice.dry_run_steps, start=1):
+            _print(f"  {idx}. {step}")
+    return 1 if advice.blocked else 0
+
+
+def cmd_tune(args: argparse.Namespace) -> int:
+    from sios.core.hardware_tuner import get_tuning_profile, set_tuning_profile
+
+    value = getattr(args, "profile", None)
+    state = set_tuning_profile(value, source="cli") if value else get_tuning_profile()
+    if getattr(args, "json", False):
+        _print(json.dumps(state, indent=2))
+    else:
+        _print(state["plain_summary"])
+        _print(
+            f"Limits: workers={state['max_background_workers']}, "
+            f"index_interval={state['index_interval_sec']}s, "
+            f"animations={'on' if state['animations_enabled'] else 'off'}, "
+            f"model_tier={state['preferred_model_tier']}"
+        )
+    return 0
+
+
 def cmd_remote(args: argparse.Namespace) -> int:
     if args.url is None:
         cfg = load_config()
@@ -1339,6 +1373,16 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_plan.add_argument("--undo", nargs="?", const="__LATEST__", default=None, metavar="PLAN_ID", help="Undo a recent plan (or latest)")
     p_plan.add_argument("--json", action="store_true", help="Output JSON")
     p_plan.set_defaults(func=cmd_plan)
+
+    p_run_check = sub.add_parser("run-check", help="Check how SiOS can run any app, game, or file on this PC")
+    p_run_check.add_argument("target", nargs="+", help="App name, game title, extension, or file path")
+    p_run_check.add_argument("--json", action="store_true", help="Output JSON")
+    p_run_check.set_defaults(func=cmd_run_check)
+
+    p_tune = sub.add_parser("tune", help="Show or switch PC performance tuning (eco / balanced / full)")
+    p_tune.add_argument("profile", nargs="?", choices=["eco", "balanced", "full"])
+    p_tune.add_argument("--json", action="store_true", help="Output JSON")
+    p_tune.set_defaults(func=cmd_tune)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

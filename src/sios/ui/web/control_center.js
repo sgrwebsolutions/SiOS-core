@@ -3457,7 +3457,7 @@
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
-    "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive()],
+    "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive(), loadCompatTunerLive()],
     profiles: () => [loadProfilesLive(), loadAccessibilityLive()],
   };
 
@@ -4402,6 +4402,139 @@
     }
     return null;
   };
+
+
+  // --- Run Anything & PC Tuning (Games & Devices tab, ADR 0101) ---
+  const renderTuningProfile = (data) => {
+    if (!data) return;
+    const badge = $("cc-tune-tier-badge");
+    const summary = $("cc-tune-summary");
+    const limits = $("cc-tune-limits");
+    const active = String(data.profile || "balanced");
+    if (badge) {
+      const hw = data.hardware || {};
+      badge.textContent = String(data.hardware_tier || "Mid") + " PC · " + String(hw.cores || "?") + " core(s), " + String(hw.ram_gb || "?") + " GB";
+    }
+    if (summary) {
+      summary.textContent = String(data.what_this_pc_can_run || data.plain_summary || "");
+    }
+    if (limits) {
+      const runtimes = Array.isArray(data.available_runtimes) ? data.available_runtimes : [];
+      const rtText = runtimes.length ? "Ready locally: " + runtimes.slice(0, 8).join(", ") : "No extra runtimes detected yet";
+      limits.textContent =
+        "Profile: " + String(data.label || active) +
+        " · Workers: " + String(data.max_background_workers || 1) +
+        " · Animations: " + (data.animations_enabled ? "On" : "Off") +
+        " · " + rtText;
+    }
+    document.querySelectorAll(".cc-tune-pill").forEach((btn) => {
+      const isMatch = btn.getAttribute("data-tune-profile") === active;
+      btn.setAttribute("aria-pressed", String(isMatch));
+      btn.classList.toggle("active", isMatch);
+    });
+  };
+
+  const loadCompatTunerLive = async () => {
+    const statusEl = $("cc-tune-status");
+    try {
+      const data = await fetchJson("/api/compat/profile");
+      renderTuningProfile(data);
+      if (statusEl) statusEl.hidden = true;
+    } catch (err) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.className = "cc-status-msg err";
+        statusEl.textContent = "Could not load PC tuning: " + String(err && err.message ? err.message : err);
+      }
+    }
+  };
+
+  document.querySelectorAll(".cc-tune-pill").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const profile = btn.getAttribute("data-tune-profile");
+      const statusEl = $("cc-tune-status");
+      if (!profile) return;
+      try {
+        const res = await fetchJson("/api/compat/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile }),
+        });
+        renderTuningProfile(res);
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg";
+          statusEl.textContent = String(res.plain_summary || ("Switched to " + profile + " mode."));
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.hidden = false;
+          statusEl.className = "cc-status-msg err";
+          statusEl.textContent = "Could not update tuning: " + String(err && err.message ? err.message : err);
+        }
+      }
+    });
+  });
+
+  const renderCompatAdvice = (advice, errorMsg) => {
+    const box = $("cc-compat-result");
+    if (!box) return;
+    box.replaceChildren();
+    if (!advice && errorMsg) {
+      box.appendChild(el("p", "cc-status-msg err", String(errorMsg)));
+      box.hidden = false;
+      return;
+    }
+    if (!advice) {
+      box.hidden = true;
+      return;
+    }
+    const head = el("div", "cc-section-head");
+    head.appendChild(el("strong", "", String(advice.target || "Compatibility Check")));
+    const fitLabel = advice.blocked
+      ? "Blocked"
+      : (advice.hardware_fit === "great" ? "Great fit" : (advice.hardware_fit === "heavy_for_this_pc" ? "Heavy for this PC" : "OK fit"));
+    head.appendChild(el("span", "badge", fitLabel + " · " + String(advice.strategy || "")));
+    box.appendChild(head);
+    box.appendChild(el("p", "", String(advice.plain_summary || "")));
+    if (advice.hardware_note) {
+      box.appendChild(el("p", "cc-meta", String(advice.hardware_note)));
+    }
+    if (Array.isArray(advice.missing_runtimes) && advice.missing_runtimes.length) {
+      box.appendChild(el("p", "cc-meta", "Needs setup (on demand only): " + advice.missing_runtimes.join(", ")));
+    }
+    if (Array.isArray(advice.dry_run_steps) && advice.dry_run_steps.length) {
+      const list = document.createElement("ul");
+      list.className = "cc-list";
+      advice.dry_run_steps.forEach((step) => {
+        const li = document.createElement("li");
+        li.textContent = String(step);
+        list.appendChild(li);
+      });
+      box.appendChild(list);
+    }
+    box.hidden = false;
+  };
+
+  const compatForm = $("cc-compat-check-form");
+  if (compatForm) {
+    compatForm.addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      const input = $("cc-compat-target");
+      const target = input ? String(input.value || "").trim() : "";
+      if (!target) return;
+      try {
+        const res = await fetchJson("/api/compat/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target }),
+        });
+        renderCompatAdvice(res && res.advice, res && res.error);
+      } catch (err) {
+        renderCompatAdvice(null, err && err.message ? err.message : String(err));
+      }
+    });
+  }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

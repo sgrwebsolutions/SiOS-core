@@ -1360,6 +1360,27 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <div id="cc-install-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         </div>
       </div>
+
+      <div class="cc-section" id="cc-compat-tuner-card">
+        <div class="cc-section-head">
+          <h3>Run Anything &amp; PC Tuning</h3>
+          <span class="cc-meta" id="cc-tune-tier-badge">Detecting hardware…</span>
+        </div>
+        <p class="cc-meta" id="cc-tune-summary">Open to load your PC tuning profile and local runtimes.</p>
+        <div class="cc-btn-row" role="group" aria-label="PC Tuning Profile" style="margin-top:8px;">
+          <button type="button" class="mini-btn cc-tune-pill" id="cc-tune-eco-btn" data-tune-profile="eco" aria-pressed="false">Eco</button>
+          <button type="button" class="mini-btn cc-tune-pill" id="cc-tune-balanced-btn" data-tune-profile="balanced" aria-pressed="false">Balanced</button>
+          <button type="button" class="mini-btn cc-tune-pill" id="cc-tune-full-btn" data-tune-profile="full" aria-pressed="false">Full Power</button>
+        </div>
+        <div id="cc-tune-limits" class="cc-meta" style="margin-top:6px;"></div>
+        <div id="cc-tune-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+
+        <form id="cc-compat-check-form" class="cc-inline-form" style="margin-top:10px;">
+          <input type="text" id="cc-compat-target" class="cc-input" placeholder="Can my PC run… (e.g. setup.exe, Photoshop, Blender)" aria-label="App or file to check" />
+          <button type="submit" id="cc-compat-check-btn" class="mini-btn">Check</button>
+        </form>
+        <div id="cc-compat-result" class="cc-preview-card" style="margin-top:10px;" hidden></div>
+      </div>
     </section>
     <section class="cc-panel" role="tabpanel" data-cc-panel="profiles" aria-label="Local Profiles and Accessibility" hidden>
       <div class="cc-section" id="cc-profiles-card">
