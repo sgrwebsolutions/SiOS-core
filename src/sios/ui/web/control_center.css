@@ -782,3 +782,33 @@ html[data-warm-screen="true"] body {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+
+/* Voice, Comfort & Accessibility Studio helper classes (ADR 0132) */
+html.sios-reduced-motion *,
+html.sios-reduced-motion *::before,
+html.sios-reduced-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+html.sios-high-contrast {
+  filter: contrast(1.18);
+}
+html.sios-high-contrast .cc-section,
+html.sios-high-contrast .cc-row {
+  border-color: rgba(255, 255, 255, 0.42) !important;
+}
+html.sios-high-contrast .cc-meta,
+html.sios-high-contrast .cc-empty {
+  color: #f4f7ff !important;
+}
+
+html.sios-text-large {
+  font-size: 112.5%;
+}
+
+html.sios-text-xlarge {
+  font-size: 125%;
+}

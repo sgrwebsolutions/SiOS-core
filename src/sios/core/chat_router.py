@@ -2247,6 +2247,68 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_voice_comfort(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\b(?:ants|hive)\b", low):
+        return None
+    if re.search(r"\b(?:read\s+my\s+daily\s+brief|spoken\s+(?:daily\s+)?brief)\b", low):
+        from sios.core.voice_comfort import build_spoken_brief
+
+        brief = build_spoken_brief(sios_home=base_dir)
+        return _result(
+            str(brief.get("spoken_text") or "Your spoken daily brief is ready."),
+            "voice_comfort_brief",
+            "comfort",
+            {
+                "read_only": True,
+                "mutated": False,
+                "brief": brief,
+            },
+        )
+    if re.search(r"\b(?:make\s+text\s+bigger|larger\s+text)\b", low):
+        from sios.core.voice_comfort import preview_comfort_update
+
+        prev = preview_comfort_update(changes={"text_scale": "large"}, sios_home=base_dir)
+        return _result(
+            str(prev.get("plain_summary") or "Preview ready to make text larger."),
+            "voice_comfort_preview",
+            "comfort",
+            {
+                "read_only": True,
+                "mutated": False,
+                "preview": prev,
+            },
+        )
+    if re.search(r"\b(?:(?:enable|preview|turn\s+on)\s+reduced\s+motion|turn\s+off\s+animations)\b", low):
+        from sios.core.voice_comfort import preview_comfort_update
+
+        prev = preview_comfort_update(changes={"reduced_motion": True}, sios_home=base_dir)
+        return _result(
+            str(prev.get("plain_summary") or "Preview ready for reduced motion."),
+            "voice_comfort_preview",
+            "comfort",
+            {
+                "read_only": True,
+                "mutated": False,
+                "preview": prev,
+            },
+        )
+    if re.search(r"\b(?:voice\s+comfort|comfort\s+profile)\b", low):
+        from sios.core.voice_comfort import get_voice_comfort_profile
+
+        prof = get_voice_comfort_profile(sios_home=base_dir)
+        return _result(
+            str(prof.get("plain_summary") or "Voice & comfort profile ready."),
+            "voice_comfort_profile",
+            "comfort",
+            {
+                "read_only": True,
+                "mutated": False,
+                "profile": prof,
+            },
+        )
+    return None
+
+
 def _route_self_repair(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(r"\b(?:ants|hive)\b", low):
         return None
@@ -2639,6 +2701,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_compound_orchestrator,
     _route_command_palette,
+    _route_voice_comfort,
     _route_self_repair,
     _route_personal_backup,
     _route_local_ai_advisor,

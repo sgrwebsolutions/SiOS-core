@@ -291,7 +291,7 @@ def _attach_stream(agent: Any) -> _Streamer | None:
     return streamer
 
 
-def cmd_comfort(args: argparse.Namespace) -> int:
+def _cmd_comfort_budget(args: argparse.Namespace) -> int:
     from sios.comfort import MODES
     from sios.comfort.budget import compute, describe, get_mode, set_mode as set_comfort
     from sios.comfort.sensors import sample
@@ -3602,9 +3602,15 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_lock.add_argument("--json", action="store_true", help="Output JSON")
     p_lock.set_defaults(func=cmd_lockdown)
 
-    p_comfort = sub.add_parser("comfort", help="No-lag mode: show how much the AI uses, or set quiet/balanced/turbo")
-    p_comfort.add_argument("value", nargs="?", help="quiet, balanced or turbo")
-    p_comfort.add_argument("--json", action="store_true", help="Show the detailed measurements")
+    p_comfort = sub.add_parser("comfort", help="Voice, Comfort & Accessibility Studio + Spoken Daily Brief (or quiet/balanced/turbo no-lag mode)")
+    p_comfort.add_argument("value", nargs="?", help="Optional no-lag mode: quiet, balanced or turbo")
+    p_comfort.add_argument("--brief", action="store_true", help="Build your calm Spoken Daily Brief from local signals")
+    p_comfort.add_argument("--preset", help="Comfort preset (default, calm_reading, low_vision, weak_pc_still, voice_first)")
+    p_comfort.add_argument("--preview", action="store_true", help="Preview a comfort update and get a single-use confirm token")
+    p_comfort.add_argument("--confirm-token", dest="confirm_token", help="Apply a previewed comfort update using the confirm token")
+    p_comfort.add_argument("--undo", action="store_true", help="Undo the last voice & comfort profile change")
+    p_comfort.add_argument("--undo-id", dest="undo_id", help="Specific comfort undo ID to restore")
+    p_comfort.add_argument("--json", action="store_true", help="Output JSON")
     p_comfort.set_defaults(func=cmd_comfort)
 
     p_dev = sub.add_parser("devices", help="Plain-English summary of connected USB drives, displays, cameras, Bluetooth, and audio")
@@ -3815,6 +3821,40 @@ def _register_self_repair_subparser(sub: argparse._SubParsersAction[argparse.Arg
     p_sr.add_argument("--undo-id", dest="undo_id", help="Specific self-repair undo ID to restore")
     p_sr.add_argument("--json", action="store_true", help="Output JSON")
     p_sr.set_defaults(func=cmd_self_repair)
+
+
+def cmd_comfort(args: argparse.Namespace) -> int:
+    if (getattr(args, "value", None) or "").strip():
+        return _cmd_comfort_budget(args)
+    from sios.core.voice_comfort import (
+        apply_comfort_update,
+        build_spoken_brief,
+        get_voice_comfort_profile,
+        preview_comfort_update,
+        undo_comfort_update,
+    )
+
+    preset = getattr(args, "preset", None)
+    confirm_token = getattr(args, "confirm_token", None)
+    if getattr(args, "undo", False):
+        res = undo_comfort_update(undo_id=getattr(args, "undo_id", None))
+    elif confirm_token:
+        res = apply_comfort_update(preset=preset, confirm_token=str(confirm_token))
+    elif getattr(args, "preview", False) or preset:
+        res = preview_comfort_update(preset=preset)
+    elif getattr(args, "brief", False):
+        res = build_spoken_brief()
+    else:
+        res = get_voice_comfort_profile()
+
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+    else:
+        _print(str(res.get("plain_summary") or res.get("spoken_text") or res.get("message") or "Comfort studio ready."))
+        if res.get("confirm_token"):
+            _print(f"Confirm token: {res['confirm_token']}")
+            _print(f"Apply with: sios comfort --confirm-token {res['confirm_token']}")
+    return 0 if res.get("ok") else 1
 
 
 def build_parser() -> argparse.ArgumentParser:

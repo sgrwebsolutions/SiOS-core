@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "voice_comfort",
+        "label": "Voice, Comfort & Accessibility Studio + Spoken Daily Brief",
+        "category": "comfort",
+        "mode": "read_only",
+        "description": "Reads your calm Spoken Daily Brief or previews local voice, text-scale, reduced-motion, and high-contrast comfort settings.",
+        "example": "read my daily brief",
+        "cli_hint": "sios comfort --brief",
+    },
+    {
         "id": "self_repair",
         "label": "Safe Local Self-Repair & Recovery Engine",
         "category": "health",
@@ -294,6 +303,13 @@ _LEADING_FILLER_RE = re.compile(
 
 _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
+        "voice_comfort",
+        re.compile(
+            r"\b(?:read\s+my\s+daily\s+brief|spoken\s+(?:daily\s+)?brief|voice\s+comfort|comfort\s+profile|accessibility\s+settings|make\s+text\s+bigger|reduced\s+motion|high\s+contrast)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
         "self_repair",
         re.compile(
             r"\b(?:self[\s-]+repair|diagnose\s+my\s+sios|check\s+for\s+broken\s+settings|fix\s+permissions|recover\s+settings)\b",
@@ -560,6 +576,30 @@ def _clean_calc_query(clause: str) -> str:
     return q or clause.strip()
 
 
+def _run_voice_comfort_step(clause: str, base: Path) -> dict[str, Any]:
+    from sios.core.voice_comfort import (
+        build_spoken_brief,
+        get_voice_comfort_profile,
+        preview_comfort_update,
+    )
+
+    low_clause = clause.lower()
+    if re.search(r"\b(?:brief|read\s+my\s+daily)\b", low_clause):
+        data = build_spoken_brief(sios_home=base)
+    elif re.search(r"\b(?:make\s+text\s+bigger|larger\s+text)\b", low_clause):
+        data = preview_comfort_update(changes={"text_scale": "large"}, sios_home=base)
+    elif re.search(r"\breduced\s+motion\b", low_clause):
+        data = preview_comfort_update(changes={"reduced_motion": True}, sios_home=base)
+    elif re.search(r"\bhigh\s+contrast\b", low_clause):
+        data = preview_comfort_update(changes={"high_contrast": True}, sios_home=base)
+    else:
+        data = get_voice_comfort_profile(sios_home=base)
+    return {
+        "summary": str(data.get("plain_summary") or "Voice & comfort profile ready."),
+        "data": data,
+    }
+
+
 def _run_readonly_capability(
     cap_id: str,
     clause: str,
@@ -662,6 +702,9 @@ def _run_readonly_capability(
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
         return summary, data
+
+    if cap_id == "voice_comfort":
+        return _run_voice_comfort_step(clause, base)
 
     if cap_id == "self_repair":
         from sios.core.self_repair import diagnose_self_repair, preview_safe_repairs

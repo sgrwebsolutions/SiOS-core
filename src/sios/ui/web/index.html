@@ -1752,6 +1752,29 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="models" aria-label="Hardware Profile, Model Scout and Voice Settings" hidden>
+      <div class="cc-section" id="cc-voice-comfort-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Voice, Comfort &amp; Accessibility</h3>
+          <span class="badge cc-badge-ok" id="cc-voice-comfort-pill">DEFAULT</span>
+        </div>
+        <p class="cc-meta" id="cc-voice-comfort-summary">Calm local comfort settings (voice persona, speed, text size, reduced motion, high contrast, Focus quiet hours) plus your Spoken Daily Brief.</p>
+        <div class="cc-app-row">
+          <select id="cc-voice-comfort-preset-select" class="cc-input" aria-label="Comfort and accessibility preset">
+            <option value="default">Default Calm</option>
+            <option value="calm_reading">Calm Reading (Large Text, Still, Muted)</option>
+            <option value="low_vision">Low Vision (Extra Large, High Contrast, Voice)</option>
+            <option value="weak_pc_still">Weak-PC Still Mode (Zero Animations)</option>
+            <option value="voice_first">Voice-First Companion (Warm Voice, Large Text)</option>
+          </select>
+          <button type="button" id="cc-voice-comfort-brief-btn" class="mini-btn">Spoken Daily Brief</button>
+          <button type="button" id="cc-voice-comfort-preview-btn" class="glass-bar-submit">Preview Comfort</button>
+          <button type="button" id="cc-voice-comfort-apply-btn" class="glass-bar-submit" hidden>Confirm &amp; Apply</button>
+          <button type="button" id="cc-voice-comfort-undo-btn" class="mini-btn" hidden>Undo Comfort</button>
+        </div>
+        <div id="cc-voice-comfort-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-voice-comfort-brief-box" class="cc-list"><p class="cc-empty">Open Models &amp; Voice or click Spoken Daily Brief for a calm local summary.</p></div>
+      </div>
+
       <div class="cc-section" id="cc-local-ai-card">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Local AI &amp; Model Readiness</h3>

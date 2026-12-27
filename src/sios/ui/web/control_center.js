@@ -3456,7 +3456,7 @@
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
     rewind: () => [loadPersonalBackupsLive(), loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
-    models: () => [loadLocalAiAdvisorLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
+    models: () => [loadVoiceComfortLive(), loadLocalAiAdvisorLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
@@ -10447,6 +10447,163 @@
         await loadSelfRepairLive(false);
       } catch (err) {
         showStatus("cc-self-repair-status", "Undo failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  let voiceComfortPendingToken = "";
+  let voiceComfortPendingPreset = "";
+  let voiceComfortLastUndoId = "";
+
+  function applyComfortCssClasses(profile) {
+    const root = document.documentElement;
+    if (!root || !profile || typeof profile !== "object") return;
+    root.classList.toggle("sios-reduced-motion", Boolean(profile.reduced_motion));
+    root.classList.toggle("sios-high-contrast", Boolean(profile.high_contrast));
+    const scale = String(profile.text_scale || "normal");
+    root.classList.toggle("sios-text-large", scale === "large");
+    root.classList.toggle("sios-text-xlarge", scale === "extra_large");
+  }
+
+  function renderVoiceComfortProfile(data) {
+    if (!data || typeof data !== "object") return;
+    const pill = $("cc-voice-comfort-pill");
+    const summary = $("cc-voice-comfort-summary");
+    const select = $("cc-voice-comfort-preset-select");
+    const undoBtn = $("cc-voice-comfort-undo-btn");
+    const preset = String(data.active_preset || "default");
+    if (pill) {
+      pill.textContent = preset.replace(/_/g, " ").toUpperCase();
+      pill.className = "badge cc-badge-ok";
+    }
+    if (summary && data.plain_summary) {
+      const fq = data.focus_quiet || {};
+      const quietNote = fq.quiet_hours_active ? " Focus Shield quiet hours are active." : "";
+      const ve = data.voice_engines || {};
+      const engNote = ve.summary ? " " + String(ve.summary) : "";
+      summary.textContent = String(data.plain_summary) + quietNote + engNote;
+    }
+    if (select && preset !== "custom") {
+      select.value = preset;
+    }
+    if (undoBtn) {
+      voiceComfortLastUndoId = String(data.latest_undo_id || "");
+      undoBtn.hidden = !Boolean(data.undo_available);
+    }
+    if (data.profile) {
+      applyComfortCssClasses(data.profile);
+    }
+  }
+
+  function renderSpokenBriefBox(brief) {
+    const host = $("cc-voice-comfort-brief-box");
+    if (!host) return;
+    host.replaceChildren();
+    if (!brief || !brief.spoken_text) {
+      host.appendChild(el("p", "cc-empty", "Click Spoken Daily Brief to build a calm local summary."));
+      return;
+    }
+    const row = el("div", "cc-row");
+    const head = el("div", "cc-row-head");
+    head.appendChild(el("strong", "", "Spoken Daily Brief"));
+    const badgeText = brief.should_speak_aloud
+      ? String(brief.voice_persona || "warm") + " · " + String(brief.speech_speed || 0.95) + "x"
+      : "QUIET · " + String(brief.quiet_reason || "Muted");
+    head.appendChild(el("span", brief.should_speak_aloud ? "badge cc-badge-ok" : "badge off", badgeText));
+    row.appendChild(head);
+    row.appendChild(el("p", "cc-meta", String(brief.spoken_text)));
+    host.appendChild(row);
+  }
+
+  async function loadVoiceComfortLive() {
+    if (!$("cc-voice-comfort-card")) return;
+    try {
+      const data = await fetchJson("/api/comfort/profile");
+      renderVoiceComfortProfile(data);
+    } catch (err) {
+      showStatus("cc-voice-comfort-status", "Comfort profile error: " + String((err && err.message) || err), true);
+    }
+  }
+
+  const vcBriefBtn = $("cc-voice-comfort-brief-btn");
+  if (vcBriefBtn) {
+    vcBriefBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/comfort/brief");
+        renderSpokenBriefBox(res);
+        showStatus(
+          "cc-voice-comfort-status",
+          res && res.should_speak_aloud
+            ? "Spoken Daily Brief ready."
+            : "Spoken Daily Brief ready (quiet mode: " + String((res && res.quiet_reason) || "muted") + ").",
+          false
+        );
+      } catch (err) {
+        showStatus("cc-voice-comfort-status", "Brief failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const vcPreviewBtn = $("cc-voice-comfort-preview-btn");
+  if (vcPreviewBtn) {
+    vcPreviewBtn.addEventListener("click", async () => {
+      const sel = $("cc-voice-comfort-preset-select");
+      const preset = sel ? String(sel.value || "default") : "default";
+      try {
+        const res = await fetchJson("/api/comfort/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ preset }),
+        });
+        voiceComfortPendingToken = String((res && res.confirm_token) || "");
+        voiceComfortPendingPreset = preset;
+        const applyBtn = $("cc-voice-comfort-apply-btn");
+        if (applyBtn) applyBtn.hidden = !voiceComfortPendingToken;
+        showStatus("cc-voice-comfort-status", String((res && res.plain_summary) || "Comfort preview ready."), !(res && res.ok));
+      } catch (err) {
+        showStatus("cc-voice-comfort-status", "Preview failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const vcApplyBtn = $("cc-voice-comfort-apply-btn");
+  if (vcApplyBtn) {
+    vcApplyBtn.addEventListener("click", async () => {
+      if (!voiceComfortPendingToken) return;
+      try {
+        const res = await fetchJson("/api/comfort/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            preset: voiceComfortPendingPreset,
+            confirm_token: voiceComfortPendingToken,
+          }),
+        });
+        voiceComfortPendingToken = "";
+        vcApplyBtn.hidden = true;
+        if (res && res.profile) applyComfortCssClasses(res.profile);
+        showStatus("cc-voice-comfort-status", String((res && res.plain_summary) || "Comfort profile applied."), !(res && res.ok));
+        await loadVoiceComfortLive();
+      } catch (err) {
+        showStatus("cc-voice-comfort-status", "Apply failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const vcUndoBtn = $("cc-voice-comfort-undo-btn");
+  if (vcUndoBtn) {
+    vcUndoBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/comfort/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(voiceComfortLastUndoId ? { undo_id: voiceComfortLastUndoId } : {}),
+        });
+        if (res && res.profile) applyComfortCssClasses(res.profile);
+        showStatus("cc-voice-comfort-status", String((res && res.plain_summary) || "Comfort profile restored."), !(res && res.ok));
+        await loadVoiceComfortLive();
+      } catch (err) {
+        showStatus("cc-voice-comfort-status", "Undo failed: " + String((err && err.message) || err), true);
       }
     });
   }

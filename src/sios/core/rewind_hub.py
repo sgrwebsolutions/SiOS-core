@@ -21,6 +21,7 @@ plain-English timeline so users never have to remember which tool made a change:
   17. local_ai_advisor (SIOS_HOME/local_ai_advisor.json AI profile undo history)
   18. personal_backup  (SIOS_HOME/personal_backup_state.json backup restore undo history)
   19. self_repair      (SIOS_HOME/self_repair_state.json safe local self-repair undo history)
+  20. voice_comfort    (SIOS_HOME/voice_comfort.json voice, comfort & accessibility undo history)
 
 Security invariants:
 - Strictly read-only timeline listing (never creates files or fabricates items).
@@ -67,6 +68,7 @@ SOURCE_LABELS: dict[str, str] = {
     "local_ai_advisor": "Local AI Profile",
     "personal_backup": "Personal Backup",
     "self_repair": "Self-Repair",
+    "voice_comfort": "Voice & Comfort",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -721,6 +723,36 @@ def _collect_self_repair(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_voice_comfort(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "voice_comfort.json")
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("undo_records")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict) or item.get("undone"):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        ts = str(item.get("timestamp") or "")
+        summary = str(item.get("summary") or "Voice & comfort profile update").strip()
+        out.append(
+            {
+                "entry_id": f"vc-{uid}",
+                "source": "voice_comfort",
+                "source_label": SOURCE_LABELS["voice_comfort"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": True,
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -750,6 +782,7 @@ def list_rewind_timeline(
         _collect_local_ai_advisor,
         _collect_personal_backup,
         _collect_self_repair,
+        _collect_voice_comfort,
     )
     items: list[dict[str, Any]] = []
     for collect_fn in collectors:
@@ -965,6 +998,10 @@ def _dispatch_subsystem_undo(
         from sios.core.self_repair import undo_safe_repairs
 
         return undo_safe_repairs(undo_id=bid or None, sios_home=base)
+    if src == "voice_comfort":
+        from sios.core.voice_comfort import undo_comfort_update
+
+        return undo_comfort_update(undo_id=bid or None, sios_home=base)
     return None
 
 

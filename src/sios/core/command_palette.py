@@ -38,6 +38,23 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Plain-English synonyms, starter prompts, Control Center tabs, and base priority
 # for each human_orchestrator capability.
 _CAPABILITY_META: dict[str, dict[str, Any]] = {
+    "voice_comfort": {
+        "title": "Voice, Comfort & Accessibility Studio",
+        "subtitle": "Read your calm Spoken Daily Brief or adjust voice speed, text size, reduced motion, and high contrast",
+        "tab": "models",
+        "keywords": (
+            "voice comfort",
+            "spoken brief",
+            "daily brief",
+            "accessibility",
+            "reduced motion",
+            "high contrast",
+            "text size",
+            "make text bigger",
+            "low vision",
+        ),
+        "cli_hint": "sios comfort --brief",
+    },
     "self_repair": {
         "title": "Safe Local Self-Repair & Recovery Engine",
         "prompt": "run self repair",

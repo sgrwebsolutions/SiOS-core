@@ -364,7 +364,7 @@ class TestPersonalBackup(unittest.TestCase):
         cap_ids = [c["id"] for c in caps["capabilities"]]
         self.assertIn("personal_backup", cap_ids)
         self.assertGreaterEqual(len(cap_ids), 27)
-        self.assertEqual(len(ALLOWLISTED_PERSONAL_STORES), 10)
+        self.assertEqual(len(ALLOWLISTED_PERSONAL_STORES), 11)
 
         with tempfile.TemporaryDirectory() as td:
             base = Path(td) / "sios_home"
