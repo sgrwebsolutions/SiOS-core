@@ -2054,6 +2054,78 @@ def _route_notes_and_duplicates(
     return None
 
 
+def _route_archive_and_calc(
+    text: str, low: str, base_dir: Path
+) -> ChatRouteResult | None:
+    """Read-only plain-English intents for Safe Archive Helper & Everyday Calculator (ADR 0118)."""
+    m_arc = re.search(r"\binspect\s+(?:the\s+)?(?:archive|zip|tar(?:ball)?)\b(?:\s+(.+))?$", text, re.I)
+    if m_arc:
+        target = str(m_arc.group(1) or "").strip().strip("'\"?!.")
+        if target:
+            from sios.core.archive_helper import inspect_archive
+
+            res = inspect_archive(target, sios_home=base_dir)
+            if res.get("ok"):
+                reply = (
+                    f"{res.get('summary', '')} "
+                    "Open Files -> Safe Archive & Zip Helper to preview safe extraction."
+                )
+            else:
+                reply = (
+                    f"{res.get('error', 'Could not inspect archive.')} "
+                    "Open Files -> Safe Archive & Zip Helper to check an allowlisted archive."
+                )
+            return _result(
+                reply,
+                "archive_inspect",
+                "files",
+                {"read_only": True, "mutated": False, "archive": res},
+            )
+        return _result(
+            "Open Files -> Safe Archive & Zip Helper (or run 'sios archive inspect <path>') to check any .zip or .tar* archive for zip-slip and zip-bomb safety before unpacking.",
+            "archive_inspect",
+            "files",
+            {"read_only": True, "mutated": False},
+        )
+
+    is_tz = bool(
+        re.search(
+            r"\bwhat(?:'s|\s+is)?\s+(?:the\s+)?time\s+(?:is\s+it\s+)?in\s+[a-z/_\-]+|\btime\s+in\s+[a-z/_\-]+|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s+(?:utc|gmt|est|pst|cet|tokyo|london|new york|paris|berlin|sydney|stockholm)\s+(?:in|to)\s+",
+            low,
+        )
+    )
+    is_unit = bool(
+        re.search(
+            r"^(?:convert\s+)?[+-]?\d+(?:\.\d+)?\s*(?:mm|cm|m|km|in|ft|yd|mi|miles?|nm|mg|g|kg|oz|lb|lbs|c|f|k|celsius|fahrenheit|kelvin|ml|l|cup|pt|qt|gal|b|kb|mb|gb|tb|kib|mib|gib|m/s|km/h|mph|kn|knots|s|min|h|d|wk)\s+(?:to|in|into)\s+[a-z/°]+$",
+            low.rstrip("?!").strip(),
+        )
+    )
+    is_pct_or_calc = bool(
+        re.search(
+            r"^(?:what(?:'s|\s+is)\s+)?(?:[+-]?\d+(?:\.\d+)?\s*%\s+of\s+[+-]?\d+(?:\.\d+)?|add\s+[+-]?\d+(?:\.\d+)?\s*%\s+to\s+[+-]?\d+(?:\.\d+)?|split\s+[+-]?\d+(?:\.\d+)?\s+(?:by|between)\s+[+-]?\d+(?:\.\d+)?)$",
+            low.rstrip("?!").strip(),
+        )
+        or re.match(r"^(?:calculate|compute|calc)\s+.+$", low.rstrip("?!").strip())
+    )
+
+    if is_tz or is_unit or is_pct_or_calc:
+        from sios.core.everyday_calc import evaluate_query
+
+        res = evaluate_query(text, save_history=False, sios_home=base_dir)
+        if res.get("ok"):
+            reply = (
+                f"{res.get('summary', res.get('result', ''))} "
+                "(100% offline — open Rewind & Focus -> Everyday Calculator & World Clock for history.)"
+            )
+            return _result(
+                reply,
+                "everyday_calc",
+                "rewind",
+                {"read_only": True, "mutated": False, "calc": res},
+            )
+
+    return None
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -2067,6 +2139,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_focus_and_converter,
     _route_clipboard_and_doc_reader,
     _route_notes_and_duplicates,
+    _route_archive_and_calc,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,

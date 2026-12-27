@@ -1142,6 +1142,27 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-dupes-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-dupes-result-box"><p class="cc-empty">Click Scan for Duplicates to check your folders offline.</p></div>
       </div>
+      <div class="cc-section" id="cc-archive-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Safe Archive &amp; Zip Helper</h3>
+          <span class="badge off" id="cc-archive-badge">safe-check</span>
+        </div>
+        <p class="cc-meta">Inspect, unpack, or zip files inside your user folders with zip-slip, tar-slip, and zip-bomb protection. Originals are never deleted, and Undo moves new outputs to SiOS trash.</p>
+        <div class="cc-app-row">
+          <input id="cc-archive-path-input" class="cc-input" type="text" placeholder="Archive path (.zip, .tar.gz) or file/folder to zip..." aria-label="Archive or source path" autocomplete="off">
+          <button type="button" id="cc-archive-inspect-btn" class="mini-btn">Inspect</button>
+          <button type="button" id="cc-archive-extract-preview-btn" class="mini-btn">Preview Extract</button>
+          <button type="button" id="cc-archive-extract-run-btn" class="glass-bar-submit" hidden>Confirm Extract</button>
+        </div>
+        <div class="cc-app-row" style="margin-top:8px;">
+          <input id="cc-archive-zip-name-input" class="cc-input" style="max-width:220px;" type="text" placeholder="New zip name (optional)" aria-label="Optional zip filename" autocomplete="off">
+          <button type="button" id="cc-archive-zip-preview-btn" class="mini-btn">Preview Zip</button>
+          <button type="button" id="cc-archive-zip-run-btn" class="glass-bar-submit" hidden>Confirm Zip</button>
+          <button type="button" id="cc-archive-undo-btn" class="mini-btn">Undo Last Archive Action</button>
+        </div>
+        <div id="cc-archive-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-archive-box"><p class="cc-empty">Enter an allowlisted archive path to inspect safely or a file/folder path to zip.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="rewind" aria-label="Rewind, Focus Modes and Automations" hidden>
@@ -1499,6 +1520,19 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-notes-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-quick-notes-box"><p class="cc-empty">Open Rewind &amp; Focus to view your local notes and reminders.</p></div>
+      </div>
+      <div class="cc-section" id="cc-calc-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Everyday Calculator &amp; World Clock</h3>
+          <span class="badge off" id="cc-calc-badge">offline</span>
+        </div>
+        <p class="cc-meta">100% offline math, percentages, unit conversions, and world timezones. Try: &quot;15% of 240&quot;, &quot;100 km to miles&quot;, or &quot;what time is it in Tokyo&quot;.</p>
+        <div class="cc-app-row">
+          <input id="cc-calc-query-input" class="cc-input" type="text" placeholder="e.g. 100 km to miles, 15% of 240, what time is it in Tokyo..." aria-label="Calculator or timezone query" autocomplete="off">
+          <button type="button" id="cc-calc-eval-btn" class="glass-bar-submit">Calculate</button>
+        </div>
+        <div id="cc-calc-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-calc-result-box"><p class="cc-empty">Open Rewind &amp; Focus to view recent offline calculations.</p></div>
       </div>
     </section>
 

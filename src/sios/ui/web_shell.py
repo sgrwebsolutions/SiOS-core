@@ -1335,6 +1335,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_focus_convert_get(path)
             or self._handle_clip_doc_get(path, query)
             or self._handle_notes_dupes_get(path, query)
+            or self._handle_archive_calc_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1471,6 +1472,60 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = post_doc_export_run_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_archive_calc_get(self, path: str) -> bool:
+        if path == "/api/calc/history":
+            from sios.ui.archive_calc_api import get_calc_history_api
+
+            status, payload = get_calc_history_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_archive_calc_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/archive/inspect":
+            from sios.ui.archive_calc_api import post_archive_inspect_api
+
+            status, payload = post_archive_inspect_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/archive/extract/preview":
+            from sios.ui.archive_calc_api import post_archive_extract_preview_api
+
+            status, payload = post_archive_extract_preview_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/archive/extract/run":
+            from sios.ui.archive_calc_api import post_archive_extract_run_api
+
+            status, payload = post_archive_extract_run_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/archive/zip/preview":
+            from sios.ui.archive_calc_api import post_archive_zip_preview_api
+
+            status, payload = post_archive_zip_preview_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/archive/zip/run":
+            from sios.ui.archive_calc_api import post_archive_zip_run_api
+
+            status, payload = post_archive_zip_run_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/archive/undo":
+            from sios.ui.archive_calc_api import post_archive_undo_api
+
+            status, payload = post_archive_undo_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/calc/eval":
+            from sios.ui.archive_calc_api import post_calc_eval_api
+
+            status, payload = post_calc_eval_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2523,6 +2578,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_focus_convert_post(path, data)
             or self._handle_clip_doc_post(path, data)
             or self._handle_notes_dupes_post(path, data)
+            or self._handle_archive_calc_post(path, data)
         )
 
     def do_POST(self) -> None:

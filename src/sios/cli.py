@@ -1074,6 +1074,83 @@ def cmd_dupes(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_archive(args: argparse.Namespace) -> int:
+    """Safe Archive & Zip Helper — inspect, extract, zip, or undo (ADR 0118)."""
+    from sios.core.archive_helper import (
+        execute_create_zip,
+        execute_extract_archive,
+        inspect_archive,
+        preview_create_zip,
+        preview_extract_archive,
+        undo_archive_action,
+    )
+
+    action = str(getattr(args, "action", None) or "inspect").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    target = str(getattr(args, "path", None) or "").strip()
+    out_dir = str(getattr(args, "output_dir", None) or "").strip() or None
+    token = str(getattr(args, "token", None) or "").strip()
+
+    if action == "undo":
+        uid = str(getattr(args, "undo_id", None) or "").strip() or None
+        res = undo_archive_action(undo_id=uid)
+    elif action == "extract":
+        if token:
+            res = execute_extract_archive(token)
+        else:
+            prev = preview_extract_archive(target, output_dir=out_dir)
+            if bool(getattr(args, "yes", False)) and prev.get("ok"):
+                res = execute_extract_archive(str(prev.get("confirm_token") or ""))
+            else:
+                res = prev
+    elif action == "zip":
+        if token:
+            res = execute_create_zip(token)
+        else:
+            sources = list(getattr(args, "sources", None) or [])
+            if target:
+                sources.insert(0, target)
+            zip_name = str(getattr(args, "name", None) or "").strip() or None
+            prev = preview_create_zip(sources, zip_name=zip_name, output_dir=out_dir)
+            if bool(getattr(args, "yes", False)) and prev.get("ok"):
+                res = execute_create_zip(str(prev.get("confirm_token") or ""))
+            else:
+                res = prev
+    else:
+        res = inspect_archive(target)
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Archive command failed')}")
+        return 1
+    _print(str(res.get("summary") or ""))
+    return 0
+
+
+def cmd_calc(args: argparse.Namespace) -> int:
+    """Offline Everyday Math, Unit & Timezone Calculator (ADR 0118)."""
+    from sios.core.everyday_calc import evaluate_query, get_calc_history
+
+    as_json = bool(getattr(args, "json", False))
+    if bool(getattr(args, "history", False)):
+        res = get_calc_history()
+    else:
+        parts = list(getattr(args, "query", None) or [])
+        q = " ".join(parts).strip()
+        res = evaluate_query(q)
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Calculation failed')}")
+        return 1
+    _print(str(res.get("summary") or res.get("result") or ""))
+    return 0
+
+
 def cmd_safe_share(args: argparse.Namespace) -> int:
     """Safe Share Privacy Scrubber — inspect photo metadata, make a clean copy, or undo (ADR 0113)."""
     from sios.core.safe_share import (
@@ -2646,6 +2723,84 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_mem.set_defaults(func=cmd_memory)
 
 
+def _register_everyday_tools_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_foc = sub.add_parser("focus", help="Focus & Distraction Shield (status, start, stop)")
+    p_foc.add_argument("action", nargs="?", default="status", choices=["status", "start", "stop"])
+    p_foc.add_argument("--minutes", type=int, default=25, help="Focus duration in minutes (5-240)")
+    p_foc.add_argument("--label", default="Deep Focus", help="Session label")
+    p_foc.add_argument("--preset", default="quiet", choices=["quiet", "deep", "reading"])
+    p_foc.add_argument("--reason", default="user_ended", help="Stop reason")
+    p_foc.add_argument("--json", action="store_true")
+    p_foc.set_defaults(func=cmd_focus)
+
+    p_conv = sub.add_parser("convert", help="Instant Everyday File Converter (formats, preview, run, undo)")
+    p_conv.add_argument("action", nargs="?", default="formats", choices=["formats", "preview", "run", "undo"])
+    p_conv.add_argument("--source", default="", help="Source file path inside standard user folders")
+    p_conv.add_argument("--to", default="", help="Target format (txt, html, md, json, csv, png, jpg, webp, bmp)")
+    p_conv.add_argument("--output-dir", default=None, help="Optional allowlisted output folder")
+    p_conv.add_argument("--token", default="", help="Single-use confirm_token from preview")
+    p_conv.add_argument("--undo-id", default="", help="Undo ID from a previous conversion")
+    p_conv.add_argument("--json", action="store_true")
+    p_conv.set_defaults(func=cmd_convert)
+
+    p_clip = sub.add_parser("clip", help="Privacy-First Clipboard Helper (list, add, clean, pause)")
+    p_clip.add_argument("action", nargs="?", default="list", choices=["list", "add", "clean", "pause"])
+    p_clip.add_argument("--text", default="", help="Text to add or clean")
+    p_clip.add_argument("--query", "-q", default="", help="Search filter for list")
+    p_clip.add_argument("--pinned", action="store_true", help="Show pinned clips only")
+    p_clip.add_argument("--clean", action="store_true", help="Strip tracking URL params & extra spaces when adding")
+    p_clip.add_argument("--state", default="on", choices=["on", "off", "resume"], help="Pause state (on/off/resume)")
+    p_clip.add_argument("--json", action="store_true")
+    p_clip.set_defaults(func=cmd_clip)
+
+    p_rdoc = sub.add_parser("read-doc", help="Offline Everyday Document & PDF Reader")
+    p_rdoc.add_argument("path", help="Document path inside standard user folders")
+    p_rdoc.add_argument("--preview-chars", type=int, default=1200)
+    p_rdoc.add_argument("--max-chars", type=int, default=50000)
+    p_rdoc.add_argument("--json", action="store_true")
+    p_rdoc.set_defaults(func=cmd_read_doc)
+
+    p_note = sub.add_parser("note", help="Everyday Notes & Reminders (list, add, done, delete, undo)")
+    p_note.add_argument("action", nargs="?", default="list", choices=["list", "add", "done", "pin", "delete", "undo"])
+    p_note.add_argument("--text", default="", help="Note text for add")
+    p_note.add_argument("--tag", default="", help="Optional tag for add or list filter")
+    p_note.add_argument("--due", default="", help="Optional reminder due label")
+    p_note.add_argument("--pinned", action="store_true", help="Pin note on add")
+    p_note.add_argument("--query", "-q", default="", help="Search filter for list")
+    p_note.add_argument("--include-done", action="store_true", help="Include completed notes in list")
+    p_note.add_argument("--id", dest="note_id", default="", help="Note id for done/pin/delete/undo")
+    p_note.add_argument("--json", action="store_true")
+    p_note.set_defaults(func=cmd_note)
+
+    p_dupes = sub.add_parser("dupes", help="Smart Duplicate File Finder with Reversible Cleanup (scan, preview, trash, undo)")
+    p_dupes.add_argument("action", nargs="?", default="scan", choices=["scan", "preview", "trash", "undo"])
+    p_dupes.add_argument("--folder", default="", help="Allowlisted folder to scan")
+    p_dupes.add_argument("--max-files", type=int, default=2000, help="Maximum files to scan (up to 2000)")
+    p_dupes.add_argument("--path", dest="paths", action="append", default=[], help="Duplicate file path for preview (repeatable)")
+    p_dupes.add_argument("--token", default="", help="Single-use confirm_token for trash")
+    p_dupes.add_argument("--batch-id", default="", help="Batch id for undo (optional, defaults to latest)")
+    p_dupes.add_argument("--json", action="store_true")
+    p_dupes.set_defaults(func=cmd_dupes)
+
+    p_arc = sub.add_parser("archive", help="Safe Archive & Zip Helper (inspect, extract, zip, undo)")
+    p_arc.add_argument("action", nargs="?", default="inspect", choices=["inspect", "extract", "zip", "undo"])
+    p_arc.add_argument("path", nargs="?", default="", help="Archive path or source path")
+    p_arc.add_argument("--source", dest="sources", action="append", default=[], help="Additional source path for zip")
+    p_arc.add_argument("--name", default="", help="Optional output zip filename")
+    p_arc.add_argument("--output-dir", default="", help="Optional allowlisted output folder")
+    p_arc.add_argument("--token", default="", help="Single-use confirm_token from preview")
+    p_arc.add_argument("--yes", action="store_true", help="Confirm and run immediately after preview")
+    p_arc.add_argument("--undo-id", default="", help="Specific undo_id for undo")
+    p_arc.add_argument("--json", action="store_true")
+    p_arc.set_defaults(func=cmd_archive)
+
+    p_calc = sub.add_parser("calc", help="Offline Everyday Math, Unit & Timezone Calculator")
+    p_calc.add_argument("query", nargs="*", help="Calculation, unit conversion, or city timezone query")
+    p_calc.add_argument("--history", action="store_true", help="Show recent local calculations")
+    p_calc.add_argument("--json", action="store_true")
+    p_calc.set_defaults(func=cmd_calc)
+
+
 def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_hist = sub.add_parser("history", help="Show past tasks")
     p_hist.add_argument("--limit", type=int, default=20)
@@ -2782,63 +2937,7 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_ck.add_argument("--json", action="store_true")
     p_ck.set_defaults(func=cmd_checkup)
 
-    p_foc = sub.add_parser("focus", help="Focus & Distraction Shield (status, start, stop)")
-    p_foc.add_argument("action", nargs="?", default="status", choices=["status", "start", "stop"])
-    p_foc.add_argument("--minutes", type=int, default=25, help="Focus duration in minutes (5-240)")
-    p_foc.add_argument("--label", default="Deep Focus", help="Session label")
-    p_foc.add_argument("--preset", default="quiet", choices=["quiet", "deep", "reading"])
-    p_foc.add_argument("--reason", default="user_ended", help="Stop reason")
-    p_foc.add_argument("--json", action="store_true")
-    p_foc.set_defaults(func=cmd_focus)
-
-    p_conv = sub.add_parser("convert", help="Instant Everyday File Converter (formats, preview, run, undo)")
-    p_conv.add_argument("action", nargs="?", default="formats", choices=["formats", "preview", "run", "undo"])
-    p_conv.add_argument("--source", default="", help="Source file path inside standard user folders")
-    p_conv.add_argument("--to", default="", help="Target format (txt, html, md, json, csv, png, jpg, webp, bmp)")
-    p_conv.add_argument("--output-dir", default=None, help="Optional allowlisted output folder")
-    p_conv.add_argument("--token", default="", help="Single-use confirm_token from preview")
-    p_conv.add_argument("--undo-id", default="", help="Undo ID from a previous conversion")
-    p_conv.add_argument("--json", action="store_true")
-    p_conv.set_defaults(func=cmd_convert)
-
-    p_clip = sub.add_parser("clip", help="Privacy-First Clipboard Helper (list, add, clean, pause)")
-    p_clip.add_argument("action", nargs="?", default="list", choices=["list", "add", "clean", "pause"])
-    p_clip.add_argument("--text", default="", help="Text to add or clean")
-    p_clip.add_argument("--query", "-q", default="", help="Search filter for list")
-    p_clip.add_argument("--pinned", action="store_true", help="Show pinned clips only")
-    p_clip.add_argument("--clean", action="store_true", help="Strip tracking URL params & extra spaces when adding")
-    p_clip.add_argument("--state", default="on", choices=["on", "off", "resume"], help="Pause state (on/off/resume)")
-    p_clip.add_argument("--json", action="store_true")
-    p_clip.set_defaults(func=cmd_clip)
-
-    p_rdoc = sub.add_parser("read-doc", help="Offline Everyday Document & PDF Reader")
-    p_rdoc.add_argument("path", help="Document path inside standard user folders")
-    p_rdoc.add_argument("--preview-chars", type=int, default=1200)
-    p_rdoc.add_argument("--max-chars", type=int, default=50000)
-    p_rdoc.add_argument("--json", action="store_true")
-    p_rdoc.set_defaults(func=cmd_read_doc)
-
-    p_note = sub.add_parser("note", help="Everyday Notes & Reminders (list, add, done, delete, undo)")
-    p_note.add_argument("action", nargs="?", default="list", choices=["list", "add", "done", "pin", "delete", "undo"])
-    p_note.add_argument("--text", default="", help="Note text for add")
-    p_note.add_argument("--tag", default="", help="Optional tag for add or list filter")
-    p_note.add_argument("--due", default="", help="Optional reminder due label")
-    p_note.add_argument("--pinned", action="store_true", help="Pin note on add")
-    p_note.add_argument("--query", "-q", default="", help="Search filter for list")
-    p_note.add_argument("--include-done", action="store_true", help="Include completed notes in list")
-    p_note.add_argument("--id", dest="note_id", default="", help="Note id for done/pin/delete/undo")
-    p_note.add_argument("--json", action="store_true")
-    p_note.set_defaults(func=cmd_note)
-
-    p_dupes = sub.add_parser("dupes", help="Smart Duplicate File Finder with Reversible Cleanup (scan, preview, trash, undo)")
-    p_dupes.add_argument("action", nargs="?", default="scan", choices=["scan", "preview", "trash", "undo"])
-    p_dupes.add_argument("--folder", default="", help="Allowlisted folder to scan")
-    p_dupes.add_argument("--max-files", type=int, default=2000, help="Maximum files to scan (up to 2000)")
-    p_dupes.add_argument("--path", dest="paths", action="append", default=[], help="Duplicate file path for preview (repeatable)")
-    p_dupes.add_argument("--token", default="", help="Single-use confirm_token for trash")
-    p_dupes.add_argument("--batch-id", default="", help="Batch id for undo (optional, defaults to latest)")
-    p_dupes.add_argument("--json", action="store_true")
-    p_dupes.set_defaults(func=cmd_dupes)
+    _register_everyday_tools_subparsers(sub)
 
 
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")

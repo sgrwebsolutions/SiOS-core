@@ -3455,7 +3455,7 @@
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
@@ -8209,6 +8209,304 @@
         setDupesStatus(String(res.summary || res.error || "Undo finished."), !res.ok);
       } catch (err) {
         setDupesStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  // --- Upgrade 44: Safe Archive & Zip Helper + Everyday Calculator & World Clock (ADR 0118) ---
+  let lastArchiveExtractToken = "";
+  let lastArchiveZipToken = "";
+
+  function setArchiveStatus(msg, isError) {
+    const el = $("cc-archive-status");
+    if (!el) return;
+    el.textContent = String(msg || "");
+    el.hidden = !msg;
+    el.classList.toggle("err", Boolean(isError));
+  }
+
+  function renderArchiveBox(summary, entries, warnings) {
+    const box = $("cc-archive-box");
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    const p = document.createElement("p");
+    p.className = "cc-meta";
+    p.textContent = String(summary || "");
+    frag.appendChild(p);
+    if (Array.isArray(warnings) && warnings.length) {
+      const warnList = document.createElement("ul");
+      warnList.className = "cc-list";
+      for (const w of warnings.slice(0, 10)) {
+        const li = document.createElement("li");
+        li.className = "cc-item err";
+        li.textContent = String(w);
+        warnList.appendChild(li);
+      }
+      frag.appendChild(warnList);
+    }
+    if (Array.isArray(entries) && entries.length) {
+      const list = document.createElement("ul");
+      list.className = "cc-list";
+      for (const e of entries.slice(0, 20)) {
+        const li = document.createElement("li");
+        li.className = "cc-item";
+        li.textContent = String(e.name || "") + " (" + String(e.size_human || "0 B") + ")";
+        list.appendChild(li);
+      }
+      frag.appendChild(list);
+    }
+    box.replaceChildren(frag);
+  }
+
+  const archiveInspectBtn = $("cc-archive-inspect-btn");
+  if (archiveInspectBtn) {
+    archiveInspectBtn.addEventListener("click", async () => {
+      const inputEl = $("cc-archive-path-input");
+      const badge = $("cc-archive-badge");
+      const pathVal = inputEl ? String(inputEl.value || "").trim() : "";
+      if (!pathVal) {
+        setArchiveStatus("Enter an archive path inside your user folders.", true);
+        return;
+      }
+      setArchiveStatus("Inspecting archive safety...", false);
+      try {
+        const res = await fetchJson("/api/archive/inspect", {
+          method: "POST",
+          body: JSON.stringify({ archive_path: pathVal }),
+        });
+        if (!res.ok) {
+          if (badge) badge.textContent = "blocked";
+          setArchiveStatus(String(res.error || "Inspection refused."), true);
+          return;
+        }
+        if (badge) badge.textContent = res.safe ? "safe" : "blocked";
+        renderArchiveBox(res.summary, res.entries, res.warnings);
+        setArchiveStatus(res.safe ? "Read-only inspection passed." : "Unsafe archive blocked.", !res.safe);
+      } catch (err) {
+        setArchiveStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const archiveExtPrevBtn = $("cc-archive-extract-preview-btn");
+  if (archiveExtPrevBtn) {
+    archiveExtPrevBtn.addEventListener("click", async () => {
+      const inputEl = $("cc-archive-path-input");
+      const runBtn = $("cc-archive-extract-run-btn");
+      const pathVal = inputEl ? String(inputEl.value || "").trim() : "";
+      lastArchiveExtractToken = "";
+      if (runBtn) runBtn.hidden = true;
+      if (!pathVal) {
+        setArchiveStatus("Enter an archive path to preview extraction.", true);
+        return;
+      }
+      setArchiveStatus("Checking archive before extraction...", false);
+      try {
+        const res = await fetchJson("/api/archive/extract/preview", {
+          method: "POST",
+          body: JSON.stringify({ archive_path: pathVal }),
+        });
+        if (!res.ok) {
+          setArchiveStatus(String(res.error || "Extract preview refused."), true);
+          return;
+        }
+        lastArchiveExtractToken = String(res.confirm_token || "");
+        if (runBtn) runBtn.hidden = !lastArchiveExtractToken;
+        renderArchiveBox(res.summary, [], []);
+        setArchiveStatus("Preview ready. Click Confirm Extract to unpack into a new folder.", false);
+      } catch (err) {
+        setArchiveStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const archiveExtRunBtn = $("cc-archive-extract-run-btn");
+  if (archiveExtRunBtn) {
+    archiveExtRunBtn.addEventListener("click", async () => {
+      if (!lastArchiveExtractToken) {
+        setArchiveStatus("Preview extraction first.", true);
+        return;
+      }
+      setArchiveStatus("Extracting safely with size-cap protection...", false);
+      try {
+        const res = await fetchJson("/api/archive/extract/run", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastArchiveExtractToken }),
+        });
+        lastArchiveExtractToken = "";
+        archiveExtRunBtn.hidden = true;
+        if (!res.ok) {
+          setArchiveStatus(String(res.error || "Extraction failed."), true);
+          return;
+        }
+        renderArchiveBox(res.summary, [], []);
+        setArchiveStatus("Extracted safely. You can undo anytime.", false);
+      } catch (err) {
+        setArchiveStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const archiveZipPrevBtn = $("cc-archive-zip-preview-btn");
+  if (archiveZipPrevBtn) {
+    archiveZipPrevBtn.addEventListener("click", async () => {
+      const inputEl = $("cc-archive-path-input");
+      const nameEl = $("cc-archive-zip-name-input");
+      const runBtn = $("cc-archive-zip-run-btn");
+      const pathVal = inputEl ? String(inputEl.value || "").trim() : "";
+      const zipName = nameEl ? String(nameEl.value || "").trim() : "";
+      lastArchiveZipToken = "";
+      if (runBtn) runBtn.hidden = true;
+      if (!pathVal) {
+        setArchiveStatus("Enter a file or folder path to zip.", true);
+        return;
+      }
+      setArchiveStatus("Preparing collision-safe zip preview...", false);
+      try {
+        const res = await fetchJson("/api/archive/zip/preview", {
+          method: "POST",
+          body: JSON.stringify({ source_paths: [pathVal], zip_name: zipName || undefined }),
+        });
+        if (!res.ok) {
+          setArchiveStatus(String(res.error || "Zip preview refused."), true);
+          return;
+        }
+        lastArchiveZipToken = String(res.confirm_token || "");
+        if (runBtn) runBtn.hidden = !lastArchiveZipToken;
+        renderArchiveBox(res.summary, [], []);
+        setArchiveStatus("Preview ready. Click Confirm Zip to create archive.", false);
+      } catch (err) {
+        setArchiveStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const archiveZipRunBtn = $("cc-archive-zip-run-btn");
+  if (archiveZipRunBtn) {
+    archiveZipRunBtn.addEventListener("click", async () => {
+      if (!lastArchiveZipToken) {
+        setArchiveStatus("Preview zip creation first.", true);
+        return;
+      }
+      setArchiveStatus("Creating zip archive...", false);
+      try {
+        const res = await fetchJson("/api/archive/zip/run", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastArchiveZipToken }),
+        });
+        lastArchiveZipToken = "";
+        archiveZipRunBtn.hidden = true;
+        if (!res.ok) {
+          setArchiveStatus(String(res.error || "Zip creation failed."), true);
+          return;
+        }
+        renderArchiveBox(res.summary, [], []);
+        setArchiveStatus("Zip created. Originals untouched.", false);
+      } catch (err) {
+        setArchiveStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const archiveUndoBtn = $("cc-archive-undo-btn");
+  if (archiveUndoBtn) {
+    archiveUndoBtn.addEventListener("click", async () => {
+      setArchiveStatus("Undoing last archive action...", false);
+      try {
+        const res = await fetchJson("/api/archive/undo", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        setArchiveStatus(String(res.summary || res.error || "Undo finished."), !res.ok);
+      } catch (err) {
+        setArchiveStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  function setCalcStatus(msg, isError) {
+    const el = $("cc-calc-status");
+    if (!el) return;
+    el.textContent = String(msg || "");
+    el.hidden = !msg;
+    el.classList.toggle("err", Boolean(isError));
+  }
+
+  function renderCalcBox(latestSummary, entries) {
+    const box = $("cc-calc-result-box");
+    const badge = $("cc-calc-badge");
+    if (!box) return;
+    if (badge) badge.textContent = String(Array.isArray(entries) ? entries.length : 0) + " saved";
+    const frag = document.createDocumentFragment();
+    if (latestSummary) {
+      const strong = document.createElement("p");
+      strong.className = "cc-section-title";
+      strong.textContent = String(latestSummary);
+      frag.appendChild(strong);
+    }
+    if (Array.isArray(entries) && entries.length) {
+      const list = document.createElement("ul");
+      list.className = "cc-list";
+      for (const item of entries.slice(0, 10)) {
+        const li = document.createElement("li");
+        li.className = "cc-item";
+        li.textContent = String(item.query || "") + " = " + String(item.result || "");
+        list.appendChild(li);
+      }
+      frag.appendChild(list);
+    } else if (!latestSummary) {
+      const empty = document.createElement("p");
+      empty.className = "cc-empty";
+      empty.textContent = "No recent calculations yet. Try '100 km to miles' or 'what time is it in Tokyo'.";
+      frag.appendChild(empty);
+    }
+    box.replaceChildren(frag);
+  }
+
+  async function loadCalcHistoryLive() {
+    try {
+      const res = await fetchJson("/api/calc/history");
+      if (res && res.ok) {
+        renderCalcBox("", Array.isArray(res.entries) ? res.entries : []);
+      }
+    } catch (_err) {
+      // Keep quiet on offline/lazy failure
+    }
+  }
+
+  const calcEvalBtn = $("cc-calc-eval-btn");
+  const calcQueryInput = $("cc-calc-query-input");
+  async function runCalcEval() {
+    const q = calcQueryInput ? String(calcQueryInput.value || "").trim() : "";
+    if (!q) {
+      setCalcStatus("Type a calculation, unit conversion, or city timezone.", true);
+      return;
+    }
+    setCalcStatus("Calculating offline...", false);
+    try {
+      const res = await fetchJson("/api/calc/eval", {
+        method: "POST",
+        body: JSON.stringify({ query: q }),
+      });
+      if (!res.ok) {
+        setCalcStatus(String(res.error || "Could not evaluate query."), true);
+        return;
+      }
+      setCalcStatus(String(res.summary || res.result || "Done."), false);
+      const hist = await fetchJson("/api/calc/history");
+      renderCalcBox(res.summary || res.result, hist && hist.ok ? hist.entries : []);
+    } catch (err) {
+      setCalcStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+  if (calcEvalBtn) {
+    calcEvalBtn.addEventListener("click", () => { runCalcEval(); });
+  }
+  if (calcQueryInput) {
+    calcQueryInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        runCalcEval();
       }
     });
   }
