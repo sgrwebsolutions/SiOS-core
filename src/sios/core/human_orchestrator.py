@@ -1,0 +1,665 @@
+"""Unified Natural-Language Multi-Step Orchestrator (ADR 0121).
+
+Lets a user speak naturally with compound requests such as:
+  "check my pc health and battery, then tell me what time it is in Tokyo"
+  "show my notes and check my clipboard history"
+  "check my privacy receipt and scan for duplicate files"
+
+Design & Safety Invariants:
+- Zero sudo, zero shell=True, zero eval/exec, 100% offline.
+- Lazy-imports each capability module ONLY when that step is actually invoked.
+- Strictly caps compound chains at MAX_STEPS = 5 to prevent abuse.
+- Safety by construction: read-only steps execute immediately; state-changing
+  steps NEVER silently mutate user files or settings and instead return
+  status="needs_confirmation" with a clear plain-English preview/instruction.
+- Unmatched clauses return status="unmatched" without failing other steps.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+MAX_STEPS = 5
+
+_CAPABILITIES: tuple[dict[str, str], ...] = (
+    {
+        "id": "os_checkup",
+        "label": "OS Health Checkup",
+        "category": "health",
+        "mode": "read_only",
+        "description": "Runs the unified 4-pillar plain-English OS checkup.",
+        "example": "check my pc health",
+        "cli_hint": "sios checkup",
+    },
+    {
+        "id": "power_startup",
+        "label": "Battery, Thermal & Startup Advisor",
+        "category": "health",
+        "mode": "read_only",
+        "description": "Checks battery health, temperatures, and startup app speed.",
+        "example": "check my battery and startup speed",
+        "cli_hint": "sios power-check",
+    },
+    {
+        "id": "privacy_receipt",
+        "label": "Privacy Proof Receipt",
+        "category": "privacy",
+        "mode": "read_only",
+        "description": "Generates a live local privacy and zero-telemetry proof receipt.",
+        "example": "check my privacy receipt",
+        "cli_hint": "sios --receipt",
+    },
+    {
+        "id": "device_helper",
+        "label": "Connected Devices & Peripherals",
+        "category": "hardware",
+        "mode": "read_only",
+        "description": "Summarizes connected USB storage, displays, audio, and cameras.",
+        "example": "show my connected devices",
+        "cli_hint": "sios devices",
+    },
+    {
+        "id": "live_explainer",
+        "label": "Live PC Explainer",
+        "category": "health",
+        "mode": "read_only",
+        "description": "Explains in plain English what your PC is doing right now.",
+        "example": "explain what my pc is doing right now",
+        "cli_hint": "sios explain",
+    },
+    {
+        "id": "everyday_calc",
+        "label": "Offline Calculator, Units & World Clock",
+        "category": "everyday",
+        "mode": "read_only",
+        "description": "Evaluates safe math, percentages, unit conversions, and world timezones.",
+        "example": "what time is it in Tokyo",
+        "cli_hint": "sios calc 'what time is it in Tokyo'",
+    },
+    {
+        "id": "quick_notes",
+        "label": "Everyday Notes & Reminders",
+        "category": "everyday",
+        "mode": "read_only",
+        "description": "Lists your local pinned and open notes and reminders.",
+        "example": "show my notes",
+        "cli_hint": "sios note list",
+    },
+    {
+        "id": "clipboard_vault",
+        "label": "Privacy-First Clipboard History",
+        "category": "everyday",
+        "mode": "read_only",
+        "description": "Lists your local clipboard history (sensitive strings auto-skipped).",
+        "example": "check my clipboard history",
+        "cli_hint": "sios clip list",
+    },
+    {
+        "id": "focus_status",
+        "label": "Focus Shield Status",
+        "category": "focus",
+        "mode": "read_only",
+        "description": "Shows whether a reversible Focus & Distraction Shield session is active.",
+        "example": "check my focus status",
+        "cli_hint": "sios focus status",
+    },
+    {
+        "id": "duplicate_scan",
+        "label": "Smart Duplicate File Scanner",
+        "category": "files",
+        "mode": "read_only",
+        "description": "Scans allowlisted folders for duplicate files without deleting anything.",
+        "example": "scan for duplicate files",
+        "cli_hint": "sios dupes scan",
+    },
+    {
+        "id": "rewind_timeline",
+        "label": "Rewind Anything Timeline",
+        "category": "rewind",
+        "mode": "read_only",
+        "description": "Lists recent reversible SiOS actions across all subsystems.",
+        "example": "show my rewind timeline",
+        "cli_hint": "sios rewind-hub list",
+    },
+    {
+        "id": "phrasebook",
+        "label": "Human Phrasebook",
+        "category": "help",
+        "mode": "read_only",
+        "description": "Shows plain-English phrases you can say to control SiOS.",
+        "example": "show the phrasebook",
+        "cli_hint": "sios phrasebook",
+    },
+    {
+        "id": "offline_catchup",
+        "label": "Offline Catch-Up Queue",
+        "category": "everyday",
+        "mode": "read_only",
+        "description": "Shows connectivity state and any queued offline catch-up items.",
+        "example": "show my offline catch-up queue",
+        "cli_hint": "sios catchup status",
+    },
+    {
+        "id": "focus_start",
+        "label": "Start Focus Session",
+        "category": "focus",
+        "mode": "needs_confirmation",
+        "description": "Starts a reversible timed Focus Shield session after confirmation.",
+        "example": "start focus mode for 25 minutes",
+        "cli_hint": "sios focus start --minutes 25",
+    },
+    {
+        "id": "storage_cleanup",
+        "label": "Safe Storage Cleanup",
+        "category": "files",
+        "mode": "needs_confirmation",
+        "description": "Previews and safely frees space in user caches/Downloads after confirmation.",
+        "example": "clean up my storage",
+        "cli_hint": "sios clean",
+    },
+    {
+        "id": "batch_rename",
+        "label": "Safe Batch File Renamer",
+        "category": "files",
+        "mode": "needs_confirmation",
+        "description": "Previews and safely renames files in an allowlisted folder after confirmation.",
+        "example": "batch rename files in Downloads",
+        "cli_hint": "sios rename preview <folder>",
+    },
+    {
+        "id": "file_convert",
+        "label": "Everyday File Converter",
+        "category": "files",
+        "mode": "needs_confirmation",
+        "description": "Converts allowlisted documents/images into a new copy after confirmation.",
+        "example": "convert report.md to html",
+        "cli_hint": "sios convert <file> --to <format>",
+    },
+    {
+        "id": "pdf_merge",
+        "label": "Offline PDF Combiner & Splitter",
+        "category": "files",
+        "mode": "needs_confirmation",
+        "description": "Merges or splits allowlisted PDFs into a new copy after confirmation.",
+        "example": "merge my PDFs",
+        "cli_hint": "sios pdf merge <a.pdf> <b.pdf>",
+    },
+    {
+        "id": "archive_extract",
+        "label": "Safe Archive & Zip Helper",
+        "category": "files",
+        "mode": "needs_confirmation",
+        "description": "Safely extracts or creates .zip/.tar archives after confirmation.",
+        "example": "extract archive.zip",
+        "cli_hint": "sios archive extract <archive>",
+    },
+)
+
+_CAP_BY_ID: dict[str, dict[str, str]] = {c["id"]: c for c in _CAPABILITIES}
+
+_STRONG_SPLIT_RE = re.compile(
+    r"(?:\s*;\s*|\s+\+\s+|,\s*and\s+then\s+|\s+and\s+then\s+|,\s*then\s+|\s+then\s+|,\s*and\s+also\s+|\s+and\s+also\s+|,\s*also\s+|\s+also\s+)",
+    re.IGNORECASE,
+)
+
+_AND_SPLIT_RE = re.compile(r"(?:,\s*and\s+|\s+and\s+)", re.IGNORECASE)
+
+_LEADING_FILLER_RE = re.compile(
+    r"^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|go\s+ahead\s+and\s+|tell\s+me\s+|also\s+)+",
+    re.IGNORECASE,
+)
+
+_MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "focus_start",
+        re.compile(
+            r"\b(?:start|begin|enable|turn\s+on|activate)\s+(?:a\s+)?focus(?:\s+(?:mode|session|shield|timer))?\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "storage_cleanup",
+        re.compile(
+            r"\b(?:clean\s*up\s+(?:my\s+)?(?:storage|disk|downloads|pc|space)|free\s+up\s+space|empty\s+trash|clear\s+(?:my\s+)?cache|storage\s+clean(?:up)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "batch_rename",
+        re.compile(
+            r"\b(?:batch\s+rename|rename\s+(?:my\s+|the\s+)?files?|clean\s+(?:my\s+)?filenames?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "file_convert",
+        re.compile(
+            r"\b(?:convert\s+(?:a\s+|my\s+|the\s+)?[a-z0-9_.\-/]+\.(?:md|txt|html|csv|json|png|jpg|jpeg|webp)\s+to\s+[a-z0-9]+|file\s+convert(?:er)?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "pdf_merge",
+        re.compile(
+            r"\b(?:(?:merge|combine|join|split)\s+(?:my\s+|the\s+|these\s+|a\s+)?pdfs?|\bpdf\s+(?:merge|combine|split))\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "archive_extract",
+        re.compile(
+            r"\b(?:extract|unzip|untar|unpack|zip\s+up|compress)\s+(?:my\s+|the\s+|a\s+)?[a-z0-9_.\-/]+",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "power_startup",
+        re.compile(
+            r"\b(?:battery|thermals?|temperatures?|cpu\s+temp|startup\s+speed|startup\s+apps?|boot\s+speed|power[\s-]*check|power\s+report|overheating)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "os_checkup",
+        re.compile(
+            r"\b(?:os\s+checkup|pc\s+health|system\s+health|health\s+check(?:up)?|run\s+(?:a\s+|an\s+)?checkup|checkup|check\s+(?:my\s+)?pc|how\s+is\s+my\s+pc)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "privacy_receipt",
+        re.compile(
+            r"\b(?:privacy\s+receipt|privacy\s+proof|privacy\s+posture|check\s+(?:my\s+)?privacy|telemetry\s+check)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "device_helper",
+        re.compile(
+            r"\b(?:connected\s+devices?|peripherals?|usb\s+devices?|bluetooth\s+devices?|monitors?|displays?|audio\s+devices?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "live_explainer",
+        re.compile(
+            r"\b(?:explain\s+(?:what\s+)?(?:my\s+)?pc|what\s+is\s+(?:my\s+pc\s+)?(?:doing|running)|running\s+right\s+now|why\s+is\s+my\s+pc\s+slow|cpu\s+usage|ram\s+usage)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "quick_notes",
+        re.compile(
+            r"\b(?:my\s+notes|show\s+(?:my\s+)?notes|list\s+(?:my\s+)?notes|quick\s+notes|reminders?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "clipboard_vault",
+        re.compile(
+            r"\b(?:clipboard(?:\s+history)?|copy\s+history|copied\s+items?|paste\s+history)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "focus_status",
+        re.compile(
+            r"\b(?:focus\s+status|focus\s+session|focus\s+shield|focus\s+mode|am\s+i\s+in\s+focus)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "duplicate_scan",
+        re.compile(
+            r"\b(?:duplicate\s+files?|scan\s+(?:for\s+)?duplicates?|find\s+duplicates?|check\s+(?:for\s+)?duplicates?|dupes)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "rewind_timeline",
+        re.compile(
+            r"\b(?:rewind\s+timeline|rewind\s+history|undo\s+history|what\s+can\s+i\s+undo|reversible\s+actions?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "phrasebook",
+        re.compile(
+            r"\b(?:phrasebook|what\s+can\s+i\s+say|example\s+commands|voice\s+phrases)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "offline_catchup",
+        re.compile(
+            r"\b(?:catch[\s-]*up(?:\s+queue|\s+briefing|\s+status)?|offline\s+queue|offline\s+briefing)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "everyday_calc",
+        re.compile(
+            r"(?:\b(?:what\s+time\s+(?:(?:is\s+it|it\s+is)\s+)?in|time\s+in\s+[a-z]|calculate|calc)\b|\d+\s*%\s*of\s*\d+|\b\d+(?:\.\d+)?\s*(?:km|mi|miles?|kg|lbs?|pounds?|c|f|cm|in|inches|m|ft|feet|gb|mb|kb|tb|liters?|gallons?)\s+(?:to|in)\s+[a-z]+|\d+\s*[+\-*/^]\s*\d+)",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def list_capabilities() -> dict[str, Any]:
+    """Return structured metadata for every orchestratable SiOS capability."""
+    items = [dict(c) for c in _CAPABILITIES]
+    readonly_count = sum(1 for c in items if c["mode"] == "read_only")
+    confirm_count = sum(1 for c in items if c["mode"] == "needs_confirmation")
+    return {
+        "ok": True,
+        "count": len(items),
+        "readonly_count": readonly_count,
+        "confirmation_count": confirm_count,
+        "max_steps": MAX_STEPS,
+        "capabilities": items,
+    }
+
+
+def match_clause(clause: str) -> str | None:
+    """Deterministically map one natural-language clause to a capability id (or None)."""
+    clean = str(clause or "").strip()
+    if not clean:
+        return None
+    for cap_id, pattern in _MATCH_RULES:
+        if pattern.search(clean):
+            return cap_id
+    return None
+
+
+def _split_safe_and(chunk: str) -> list[str]:
+    """Split a chunk on 'and' only when both sides resolve to distinct capabilities."""
+    parts = [p.strip(" ,.") for p in _AND_SPLIT_RE.split(chunk) if p.strip(" ,.")]
+    if len(parts) <= 1:
+        return [chunk.strip()]
+
+    merged: list[str] = [parts[0]]
+    for nxt in parts[1:]:
+        left_cap = match_clause(merged[-1])
+        right_cap = match_clause(nxt)
+        if left_cap and right_cap and left_cap != right_cap:
+            merged.append(nxt)
+        else:
+            merged[-1] = f"{merged[-1]} and {nxt}"
+    return merged
+
+
+def split_compound_request(text: str, *, max_steps: int = MAX_STEPS) -> list[str]:
+    """Split a natural-language request into up to max_steps deterministic clauses."""
+    raw = re.sub(r"\s+", " ", str(text or "").strip())
+    if not raw:
+        return []
+    cap = max(1, min(int(max_steps), MAX_STEPS))
+    coarse = [c.strip(" ,;.") for c in _STRONG_SPLIT_RE.split(raw) if c.strip(" ,;.")]
+    clauses: list[str] = []
+    for chunk in coarse:
+        for sub in _split_safe_and(chunk):
+            cleaned = sub.strip(" ,;.")
+            if cleaned:
+                clauses.append(cleaned)
+            if len(clauses) >= cap:
+                return clauses[:cap]
+    return clauses[:cap]
+
+
+def _clean_calc_query(clause: str) -> str:
+    q = _LEADING_FILLER_RE.sub("", clause.strip())
+    q = re.sub(r"^(?:calculate|compute|calc)\s+", "", q, flags=re.IGNORECASE).strip()
+    q = re.sub(r"\bwhat\s+time\s+it\s+is\s+in\b", "what time is it in", q, flags=re.IGNORECASE)
+    return q or clause.strip()
+
+
+def _run_readonly_capability(
+    cap_id: str,
+    clause: str,
+    base: Path | None,
+    home_dir: Path | str | None,
+) -> tuple[str, dict[str, Any]]:
+    """Lazy-import and execute one read-only capability, returning (summary, data)."""
+    if cap_id == "os_checkup":
+        from sios.core.os_checkup import run_os_checkup
+
+        data = run_os_checkup(base_dir=base, home_dir=home_dir)
+        summary = str(data.get("headline") or data.get("summary") or "OS checkup complete.")
+        return summary, data
+
+    if cap_id == "power_startup":
+        from sios.core.power_startup import get_power_startup_report
+
+        data = get_power_startup_report(home_dir=home_dir)
+        summary = str(data.get("headline") or data.get("summary") or "Power & startup report ready.")
+        return summary, data
+
+    if cap_id == "privacy_receipt":
+        from sios.core.privacy_receipt import generate_privacy_receipt
+
+        data = generate_privacy_receipt(base_dir=base, home_dir=home_dir)
+        summary = str(data.get("headline") or data.get("summary") or "Privacy receipt verified.")
+        return summary, data
+
+    if cap_id == "device_helper":
+        from sios.core.device_helper import get_connected_devices_summary
+
+        data = get_connected_devices_summary()
+        summary = str(data.get("summary") or "Connected devices summary ready.")
+        return summary, data
+
+    if cap_id == "live_explainer":
+        from sios.core.live_explainer import explain_pc_now
+
+        data = explain_pc_now(base_dir=base, home_dir=home_dir)
+        summary = str(data.get("headline") or data.get("summary") or "Live PC summary ready.")
+        return summary, data
+
+    if cap_id == "everyday_calc":
+        from sios.core.everyday_calc import evaluate_query
+
+        q = _clean_calc_query(clause)
+        data = evaluate_query(q, save_history=False, sios_home=base)
+        summary = str(
+            data.get("summary")
+            or data.get("result")
+            or data.get("error")
+            or "Calculation evaluated."
+        )
+        return summary, data
+
+    if cap_id == "quick_notes":
+        from sios.core.quick_notes import list_notes
+
+        data = list_notes(sios_home=base)
+        open_n = int(data.get("open_count") or 0)
+        pin_n = int(data.get("pinned_count") or 0)
+        summary = str(data.get("summary") or f"You have {open_n} open note(s) ({pin_n} pinned).")
+        return summary, data
+
+    if cap_id == "clipboard_vault":
+        from sios.core.clipboard_vault import list_clipboard_items
+
+        data = list_clipboard_items(base_dir=base)
+        cnt = int(data.get("item_count") or len(data.get("items") or []))
+        paused = bool(data.get("paused"))
+        state_txt = "paused" if paused else "active"
+        summary = str(data.get("summary") or f"Clipboard history is {state_txt} with {cnt} item(s).")
+        return summary, data
+
+    if cap_id == "focus_status":
+        from sios.core.focus_shield import get_focus_status
+
+        data = get_focus_status(sios_home=base)
+        summary = str(data.get("summary") or ("Focus session active." if data.get("active") else "No focus session is active."))
+        return summary, data
+
+    if cap_id == "duplicate_scan":
+        from sios.core.duplicate_finder import scan_duplicates
+
+        data = scan_duplicates(sios_home=base, home_dir=home_dir)
+        summary = str(data.get("summary") or "Duplicate file scan complete.")
+        return summary, data
+
+    if cap_id == "rewind_timeline":
+        from sios.core.rewind_hub import list_rewind_timeline
+
+        data = list_rewind_timeline(limit=15, base_dir=base)
+        summary = str(data.get("summary") or f"{data.get('reversible_count', 0)} reversible action(s) in Rewind Hub.")
+        return summary, data
+
+    if cap_id == "phrasebook":
+        from sios.core.phrasebook import get_phrasebook
+
+        data = get_phrasebook(base_dir=base)
+        total = int(data.get("total_phrases") or 0)
+        summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
+        return summary, data
+
+    if cap_id == "offline_catchup":
+        from sios.core.offline_catchup import get_catchup_status
+
+        data = get_catchup_status(base_dir=base)
+        queued = int(data.get("queued_count") or 0)
+        summary = str(data.get("summary") or f"Offline Catch-Up queue has {queued} item(s) waiting.")
+        return summary, data
+
+    return f"Unsupported capability '{cap_id}'.", {"ok": False, "error": "unsupported_capability"}
+
+
+def _confirmation_preview(cap: dict[str, str], clause: str) -> dict[str, Any]:
+    hint = cap["cli_hint"]
+    summary = (
+        f"{cap['label']} changes local state, so nothing was modified for '{clause}'. "
+        f"Review and confirm in Breath Control Center or run '{hint}'."
+    )
+    return {
+        "clause": clause,
+        "capability": cap["id"],
+        "label": cap["label"],
+        "mode": "needs_confirmation",
+        "status": "needs_confirmation",
+        "executed": False,
+        "mutated": False,
+        "cli_hint": hint,
+        "summary": summary,
+        "data": {"read_only": True, "mutated": False, "needs_confirmation": True, "cli_hint": hint},
+    }
+
+
+def run_orchestrated_request(
+    text: str,
+    *,
+    execute_readonly: bool = True,
+    sios_home: Path | str | None = None,
+    home_dir: Path | str | None = None,
+    max_steps: int = MAX_STEPS,
+) -> dict[str, Any]:
+    """Plan and safely execute a natural-language (single or compound) SiOS request."""
+    raw = str(text or "").strip()
+    if not raw:
+        return {
+            "ok": False,
+            "error": "empty_request",
+            "message": "Please describe what you want SiOS to check or do.",
+            "steps": [],
+            "step_count": 0,
+            "executed_count": 0,
+            "confirmation_needed_count": 0,
+            "unmatched_count": 0,
+            "distinct_capabilities": [],
+            "combined_reply": "Please describe what you want SiOS to check or do.",
+        }
+
+    base = Path(sios_home).expanduser() if sios_home is not None else None
+    clauses = split_compound_request(raw, max_steps=max_steps)
+
+    steps: list[dict[str, Any]] = []
+    executed_count = 0
+    confirm_count = 0
+    unmatched_count = 0
+    distinct_caps: list[str] = []
+
+    for idx, clause in enumerate(clauses, start=1):
+        cap_id = match_clause(clause)
+        if cap_id is None:
+            unmatched_count += 1
+            steps.append(
+                {
+                    "step": idx,
+                    "clause": clause,
+                    "capability": None,
+                    "label": "Unmatched request",
+                    "mode": "unknown",
+                    "status": "unmatched",
+                    "executed": False,
+                    "mutated": False,
+                    "summary": f"Could not match '{clause}' to a local SiOS capability.",
+                    "data": {},
+                }
+            )
+            continue
+
+        if cap_id not in distinct_caps:
+            distinct_caps.append(cap_id)
+
+        cap = _CAP_BY_ID[cap_id]
+        if cap["mode"] == "needs_confirmation":
+            confirm_count += 1
+            item = _confirmation_preview(cap, clause)
+            item["step"] = idx
+            steps.append(item)
+            continue
+
+        if not execute_readonly:
+            steps.append(
+                {
+                    "step": idx,
+                    "clause": clause,
+                    "capability": cap_id,
+                    "label": cap["label"],
+                    "mode": "read_only",
+                    "status": "planned",
+                    "executed": False,
+                    "mutated": False,
+                    "summary": f"Planned read-only step: {cap['label']}.",
+                    "data": {},
+                }
+            )
+            continue
+
+        summary, data = _run_readonly_capability(cap_id, clause, base, home_dir)
+        executed_count += 1
+        steps.append(
+            {
+                "step": idx,
+                "clause": clause,
+                "capability": cap_id,
+                "label": cap["label"],
+                "mode": "read_only",
+                "status": "executed",
+                "executed": True,
+                "mutated": False,
+                "summary": summary,
+                "data": data,
+            }
+        )
+
+    lines = [f"{s['step']}. {s['label']}: {s['summary']}" for s in steps]
+    combined_reply = "\n".join(lines) if lines else "No matching steps found."
+
+    return {
+        "ok": True,
+        "request": raw,
+        "steps": steps,
+        "step_count": len(steps),
+        "executed_count": executed_count,
+        "confirmation_needed_count": confirm_count,
+        "unmatched_count": unmatched_count,
+        "distinct_capabilities": distinct_caps,
+        "mutated": False,
+        "combined_reply": combined_reply,
+    }

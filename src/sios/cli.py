@@ -1153,6 +1153,42 @@ def cmd_calc(args: argparse.Namespace) -> int:
 
 
 
+def cmd_chain(args: argparse.Namespace) -> int:
+    """Unified Natural-Language Multi-Step Orchestrator (ADR 0121)."""
+    from sios.core.human_orchestrator import list_capabilities, run_orchestrated_request
+
+    as_json = bool(getattr(args, "json", False))
+    if bool(getattr(args, "capabilities", False)):
+        res = list_capabilities()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        _print(f"SiOS Orchestrator Capabilities ({res['count']} total, max {res['max_steps']} steps):")
+        for c in res["capabilities"]:
+            _print(f"  - [{c['mode']}] {c['id']}: {c['description']}")
+        return 0
+
+    parts = list(getattr(args, "request", []) or [])
+    text = " ".join(parts).strip()
+    if not text:
+        msg = "Provide a request to run, or pass --capabilities."
+        if as_json:
+            _print(json.dumps({"ok": False, "error": "empty_request", "message": msg}, indent=2))
+        else:
+            _print(msg)
+        return 1
+
+    res = run_orchestrated_request(
+        text,
+        execute_readonly=not bool(getattr(args, "plan_only", False)),
+    )
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    _print(str(res.get("combined_reply") or res.get("message") or ""))
+    return 0 if res.get("ok") else 1
+
+
 def cmd_power_check(args: argparse.Namespace) -> int:
     """Plain-English Battery, Thermal & Startup Speed Advisor (ADR 0120)."""
     from sios.core.power_startup import get_power_startup_report
@@ -3008,6 +3044,15 @@ def _register_everyday_tools_subparsers(sub: argparse._SubParsersAction[argparse
     p_img.set_defaults(func=cmd_image)
 
 
+def _register_orchestrator_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_chain = sub.add_parser("chain", help="Run a natural-language multi-step SiOS request safely offline")
+    p_chain.add_argument("request", nargs="*", help="Compound natural-language request")
+    p_chain.add_argument("--capabilities", action="store_true", help="List available orchestrator capabilities")
+    p_chain.add_argument("--plan-only", action="store_true", help="Plan steps without executing read-only checks")
+    p_chain.add_argument("--json", action="store_true")
+    p_chain.set_defaults(func=cmd_chain)
+
+
 def _register_power_pdf_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_pwr = sub.add_parser("power-check", help="Plain-English Battery, Thermal & Startup Speed Advisor")
     p_pwr.add_argument("--json", action="store_true")
@@ -3300,6 +3345,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     _register_core_subparsers(sub)
     _register_power_pdf_subparsers(sub)
+    _register_orchestrator_subparsers(sub)
     _register_runtime_subparsers(sub)
     _register_module_subparsers(sub)
     return parser

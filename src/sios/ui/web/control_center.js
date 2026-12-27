@@ -6447,7 +6447,7 @@
     if (badge) badge.textContent = String(revCount);
     if (summaryEl) {
       summaryEl.textContent = String(
-        (data && data.hub_summary) || "Unified undo timeline across settings, workspaces, folders, cleanup, imports, and plans."
+        (data && data.hub_summary) || "Unified undo timeline across settings, workspaces, files, notes, PDFs, archives, focus sessions, and plans."
       );
     }
     while (listEl.firstChild) listEl.removeChild(listEl.firstChild);

@@ -1338,6 +1338,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_archive_calc_get(path)
             or self._handle_rename_image_get(path)
             or self._handle_power_pdf_get(path)
+            or self._handle_orchestrator_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1528,6 +1529,26 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.archive_calc_api import post_calc_eval_api
 
             status, payload = post_calc_eval_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_orchestrator_get(self, path: str) -> bool:
+        if path == "/api/orchestrate/capabilities":
+            from sios.ui.orchestrator_api import get_orchestrate_capabilities_api
+
+            status, payload = get_orchestrate_capabilities_api()
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_orchestrator_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/orchestrate":
+            from sios.ui.orchestrator_api import post_orchestrate_api
+
+            status, payload = post_orchestrate_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
             self._send_json(status, payload)
             return True
         return False
@@ -2685,6 +2706,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_archive_calc_post(path, data)
             or self._handle_rename_image_post(path, data)
             or self._handle_power_pdf_post(path, data)
+            or self._handle_orchestrator_post(path, data)
         )
 
     def do_POST(self) -> None:

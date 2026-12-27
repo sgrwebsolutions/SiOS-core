@@ -2245,10 +2245,46 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_compound_orchestrator(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route compound natural-language requests that chain 2+ distinct SiOS capabilities (ADR 0121)."""
+    if not any(
+        sep in low
+        for sep in (" and ", " then ", "; ", " + ", " also ")
+    ):
+        return None
+    from sios.core.human_orchestrator import match_clause, run_orchestrated_request, split_compound_request
+
+    clauses = split_compound_request(text)
+    if len(clauses) < 2:
+        return None
+    distinct: list[str] = []
+    for cl in clauses:
+        cid = match_clause(cl)
+        if cid and cid not in distinct:
+            distinct.append(cid)
+    if len(distinct) < 2:
+        return None
+
+    res = run_orchestrated_request(text, execute_readonly=True, sios_home=base_dir)
+    if not res.get("ok"):
+        return None
+    return _result(
+        str(res.get("combined_reply") or "Compound request processed."),
+        "compound_orchestrator",
+        "health",
+        {
+            "read_only": True,
+            "mutated": False,
+            "orchestration": res,
+        },
+    )
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
+    _route_compound_orchestrator,
     _route_perf_diet,
     _route_safe_recovery,
     _route_manual_helper,

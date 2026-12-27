@@ -1,13 +1,21 @@
-"""Unified 'Rewind Anything' Timeline & Undo Hub (ADR 0110).
+"""Unified 'Rewind Anything' Timeline & Undo Hub (ADR 0110, expanded in ADR 0121).
 
 Brings every reversible user action across SiOS into ONE calm, chronological,
 plain-English timeline so users never have to remember which tool made a change:
-  1. human_settings   (SIOS_HOME/human_settings_history.json)
-  2. smart_resume     (SIOS_HOME/workspaces.json undo_state)
-  3. folder_organizer (SIOS_HOME/organize_history.json)
-  4. storage_cleaner  (SIOS_HOME/trash/ reversible batches)
-  5. old_os_import    (SIOS_HOME/old_os_import_history.json)
-  6. task_planner     (SIOS_HOME/plans_history.json reversible entries)
+  1.  human_settings   (SIOS_HOME/human_settings_history.json)
+  2.  smart_resume     (SIOS_HOME/workspaces.json undo_state)
+  3.  folder_organizer (SIOS_HOME/organize_history.json)
+  4.  storage_cleaner  (SIOS_HOME/trash/ reversible batches)
+  5.  old_os_import    (SIOS_HOME/old_os_import_history.json)
+  6.  task_planner     (SIOS_HOME/plans_history.json reversible entries)
+  7.  file_converter   (SIOS_HOME/convert_history.json)
+  8.  quick_notes      (SIOS_HOME/quick_notes.json deleted buffer)
+  9.  duplicate_finder (SIOS_HOME/duplicate_trash_history.json)
+  10. archive_helper   (SIOS_HOME/archive_history.json)
+  11. batch_renamer    (SIOS_HOME/rename_history.json)
+  12. image_helper     (SIOS_HOME/image_history.json)
+  13. pdf_toolkit      (SIOS_HOME/pdf_history.json)
+  14. focus_shield     (SIOS_HOME/focus_state.json active session)
 
 Security invariants:
 - Strictly read-only timeline listing (never creates files or fabricates items).
@@ -41,6 +49,14 @@ SOURCE_LABELS: dict[str, str] = {
     "storage_cleaner": "Storage Cleanup",
     "old_os_import": "Old-OS Import",
     "task_planner": "Task Plan",
+    "file_converter": "File Converter",
+    "quick_notes": "Quick Notes",
+    "duplicate_finder": "Duplicate Finder",
+    "archive_helper": "Archive Helper",
+    "batch_renamer": "Batch Renamer",
+    "image_helper": "Photo Quick-Fixer",
+    "pdf_toolkit": "PDF Toolkit",
+    "focus_shield": "Focus Shield",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -80,7 +96,12 @@ def _read_json_safe(path: Path) -> Any:
 
 def _write_private_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_atomic_bytes(path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"), keep_backup=False, mode=0o600)
+    write_atomic_bytes(
+        path,
+        (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+        keep_backup=False,
+        mode=0o600,
+    )
     try:
         os.chmod(path, 0o600)
     except OSError:
@@ -277,6 +298,269 @@ def _collect_task_planner(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_file_converter(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "convert_history.json")
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        ts = str(item.get("created_at") or "")
+        src_name = Path(str(item.get("source_path") or "file")).name
+        dst_fmt = str(item.get("target_format") or "copy").upper()
+        undone = bool(item.get("undone"))
+        summary = f"Converted {src_name} to {dst_fmt}"
+        if undone:
+            summary += " (already undone)"
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "file_converter",
+                "source_label": SOURCE_LABELS["file_converter"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not undone,
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
+def _collect_quick_notes(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "quick_notes.json")
+    if not isinstance(raw, dict):
+        return []
+    deleted = raw.get("deleted")
+    if not isinstance(deleted, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in deleted:
+        if not isinstance(item, dict):
+            continue
+        nid = str(item.get("id") or "").strip()
+        if not nid:
+            continue
+        ts = str(item.get("deleted_at") or item.get("created_at") or "")
+        snippet = str(item.get("text") or "note").strip()
+        if len(snippet) > 48:
+            snippet = snippet[:45] + "..."
+        out.append(
+            {
+                "entry_id": nid,
+                "source": "quick_notes",
+                "source_label": SOURCE_LABELS["quick_notes"],
+                "summary": f"Deleted note: {snippet}",
+                "timestamp": ts,
+                "reversible": True,
+                "batch_id": nid,
+            }
+        )
+    return out
+
+
+def _collect_duplicate_finder(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "duplicate_trash_history.json")
+    if not isinstance(raw, dict):
+        return []
+    batches = raw.get("batches")
+    if not isinstance(batches, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for batch in batches:
+        if not isinstance(batch, dict):
+            continue
+        bid = str(batch.get("batch_id") or "").strip()
+        if not bid:
+            continue
+        ts = str(batch.get("created_at") or "")
+        files = batch.get("files") if isinstance(batch.get("files"), list) else []
+        undone = bool(batch.get("undone"))
+        noun = "duplicate" if len(files) == 1 else "duplicates"
+        summary = f"Moved {len(files)} {noun} to reversible trash"
+        if undone:
+            summary += " (already undone)"
+        out.append(
+            {
+                "entry_id": bid,
+                "source": "duplicate_finder",
+                "source_label": SOURCE_LABELS["duplicate_finder"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not undone,
+                "batch_id": bid,
+            }
+        )
+    return out
+
+
+def _collect_archive_helper(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "archive_history.json")
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("entries")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        ts = str(item.get("created_at") or "")
+        action = str(item.get("action") or "archive").strip()
+        created_name = Path(str(item.get("created_path") or "archive")).name
+        undone = bool(item.get("undone"))
+        verb = "Extracted" if action == "extract" else "Created"
+        summary = f"{verb} {created_name}"
+        if undone:
+            summary += " (already undone)"
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "archive_helper",
+                "source_label": SOURCE_LABELS["archive_helper"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not undone,
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
+def _collect_batch_renamer(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "rename_history.json")
+    if not isinstance(raw, dict):
+        return []
+    batches = raw.get("batches")
+    if not isinstance(batches, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for batch in batches:
+        if not isinstance(batch, dict):
+            continue
+        bid = str(batch.get("batch_id") or "").strip()
+        if not bid:
+            continue
+        ts = str(batch.get("timestamp") or batch.get("created_at") or "")
+        count = int(batch.get("renamed_count") or 0)
+        rule = str(batch.get("rule") or "rename").strip()
+        undone = bool(batch.get("undone"))
+        noun = "file" if count == 1 else "files"
+        summary = f"Renamed {count} {noun} ({rule})"
+        if undone:
+            summary += " (already undone)"
+        out.append(
+            {
+                "entry_id": bid,
+                "source": "batch_renamer",
+                "source_label": SOURCE_LABELS["batch_renamer"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not undone,
+                "batch_id": bid,
+            }
+        )
+    return out
+
+
+def _collect_image_helper(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "image_history.json")
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("entries")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        ts = str(item.get("timestamp") or item.get("created_at") or "")
+        act = str(item.get("action") or "fix").strip()
+        out_name = Path(str(item.get("output_path") or "image")).name
+        undone = bool(item.get("undone"))
+        summary = f"Image {act}: {out_name}"
+        if undone:
+            summary += " (already undone)"
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "image_helper",
+                "source_label": SOURCE_LABELS["image_helper"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not undone,
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
+def _collect_pdf_toolkit(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "pdf_history.json")
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("entries")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        ts = str(item.get("created_at") or "")
+        op = str(item.get("op") or "pdf").strip()
+        out_name = str(item.get("output_name") or Path(str(item.get("output_path") or "document.pdf")).name)
+        undone = bool(item.get("undone"))
+        summary = f"PDF {op}: {out_name}"
+        if undone:
+            summary += " (already undone)"
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "pdf_toolkit",
+                "source_label": SOURCE_LABELS["pdf_toolkit"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not undone,
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
+def _collect_focus_shield(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "focus_state.json")
+    if not isinstance(raw, dict) or not raw.get("active"):
+        return []
+    sid = str(raw.get("session_id") or "active").strip()
+    ts = str(raw.get("started_at") or "")
+    label = str(raw.get("label") or raw.get("preset") or "Focus session").strip()
+    mins = int(raw.get("minutes") or 0)
+    dur_txt = f" ({mins} min)" if mins > 0 else ""
+    return [
+        {
+            "entry_id": f"focus-{sid}",
+            "source": "focus_shield",
+            "source_label": SOURCE_LABELS["focus_shield"],
+            "summary": f"Active focus session: {label}{dur_txt}",
+            "timestamp": ts,
+            "reversible": True,
+            "batch_id": sid,
+        }
+    ]
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -286,13 +570,25 @@ def list_rewind_timeline(
     base = _resolve_base(base_dir)
     cap = max(1, min(int(limit or 25), 200))
 
+    collectors = (
+        _collect_human_settings,
+        _collect_smart_resume,
+        _collect_folder_organizer,
+        _collect_storage_cleaner,
+        _collect_old_os_import,
+        _collect_task_planner,
+        _collect_file_converter,
+        _collect_quick_notes,
+        _collect_duplicate_finder,
+        _collect_archive_helper,
+        _collect_batch_renamer,
+        _collect_image_helper,
+        _collect_pdf_toolkit,
+        _collect_focus_shield,
+    )
     items: list[dict[str, Any]] = []
-    items.extend(_collect_human_settings(base))
-    items.extend(_collect_smart_resume(base))
-    items.extend(_collect_folder_organizer(base))
-    items.extend(_collect_storage_cleaner(base))
-    items.extend(_collect_old_os_import(base))
-    items.extend(_collect_task_planner(base))
+    for collect_fn in collectors:
+        items.extend(collect_fn(base))
 
     indexed = list(enumerate(items))
     indexed.sort(
@@ -309,7 +605,10 @@ def list_rewind_timeline(
 
     reversible_total = sum(1 for e in ordered if e.get("reversible"))
     if reversible_total == 0:
-        summary = "No reversible actions recorded yet. Changes to settings, workspaces, folders, cleanup, imports, and plans will appear here."
+        summary = (
+            "No reversible actions recorded yet. Changes to settings, workspaces, "
+            "files, notes, PDFs, archives, focus sessions, and plans will appear here."
+        )
     else:
         latest_rev = next((e for e in ordered if e.get("reversible")), None)
         noun = "action" if reversible_total == 1 else "actions"
@@ -418,6 +717,72 @@ def request_rewind_undo(
     }
 
 
+def _dispatch_subsystem_undo(
+    src: str,
+    bid: str,
+    base: Path,
+    home_dir: Path | str | None,
+) -> dict[str, Any] | None:
+    """Lazy-import and invoke the audited local undo function for one rewind source."""
+    if src == "human_settings":
+        from sios.core.human_settings import undo_last_setting
+
+        return undo_last_setting(base_dir=base)
+    if src == "smart_resume":
+        from sios.core.smart_resume import undo_workspace_switch
+
+        return undo_workspace_switch(base_dir=base)
+    if src == "folder_organizer":
+        from sios.core.folder_organizer import undo_organization
+
+        return undo_organization(batch_id=bid or None, base_dir=base, home_dir=home_dir)
+    if src == "storage_cleaner":
+        from sios.core.storage_cleaner import undo_cleanup
+
+        return undo_cleanup(batch_id=bid, base_dir=base, home_dir=home_dir)
+    if src == "old_os_import":
+        from sios.core.old_os_import import undo_old_os_import
+
+        return undo_old_os_import(batch_id=bid or None, base_dir=base, home_dir=home_dir)
+    if src == "task_planner":
+        from sios.core.task_planner import undo_plan
+
+        return undo_plan(plan_id=bid or None, base_dir=base, home_dir=home_dir)
+    if src == "file_converter":
+        from sios.core.file_converter import undo_conversion
+
+        return undo_conversion(undo_id=bid, base_dir=base, home_dir=home_dir)
+    if src == "quick_notes":
+        from sios.core.quick_notes import undo_delete_note
+
+        return undo_delete_note(note_id=bid or None, sios_home=base)
+    if src == "duplicate_finder":
+        from sios.core.duplicate_finder import undo_trash_duplicates
+
+        return undo_trash_duplicates(batch_id=bid or None, sios_home=base, home_dir=home_dir)
+    if src == "archive_helper":
+        from sios.core.archive_helper import undo_archive_action
+
+        return undo_archive_action(undo_id=bid or None, sios_home=base)
+    if src == "batch_renamer":
+        from sios.core.batch_renamer import undo_batch_rename
+
+        return undo_batch_rename(batch_id=bid or None, sios_home=base, home_dir=home_dir)
+    if src == "image_helper":
+        from sios.core.image_helper import undo_image_fix
+
+        return undo_image_fix(undo_id=bid or None, sios_home=base, home_dir=home_dir)
+    if src == "pdf_toolkit":
+        from sios.core.pdf_toolkit import undo_pdf_action
+
+        return undo_pdf_action(undo_id=bid or None, sios_home=base)
+    if src == "focus_shield":
+        from sios.core.focus_shield import stop_focus_session
+
+        return stop_focus_session(reason="rewind_hub", sios_home=base)
+    return None
+
+
 def apply_rewind_undo(
     confirm_token: str,
     *,
@@ -462,39 +827,15 @@ def apply_rewind_undo(
     tokens.pop(token, None)
     _save_pending_tokens(base, tokens)
 
-    res: dict[str, Any]
-    if src == "human_settings":
-        from sios.core.human_settings import undo_last_setting
-
-        res = undo_last_setting(base_dir=base)
-    elif src == "smart_resume":
-        from sios.core.smart_resume import undo_workspace_switch
-
-        res = undo_workspace_switch(base_dir=base)
-    elif src == "folder_organizer":
-        from sios.core.folder_organizer import undo_organization
-
-        res = undo_organization(batch_id=bid or None, base_dir=base, home_dir=home_dir)
-    elif src == "storage_cleaner":
-        from sios.core.storage_cleaner import undo_cleanup
-
-        res = undo_cleanup(batch_id=bid, base_dir=base, home_dir=home_dir)
-    elif src == "old_os_import":
-        from sios.core.old_os_import import undo_old_os_import
-
-        res = undo_old_os_import(batch_id=bid or None, base_dir=base, home_dir=home_dir)
-    elif src == "task_planner":
-        from sios.core.task_planner import undo_plan
-
-        res = undo_plan(plan_id=bid or None, base_dir=base, home_dir=home_dir)
-    else:
+    res = _dispatch_subsystem_undo(src, bid, base, home_dir)
+    if res is None:
         return {
             "ok": False,
             "error": "unsupported_source",
             "message": f"Unsupported rewind source '{src}'.",
         }
 
-    msg = str(res.get("message") or res.get("summary") or "Rewound the selected change.")
+    msg = str(res.get("message") or res.get("summary") or res.get("error") or "Rewound the selected change.")
     return {
         "ok": bool(res.get("ok")),
         "source": src,
@@ -504,3 +845,31 @@ def apply_rewind_undo(
         "message": msg,
         "result": res,
     }
+
+
+def preview_rewind_entry(
+    entry_id: str | None = None,
+    *,
+    source: str | None = None,
+    base_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Alias for request_rewind_undo(source=source, entry_id=entry_id, base_dir=base_dir)."""
+    return request_rewind_undo(source=source, entry_id=entry_id, base_dir=base_dir)
+
+
+def execute_rewind_entry(
+    confirm_token: str,
+    *,
+    base_dir: Path | str | None = None,
+    home_dir: Path | str | None = None,
+    expected_source: str | None = None,
+    expected_entry_id: str | None = None,
+) -> dict[str, Any]:
+    """Alias for apply_rewind_undo(...)."""
+    return apply_rewind_undo(
+        confirm_token,
+        base_dir=base_dir,
+        home_dir=home_dir,
+        expected_source=expected_source,
+        expected_entry_id=expected_entry_id,
+    )
