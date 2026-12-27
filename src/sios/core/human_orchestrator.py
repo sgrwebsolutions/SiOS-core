@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "self_repair",
+        "label": "Safe Local Self-Repair & Recovery Engine",
+        "category": "health",
+        "mode": "read_only",
+        "description": "Diagnoses core integrity, local store JSON health & 0o600 permissions, backups, disk headroom, and UI assets, and previews reversible local repairs.",
+        "example": "run self repair",
+        "cli_hint": "sios self-repair",
+    },
+    {
         "id": "personal_backup",
         "label": "Personal OS Backup & Safe Restore",
         "category": "rewind",
@@ -284,6 +293,13 @@ _LEADING_FILLER_RE = re.compile(
 )
 
 _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "self_repair",
+        re.compile(
+            r"\b(?:self[\s-]+repair|diagnose\s+my\s+sios|check\s+for\s+broken\s+settings|fix\s+permissions|recover\s+settings)\b",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "personal_backup",
         re.compile(
@@ -646,6 +662,15 @@ def _run_readonly_capability(
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
         return summary, data
+
+    if cap_id == "self_repair":
+        from sios.core.self_repair import diagnose_self_repair, preview_safe_repairs
+
+        if re.search(r"\b(?:preview|fix|repair|recover)\b", clause, flags=re.IGNORECASE):
+            data = preview_safe_repairs(sios_home=base)
+            return str(data.get("plain_summary") or data.get("summary") or "Self-repair preview ready."), data
+        data = diagnose_self_repair(sios_home=base)
+        return str(data.get("plain_summary") or "Self-repair diagnostic complete."), data
 
     if cap_id == "personal_backup":
         from sios.core.personal_backup import (

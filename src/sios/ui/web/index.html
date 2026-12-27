@@ -795,6 +795,22 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-power-startup-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-power-startup-box"><p class="cc-empty">Open Health &amp; Activity or click Check Now for a power and thermal summary.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-self-repair-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Self-Repair &amp; Recovery</h3>
+          <span class="badge off" id="cc-self-repair-pill">Not checked</span>
+        </div>
+        <p class="cc-meta" id="cc-self-repair-brief">100% local, zero-sudo check across Core Integrity, JSON Store Health &amp; 0o600 Permissions, Backups, Disk Headroom, and UI Readiness. Repairs are preview-first and reversible via Rewind Hub.</p>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-self-repair-diagnose-btn" class="mini-btn">Run Diagnostic</button>
+          <button type="button" id="cc-self-repair-preview-btn" class="glass-bar-submit">Preview Safe Repairs</button>
+          <button type="button" id="cc-self-repair-apply-btn" class="glass-bar-submit" hidden>Confirm &amp; Apply Repairs</button>
+          <button type="button" id="cc-self-repair-undo-btn" class="mini-btn" hidden>Undo Last Repair</button>
+        </div>
+        <div id="cc-self-repair-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-self-repair-checks" class="cc-list"><p class="cc-empty">Open Health &amp; Activity or click Run Diagnostic to inspect your local SiOS health.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="privacy" aria-label="Privacy and Kernel" hidden>

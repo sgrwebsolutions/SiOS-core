@@ -2247,6 +2247,46 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_self_repair(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\b(?:ants|hive)\b", low):
+        return None
+    if re.search(
+        r"\b(?:run\s+self[\s-]+repair|preview\s+self[\s-]+repair|fix\s+permissions|recover\s+settings)\b",
+        low,
+    ):
+        from sios.core.self_repair import preview_safe_repairs
+
+        prev = preview_safe_repairs(sios_home=base_dir)
+        return _result(
+            str(prev.get("plain_summary") or prev.get("summary") or "Self-repair preview ready."),
+            "self_repair_preview",
+            "health",
+            {
+                "read_only": True,
+                "mutated": False,
+                "preview": prev,
+            },
+        )
+    if re.search(
+        r"\b(?:diagnose\s+my\s+sios|check\s+for\s+broken\s+settings|self[\s-]+repair\s+diagnos(?:e|tic)|self[\s-]+repair\s+status)\b",
+        low,
+    ):
+        from sios.core.self_repair import diagnose_self_repair
+
+        diag = diagnose_self_repair(sios_home=base_dir)
+        return _result(
+            str(diag.get("plain_summary") or "Self-repair diagnostic complete."),
+            "self_repair_diagnose",
+            "health",
+            {
+                "read_only": True,
+                "mutated": False,
+                "diagnosis": diag,
+            },
+        )
+    return None
+
+
 def _route_personal_backup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(r"\b(?:ants|hive)\b", low):
         return None
@@ -2599,6 +2639,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_compound_orchestrator,
     _route_command_palette,
+    _route_self_repair,
     _route_personal_backup,
     _route_local_ai_advisor,
     _route_trust_center,

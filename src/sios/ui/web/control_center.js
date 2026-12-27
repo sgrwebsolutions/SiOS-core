@@ -3450,7 +3450,7 @@
 
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
-    health: () => [loadTodayHubLive(), loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive()],
+    health: () => [loadTodayHubLive(), loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive(), loadSelfRepairLive()],
     privacy: () => [loadTrustCenterLive(), loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
@@ -10319,6 +10319,134 @@
         await loadPersonalBackupsLive();
       } catch (err) {
         showStatus("cc-personal-backup-status", "Undo failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  // --- Safe Local Self-Repair & Recovery Engine (ADR 0131) ---
+  let selfRepairPendingToken = "";
+  let selfRepairLastUndoId = "";
+
+  function renderSelfRepairChecks(data) {
+    const host = $("cc-self-repair-checks");
+    const pill = $("cc-self-repair-pill");
+    const brief = $("cc-self-repair-brief");
+    if (!host) return;
+    const healthy = Boolean(data && data.healthy);
+    const fixable = Number((data && data.auto_fixable_count) || 0);
+    if (pill) {
+      pill.textContent = healthy ? "Healthy" : (fixable > 0 ? String(fixable) + " fixable" : "Attention");
+      pill.className = "badge " + (healthy ? "cc-badge-ok" : "off");
+    }
+    if (brief && data && data.plain_summary) {
+      brief.textContent = String(data.plain_summary);
+    }
+    while (host.firstChild) host.removeChild(host.firstChild);
+    const checks = Array.isArray(data && data.checks) ? data.checks : [];
+    if (checks.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "cc-empty";
+      empty.textContent = "No diagnostic results available yet.";
+      host.appendChild(empty);
+      return;
+    }
+    for (const item of checks) {
+      const row = document.createElement("div");
+      row.className = "cc-list-row";
+      const head = document.createElement("div");
+      head.className = "cc-section-head";
+      const title = document.createElement("strong");
+      title.textContent = String((item && item.title) || "Check");
+      const badge = document.createElement("span");
+      const ok = item && item.status === "pass";
+      badge.className = "badge " + (ok ? "cc-badge-ok" : "off");
+      badge.textContent = ok ? "PASS" : "ATTENTION";
+      head.appendChild(title);
+      head.appendChild(badge);
+      row.appendChild(head);
+      const desc = document.createElement("p");
+      desc.className = "cc-meta";
+      desc.textContent = String((item && item.summary) || "");
+      row.appendChild(desc);
+      host.appendChild(row);
+    }
+  }
+
+  async function loadSelfRepairLive(explicitClick) {
+    if (!$("cc-self-repair-card")) return;
+    if (explicitClick) showStatus("cc-self-repair-status", "Running 5-pillar local diagnostic...", false);
+    try {
+      const data = await fetchJson("/api/repair/diagnose");
+      renderSelfRepairChecks(data);
+      if (explicitClick) showStatus("cc-self-repair-status", String((data && data.plain_summary) || "Diagnostic finished."), false);
+    } catch (err) {
+      showStatus("cc-self-repair-status", "Diagnostic failed: " + String((err && err.message) || err), true);
+    }
+  }
+
+  const selfRepairDiagBtn = $("cc-self-repair-diagnose-btn");
+  if (selfRepairDiagBtn) {
+    selfRepairDiagBtn.addEventListener("click", () => { loadSelfRepairLive(true); });
+  }
+
+  const selfRepairPreviewBtn = $("cc-self-repair-preview-btn");
+  if (selfRepairPreviewBtn) {
+    selfRepairPreviewBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/repair/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        selfRepairPendingToken = String((res && res.confirm_token) || "");
+        const applyBtn = $("cc-self-repair-apply-btn");
+        if (applyBtn) applyBtn.hidden = !selfRepairPendingToken;
+        if (res && res.diagnosis) renderSelfRepairChecks(res.diagnosis);
+        showStatus("cc-self-repair-status", String((res && (res.plain_summary || res.summary)) || "Preview ready."), false);
+      } catch (err) {
+        showStatus("cc-self-repair-status", "Preview failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const selfRepairApplyBtn = $("cc-self-repair-apply-btn");
+  if (selfRepairApplyBtn) {
+    selfRepairApplyBtn.addEventListener("click", async () => {
+      if (!selfRepairPendingToken) return;
+      try {
+        const res = await fetchJson("/api/repair/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: selfRepairPendingToken }),
+        });
+        selfRepairPendingToken = "";
+        selfRepairApplyBtn.hidden = true;
+        selfRepairLastUndoId = String((res && res.undo_id) || "");
+        const undoBtn = $("cc-self-repair-undo-btn");
+        if (undoBtn && selfRepairLastUndoId) undoBtn.hidden = false;
+        if (res && res.diagnosis) renderSelfRepairChecks(res.diagnosis);
+        showStatus("cc-self-repair-status", String((res && res.plain_summary) || "Safe repairs applied."), !(res && res.ok));
+      } catch (err) {
+        showStatus("cc-self-repair-status", "Repair failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const selfRepairUndoBtn = $("cc-self-repair-undo-btn");
+  if (selfRepairUndoBtn) {
+    selfRepairUndoBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/repair/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(selfRepairLastUndoId ? { undo_id: selfRepairLastUndoId } : {}),
+        });
+        selfRepairLastUndoId = "";
+        selfRepairUndoBtn.hidden = true;
+        showStatus("cc-self-repair-status", String((res && res.plain_summary) || "Self-repair undone."), !(res && res.ok));
+        await loadSelfRepairLive(false);
+      } catch (err) {
+        showStatus("cc-self-repair-status", "Undo failed: " + String((err && err.message) || err), true);
       }
     });
   }

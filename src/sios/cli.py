@@ -4,52 +4,152 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import os
 import sys
-from typing import Any, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sios import __version__
+
+if TYPE_CHECKING:
+    from typing import Any, Sequence
+
+
 def build_agent(*args, **kwargs):
     from sios.agent import build_agent as _build_agent
     return _build_agent(*args, **kwargs)
-from sios.config import load_config, run_first_boot
-from sios.core.recovery import recover
+
+
+def load_config(*args, **kwargs):
+    from sios.config import load_config as _load_config
+    return _load_config(*args, **kwargs)
+
+
+def run_first_boot(*args, **kwargs):
+    from sios.config import run_first_boot as _run_first_boot
+    return _run_first_boot(*args, **kwargs)
+
+
+def recover(*args, **kwargs):
+    from sios.core.recovery import recover as _recover
+    return _recover(*args, **kwargs)
+
+
 def run_demo(*args, **kwargs):
     from sios.demo import run_demo as _run_demo
     return _run_demo(*args, **kwargs)
-from sios.hardware import adapt, detect_hardware, dump_profile, format_hardware_report
-from sios.improve import read_log, rollback_last, run_improvement_cycle
-from sios.installer import (
-    CHOICE_DUAL,
-    CHOICE_REPLACE,
-    build_plan,
-    execute_plan,
-)
-from sios.modes import (
-    contribute_improvements,
-    mode_status,
-    pull_improvements,
-    set_contribute,
-    set_mode,
-    set_mother_remote,
-)
+
+
+def adapt(*args, **kwargs):
+    from sios.hardware import adapt as _adapt
+    return _adapt(*args, **kwargs)
+
+
+def detect_hardware(*args, **kwargs):
+    from sios.hardware import detect_hardware as _detect_hardware
+    return _detect_hardware(*args, **kwargs)
+
+
+def dump_profile(*args, **kwargs):
+    from sios.hardware import dump_profile as _dump_profile
+    return _dump_profile(*args, **kwargs)
+
+
+def format_hardware_report(*args, **kwargs):
+    from sios.hardware import format_hardware_report as _format_hardware_report
+    return _format_hardware_report(*args, **kwargs)
+
+
+def read_log(*args, **kwargs):
+    from sios.improve import read_log as _read_log
+    return _read_log(*args, **kwargs)
+
+
+def rollback_last(*args, **kwargs):
+    from sios.improve import rollback_last as _rollback_last
+    return _rollback_last(*args, **kwargs)
+
+
+def run_improvement_cycle(*args, **kwargs):
+    from sios.improve import run_improvement_cycle as _run_improvement_cycle
+    return _run_improvement_cycle(*args, **kwargs)
+
+
+def build_plan(*args, **kwargs):
+    from sios.installer import build_plan as _build_plan
+    return _build_plan(*args, **kwargs)
+
+
+def execute_plan(*args, **kwargs):
+    from sios.installer import execute_plan as _execute_plan
+    return _execute_plan(*args, **kwargs)
+
+
+def contribute_improvements(*args, **kwargs):
+    from sios.modes import contribute_improvements as _contribute_improvements
+    return _contribute_improvements(*args, **kwargs)
+
+
+def mode_status(*args, **kwargs):
+    from sios.modes import mode_status as _mode_status
+    return _mode_status(*args, **kwargs)
+
+
+def pull_improvements(*args, **kwargs):
+    from sios.modes import pull_improvements as _pull_improvements
+    return _pull_improvements(*args, **kwargs)
+
+
+def set_contribute(*args, **kwargs):
+    from sios.modes import set_contribute as _set_contribute
+    return _set_contribute(*args, **kwargs)
+
+
+def set_mode(*args, **kwargs):
+    from sios.modes import set_mode as _set_mode
+    return _set_mode(*args, **kwargs)
+
+
+def set_mother_remote(*args, **kwargs):
+    from sios.modes import set_mother_remote as _set_mother_remote
+    return _set_mother_remote(*args, **kwargs)
+
+
 def add_hive_parser(*args, **kwargs):
     from sios.ants.cli import add_parser as _add_hive_parser
     return _add_hive_parser(*args, **kwargs)
+
+
 def add_updates_parsers(*args, **kwargs):
     from sios.updates.cli import add_updates_parsers as _add_updates_parsers
     return _add_updates_parsers(*args, **kwargs)
+
+
 def add_games_parser(*args, **kwargs):
     from sios.games.cli import add_games_parser as _add_games_parser
     return _add_games_parser(*args, **kwargs)
+
+
 def add_files_parser(*args, **kwargs):
     from sios.files.cli import add_files_parser as _add_files_parser
     return _add_files_parser(*args, **kwargs)
+
+
 def add_workspace_parsers(*args, **kwargs):
     from sios.workspace.cli import add_workspace_parsers as _add_workspace_parsers
     return _add_workspace_parsers(*args, **kwargs)
-from sios.paths import ensure_home
+
+
+def ensure_home(*args, **kwargs):
+    from sios.paths import ensure_home as _ensure_home
+    return _ensure_home(*args, **kwargs)
+
+
+def __getattr__(name: str):
+    if name in ("CHOICE_DUAL", "CHOICE_REPLACE"):
+        from sios import installer as _installer
+        return getattr(_installer, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _print(text: str = "") -> None:
@@ -2081,6 +2181,8 @@ def cmd_installer(args: argparse.Namespace) -> int:
         return 0 if res.ok else 1
 
     # Legacy lsblk dry-run planner when no --target-disk is passed
+    from sios.installer import CHOICE_DUAL, CHOICE_REPLACE
+
     legacy_choice = CHOICE_DUAL if mode == "alongside" else CHOICE_REPLACE
     plan = build_plan(legacy_choice, dry_run=not args.real)
     _print(execute_plan(plan, real=args.real, understand=args.understand))
@@ -3675,6 +3777,46 @@ def _register_module_subparsers(sub: argparse._SubParsersAction[argparse.Argumen
 
 
 
+def cmd_self_repair(args: argparse.Namespace) -> int:
+    from sios.core.self_repair import (
+        apply_safe_repairs,
+        diagnose_self_repair,
+        preview_safe_repairs,
+        undo_safe_repairs,
+    )
+
+    if getattr(args, "undo", False):
+        res = undo_safe_repairs(undo_id=getattr(args, "undo_id", None))
+    elif getattr(args, "confirm_token", None):
+        res = apply_safe_repairs(confirm_token=args.confirm_token)
+    elif getattr(args, "preview", False):
+        res = preview_safe_repairs()
+    else:
+        res = diagnose_self_repair()
+
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2, sort_keys=True))
+    else:
+        _print(str(res.get("plain_summary") or res.get("summary") or res.get("message") or "Self-repair finished."))
+        if res.get("confirm_token"):
+            _print(f"Confirm token: {res['confirm_token']}")
+            _print(f"Apply with: sios self-repair --confirm-token {res['confirm_token']}")
+    return 0 if res.get("ok") else 1
+
+
+def _register_self_repair_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_sr = sub.add_parser(
+        "self-repair",
+        help="Diagnose local SiOS health/permissions/corrupt stores and run reversible self-repair",
+    )
+    p_sr.add_argument("--preview", action="store_true", help="Preview safe local repairs and get a single-use confirm token")
+    p_sr.add_argument("--confirm-token", dest="confirm_token", help="Apply previewed safe repairs using the confirm token")
+    p_sr.add_argument("--undo", action="store_true", help="Undo the last safe self-repair")
+    p_sr.add_argument("--undo-id", dest="undo_id", help="Specific self-repair undo ID to restore")
+    p_sr.add_argument("--json", action="store_true", help="Output JSON")
+    p_sr.set_defaults(func=cmd_self_repair)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sios",
@@ -3690,6 +3832,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_app_concierge_subparsers(sub)
     _register_continuity_subparsers(sub)
     _register_smart_home_subparsers(sub)
+    _register_self_repair_subparser(sub)
     _register_runtime_subparsers(sub)
     _register_module_subparsers(sub)
     return parser

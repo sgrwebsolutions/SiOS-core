@@ -38,6 +38,21 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Plain-English synonyms, starter prompts, Control Center tabs, and base priority
 # for each human_orchestrator capability.
 _CAPABILITY_META: dict[str, dict[str, Any]] = {
+    "self_repair": {
+        "title": "Safe Local Self-Repair & Recovery Engine",
+        "prompt": "run self repair",
+        "tab": "health",
+        "priority": 20,
+        "keywords": [
+            "self repair",
+            "self-repair",
+            "fix permissions",
+            "recover settings",
+            "diagnose my sios",
+            "broken settings",
+            "corrupt json",
+        ],
+    },
     "personal_backup": {
         "title": "Personal OS Backup & Safe Restore (Take My SiOS With Me)",
         "prompt": "list my backups",

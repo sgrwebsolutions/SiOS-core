@@ -20,6 +20,7 @@ plain-English timeline so users never have to remember which tool made a change:
   16. trust_center (SIOS_HOME/trust_center.json offline lockdown undo history)
   17. local_ai_advisor (SIOS_HOME/local_ai_advisor.json AI profile undo history)
   18. personal_backup  (SIOS_HOME/personal_backup_state.json backup restore undo history)
+  19. self_repair      (SIOS_HOME/self_repair_state.json safe local self-repair undo history)
 
 Security invariants:
 - Strictly read-only timeline listing (never creates files or fabricates items).
@@ -65,6 +66,7 @@ SOURCE_LABELS: dict[str, str] = {
     "trust_center": "Trust & Lockdown",
     "local_ai_advisor": "Local AI Profile",
     "personal_backup": "Personal Backup",
+    "self_repair": "Self-Repair",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -689,6 +691,36 @@ def _collect_personal_backup(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_self_repair(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "self_repair_state.json")
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("undo_records")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict) or item.get("undone"):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        ts = str(item.get("timestamp") or "")
+        summary = str(item.get("summary") or "Safe local self-repair").strip()
+        out.append(
+            {
+                "entry_id": f"rep-{uid}",
+                "source": "self_repair",
+                "source_label": SOURCE_LABELS["self_repair"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": True,
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -717,6 +749,7 @@ def list_rewind_timeline(
         _collect_trust_center,
         _collect_local_ai_advisor,
         _collect_personal_backup,
+        _collect_self_repair,
     )
     items: list[dict[str, Any]] = []
     for collect_fn in collectors:
@@ -928,6 +961,10 @@ def _dispatch_subsystem_undo(
         from sios.core.personal_backup import undo_restore_backup
 
         return undo_restore_backup(undo_id=bid or None, sios_home=base)
+    if src == "self_repair":
+        from sios.core.self_repair import undo_safe_repairs
+
+        return undo_safe_repairs(undo_id=bid or None, sios_home=base)
     return None
 
 

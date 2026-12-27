@@ -1347,6 +1347,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_trust_center_get(path)
             or self._handle_local_ai_get(path)
             or self._handle_personal_backup_get(path)
+            or self._handle_self_repair_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1617,6 +1618,36 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.command_palette_api import post_palette_pick_api
 
             status, payload = post_palette_pick_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_self_repair_get(self, path: str) -> bool:
+        if path == "/api/repair/diagnose":
+            from sios.ui.self_repair_api import get_repair_diagnose_api
+
+            status, payload = get_repair_diagnose_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_self_repair_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/repair/preview":
+            from sios.ui.self_repair_api import post_repair_preview_api
+
+            status, payload = post_repair_preview_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/repair/apply":
+            from sios.ui.self_repair_api import post_repair_apply_api
+
+            status, payload = post_repair_apply_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/repair/undo":
+            from sios.ui.self_repair_api import post_repair_undo_api
+
+            status, payload = post_repair_undo_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2999,6 +3030,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_trust_center_post(path, data)
             or self._handle_local_ai_post(path, data)
             or self._handle_personal_backup_post(path, data)
+            or self._handle_self_repair_post(path, data)
         )
 
     def _dispatch_core_chat_post(self, path: str, data: dict[str, Any]) -> bool:
