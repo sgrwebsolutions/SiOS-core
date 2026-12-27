@@ -1342,6 +1342,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_app_concierge_get(path)
             or self._handle_continuity_get(path)
             or self._handle_smart_home_get(path)
+            or self._handle_command_palette_get(path, query)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1584,6 +1585,34 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.smart_home_api import post_home_dismiss_api
 
             status, payload = post_home_dismiss_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_command_palette_get(self, path: str, query: str) -> bool:
+        if path == "/api/palette/search":
+            from sios.ui.command_palette_api import get_palette_search_api
+
+            qs = parse_qs(query)
+            q = (qs.get("q") or qs.get("query") or [""])[0]
+            try:
+                limit = int((qs.get("limit") or ["12"])[0])
+            except ValueError:
+                limit = 12
+            status, payload = get_palette_search_api(
+                self.bridge.base_dir,
+                query=q,
+                limit=limit,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_command_palette_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/palette/pick":
+            from sios.ui.command_palette_api import post_palette_pick_api
+
+            status, payload = post_palette_pick_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2533,9 +2562,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         _write_body(self, data)
 
-    def do_GET(self) -> None:
-        parsed = urlparse(self.path)
-        path = parsed.path
+    def _serve_static_get(self, path: str) -> bool:
         if path == "/favicon.ico":
             fav = ASSETS_DIR / "glass" / "home.png"
             data = fav.read_bytes() if fav.is_file() else b""
@@ -2544,20 +2571,20 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             _write_body(self, data)
-            return
+            return True
         if path in ("/", "/index.html"):
             self._serve_index_html()
-            return
+            return True
         if path.startswith("/web/"):
             rel = path[len("/web/"):].lstrip("/")
             if not rel or ".." in rel or "\x00" in rel or "\\" in rel:
                 self.send_error(400)
-                return
+                return True
             raw_cand = WEB_DIR / rel
             target = raw_cand.resolve()
             if raw_cand.is_symlink() or not str(target).startswith(str(WEB_DIR.resolve())) or not target.is_file():
                 self.send_error(404)
-                return
+                return True
             ctype, _ = mimetypes.guess_type(str(target))
             if target.suffix.lower() == ".js":
                 ctype = "application/javascript; charset=utf-8"
@@ -2571,14 +2598,14 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             _write_body(self, data)
-            return
+            return True
         if path.startswith("/assets/"):
             rel = path[len("/assets/"):].lstrip("/")
             target = (ASSETS_DIR / rel).resolve()
             raw_cand = ASSETS_DIR / rel
             if raw_cand.is_symlink() or not str(target).startswith(str(ASSETS_DIR.resolve())) or not target.is_file():
                 self.send_error(404)
-                return
+                return True
             ctype, _ = mimetypes.guess_type(str(target))
             if target.suffix.lower() == ".svg":
                 ctype = "image/svg+xml"
@@ -2589,80 +2616,75 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             _write_body(self, data)
-            return
-        if path.startswith("/api/"):
-            if not self._check_origin_and_host():
-                self._send_json(403, {"ok": False, "error": "forbidden_origin"})
-                return
-            if not self._check_session_token():
-                self._send_json(403, {"ok": False, "error": "missing_or_invalid_session_token"})
-                return
+            return True
+        return False
+
+    def _dispatch_telemetry_get(self, path: str, query: str) -> bool:
         if path == "/api/overview":
-            lang = "en"
-            if "lang=" in parsed.query:
-                lang = parsed.query.split("lang=", 1)[1].split("&", 1)[0]
+            lang = query.split("lang=", 1)[1].split("&", 1)[0] if "lang=" in query else "en"
             self._send_json(200, self.bridge.get_overview(lang=lang))
-            return
+            return True
         if path == "/api/self-improve":
             self._send_json(200, self.bridge.get_self_improve())
-            return
+            return True
         if path == "/api/brain":
             self._send_json(200, self.bridge.get_brain())
-            return
+            return True
         if path == "/api/ants/status":
             self._send_json(200, self.bridge.get_ants_status())
-            return
+            return True
         if path == "/api/ants/live":
             try:
                 self._send_json(200, self.bridge.get_ants_live())
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
-            return
+            return True
         if path == "/api/power/live":
             try:
                 self._send_json(200, self.bridge.get_power_live())
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
-            return
+            return True
         if path == "/api/ants/verify-privacy":
-            lang = "en"
-            if "lang=" in parsed.query:
-                lang = parsed.query.split("lang=", 1)[1].split("&", 1)[0]
+            lang = query.split("lang=", 1)[1].split("&", 1)[0] if "lang=" in query else "en"
             self._send_json(200, self.bridge.verify_ants_privacy(lang=lang))
-            return
+            return True
         if path == "/api/privacy-receipt":
             from sios.privacy.receipt import build_weekly_receipt
 
             self._send_json(200, build_weekly_receipt(self.bridge.base_dir))
-            return
+            return True
         if path == "/api/watchdog":
             try:
                 self._send_json(200, self.bridge.get_watchdog_telemetry())
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
-            return
+            return True
         if path == "/api/privacy/live":
             try:
                 self._send_json(200, self.bridge.get_privacy_live())
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
-            return
+            return True
         if path == "/api/activity":
             limit = 40
-            if "limit=" in parsed.query:
+            if "limit=" in query:
                 try:
-                    limit = max(1, min(200, int(parsed.query.split("limit=", 1)[1].split("&", 1)[0])))
+                    limit = max(1, min(200, int(query.split("limit=", 1)[1].split("&", 1)[0])))
                 except ValueError:
                     limit = 40
             try:
                 self._send_json(200, self.bridge.get_activity_feed(limit=limit))
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
-            return
+            return True
+        return False
+
+    def _dispatch_workspace_files_get(self, path: str, query: str) -> bool:
         if path == "/api/files/search":
             from sios.ui.files_api import search_indexed_files
 
-            qs = parse_qs(parsed.query)
+            qs = parse_qs(query)
             q = (qs.get("q") or qs.get("query") or [""])[0]
             try:
                 limit = int((qs.get("limit") or ["20"])[0])
@@ -2670,24 +2692,24 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 limit = 20
             status, payload = search_indexed_files(self.bridge.base_dir, query=q, limit=limit)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/rewind/timeline":
             from sios.ui.rewind_welcome_api import get_rewind_timeline_combined_api
 
-            qs = parse_qs(parsed.query)
+            qs = parse_qs(query)
             try:
                 limit = int((qs.get("limit") or ["25"])[0])
             except ValueError:
                 limit = 25
             status, payload = get_rewind_timeline_combined_api(self.bridge.base_dir, limit=limit)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/workspaces":
             from sios.ui.resume_finder_api import get_workspaces_combined_api
 
             status, payload = get_workspaces_combined_api(self.bridge.base_dir)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/automations":
             from sios.ui.rewind_workspace_api import get_automations_list
 
@@ -2696,25 +2718,25 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 user_root=self.bridge.user_root,
             )
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/hardware/profile":
             from sios.ui.models_voice_api import get_hardware_profile
 
             status, payload = get_hardware_profile(self.bridge.base_dir)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/models/live":
             from sios.ui.models_voice_api import get_models_live
 
             status, payload = get_models_live(self.bridge.base_dir)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/voice/settings":
             from sios.ui.models_voice_api import get_voice_settings_live
 
             status, payload = get_voice_settings_live(self.bridge.base_dir)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/backup/status":
             from sios.ui.backup_phone_api import get_backup_status
 
@@ -2723,45 +2745,64 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 user_root=self.bridge.user_root,
             )
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/phone/status":
             from sios.ui.backup_phone_api import get_phone_status
 
             status, payload = get_phone_status(self.bridge.base_dir)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/offline/queue":
             from sios.ui.backup_phone_api import get_offline_queue
 
             status, payload = get_offline_queue(self.bridge.base_dir)
             self._send_json(status, payload)
-            return
-        if self._handle_memory_get(path, parsed.query):
-            return
-        if self._handle_self_improve_updates_get(path):
-            return
-        if self._handle_games_devices_clipboard_get(path, parsed.query):
-            return
-        if self._dispatch_feature_get(path, parsed.query):
-            return
+            return True
+        return False
+
+    def _dispatch_misc_api_get(self, path: str) -> bool:
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
 
             status, payload = get_family_compat(self.bridge.base_dir, self.bridge.family_profile)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/resume/live":
             from sios.ui.resume_api import get_resume_live
 
             status, payload = get_resume_live(self.bridge.base_dir)
             self._send_json(status, payload)
-            return
+            return True
         if path == "/api/apps":
             try:
                 self._send_json(200, self.bridge.list_forged_apps())
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 self._send_json(500, {"ok": False, "error": str(exc)})
+            return True
+        return False
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if self._serve_static_get(path):
             return
+        if path.startswith("/api/"):
+            if not self._check_origin_and_host():
+                self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+                return
+            if not self._check_session_token():
+                self._send_json(403, {"ok": False, "error": "missing_or_invalid_session_token"})
+                return
+            if (
+                self._dispatch_telemetry_get(path, parsed.query)
+                or self._dispatch_workspace_files_get(path, parsed.query)
+                or self._handle_memory_get(path, parsed.query)
+                or self._handle_self_improve_updates_get(path)
+                or self._handle_games_devices_clipboard_get(path, parsed.query)
+                or self._dispatch_feature_get(path, parsed.query)
+                or self._dispatch_misc_api_get(path)
+            ):
+                return
         if path.startswith("/apps/"):
             self._send_json(
                 403,
@@ -2813,42 +2854,38 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_app_concierge_post(path, data)
             or self._handle_continuity_post(path, data)
             or self._handle_smart_home_post(path, data)
+            or self._handle_command_palette_post(path, data)
         )
 
-    def do_POST(self) -> None:
-        if not self._check_origin_and_host():
-            self._send_json(403, {"ok": False, "error": "forbidden_origin"})
-            return
-        if not self._check_session_token():
-            self._send_json(403, {"ok": False, "error": "missing_or_invalid_session_token"})
-            return
-        path = urlparse(self.path).path
-        data = self._read_json()
-        if data is None:
-            self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
-            return
-        if self._dispatch_feature_post(path, data):
-            return
+    def _dispatch_core_chat_post(self, path: str, data: dict[str, Any]) -> bool:
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))
-        elif path == "/api/brain/upgrade":
+            return True
+        if path == "/api/brain/upgrade":
             self._send_json(200, self.bridge.trigger_brain_upgrade())
-        elif path == "/api/games/check":
+            return True
+        if path == "/api/games/check":
             self._send_json(200, self.bridge.check_game(str(data.get("query", "Cyberpunk 2077"))))
-        elif path == "/api/open-anything":
+            return True
+        if path == "/api/open-anything":
             self._send_json(200, self.bridge.open_anything(str(data.get("filename", "VLC.dmg"))))
-        elif path == "/api/helper/trigger":
+            return True
+        if path == "/api/helper/trigger":
             self._send_json(200, self.bridge.trigger_helper(str(data.get("target", "report.docx")), lang=str(data.get("lang", "en"))))
-        elif path == "/api/helper/respond":
+            return True
+        if path == "/api/helper/respond":
             self._send_json(200, self.bridge.respond_helper(str(data.get("reply", "yes"))))
-        elif path == "/api/ants/toggle":
+            return True
+        if path == "/api/ants/toggle":
             self._send_json(200, self.bridge.toggle_ants(bool(data.get("enabled", False))))
-        elif path == "/api/accessibility":
+            return True
+        if path == "/api/accessibility":
             for k in ("large_text", "high_contrast", "reduced_motion", "glass_lite"):
                 if k in data:
                     self.bridge.accessibility[k] = bool(data[k])
             self._send_json(200, {"ok": True, "accessibility": dict(self.bridge.accessibility)})
-        elif path == "/api/family":
+            return True
+        if path == "/api/family":
             from sios.ui.profiles_access_api import switch_family_compat
 
             status, payload = switch_family_compat(
@@ -2859,19 +2896,26 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 permission_broker=self.bridge.permission_broker,
             )
             self._send_json(status, payload)
-        elif path == "/api/voice/speak":
+            return True
+        if path == "/api/voice/speak":
             self._handle_voice_speak(data)
-        elif path == "/api/clipboard":
+            return True
+        if path == "/api/clipboard":
             from sios.workspace.clipboard import ClipboardStore
 
             cb = ClipboardStore(base_dir=self.bridge.base_dir)
             q = str(data.get("query", ""))
             self._send_json(200, {"ok": True, "hits": cb.search(q) if q else cb.list_items(), "stats": cb.stats()})
-        elif path == "/api/workspace":
+            return True
+        if path == "/api/workspace":
             from sios.workspace.modes import ModeController, WorkspaceStore
 
             self._send_json(200, {"ok": True, "mode": ModeController(base_dir=self.bridge.base_dir).current_state(), "workspaces": WorkspaceStore(base_dir=self.bridge.base_dir).list_workspaces()})
-        elif path == "/api/automations":
+            return True
+        return False
+
+    def _dispatch_workspace_rewind_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/automations":
             from sios.ui.rewind_workspace_api import get_automations_list
 
             status, payload = get_automations_list(
@@ -2879,7 +2923,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 user_root=self.bridge.user_root,
             )
             self._send_json(status, payload)
-        elif path == "/api/automations/run":
+            return True
+        if path == "/api/automations/run":
             from sios.ui.rewind_workspace_api import run_automation_gated
 
             status, payload = run_automation_gated(
@@ -2892,7 +2937,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
-        elif path == "/api/workspaces/switch":
+            return True
+        if path == "/api/workspaces/switch":
             from sios.ui.rewind_workspace_api import switch_workspace_or_mode
 
             dur_raw = data.get("duration_minutes")
@@ -2903,7 +2949,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 duration_minutes=dur_raw,
             )
             self._send_json(status, payload)
-        elif path == "/api/rewind/preview":
+            return True
+        if path == "/api/rewind/preview":
             from sios.ui.rewind_workspace_api import preview_rewind_checkpoint
 
             status, payload = preview_rewind_checkpoint(
@@ -2912,7 +2959,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 keep_newer_files=bool(data.get("keep_newer_files", True)),
             )
             self._send_json(status, payload)
-        elif path == "/api/rewind/restore":
+            return True
+        if path == "/api/rewind/restore":
             from sios.ui.rewind_workspace_api import restore_rewind_checkpoint_gated
 
             status, payload = restore_rewind_checkpoint_gated(
@@ -2925,7 +2973,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
-        elif path == "/api/models/switch":
+            return True
+        if path == "/api/models/switch":
             from sios.ui.models_voice_api import switch_model_gated
 
             status, payload = switch_model_gated(
@@ -2937,13 +2986,17 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
-        elif path == "/api/voice/settings":
+            return True
+        if path == "/api/voice/settings":
             from sios.ui.models_voice_api import update_voice_settings
 
             status, payload = update_voice_settings(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        return False
 
-        elif path == "/api/files/search":
+    def _dispatch_files_apps_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/files/search":
             from sios.ui.files_api import search_indexed_files
 
             q = str(data.get("q") or data.get("query") or "")
@@ -2953,7 +3006,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 limit = 20
             status, payload = search_indexed_files(self.bridge.base_dir, query=q, limit=limit)
             self._send_json(status, payload)
-        elif path == "/api/files/open-inspect":
+            return True
+        if path == "/api/files/open-inspect":
             from sios.ui.files_api import inspect_file_open_anything
 
             status, payload = inspect_file_open_anything(
@@ -2961,7 +3015,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 raw_path=str(data.get("path", "")),
             )
             self._send_json(status, payload)
-        elif path == "/api/files/cleanup-preview":
+            return True
+        if path == "/api/files/cleanup-preview":
             from sios.ui.files_api import preview_folder_cleanup
 
             raw_dir = data.get("dir") if "dir" in data else data.get("folder")
@@ -2970,7 +3025,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 raw_dir=(str(raw_dir) if raw_dir is not None else None),
             )
             self._send_json(status, payload)
-        elif path == "/api/files/cleanup-apply":
+            return True
+        if path == "/api/files/cleanup-apply":
             from sios.ui.files_api import apply_folder_cleanup_gated
 
             raw_dir = data.get("dir") if "dir" in data else data.get("folder")
@@ -2983,7 +3039,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
-        elif path == "/api/files/cleanup-undo":
+            return True
+        if path == "/api/files/cleanup-undo":
             from sios.ui.files_api import undo_folder_cleanup_gated
 
             status, payload = undo_folder_cleanup_gated(
@@ -2995,7 +3052,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 confirmation_store=self.bridge.confirmation_store,
             )
             self._send_json(status, payload)
-        elif path == "/api/files/clean":
+            return True
+        if path == "/api/files/clean":
             from sios.ui.files_api import preview_folder_cleanup
 
             status, payload = preview_folder_cleanup(
@@ -3003,7 +3061,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 raw_dir=str(data.get("folder", str(self.bridge.base_dir))),
             )
             self._send_json(status, payload)
-        elif path == "/api/preview":
+            return True
+        if path == "/api/preview":
             from sios.core.preview import PlannedFileOp, build_file_preview
 
             raw_ops = data.get("ops") if isinstance(data.get("ops"), list) else []
@@ -3024,7 +3083,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 rewind_base_dir=self.bridge.base_dir,
             )
             self._send_json(200, {"ok": True, "preview": prev.to_dict()})
-        elif path == "/api/apps/create":
+            return True
+        if path == "/api/apps/create":
             status, payload = self.bridge.create_forged_app(
                 str(data.get("prompt", "")),
                 kind=str(data.get("kind", "web") or "web"),
@@ -3033,11 +3093,32 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 use_llm=bool(data.get("use_llm", False)),
             )
             self._send_json(status, payload)
-        elif path == "/api/app-maker":
+            return True
+        if path == "/api/app-maker":
             self._send_json(200, {"ok": True, "status": "scaffolded", "app": str(data.get("description", "Quick Note"))})
-        else:
-            self._send_json(404, {"error": "not_found"})
+            return True
+        return False
 
+    def do_POST(self) -> None:
+        if not self._check_origin_and_host():
+            self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+            return
+        if not self._check_session_token():
+            self._send_json(403, {"ok": False, "error": "missing_or_invalid_session_token"})
+            return
+        path = urlparse(self.path).path
+        data = self._read_json()
+        if data is None:
+            self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
+            return
+        if (
+            self._dispatch_feature_post(path, data)
+            or self._dispatch_core_chat_post(path, data)
+            or self._dispatch_workspace_rewind_post(path, data)
+            or self._dispatch_files_apps_post(path, data)
+        ):
+            return
+        self._send_json(404, {"error": "not_found"})
 
     def do_DELETE(self) -> None:
         if not self._check_origin_and_host():

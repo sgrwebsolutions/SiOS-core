@@ -679,3 +679,106 @@ html[data-warm-screen="true"] body {
   gap: 8px;
   margin-top: 12px;
 }
+
+/* Unified Ctrl+K Ask Anything Command Palette (ADR 0126) */
+.cc-palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 72px 16px 24px;
+  background: rgba(12, 16, 26, 0.56);
+  backdrop-filter: blur(10px);
+}
+.cc-palette-overlay[hidden] {
+  display: none !important;
+}
+.cc-palette-dialog {
+  width: min(640px, 100%);
+  max-height: min(72vh, 560px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 18px;
+  background: rgba(20, 25, 38, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+  color: #f4f7ff;
+}
+.cc-palette-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cc-palette-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 15px;
+  outline: none;
+}
+.cc-palette-input:focus {
+  border-color: rgba(130, 196, 255, 0.85);
+}
+.cc-palette-status {
+  font-size: 12px;
+  color: rgba(226, 234, 255, 0.78);
+}
+.cc-palette-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 400px;
+}
+.cc-palette-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cc-palette-item:hover,
+.cc-palette-item.selected {
+  background: rgba(122, 184, 255, 0.2);
+  border-color: rgba(145, 204, 255, 0.5);
+}
+.cc-palette-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cc-palette-item-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+}
+.cc-palette-item-sub {
+  font-size: 12px;
+  color: rgba(218, 228, 250, 0.76);
+}
+.cc-palette-kind {
+  flex: 0 0 auto;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #dce9ff;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

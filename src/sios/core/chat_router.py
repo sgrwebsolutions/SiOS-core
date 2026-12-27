@@ -2245,6 +2245,34 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_command_palette(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route read-only Command Palette ('find action ...', 'search commands ...', 'open command palette') asks (ADR 0126)."""
+    m = re.match(
+        r"^(?:find\s+(?:an?\s+)?(?:action|command)s?|search\s+(?:for\s+)?(?:action|command)s?)\s*(.*)$",
+        text.strip(),
+        re.I,
+    )
+    open_palette = bool(re.search(r"\b(?:open\s+(?:the\s+)?)?command\s+palette\b", low))
+    if not m and not open_palette:
+        return None
+    from sios.core.command_palette import search_palette
+
+    q = m.group(1).strip(" ?.!\"") if m else ""
+    res = search_palette(query=q, limit=8, sios_home=base_dir)
+    titles = [str(it.get("title") or "") for it in (res.get("items") or [])[:4]]
+    if titles:
+        prefix = f"Top actions for '{q}': " if q else "Command Palette ready — top actions: "
+        reply = prefix + "; ".join(titles) + ". Press Ctrl+K anytime to launch."
+    else:
+        reply = f"No actions matched '{q}'. Press Ctrl+K to browse all SiOS capabilities."
+    return _result(
+        reply,
+        "command_palette_search",
+        "health",
+        {"read_only": True, "mutated": False, **res},
+    )
+
+
 def _route_smart_home_hub(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route 'What do you want to do today?' hub and Hybrid Assist preview asks (ADR 0125)."""
     m_assist = re.match(r"^(?:hybrid\s+assist|assist\s+me\s+with|help\s+assist)\s+(.+)$", text.strip(), re.I)
@@ -2391,6 +2419,7 @@ RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_compound_orchestrator,
+    _route_command_palette,
     _route_smart_home_hub,
     _route_perf_diet,
     _route_safe_recovery,

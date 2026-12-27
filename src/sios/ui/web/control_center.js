@@ -3509,6 +3509,7 @@
 
   document.querySelectorAll(".cc-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (typeof closePalette === "function") closePalette();
       const target = btn.getAttribute("data-cc-tab");
       if (target) setTab(target);
     });
@@ -3676,16 +3677,26 @@
   const cleanupUndoBtn = $("cc-cleanup-undo-btn");
   if (cleanupUndoBtn) cleanupUndoBtn.addEventListener("click", runCleanupUndo);
 
-  // Keyboard shortcuts: Ctrl+K / Cmd+K toggles drawer; Esc closes
+  // Keyboard shortcuts: Ctrl+K / Cmd+K toggles Ask Anything Command Palette (ADR 0126); Esc closes cleanly
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      setOpen(!isOpen);
+      if (paletteOpen) {
+        closePalette();
+      } else {
+        openPalette();
+        if (!isOpen) setOpen(true);
+      }
       return;
     }
     if (e.key === "Escape" && activeConfirm) {
       e.preventDefault();
       cancelActiveConfirm();
+      return;
+    }
+    if (e.key === "Escape" && paletteOpen) {
+      e.preventDefault();
+      closePalette();
       return;
     }
     if (e.key === "Escape" && isOpen) {
@@ -9495,5 +9506,179 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // --- Unified Ctrl+K "Ask Anything" Command Palette (ADR 0126) ---
+  let paletteOpen = false;
+  let paletteItems = [];
+  let paletteSelectedIdx = 0;
+  let paletteDebounce = null;
+  let paletteReqSeq = 0;
+
+  const paletteOverlay = $("cc-palette-overlay");
+  const paletteInput = $("cc-palette-input");
+  const paletteResults = $("cc-palette-results");
+  const paletteStatus = $("cc-palette-status");
+  const paletteCloseBtn = $("cc-palette-close");
+  const paletteOpenBtn = $("btn-command-palette");
+
+  const updatePaletteSelection = () => {
+    if (!paletteResults) return;
+    const btns = paletteResults.querySelectorAll(".cc-palette-item");
+    btns.forEach((btn, idx) => {
+      const sel = idx === paletteSelectedIdx;
+      btn.classList.toggle("selected", sel);
+      btn.setAttribute("aria-selected", sel ? "true" : "false");
+    });
+  };
+
+  const executePaletteItem = async (item) => {
+    if (!item) return;
+    try {
+      await fetchJson("/api/palette/pick", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          item_id: String(item.id || ""),
+          title: String(item.title || ""),
+          prompt: String(item.prompt || ""),
+        }),
+      });
+    } catch (_err) {
+      // Non-blocking recency update
+    }
+    closePalette();
+    if (item.kind === "mode" && item.mode) {
+      const modeBtn = document.querySelector('.mode-pill-btn[data-interface-mode="' + String(item.mode) + '"]');
+      if (modeBtn) modeBtn.click();
+      return;
+    }
+    if (item.prompt) {
+      const chatIn = $("chat-input");
+      const chatForm = $("chat-form");
+      if (chatIn && chatForm) {
+        if (isOpen) setOpen(false);
+        chatIn.value = String(item.prompt);
+        chatForm.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        return;
+      }
+    }
+    if (item.tab) {
+      openTab(String(item.tab));
+    }
+  };
+
+  const renderPaletteResults = (items, query) => {
+    if (!paletteResults) return;
+    while (paletteResults.firstChild) paletteResults.removeChild(paletteResults.firstChild);
+    paletteItems = Array.isArray(items) ? items : [];
+    paletteSelectedIdx = 0;
+
+    if (paletteStatus) {
+      paletteStatus.textContent = paletteItems.length
+        ? (query ? "Showing " + paletteItems.length + " matching actions for \"" + query + "\"" : "Personalized & top SiOS actions (" + paletteItems.length + ")")
+        : "No matching actions found. Try another keyword like pdf, zip, undo, battery, or game.";
+    }
+
+    paletteItems.forEach((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cc-palette-item" + (idx === 0 ? " selected" : "");
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", idx === 0 ? "true" : "false");
+      btn.setAttribute("data-palette-id", String(item.id || ""));
+
+      const main = document.createElement("span");
+      main.className = "cc-palette-item-main";
+      const titleEl = document.createElement("span");
+      titleEl.className = "cc-palette-item-title";
+      titleEl.textContent = String(item.title || "");
+      const subEl = document.createElement("span");
+      subEl.className = "cc-palette-item-sub";
+      subEl.textContent = String(item.subtitle || "");
+      main.appendChild(titleEl);
+      main.appendChild(subEl);
+
+      const kindEl = document.createElement("span");
+      kindEl.className = "cc-palette-kind";
+      kindEl.textContent = String(item.kind || "action");
+
+      btn.appendChild(main);
+      btn.appendChild(kindEl);
+      btn.addEventListener("click", () => executePaletteItem(item));
+      paletteResults.appendChild(btn);
+    });
+  };
+
+  const runPaletteSearch = async (query) => {
+    const seq = ++paletteReqSeq;
+    const q = String(query || "").trim();
+    if (paletteStatus) paletteStatus.textContent = "Searching...";
+    try {
+      const url = "/api/palette/search?q=" + encodeURIComponent(q) + "&limit=12";
+      const data = await fetchJson(url);
+      if (seq !== paletteReqSeq) return;
+      renderPaletteResults(data.items || [], q);
+    } catch (err) {
+      if (seq !== paletteReqSeq) return;
+      if (paletteStatus) {
+        paletteStatus.textContent = "Search failed: " + String((err && err.message) || err);
+      }
+    }
+  };
+
+  function openPalette() {
+    if (!paletteOverlay) return;
+    paletteOpen = true;
+    paletteOverlay.hidden = false;
+    if (paletteOpenBtn) paletteOpenBtn.setAttribute("aria-expanded", "true");
+    if (paletteInput) {
+      paletteInput.value = "";
+      paletteInput.focus();
+    }
+    runPaletteSearch("");
+  }
+
+  function closePalette() {
+    if (!paletteOverlay) return;
+    paletteOpen = false;
+    paletteOverlay.hidden = true;
+    if (paletteOpenBtn) paletteOpenBtn.setAttribute("aria-expanded", "false");
+  }
+
+  if (paletteOpenBtn) {
+    paletteOpenBtn.addEventListener("click", () => {
+      if (paletteOpen) closePalette();
+      else openPalette();
+    });
+  }
+  if (paletteCloseBtn) {
+    paletteCloseBtn.addEventListener("click", () => closePalette());
+  }
+  if (paletteOverlay) {
+    paletteOverlay.addEventListener("click", (e) => {
+      if (e.target === paletteOverlay) closePalette();
+    });
+  }
+  if (paletteInput) {
+    paletteInput.addEventListener("input", () => {
+      if (paletteDebounce) clearTimeout(paletteDebounce);
+      const q = paletteInput.value;
+      paletteDebounce = setTimeout(() => runPaletteSearch(q), 60);
+    });
+    paletteInput.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" && paletteItems.length) {
+        e.preventDefault();
+        paletteSelectedIdx = (paletteSelectedIdx + 1) % paletteItems.length;
+        updatePaletteSelection();
+      } else if (e.key === "ArrowUp" && paletteItems.length) {
+        e.preventDefault();
+        paletteSelectedIdx = (paletteSelectedIdx - 1 + paletteItems.length) % paletteItems.length;
+        updatePaletteSelection();
+      } else if (e.key === "Enter" && paletteItems.length) {
+        e.preventDefault();
+        executePaletteItem(paletteItems[paletteSelectedIdx]);
+      }
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

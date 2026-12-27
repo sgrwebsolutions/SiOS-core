@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "command_palette",
+        "label": "Ask Anything Command Palette",
+        "category": "health",
+        "mode": "read_only",
+        "description": "Instant local fuzzy search across every SiOS capability, pinned app, saved moment, quick action, note, mode, and tab.",
+        "example": "find action pdf",
+        "cli_hint": "sios find-action pdf",
+    },
+    {
         "id": "smart_home_hub",
         "label": "Today Hub & Hybrid Assist",
         "category": "health",
@@ -278,6 +287,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "archive_extract",
         re.compile(
             r"\b(?:extract|unzip|untar|unpack|zip\s+up|compress)\s+(?:my\s+|the\s+|a\s+)?[a-z0-9_.\-/]+",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "command_palette",
+        re.compile(
+            r"\b(?:find\s+(?:an?\s+)?(?:action|command)s?|search\s+(?:for\s+)?(?:action|command)s?|open\s+(?:the\s+)?command\s+palette|command\s+palette)\b",
             re.IGNORECASE,
         ),
     ),
@@ -565,6 +581,24 @@ def _run_readonly_capability(
         data = get_phrasebook(base_dir=base)
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
+        return summary, data
+
+    if cap_id == "command_palette":
+        from sios.core.command_palette import search_palette
+
+        q = re.sub(
+            r"^.*?(?:find\s+(?:an?\s+)?(?:action|command)s?|search\s+(?:for\s+)?(?:action|command)s?|open\s+(?:the\s+)?command\s+palette|command\s+palette)\s*",
+            "",
+            clause,
+            flags=re.IGNORECASE,
+        ).strip(" ?.!\"")
+        data = search_palette(query=q, limit=8, sios_home=base)
+        top_titles = [str(it.get("title") or "") for it in (data.get("items") or [])[:4]]
+        summary = (
+            f"Found {data.get('count', 0)} matching SiOS actions: " + ", ".join(top_titles) + "."
+            if top_titles
+            else "No matching SiOS actions found for that query."
+        )
         return summary, data
 
     if cap_id == "smart_home_hub":

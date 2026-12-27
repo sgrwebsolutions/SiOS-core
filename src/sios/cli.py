@@ -1168,6 +1168,25 @@ def cmd_today(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_find_action(args: argparse.Namespace) -> int:
+    """Search the unified local 'Ask Anything' Command Palette (ADR 0126)."""
+    from sios.core.command_palette import search_palette
+
+    query = " ".join(getattr(args, "query", []) or []).strip()
+    limit = int(getattr(args, "limit", 12) or 12)
+    res = search_palette(query=query, limit=limit)
+    if bool(getattr(args, "json", False)):
+        print(json.dumps(res, indent=2, sort_keys=True))
+    else:
+        items = res.get("items") or []
+        if not items:
+            print("No matching SiOS actions found.")
+            return 0
+        for item in items:
+            print(f"- [{item.get('kind', 'action')}] {item.get('title', '')} — {item.get('subtitle', '')}")
+    return 0
+
+
 def cmd_assist(args: argparse.Namespace) -> int:
     """Run Hybrid/Manual-mode 'Is this what you wanted to do?' preview assist (ADR 0125)."""
     from sios.core.smart_home_hub import suggest_hybrid_assist
@@ -3151,6 +3170,12 @@ def _register_smart_home_subparsers(sub: argparse._SubParsersAction[argparse.Arg
     p_assist.add_argument("--mode", default="hybrid", choices=["hybrid", "manual", "talk"])
     p_assist.add_argument("--json", action="store_true")
     p_assist.set_defaults(func=cmd_assist)
+
+    p_find = sub.add_parser("find-action", help="Search all SiOS capabilities, apps, moments, quick actions, and notes")
+    p_find.add_argument("query", nargs="*", help="Plain-English search query (optional)")
+    p_find.add_argument("--limit", type=int, default=12, help="Max results to return")
+    p_find.add_argument("--json", action="store_true")
+    p_find.set_defaults(func=cmd_find_action)
 
 
 def _register_continuity_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
