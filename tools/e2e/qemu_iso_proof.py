@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reusable automated QEMU ISO install-to-desktop proof for SiOS (ADR 0099).
+"""Reusable automated QEMU ISO install-to-desktop proof for SiOS (ADR 0099 / ADR 0123).
 
 Boots a built SiOS live ISO in QEMU, verifies live networking + apt-update,
 installs SiOS onto a fresh virtual disk via authenticated sios-priv-helper,
@@ -9,7 +9,9 @@ reboots from the installed disk ONLY (no ISO attached), and verifies:
   3. /etc/sios-live-iso marker was removed on the installed system
   4. install-disk is refused on the installed system (non-zero exit code)
   5. Breath desktop processes (labwc / sios ui) start on tty1
-  6. Optional QEMU screendump PNG is captured
+  6. verify_protected_core() reports healthy=True (0 mismatches, 0 missing)
+  7. Upgrade 47-48 live CLI & core features (chain, apps-ready, app-plan, checkup, 14-subsystem rewind_hub)
+  8. Optional QEMU screendump PNG is captured after desktop renders
 
 Usage:
   python3 tools/e2e/qemu_iso_proof.py --iso path/to/sios.iso [--screenshot out.png]
@@ -166,6 +168,83 @@ def login_ttyS0(sc: SerialClient, mon: Path, password: str) -> None:
     raise RuntimeError("Failed to log in on ttyS0 as sios")
 
 
+def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
+    """Verify protected core manifest and Upgrade 47-48 features on the installed OS."""
+    import base64
+
+    probe_src = (
+        "import json, subprocess\n"
+        "from sios.ui.perf_recovery_api import verify_protected_core\n"
+        "from sios.core.rewind_hub import VALID_REWIND_SOURCES, list_rewind_timeline\n"
+        "core = verify_protected_core()\n"
+        "rw = list_rewind_timeline()\n"
+        "def run_j(args):\n"
+        "    p = subprocess.run(['sios', *args], capture_output=True, text=True, timeout=30)\n"
+        "    data = json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else None\n"
+        "    return {'rc': p.returncode, 'data': data, 'err': p.stderr[:200]}\n"
+        "ch = run_j(['chain', '--capabilities', '--json'])\n"
+        "ar = run_j(['apps-ready', '--json'])\n"
+        "ap = run_j(['app-plan', 'VLC', '--json'])\n"
+        "ck = run_j(['checkup', '--json'])\n"
+        "res = {\n"
+        "    'core_healthy': bool(core.get('healthy')),\n"
+        "    'core_files_checked': int(core.get('files_checked', 0)),\n"
+        "    'core_mismatches': len(core.get('mismatches', [])),\n"
+        "    'core_missing': len(core.get('missing_files', [])),\n"
+        "    'rewind_sources': len(VALID_REWIND_SOURCES),\n"
+        "    'rewind_ok': bool(rw.get('ok')),\n"
+        "    'chain_ok': bool((ch['data'] or {}).get('ok')),\n"
+        "    'chain_capabilities': int((ch['data'] or {}).get('count', 0)),\n"
+        "    'apps_ready_ok': bool((ar['data'] or {}).get('ok')),\n"
+        "    'apps_ready_count': len((ar['data'] or {}).get('apps', [])),\n"
+        "    'app_plan_vlc_ok': bool((ap['data'] or {}).get('ok')) and (ap['data'] or {}).get('display_name') == 'VLC Media Player',\n"
+        "    'app_plan_vlc_status': (ap['data'] or {}).get('status', ''),\n"
+        "    'checkup_ok': bool((ck['data'] or {}).get('ok')) and bool((ck['data'] or {}).get('read_only')),\n"
+        "    'checkup_pillars': len((ck['data'] or {}).get('pillars', [])),\n"
+        "}\n"
+        "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
+    )
+    b64 = base64.b64encode(probe_src.encode("utf-8")).decode("ascii")
+    cmd = (
+        f"echo '{b64}' | base64 -d > /tmp/_sios_probe.py && "
+        'PYTHONPATH=/opt/sios/src python3 /tmp/_sios_probe.py; rm -f /tmp/_sios_probe.py; echo "__FEAT""_DONE__"\n'
+    )
+    sc.send(cmd)
+    out = sc.read_until(["__FEAT_DONE__"], timeout=90)
+    start_tag = "__FEAT_JSON_START__"
+    end_tag = "__FEAT_JSON_END__"
+    if start_tag in out and end_tag in out:
+        payload = out.rsplit(start_tag, 1)[1].split(end_tag, 1)[0].strip()
+        return json.loads(payload)
+    return {"error": "feature_probe_failed", "tail": out[-600:]}
+
+
+def _capture_desktop_screenshot(mon: Path, workdir: Path, screenshot: Path) -> tuple[str, int]:
+    """Poll QEMU screendump until Breath GTK4 desktop renders (PNG > 8000 bytes)."""
+    ppm = workdir / "installed_desktop.ppm"
+    screenshot.parent.mkdir(parents=True, exist_ok=True)
+    has_convert = bool(shutil.which("convert")) and screenshot.suffix.lower() == ".png"
+    last_size = 0
+    for attempt in range(1, 13):
+        mon_cmd(str(mon), f"screendump {ppm}", wait=1.2)
+        if has_convert:
+            subprocess.run(["convert", str(ppm), str(screenshot)], check=True)
+            last_size = screenshot.stat().st_size
+            print(f"Screenshot poll #{attempt}: {last_size} bytes", flush=True)
+            if last_size > 8000:
+                time.sleep(3)
+                mon_cmd(str(mon), f"screendump {ppm}", wait=1.2)
+                subprocess.run(["convert", str(ppm), str(screenshot)], check=True)
+                last_size = screenshot.stat().st_size
+                return str(screenshot), last_size
+        elif ppm.is_file():
+            shutil.copy2(ppm, screenshot)
+            last_size = screenshot.stat().st_size
+            return str(screenshot), last_size
+        time.sleep(5)
+    return str(screenshot), last_size
+
+
 def run_live_install_phase(
     *,
     iso: Path,
@@ -220,12 +299,14 @@ def run_live_install_phase(
         inst_cmd = (
             f"printf '%s\\n' '{password}' | sudo -S /usr/local/libexec/sios-priv-helper install-disk "
             "--choice replace --target-disk /dev/vda --real "
-            "--i-understand-this-will-modify-disks --confirm-replace; "
-            'echo "INSTALL_RC=$?"; echo "__INST""ALL_DONE__"\n'
+            "--i-understand-this-will-modify-disks --confirm-replace "
+            '--extra-cmdline "console=tty0 console=ttyS0,115200n8"; '
+            'echo "INSTALL_RC=$?"; sync; echo "__INST""ALL_DONE__"\n'
         )
         sc.send(inst_cmd)
         inst_out = sc.read_until(["__INSTALL_DONE__"], timeout=float(install_timeout))
         install_ok = "INSTALL_RC=0" in inst_out
+        time.sleep(1.5)
         sc.close()
         mon_cmd(str(mon), "quit")
         if not install_ok:
@@ -252,7 +333,7 @@ def run_installed_boot_phase(
     cpus: int,
     boot_timeout: int,
 ) -> dict[str, Any]:
-    """Phase 4: boot ONLY from installed disk, verify ownership/net/marker/refusal/desktop."""
+    """Phase 4: boot ONLY from installed disk, verify OS, protected core, U47-48 features, desktop."""
     mon = workdir / "installed-mon.sock"
     ser = workdir / "installed-ser.sock"
     for sock in (mon, ser):
@@ -284,7 +365,7 @@ def run_installed_boot_phase(
             ps_out = sc.read_until(["__PS_DONE__"], timeout=15)
             if "labwc" in ps_out or "sios ui" in ps_out:
                 desktop_started = True
-                time.sleep(8)
+                time.sleep(5)
                 break
             time.sleep(5)
 
@@ -299,30 +380,26 @@ def run_installed_boot_phase(
         sc.send(verify_cmds)
         v_out = sc.read_until(["__VERIFY_DONE__"], timeout=45)
 
+        features = _run_installed_feature_checks(sc)
+
         screenshot_saved = ""
+        screenshot_bytes = 0
         if screenshot is not None:
-            ppm = workdir / "installed_desktop.ppm"
-            mon_cmd(str(mon), f"screendump {ppm}", wait=1.5)
-            screenshot.parent.mkdir(parents=True, exist_ok=True)
-            if shutil.which("convert") and screenshot.suffix.lower() == ".png":
-                subprocess.run(["convert", str(ppm), str(screenshot)], check=True)
-                screenshot_saved = str(screenshot)
-            elif ppm.is_file():
-                shutil.copy2(ppm, screenshot)
-                screenshot_saved = str(screenshot)
+            screenshot_saved, screenshot_bytes = _capture_desktop_screenshot(mon, workdir, screenshot)
 
         sc.close()
         mon_cmd(str(mon), "quit")
 
-        checks = {
+        return {
             "home_ownership_ok": "sios:sios 700 /home/sios" in v_out,
             "network_manager_active": "active" in v_out,
             "live_marker_removed": "LIVE_MARKER_REMOVED" in v_out,
             "install_disk_refused": "INSTALL_DISK_RC=0" not in v_out and "INSTALL_DISK_RC=" in v_out,
             "desktop_started": desktop_started,
             "screenshot": screenshot_saved,
+            "screenshot_bytes": screenshot_bytes,
+            "features": features,
         }
-        return checks
     finally:
         try:
             qemu.wait(timeout=15)
@@ -334,7 +411,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Automated QEMU live-ISO install-to-desktop proof for SiOS.")
     p.add_argument("--iso", required=True, type=Path, help="Path to the built SiOS live ISO")
     p.add_argument("--workdir", type=Path, default=None, help="Working directory (default: unique mkdtemp)")
-    p.add_argument("--disk-size", default="10G", help="Virtual disk size (default: 10G)")
+    p.add_argument("--disk", type=Path, default=None, help="Path for installed qcow2 disk (default: workdir/installed.qcow2)")
+    p.add_argument("--disk-size", default="50G", help="Virtual disk size, sparse qcow2 (default: 50G)")
     p.add_argument("--password", default="sios1234", help="Ephemeral VM password for the proof run")
     p.add_argument("--screenshot", type=Path, default=None, help="Optional output path for installed desktop PNG")
     p.add_argument("--keep-disk", action="store_true", help="Keep the installed qcow2 disk after proof")
@@ -358,7 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     created_temp = args.workdir is None
     workdir = args.workdir or Path(tempfile.mkdtemp(prefix="sios-qemu-proof-"))
     workdir.mkdir(parents=True, exist_ok=True)
-    disk = workdir / "installed.qcow2"
+    disk = args.disk or (workdir / "installed.qcow2")
     try:
         live_res = run_live_install_phase(
             iso=args.iso,
@@ -380,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
             cpus=args.cpus,
             boot_timeout=args.boot_timeout,
         )
-        report = {"ok": True, "live": live_res, "installed": boot_res}
+        feat = boot_res.get("features") or {}
         all_ok = all([
             live_res["live_nm_active"],
             live_res["install_ok"],
@@ -389,8 +467,17 @@ def main(argv: list[str] | None = None) -> int:
             boot_res["live_marker_removed"],
             boot_res["install_disk_refused"],
             boot_res["desktop_started"],
+            bool(feat.get("core_healthy")),
+            feat.get("core_mismatches") == 0,
+            feat.get("core_missing") == 0,
+            feat.get("rewind_sources") == 14,
+            bool(feat.get("rewind_ok")),
+            bool(feat.get("chain_ok")),
+            bool(feat.get("apps_ready_ok")),
+            bool(feat.get("app_plan_vlc_ok")),
+            bool(feat.get("checkup_ok")),
         ])
-        report["ok"] = all_ok
+        report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)
         return 0 if all_ok else 1
     finally:
