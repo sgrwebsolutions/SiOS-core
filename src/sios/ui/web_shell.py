@@ -1329,6 +1329,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_habits_catchup_get(path)
             or self._handle_privacy_import_get(path)
             or self._handle_rewind_welcome_get(path)
+            or self._handle_guardian_forge_get(path, query)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1557,6 +1558,54 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = post_ready_check_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_guardian_forge_get(self, path: str, query: dict[str, list[str]]) -> bool:
+        if path == "/api/minitools":
+            from sios.ui.guardian_forge_api import get_minitools_api
+
+            status, payload = get_minitools_api(self.bridge.base_dir, query)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_guardian_forge_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/guardian/check":
+            from sios.ui.guardian_forge_api import post_guardian_check_api
+
+            status, payload = post_guardian_check_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/guardian/quarantine":
+            from sios.ui.guardian_forge_api import post_guardian_quarantine_api
+
+            status, payload = post_guardian_quarantine_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/guardian/restore":
+            from sios.ui.guardian_forge_api import post_guardian_restore_api
+
+            status, payload = post_guardian_restore_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/minitools/create":
+            from sios.ui.guardian_forge_api import post_minitools_create_api
+
+            status, payload = post_minitools_create_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/minitools/delete":
+            from sios.ui.guardian_forge_api import post_minitools_delete_api
+
+            status, payload = post_minitools_delete_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2186,6 +2235,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_profiles_access_post(path, data)
             or self._handle_privacy_import_post(path, data)
             or self._handle_rewind_welcome_post(path, data)
+            or self._handle_guardian_forge_post(path, data)
             or self._handle_importer_comfort_post(path, data)
             or self._handle_personal_trust_post(path, data)
             or self._handle_quick_journal_post(path, data)

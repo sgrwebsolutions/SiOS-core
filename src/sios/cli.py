@@ -772,6 +772,110 @@ def cmd_rewind_hub(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check_download(args: argparse.Namespace) -> int:
+    """Download Guardian — plain-English file safety inspector & reversible quarantine (ADR 0111)."""
+    from sios.core.download_guardian import (
+        inspect_download,
+        quarantine_download,
+        restore_quarantined,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    if bool(getattr(args, "restore", False)):
+        batch_id = getattr(args, "batch_id", None)
+        res = restore_quarantined(batch_id)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(res.get("message") or res.get("error") or str(res))
+        return 0 if res.get("ok") else 1
+
+    target = getattr(args, "path", None)
+    if not target:
+        err = {"ok": False, "error": "Provide a file path to inspect, or pass --restore."}
+        _print(json.dumps(err, indent=2) if as_json else err["error"])
+        return 1
+
+    res = inspect_download(target)
+    if not res.get("ok"):
+        _print(json.dumps(res, indent=2) if as_json else str(res.get("error") or "Inspection failed."))
+        return 1
+
+    if bool(getattr(args, "quarantine", False)):
+        qres = quarantine_download(str(res.get("confirm_token") or ""))
+        combined = {"inspection": res, "quarantine": qres, "ok": bool(qres.get("ok"))}
+        if as_json:
+            _print(json.dumps(combined, indent=2))
+        else:
+            _print(f"[{res['verdict']}] {res['explanation']}")
+            _print(qres.get("message") or qres.get("error") or "")
+        return 0 if qres.get("ok") else 1
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+    else:
+        _print(f"[{res['verdict']}] {res['filename']} ({res['detected_label']})")
+        _print(res["explanation"])
+        for step in res.get("next_steps") or []:
+            _print(f"  - {step}")
+    return 0
+
+
+def cmd_minitool(args: argparse.Namespace) -> int:
+    """Offline Mini-Tool Maker — create, list, or delete sandboxed single-file mini-apps (ADR 0111)."""
+    from sios.core.mini_tool_forge import (
+        create_mini_tool,
+        delete_mini_tool,
+        list_mini_tools,
+        request_delete_mini_tool,
+    )
+
+    action = str(getattr(args, "action", None) or "list").strip().lower()
+    rest = list(getattr(args, "target", None) or [])
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "create":
+        req = " ".join(rest).strip()
+        res = create_mini_tool(req)
+        if as_json:
+            _print(json.dumps({k: v for k, v in res.items() if k != "html"}, indent=2))
+        else:
+            _print(res.get("message") or res.get("error") or str(res))
+        return 0 if res.get("ok") else 1
+
+    if action == "delete":
+        tool_id = rest[0].strip() if rest else ""
+        if not tool_id:
+            err = {"ok": False, "error": "Provide a mini-tool id to delete."}
+            _print(json.dumps(err, indent=2) if as_json else err["error"])
+            return 1
+        step1 = request_delete_mini_tool(tool_id)
+        if not step1.get("ok"):
+            _print(json.dumps(step1, indent=2) if as_json else str(step1.get("error")))
+            return 1
+        if bool(getattr(args, "confirm", False)):
+            res = delete_mini_tool(tool_id, str(step1["confirm_token"]))
+            _print(json.dumps(res, indent=2) if as_json else (res.get("message") or res.get("error") or ""))
+            return 0 if res.get("ok") else 1
+        if as_json:
+            _print(json.dumps(step1, indent=2))
+        else:
+            _print(f"Pass --confirm to delete mini-tool '{tool_id}'.")
+        return 0
+
+    res = list_mini_tools()
+    if as_json:
+        _print(json.dumps(res, indent=2))
+    else:
+        tools = res.get("tools") or []
+        if not tools:
+            _print("No offline mini-tools saved yet. Try: sios minitool create pomodoro timer")
+        else:
+            for t in tools:
+                _print(f"- {t['tool_id']}: {t['title']} ({t['template_label']})")
+    return 0
+
+
 def cmd_welcome(args: argparse.Namespace) -> int:
     """15-Second 'Meet SiOS' Guided Welcome (ADR 0110, lazy-imported)."""
     from sios.core.guided_welcome import (
@@ -2244,6 +2348,21 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_comfort.add_argument("value", nargs="?", help="quiet, balanced or turbo")
     p_comfort.add_argument("--json", action="store_true", help="Show the detailed measurements")
     p_comfort.set_defaults(func=cmd_comfort)
+
+    p_chk = sub.add_parser("check-download", help="Inspect a downloaded file for spoofing/zip-slip or quarantine/restore it")
+    p_chk.add_argument("path", nargs="?", help="File path inside Downloads, Desktop, Documents, Pictures, Music, or Videos")
+    p_chk.add_argument("--quarantine", action="store_true", help="Move inspected file to reversible quarantine (0o600)")
+    p_chk.add_argument("--restore", action="store_true", help="Restore the latest (or --batch-id) quarantined file")
+    p_chk.add_argument("--batch-id", help="Optional quarantine batch id to restore")
+    p_chk.add_argument("--json", action="store_true")
+    p_chk.set_defaults(func=cmd_check_download)
+
+    p_mt = sub.add_parser("minitool", help="Offline Mini-Tool Maker: list, create, or delete sandboxed mini-apps")
+    p_mt.add_argument("action", nargs="?", choices=["list", "create", "delete"], default="list")
+    p_mt.add_argument("target", nargs="*", help="Mini-tool request text (for create) or tool id (for delete)")
+    p_mt.add_argument("--confirm", action="store_true", help="Confirm deletion of a mini-tool")
+    p_mt.add_argument("--json", action="store_true")
+    p_mt.set_defaults(func=cmd_minitool)
 
 
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")

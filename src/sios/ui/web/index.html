@@ -809,6 +809,41 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-oldos-preview-box"><p class="cc-empty">Enter an old-OS user folder to preview eligible files without copying anything.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-guardian-forge-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Download Guardian &amp; Mini-Tool Maker</h3>
+          <span class="badge on" id="cc-guardian-badge">OFFLINE SAFE</span>
+        </div>
+        <p class="cc-meta">Inspect downloads inside your 6 standard folders for magic-byte spoofing or zip-slip without extracting or running them, or build an offline sandboxed mini-tool in one sentence.</p>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-guardian-path-input" class="cc-input" type="text" placeholder="File inside Downloads, Desktop, Documents, Pictures, Music, or Videos" aria-label="Download file path to inspect" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-guardian-check-btn" class="glass-bar-submit">Check Download</button>
+            <button type="button" id="cc-guardian-quarantine-btn" class="mini-btn" hidden>Quarantine File</button>
+            <button type="button" id="cc-guardian-restore-btn" class="mini-btn">Restore Last Quarantined</button>
+          </div>
+          <div id="cc-guardian-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-guardian-result-box"><p class="cc-empty">Enter a file path above to inspect its real file type, SHA-256, and zip safety.</p></div>
+        <hr class="cc-divider">
+        <div class="cc-section-head">
+          <h4 class="cc-section-title">Offline Mini-Tool Maker</h4>
+          <span class="badge" id="cc-minitool-count-badge">0</span>
+        </div>
+        <p class="cc-meta">Ask for a Pomodoro timer, unit converter, expense splitter, packing checklist, or focus breathing timer. Runs offline inside a strict sandbox.</p>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-minitool-request-input" class="cc-input" type="text" placeholder="e.g. make me a pomodoro timer" aria-label="Mini-tool request" autocomplete="off">
+            <button type="button" id="cc-minitool-create-btn" class="glass-bar-submit">Make Mini-Tool</button>
+          </div>
+          <div id="cc-minitool-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-minitool-list"><p class="cc-empty">Open Privacy &amp; Kernel to load saved mini-tools.</p></div>
+        <div id="cc-minitool-preview-host" hidden></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="apps" aria-label="Local Apps" hidden>

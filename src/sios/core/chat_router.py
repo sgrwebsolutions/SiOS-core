@@ -1587,6 +1587,65 @@ def _route_rewind_hub_and_welcome(text: str, low: str, base_dir: Path) -> ChatRo
     return None
 
 
+def _route_guardian_and_minitools(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route Download Guardian & Offline Mini-Tool Maker intents (ADR 0111, read-only)."""
+    if re.search(
+        r"\bis\s+this\s+download\s+safe\b|\bcheck\s+(?:my\s+)?download\b|\bdownload\s+guardian\b|\bscan\s+(?:my\s+)?download\b",
+        low,
+    ):
+        from sios.core.download_guardian import inspect_download
+
+        m_path = re.search(r"((?:~|/)[^\s'\"]+)", text)
+        if m_path:
+            report = inspect_download(m_path.group(1), base_dir=base_dir)
+            if report.get("ok"):
+                reply = (
+                    f"Download Guardian ({report['verdict']}): {report['explanation']} "
+                    "Nothing was moved — open Privacy & Kernel or run 'sios check-download --quarantine' if you want to quarantine it."
+                )
+            else:
+                reply = f"Download Guardian: {report.get('error', 'Could not inspect that path.')} Nothing was changed."
+            return _result(
+                reply,
+                "download_guardian_check",
+                "privacy",
+                {"read_only": True, "mutated": False, "guardian": report},
+            )
+        reply = (
+            "Download Guardian checks files inside Downloads, Desktop, Documents, Pictures, Music, or Videos "
+            "for magic-byte spoofing and zip-slip without extracting or running them. "
+            "Open Privacy & Kernel or run 'sios check-download <path>'. Nothing was changed."
+        )
+        return _result(
+            reply,
+            "download_guardian_help",
+            "privacy",
+            {"read_only": True, "mutated": False},
+        )
+
+    if re.search(
+        r"\bmake\s+(?:me\s+)?(?:a|an)\s+(?:pomodoro\s+timer|unit\s+converter|expense\s+splitter|packing\s+checklist|focus\s+breathing\s+timer|breathing\s+timer|checklist)\b"
+        r"|\b(?:create|build)\s+(?:a|an)\s+(?:offline\s+)?mini[- ]?tool\b",
+        low,
+    ):
+        from sios.core.mini_tool_forge import detect_mini_tool_template
+
+        tpl_key, tpl_label = detect_mini_tool_template(text)
+        reply = (
+            f"Offline Mini-Tool Maker matched '{tpl_label}' ({tpl_key}). "
+            "Open Privacy & Kernel -> Mini-Tool Maker or run "
+            f"'sios minitool create {text}' to generate and preview it in a sandboxed frame. Nothing was changed."
+        )
+        return _result(
+            reply,
+            "mini_tool_maker_preview",
+            "privacy",
+            {"read_only": True, "mutated": False, "template": tpl_key, "template_label": tpl_label},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1595,6 +1654,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_recovery,
     _route_manual_helper,
     _route_human_shortcuts,
+    _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
     _route_habits_and_catchup,
     _route_storage_cleanup,

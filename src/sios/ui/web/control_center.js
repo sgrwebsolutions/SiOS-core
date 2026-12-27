@@ -3451,7 +3451,7 @@
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive()],
-    privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive()],
+    privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive()],
@@ -6612,6 +6612,288 @@
         await loadWelcomeLive();
       } catch (err) {
         setWelcomeStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  // --- Download Guardian & Offline Mini-Tool Maker (ADR 0111, lazy on Privacy & Kernel tab) ---
+  let guardianConfirmToken = "";
+  const miniToolPendingDeletes = Object.create(null);
+
+  function setGuardianStatus(text, isErr) {
+    const box = $("cc-guardian-status-msg");
+    if (!box) return;
+    if (!text) {
+      box.hidden = true;
+      box.textContent = "";
+      return;
+    }
+    box.hidden = false;
+    box.className = "cc-status-msg" + (isErr ? " err" : " ok");
+    box.textContent = String(text);
+  }
+
+  function setMiniToolStatus(text, isErr) {
+    const box = $("cc-minitool-status-msg");
+    if (!box) return;
+    if (!text) {
+      box.hidden = true;
+      box.textContent = "";
+      return;
+    }
+    box.hidden = false;
+    box.className = "cc-status-msg" + (isErr ? " err" : " ok");
+    box.textContent = String(text);
+  }
+
+  function renderGuardianResult(res) {
+    const box = $("cc-guardian-result-box");
+    const qBtn = $("cc-guardian-quarantine-btn");
+    if (!box) return;
+    box.textContent = "";
+    guardianConfirmToken = "";
+    if (qBtn) qBtn.hidden = true;
+
+    if (!res || !res.ok) {
+      box.appendChild(el("p", "cc-empty", String((res && res.error) || "Inspection refused.")));
+      return;
+    }
+
+    const card = el("div", "cc-item");
+    const head = el("div", "cc-item-head");
+    head.appendChild(el("strong", "", String(res.filename || "file")));
+    const v = String(res.verdict || "safe_document");
+    const tone = v === "warning_mismatch" ? "err" : v === "caution_installer" ? "warn" : "on";
+    head.appendChild(badge(v, tone));
+    card.appendChild(head);
+    card.appendChild(el("p", "cc-meta", String(res.explanation || "")));
+    card.appendChild(
+      el(
+        "p",
+        "cc-meta",
+        "Detected: " + String(res.detected_label || res.detected_kind || "unknown") +
+          " • SHA-256: " + String(res.sha256 || "").slice(0, 16) + "..."
+      )
+    );
+    const steps = Array.isArray(res.next_steps) ? res.next_steps : [];
+    if (steps.length) {
+      const ul = el("ul", "cc-list");
+      steps.forEach((s) => ul.appendChild(el("li", "cc-meta", String(s))));
+      card.appendChild(ul);
+    }
+    box.appendChild(card);
+
+    if (res.confirm_token && qBtn) {
+      guardianConfirmToken = String(res.confirm_token);
+      qBtn.hidden = false;
+    }
+  }
+
+  function renderMiniToolPreview(title, htmlDoc) {
+    const host = $("cc-minitool-preview-host");
+    if (!host) return;
+    host.textContent = "";
+    host.hidden = false;
+    const head = el("div", "cc-section-head");
+    head.appendChild(el("strong", "", "Sandboxed Preview: " + String(title || "Mini-Tool")));
+    const closeBtn = el("button", "mini-btn", "Close Preview");
+    closeBtn.type = "button";
+    closeBtn.addEventListener("click", () => {
+      host.textContent = "";
+      host.hidden = true;
+    });
+    head.appendChild(closeBtn);
+    host.appendChild(head);
+
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("title", "Sandboxed Mini-Tool Preview");
+    frame.style.width = "100%";
+    frame.style.height = "340px";
+    frame.style.border = "1px solid rgba(255,255,255,0.14)";
+    frame.style.borderRadius = "12px";
+    frame.srcdoc = String(htmlDoc || "");
+    host.appendChild(frame);
+  }
+
+  async function loadMiniToolsLive() {
+    const listEl = $("cc-minitool-list");
+    const countBadge = $("cc-minitool-count-badge");
+    if (!listEl) return;
+    try {
+      const data = await fetchJson("/api/minitools");
+      const tools = Array.isArray(data && data.tools) ? data.tools : [];
+      if (countBadge) countBadge.textContent = String(tools.length);
+      listEl.textContent = "";
+      if (!tools.length) {
+        listEl.appendChild(el("p", "cc-empty", "No offline mini-tools created yet."));
+        return;
+      }
+      tools.forEach((tool) => {
+        const tid = String(tool.tool_id || "");
+        const row = el("div", "cc-item");
+        const head = el("div", "cc-item-head");
+        head.appendChild(el("strong", "", String(tool.title || tid)));
+        head.appendChild(badge(String(tool.template_label || tool.template || "tool"), "on"));
+        row.appendChild(head);
+
+        const actions = el("div", "cc-actions-row");
+        const previewBtn = el("button", "mini-btn", "Preview");
+        previewBtn.type = "button";
+        previewBtn.addEventListener("click", async () => {
+          setMiniToolStatus("", false);
+          try {
+            const got = await fetchJson("/api/minitools?id=" + encodeURIComponent(tid));
+            if (got && got.ok && got.html) {
+              renderMiniToolPreview(tool.title || tid, got.html);
+            } else {
+              setMiniToolStatus(String((got && got.error) || "Could not load mini-tool."), true);
+            }
+          } catch (err) {
+            setMiniToolStatus(String(err && err.message ? err.message : err), true);
+          }
+        });
+        actions.appendChild(previewBtn);
+
+        const pendingTok = miniToolPendingDeletes[tid] || "";
+        const delBtn = el("button", "mini-btn", pendingTok ? "Confirm Delete" : "Delete");
+        delBtn.type = "button";
+        delBtn.addEventListener("click", async () => {
+          setMiniToolStatus("", false);
+          try {
+            const body = pendingTok ? { tool_id: tid, confirm_token: pendingTok } : { tool_id: tid };
+            const res = await fetchJson("/api/minitools/delete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+            });
+            if (res && res.needs_confirm && res.confirm_token) {
+              miniToolPendingDeletes[tid] = String(res.confirm_token);
+              setMiniToolStatus("Click 'Confirm Delete' to permanently remove this mini-tool.", false);
+              await loadMiniToolsLive();
+            } else if (res && res.deleted) {
+              delete miniToolPendingDeletes[tid];
+              setMiniToolStatus(String(res.message || "Deleted mini-tool."), false);
+              await loadMiniToolsLive();
+            } else {
+              delete miniToolPendingDeletes[tid];
+              setMiniToolStatus(String((res && res.error) || "Delete failed."), true);
+            }
+          } catch (err) {
+            delete miniToolPendingDeletes[tid];
+            setMiniToolStatus(String(err && err.message ? err.message : err), true);
+          }
+        });
+        actions.appendChild(delBtn);
+
+        row.appendChild(actions);
+        listEl.appendChild(row);
+      });
+    } catch (err) {
+      listEl.textContent = "";
+      listEl.appendChild(el("p", "cc-empty", String(err && err.message ? err.message : err)));
+    }
+  }
+
+  const guardianCheckBtn = $("cc-guardian-check-btn");
+  if (guardianCheckBtn) {
+    guardianCheckBtn.addEventListener("click", async () => {
+      setGuardianStatus("", false);
+      const inp = $("cc-guardian-path-input");
+      const rawPath = inp ? inp.value.trim() : "";
+      if (!rawPath) {
+        setGuardianStatus("Enter a file path inside your allowed folders first.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/guardian/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: rawPath }),
+        });
+        renderGuardianResult(res);
+        setGuardianStatus(
+          res && res.ok ? "Inspection complete (read-only)." : String((res && res.error) || "Refused."),
+          !(res && res.ok)
+        );
+      } catch (err) {
+        renderGuardianResult({ ok: false, error: String(err && err.message ? err.message : err) });
+        setGuardianStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const guardianQuarantineBtn = $("cc-guardian-quarantine-btn");
+  if (guardianQuarantineBtn) {
+    guardianQuarantineBtn.addEventListener("click", async () => {
+      if (!guardianConfirmToken) return;
+      setGuardianStatus("", false);
+      try {
+        const res = await fetchJson("/api/guardian/quarantine", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: guardianConfirmToken }),
+        });
+        guardianConfirmToken = "";
+        guardianQuarantineBtn.hidden = true;
+        setGuardianStatus(
+          String((res && (res.message || res.error)) || "Quarantined."),
+          !(res && res.ok)
+        );
+      } catch (err) {
+        setGuardianStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const guardianRestoreBtn = $("cc-guardian-restore-btn");
+  if (guardianRestoreBtn) {
+    guardianRestoreBtn.addEventListener("click", async () => {
+      setGuardianStatus("", false);
+      try {
+        const res = await fetchJson("/api/guardian/restore", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        setGuardianStatus(
+          String((res && (res.message || res.error)) || "Restored."),
+          !(res && res.ok)
+        );
+      } catch (err) {
+        setGuardianStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const miniToolCreateBtn = $("cc-minitool-create-btn");
+  if (miniToolCreateBtn) {
+    miniToolCreateBtn.addEventListener("click", async () => {
+      setMiniToolStatus("", false);
+      const inp = $("cc-minitool-request-input");
+      const req = inp ? inp.value.trim() : "";
+      if (!req) {
+        setMiniToolStatus("Describe a mini-tool (e.g. 'make me a pomodoro timer').", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/minitools/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ request: req }),
+        });
+        if (res && res.ok) {
+          if (inp) inp.value = "";
+          setMiniToolStatus(String(res.message || "Created mini-tool."), false);
+          if (res.html) {
+            renderMiniToolPreview((res.tool && res.tool.title) || req, res.html);
+          }
+          await loadMiniToolsLive();
+        } else {
+          setMiniToolStatus(String((res && res.error) || "Could not create mini-tool."), true);
+        }
+      } catch (err) {
+        setMiniToolStatus(String(err && err.message ? err.message : err), true);
       }
     });
   }
