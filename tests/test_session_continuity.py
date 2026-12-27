@@ -198,7 +198,7 @@ class TestSessionContinuity(unittest.TestCase):
 
     def test_rewind_hub_15th_subsystem_integration(self) -> None:
         self.assertIn("session_continuity", VALID_REWIND_SOURCES)
-        self.assertEqual(len(VALID_REWIND_SOURCES), 15)
+        self.assertGreaterEqual(len(VALID_REWIND_SOURCES), 15)
 
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

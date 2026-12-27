@@ -38,6 +38,25 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Plain-English synonyms, starter prompts, Control Center tabs, and base priority
 # for each human_orchestrator capability.
 _CAPABILITY_META: dict[str, dict[str, Any]] = {
+    "trust_center": {
+        "title": "Trust & Privacy Proof Center + Offline Lockdown",
+        "prompt": "show trust proof",
+        "tab": "privacy",
+        "priority": 18,
+        "keywords": [
+            "trust",
+            "trust proof",
+            "privacy proof",
+            "prove my privacy",
+            "offline lockdown",
+            "lockdown",
+            "sha256",
+            "permissions",
+            "0o600",
+            "secret hygiene",
+            "core integrity",
+        ],
+    },
     "personal_recipes": {
         "title": "Personal Plain-English Recipes & Workflows",
         "prompt": "show personal recipes",

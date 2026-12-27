@@ -2450,6 +2450,44 @@ def cmd_run_recipe(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_trust_proof(args: argparse.Namespace) -> int:
+    """Run verifiable local Trust & Privacy Proof checks (ADR 0128)."""
+    from sios.core.trust_center import build_trust_proof, export_trust_receipt_text
+
+    if getattr(args, "receipt", False) and not getattr(args, "json", False):
+        _print(export_trust_receipt_text().rstrip())
+        return 0
+    res = build_trust_proof()
+    if getattr(args, "receipt", False):
+        res["receipt_text"] = export_trust_receipt_text()
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+        return 0
+    _print(str(res.get("plain_summary") or "Trust proof ready."))
+    for chk in res.get("checks") or []:
+        tag = "PASS" if chk.get("status") == "pass" else "ATTENTION"
+        _print(f"  [{tag}] {chk.get('title')}: {chk.get('summary')}")
+    return 0
+
+
+def cmd_lockdown(args: argparse.Namespace) -> int:
+    """Preview, apply, or undo reversible Offline Lockdown (ADR 0128)."""
+    from sios.core.trust_center import apply_lockdown, preview_lockdown, undo_lockdown
+
+    enable = not bool(getattr(args, "off", False))
+    if getattr(args, "undo", False):
+        res = undo_lockdown()
+    elif getattr(args, "confirm_token", None) and not getattr(args, "preview", False):
+        res = apply_lockdown(enable=enable, confirm_token=getattr(args, "confirm_token", None))
+    else:
+        res = preview_lockdown(enable=enable)
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    _print(str(res.get("summary") or res.get("message") or "Done."))
+    return 0 if res.get("ok") else 1
+
+
 def cmd_drivers(args: argparse.Namespace) -> int:
     from sios.hw_autopilot import (
         DriverStagingWatchdog,
@@ -3357,6 +3395,19 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_run_recipe.add_argument("--confirm-token", dest="confirm_token", help="Single-use confirmation token for mutating recipes")
     p_run_recipe.add_argument("--json", action="store_true", help="Output JSON")
     p_run_recipe.set_defaults(func=cmd_run_recipe)
+
+    p_trust = sub.add_parser("trust-proof", help="Run verifiable local Trust & Privacy Proof checks (SHA-256)")
+    p_trust.add_argument("--receipt", action="store_true", help="Output plain-English verifiable receipt text")
+    p_trust.add_argument("--json", action="store_true", help="Output JSON")
+    p_trust.set_defaults(func=cmd_trust_proof)
+
+    p_lock = sub.add_parser("lockdown", help="Preview, apply, or undo one-click reversible Offline Lockdown")
+    p_lock.add_argument("--off", action="store_true", help="Disable Offline Lockdown and restore prior posture")
+    p_lock.add_argument("--preview", action="store_true", help="Preview changes and issue a single-use confirm token")
+    p_lock.add_argument("--confirm-token", dest="confirm_token", help="Single-use confirmation token to apply lockdown")
+    p_lock.add_argument("--undo", action="store_true", help="Undo the last Offline Lockdown change")
+    p_lock.add_argument("--json", action="store_true", help="Output JSON")
+    p_lock.set_defaults(func=cmd_lockdown)
 
     p_comfort = sub.add_parser("comfort", help="No-lag mode: show how much the AI uses, or set quiet/balanced/turbo")
     p_comfort.add_argument("value", nargs="?", help="quiet, balanced or turbo")

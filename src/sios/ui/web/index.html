@@ -798,6 +798,22 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="privacy" aria-label="Privacy and Kernel" hidden>
+      <div class="cc-section" id="cc-trust-center-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Trust &amp; Privacy Proof Center</h3>
+          <span class="badge cc-badge-ok" id="cc-trust-center-badge">LOCAL &middot; READY</span>
+        </div>
+        <p class="cc-meta" id="cc-trust-center-summary">Open this tab to run 5 live local trust checks (core integrity, 0o600 permissions, network posture, secret hygiene, and Rewind readiness) or toggle one-click reversible Offline Lockdown.</p>
+        <p class="cc-meta" id="cc-trust-center-sha"></p>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-trust-center-refresh-btn" class="mini-btn">Run Proof Checks</button>
+          <button type="button" id="cc-trust-lockdown-preview-btn" class="glass-bar-submit">Preview Offline Lockdown</button>
+          <button type="button" id="cc-trust-lockdown-confirm-btn" class="glass-bar-submit" hidden>Confirm Lockdown Change</button>
+          <button type="button" id="cc-trust-lockdown-undo-btn" class="mini-btn">Undo Last Lockdown</button>
+        </div>
+        <div id="cc-trust-center-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-trust-center-checks"><p class="cc-empty">Open Privacy &amp; Kernel to load your SHA-256 trust proof.</p></div>
+      </div>
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Kernel Network &amp; Key Sealing</h3>

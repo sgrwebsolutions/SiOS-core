@@ -368,6 +368,7 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     if re.search(r"\b(?:ants|hive)\b", low):
         return None
     from sios.core.privacy_receipt import generate_privacy_receipt
+    from sios.core.trust_center import build_trust_proof
     from sios.modes import current_mode
     from sios.privacy.kernel_monitor import collect_kernel_network_snapshot
     from sios.security.key_sealing import KeySealManager
@@ -387,6 +388,7 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
         "kernel_network": net,
         "key_sealing": {"backend": backend, "sealed_envelopes": sealed, "legacy_plaintext_keys": plaintext},
         "privacy_receipt": receipt,
+        "trust_proof": build_trust_proof(sios_home=base_dir),
     }
     return _result(reply, "privacy_receipt", "privacy", data)
 
@@ -2245,6 +2247,41 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_trust_center(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\b(?:ants|hive)\b", low):
+        return None
+    if re.search(r"\b(?:offline\s+lockdown|lockdown\s+preview)\b", low):
+        from sios.core.trust_center import preview_lockdown
+
+        want_enable = not bool(re.search(r"\b(?:disable|off|turn\s+off|stop|exit)\b", low))
+        prev = preview_lockdown(enable=want_enable, sios_home=base_dir)
+        return _result(
+            str(prev.get("summary") or "Offline Lockdown preview ready."),
+            "offline_lockdown_preview",
+            "privacy",
+            {
+                "read_only": True,
+                "mutated": False,
+                "preview": prev,
+            },
+        )
+    if re.search(r"\b(?:show\s+trust\s+proof|trust\s+proof|trust\s+center|privacy\s+proof)\b", low):
+        from sios.core.trust_center import build_trust_proof
+
+        proof = build_trust_proof(sios_home=base_dir)
+        return _result(
+            str(proof.get("plain_summary") or "Trust proof ready."),
+            "trust_proof",
+            "privacy",
+            {
+                "read_only": True,
+                "mutated": False,
+                "trust_proof": proof,
+            },
+        )
+    return None
+
+
 def _route_personal_recipes(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route read-only/preview Personal Plain-English Recipes asks (ADR 0127)."""
     m_run = re.match(
@@ -2468,6 +2505,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_compound_orchestrator,
     _route_command_palette,
+    _route_trust_center,
     _route_personal_recipes,
     _route_smart_home_hub,
     _route_perf_diet,

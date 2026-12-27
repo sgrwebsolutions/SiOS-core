@@ -3451,7 +3451,7 @@
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadTodayHubLive(), loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive()],
-    privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
+    privacy: () => [loadTrustCenterLive(), loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
@@ -9833,6 +9833,142 @@
   const personalRecipesRefreshBtn = $("cc-personal-recipes-refresh-btn");
   if (personalRecipesRefreshBtn) {
     personalRecipesRefreshBtn.addEventListener("click", () => loadPersonalRecipesLive());
+  }
+
+  // ---------- Trust & Privacy Proof Center + Reversible Offline Lockdown (ADR 0128) ----------
+  let trustLockdownActive = false;
+  let trustPendingToken = "";
+  let trustPendingEnable = true;
+
+  const renderTrustCenter = (data) => {
+    const badge = $("cc-trust-center-badge");
+    const summaryEl = $("cc-trust-center-summary");
+    const shaEl = $("cc-trust-center-sha");
+    const listEl = $("cc-trust-center-checks");
+    const previewBtn = $("cc-trust-lockdown-preview-btn");
+    const confirmBtn = $("cc-trust-lockdown-confirm-btn");
+    trustLockdownActive = Boolean(data && data.lockdown_active);
+    if (badge) {
+      const ok = data && data.overall_status === "verified";
+      badge.textContent = (trustLockdownActive ? "LOCKDOWN ON" : "LOCAL") + " · " + (ok ? "VERIFIED" : "ATTENTION");
+      badge.className = "badge " + (ok ? "cc-badge-ok" : "off");
+    }
+    if (summaryEl && data && data.plain_summary) {
+      summaryEl.textContent = String(data.plain_summary);
+    }
+    if (shaEl && data && data.proof_sha256) {
+      shaEl.textContent = "Proof SHA-256: " + String(data.proof_sha256);
+    }
+    if (previewBtn) {
+      previewBtn.textContent = trustLockdownActive ? "Preview Disable Lockdown" : "Preview Offline Lockdown";
+    }
+    if (confirmBtn && !trustPendingToken) {
+      confirmBtn.hidden = true;
+    }
+    if (!listEl) return;
+    const checks = Array.isArray(data && data.checks) ? data.checks : [];
+    const frag = document.createDocumentFragment();
+    for (const chk of checks) {
+      const row = document.createElement("div");
+      row.className = "cc-row";
+      const main = document.createElement("div");
+      main.className = "cc-row-main";
+      const title = document.createElement("strong");
+      title.textContent = String(chk.title || chk.id || "Check");
+      main.appendChild(title);
+      const sub = document.createElement("div");
+      sub.className = "cc-meta";
+      sub.textContent = String(chk.summary || "");
+      main.appendChild(sub);
+      row.appendChild(main);
+      const pill = document.createElement("span");
+      const passed = chk.status === "pass";
+      pill.className = "badge " + (passed ? "cc-badge-ok" : "off");
+      pill.textContent = passed ? "PASS" : "ATTENTION";
+      row.appendChild(pill);
+      frag.appendChild(row);
+    }
+    listEl.replaceChildren(frag);
+  };
+
+  const loadTrustCenterLive = async () => {
+    const card = $("cc-trust-center-card");
+    if (!card) return;
+    try {
+      const data = await fetchJson("/api/trust/proof");
+      renderTrustCenter(data);
+    } catch (err) {
+      showStatus("cc-trust-center-status", "Could not load trust proof: " + String((err && err.message) || err), true);
+    }
+  };
+
+  const trustRefreshBtn = $("cc-trust-center-refresh-btn");
+  if (trustRefreshBtn) {
+    trustRefreshBtn.addEventListener("click", () => loadTrustCenterLive());
+  }
+
+  const trustPreviewBtn = $("cc-trust-lockdown-preview-btn");
+  if (trustPreviewBtn) {
+    trustPreviewBtn.addEventListener("click", async () => {
+      try {
+        const wantEnable = !trustLockdownActive;
+        const res = await fetchJson("/api/trust/lockdown/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enable: wantEnable }),
+        });
+        trustPendingToken = String((res && res.confirm_token) || "");
+        trustPendingEnable = wantEnable;
+        const confirmBtn = $("cc-trust-lockdown-confirm-btn");
+        if (confirmBtn) {
+          confirmBtn.textContent = wantEnable ? "Confirm Enable Lockdown" : "Confirm Disable Lockdown";
+          confirmBtn.hidden = !trustPendingToken;
+        }
+        showStatus("cc-trust-center-status", String((res && res.summary) || "Preview ready."), false);
+      } catch (err) {
+        showStatus("cc-trust-center-status", "Lockdown preview failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const trustConfirmBtn = $("cc-trust-lockdown-confirm-btn");
+  if (trustConfirmBtn) {
+    trustConfirmBtn.addEventListener("click", async () => {
+      if (!trustPendingToken) return;
+      try {
+        const res = await fetchJson("/api/trust/lockdown/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enable: trustPendingEnable, confirm_token: trustPendingToken }),
+        });
+        trustPendingToken = "";
+        trustConfirmBtn.hidden = true;
+        showStatus("cc-trust-center-status", String((res && res.message) || "Lockdown updated."), false);
+        await loadTrustCenterLive();
+      } catch (err) {
+        showStatus("cc-trust-center-status", "Lockdown apply failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const trustUndoBtn = $("cc-trust-lockdown-undo-btn");
+  if (trustUndoBtn) {
+    trustUndoBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/trust/lockdown/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        trustPendingToken = "";
+        const confirmBtn = $("cc-trust-lockdown-confirm-btn");
+        if (confirmBtn) confirmBtn.hidden = true;
+        showStatus("cc-trust-center-status", String((res && res.message) || "Reverted lockdown."), false);
+        await loadTrustCenterLive();
+      } catch (err) {
+        showStatus("cc-trust-center-status", "Undo failed: " + String((err && err.message) || err), true);
+      }
+    });
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };

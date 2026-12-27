@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "trust_center",
+        "label": "Trust & Privacy Proof Center",
+        "category": "privacy",
+        "mode": "read_only",
+        "description": "Audits core integrity, 0o600 local store permissions, network posture, secret hygiene, and Rewind readiness into a SHA-256 verifiable proof plus reversible Offline Lockdown.",
+        "example": "show trust proof",
+        "cli_hint": "sios trust-proof",
+    },
+    {
         "id": "personal_recipes",
         "label": "Personal Plain-English Recipes",
         "category": "memory",
@@ -257,6 +266,13 @@ _LEADING_FILLER_RE = re.compile(
 )
 
 _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "trust_center",
+        re.compile(
+            r"\b(?:trust\s+proof|trust\s+center|privacy\s+proof|prove\s+my\s+privacy|offline\s+lockdown)\b",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "personal_recipes",
         re.compile(
@@ -598,6 +614,16 @@ def _run_readonly_capability(
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
         return summary, data
+
+    if cap_id == "trust_center":
+        from sios.core.trust_center import build_trust_proof, preview_lockdown
+
+        if re.search(r"\boffline\s+lockdown\b", clause, flags=re.IGNORECASE):
+            want_enable = not bool(re.search(r"\b(?:disable|off|turn\s+off|stop|exit)\b", clause, flags=re.IGNORECASE))
+            data = preview_lockdown(enable=want_enable, sios_home=base)
+            return str(data.get("summary") or "Offline Lockdown preview ready."), data
+        data = build_trust_proof(sios_home=base)
+        return str(data.get("plain_summary") or "Trust proof ready."), data
 
     if cap_id == "personal_recipes":
         from sios.core.personal_recipes import list_recipes, preview_recipe, run_recipe
