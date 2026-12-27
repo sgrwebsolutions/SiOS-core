@@ -113,12 +113,14 @@ def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
 def _route_rewind(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\brewind\b|\bundo my last\b|\brestore (my )?(last|previous)\b", low):
         return None
+    from sios.core.rewind_hub import list_rewind_timeline
     from sios.ui.rewind_workspace_api import get_rewind_timeline, preview_rewind_checkpoint
 
     _, timeline = get_rewind_timeline(base_dir)
+    hub = list_rewind_timeline(limit=10, base_dir=base_dir)
     count = int(timeline.get("count", 0) or 0)
     latest = str(timeline.get("latest_id") or "")
-    data: dict[str, Any] = {"read_only": True, "mutated": False, "timeline": timeline}
+    data: dict[str, Any] = {"read_only": True, "mutated": False, "timeline": timeline, "rewind_hub": hub}
     wants_restore = bool(re.search(r"\b(rewind my last|undo|restore|go back)\b", low))
     if latest:
         status, prev = preview_rewind_checkpoint(base_dir, checkpoint_id=latest)
@@ -1524,6 +1526,67 @@ def _route_habits_and_catchup(
     return None
 
 
+def _route_rewind_hub_and_welcome(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route Unified Rewind Hub & 15-second Meet SiOS Guided Welcome (ADR 0110, read-only)."""
+    if re.search(
+        r"\b(?:show|view|open|list)\s+(?:my\s+)?rewind\s+timeline\b|\brewind\s+anything\b|\bundo\s+hub\b",
+        low,
+    ):
+        from sios.core.rewind_hub import list_rewind_timeline
+
+        hub = list_rewind_timeline(limit=15, base_dir=base_dir)
+        reply = f"Rewind Anything timeline (read-only): {hub['summary']} Nothing was changed."
+        return _result(
+            reply,
+            "rewind_hub_timeline",
+            "rewind",
+            {"read_only": True, "mutated": False, "rewind_hub": hub},
+        )
+
+    if re.search(r"\bundo\s+what\s+i\s+just\s+did\b|\brewind\s+what\s+i\s+just\s+did\b", low):
+        from sios.core.rewind_hub import list_rewind_timeline
+
+        hub = list_rewind_timeline(limit=10, base_dir=base_dir)
+        latest = next((e for e in hub["entries"] if e.get("reversible")), None)
+        if latest is None:
+            reply = "Rewind Anything (read-only): there is no recent reversible change to undo yet. Nothing was changed."
+        else:
+            reply = (
+                f"Rewind Anything preview (read-only): latest reversible action is "
+                f"[{latest['source_label']}] {latest['summary']}. "
+                "Open Rewind & Focus and confirm to undo, or run 'sios rewind-hub undo --latest --confirm'. Nothing was changed."
+            )
+        return _result(
+            reply,
+            "rewind_hub_undo_preview",
+            "rewind",
+            {"read_only": True, "mutated": False, "rewind_hub": hub, "latest_reversible": latest},
+        )
+
+    if re.search(
+        r"\bshow\s+me\s+how\s+sios\s+works\b|\bguided\s+setup\b|\bmeet\s+sios\b|\bguided\s+welcome\b",
+        low,
+    ):
+        from sios.core.guided_welcome import get_welcome_status
+
+        status = get_welcome_status(base_dir=base_dir)
+        active = status.get("active") or {}
+        prompts = status.get("starter_prompts") or []
+        reply = (
+            f"Meet SiOS (15-second guide): currently in {active.get('mode_label', 'Talk')} mode, "
+            f"{active.get('power_label', 'Balanced')} power, 100% local by default. "
+            f"Try asking: '{prompts[0]}' or open Rewind & Focus to pick your style in one click. Nothing was changed."
+        )
+        return _result(
+            reply,
+            "guided_welcome",
+            "rewind",
+            {"read_only": True, "mutated": False, "welcome": status},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1532,6 +1595,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_recovery,
     _route_manual_helper,
     _route_human_shortcuts,
+    _route_rewind_hub_and_welcome,
     _route_habits_and_catchup,
     _route_storage_cleanup,
     _route_troubleshooter_and_companion,

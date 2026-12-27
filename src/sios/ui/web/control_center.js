@@ -3455,7 +3455,7 @@
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
@@ -6331,6 +6331,287 @@
         setOldOsStatus(String((res && res.message) || "Undo completed."), !(res && res.ok));
       } catch (err) {
         setOldOsStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+
+  // --- Unified Rewind Anything Hub & 15-Second Meet SiOS Welcome (Rewind tab, ADR 0110) ---
+  let pendingRewindHubToken = "";
+  let pendingRewindHubMeta = null;
+
+  function setRewindHubStatus(msg, isError) {
+    const box = $("cc-rh-status-msg");
+    if (!box) return;
+    if (!msg) {
+      box.textContent = "";
+      box.hidden = true;
+      return;
+    }
+    box.textContent = String(msg);
+    box.classList.toggle("err", Boolean(isError));
+    box.hidden = false;
+  }
+
+  function clearRewindHubConfirm() {
+    pendingRewindHubToken = "";
+    pendingRewindHubMeta = null;
+    const box = $("cc-rh-confirm-box");
+    if (!box) return;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    box.hidden = true;
+  }
+
+  function showRewindHubConfirm(preview) {
+    const box = $("cc-rh-confirm-box");
+    if (!box) return;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    pendingRewindHubToken = String((preview && preview.confirm_token) || "");
+    pendingRewindHubMeta = (preview && preview.entry) || null;
+
+    const p = document.createElement("p");
+    p.className = "cc-meta";
+    p.textContent = String((preview && (preview.description || preview.message)) || "Confirm rewind?");
+    box.appendChild(p);
+
+    const row = document.createElement("div");
+    row.className = "cc-actions-row";
+    const confirmBtn = document.createElement("button");
+    confirmBtn.type = "button";
+    confirmBtn.id = "cc-rh-confirm-apply-btn";
+    confirmBtn.className = "glass-bar-submit";
+    confirmBtn.textContent = "Confirm Undo";
+    confirmBtn.addEventListener("click", async () => {
+      if (!pendingRewindHubToken) return;
+      const body = { confirm_token: pendingRewindHubToken };
+      if (pendingRewindHubMeta) {
+        body.source = String(pendingRewindHubMeta.source || "");
+        body.entry_id = String(pendingRewindHubMeta.entry_id || "");
+      }
+      try {
+        const res = await fetchJson("/api/rewind/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        clearRewindHubConfirm();
+        setRewindHubStatus(String((res && res.message) || "Rewound change."), !(res && res.ok));
+        await loadRewindHubLive();
+      } catch (err) {
+        setRewindHubStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "mini-btn";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.addEventListener("click", () => clearRewindHubConfirm());
+
+    row.appendChild(confirmBtn);
+    row.appendChild(cancelBtn);
+    box.appendChild(row);
+    box.hidden = false;
+  }
+
+  async function requestRewindHubPreview(source, entryId) {
+    setRewindHubStatus("", false);
+    const body = {};
+    if (source) body.source = String(source);
+    if (entryId) body.entry_id = String(entryId);
+    try {
+      const res = await fetchJson("/api/rewind/undo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res && res.ok && res.needs_confirm && res.confirm_token) {
+        showRewindHubConfirm(res);
+      } else {
+        clearRewindHubConfirm();
+        setRewindHubStatus(String((res && res.message) || "Nothing reversible to undo."), true);
+      }
+    } catch (err) {
+      clearRewindHubConfirm();
+      setRewindHubStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  function renderRewindHubTimeline(data) {
+    const badge = $("cc-rh-count-badge");
+    const summaryEl = $("cc-rh-summary");
+    const listEl = $("cc-rh-timeline-list");
+    if (!listEl) return;
+    const entries = Array.isArray(data && data.entries) ? data.entries : [];
+    const revCount = Number((data && data.reversible_count) || 0);
+    if (badge) badge.textContent = String(revCount);
+    if (summaryEl) {
+      summaryEl.textContent = String(
+        (data && data.hub_summary) || "Unified undo timeline across settings, workspaces, folders, cleanup, imports, and plans."
+      );
+    }
+    while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+    if (!entries.length) {
+      const empty = document.createElement("p");
+      empty.className = "cc-empty";
+      empty.textContent = "No reversible actions recorded yet.";
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const entry of entries) {
+      const row = document.createElement("div");
+      row.className = "cc-item-row";
+
+      const meta = document.createElement("div");
+      meta.className = "cc-item-main";
+      const title = document.createElement("strong");
+      title.textContent = "[" + String(entry.source_label || entry.source || "Action") + "] " + String(entry.summary || "");
+      const sub = document.createElement("div");
+      sub.className = "cc-meta";
+      sub.textContent = String(entry.timestamp || "") + (entry.reversible ? " • reversible" : " • already undone");
+      meta.appendChild(title);
+      meta.appendChild(sub);
+      row.appendChild(meta);
+
+      if (entry.reversible) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mini-btn";
+        btn.textContent = "Undo";
+        btn.addEventListener("click", () => requestRewindHubPreview(entry.source, entry.entry_id));
+        row.appendChild(btn);
+      }
+      listEl.appendChild(row);
+    }
+  }
+
+  async function loadRewindHubLive() {
+    try {
+      const data = await fetchJson("/api/rewind/timeline?limit=20");
+      renderRewindHubTimeline(data);
+    } catch (err) {
+      setRewindHubStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  function setWelcomeStatus(msg, isError) {
+    const box = $("cc-welcome-status-msg");
+    if (!box) return;
+    if (!msg) {
+      box.textContent = "";
+      box.hidden = true;
+      return;
+    }
+    box.textContent = String(msg);
+    box.classList.toggle("err", Boolean(isError));
+    box.hidden = false;
+  }
+
+  function renderWelcomePrompts(prompts) {
+    const container = $("cc-welcome-prompts-list");
+    if (!container) return;
+    while (container.firstChild) container.removeChild(container.firstChild);
+    const arr = Array.isArray(prompts) ? prompts : [];
+    if (!arr.length) return;
+    const head = document.createElement("p");
+    head.className = "cc-meta";
+    head.textContent = "Try saying:";
+    container.appendChild(head);
+    for (const p of arr) {
+      const chip = document.createElement("div");
+      chip.className = "cc-meta";
+      chip.textContent = "• " + String(p);
+      container.appendChild(chip);
+    }
+  }
+
+  function renderWelcomeStatus(data) {
+    const badge = $("cc-welcome-badge");
+    const hwEl = $("cc-welcome-hw");
+    if (badge) {
+      const done = Boolean(data && data.completed);
+      const skipped = Boolean(data && data.skipped);
+      badge.textContent = done ? "saved" : (skipped ? "skipped" : "ready");
+      badge.classList.toggle("off", !done);
+    }
+    const hw = (data && data.hardware_summary) || {};
+    if (hwEl) {
+      hwEl.textContent = String(hw.summary || "Detected local hardware ready.");
+    }
+    const active = (data && data.active) || {};
+    if ($("cc-welcome-mode") && active.mode) $("cc-welcome-mode").value = String(active.mode);
+    if ($("cc-welcome-power") && active.power_profile) $("cc-welcome-power").value = String(active.power_profile);
+    if ($("cc-welcome-comfort") && active.comfort) $("cc-welcome-comfort").value = String(active.comfort);
+    if ($("cc-welcome-local-only") && typeof active.local_only === "boolean") {
+      $("cc-welcome-local-only").checked = active.local_only;
+    }
+    renderWelcomePrompts(data && data.starter_prompts);
+  }
+
+  async function loadWelcomeLive() {
+    try {
+      const data = await fetchJson("/api/welcome/status");
+      renderWelcomeStatus(data);
+    } catch (err) {
+      setWelcomeStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  const rhRefreshBtn = $("cc-rh-refresh-btn");
+  if (rhRefreshBtn) {
+    rhRefreshBtn.addEventListener("click", () => {
+      clearRewindHubConfirm();
+      loadRewindHubLive();
+    });
+  }
+
+  const rhUndoLatestBtn = $("cc-rh-undo-latest-btn");
+  if (rhUndoLatestBtn) {
+    rhUndoLatestBtn.addEventListener("click", () => requestRewindHubPreview("", ""));
+  }
+
+  const welcomeApplyBtn = $("cc-welcome-apply-btn");
+  if (welcomeApplyBtn) {
+    welcomeApplyBtn.addEventListener("click", async () => {
+      setWelcomeStatus("", false);
+      const body = {
+        mode: $("cc-welcome-mode") ? $("cc-welcome-mode").value : "talk",
+        power_profile: $("cc-welcome-power") ? $("cc-welcome-power").value : "balanced",
+        comfort: $("cc-welcome-comfort") ? $("cc-welcome-comfort").value : "normal",
+        local_only: $("cc-welcome-local-only") ? Boolean($("cc-welcome-local-only").checked) : true,
+      };
+      try {
+        const res = await fetchJson("/api/welcome/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        setWelcomeStatus(String((res && res.message) || "Saved welcome preferences."), !(res && res.ok));
+        if (res && res.ok) {
+          renderWelcomePrompts(res.starter_prompts);
+          await loadWelcomeLive();
+          await loadRewindHubLive();
+        }
+      } catch (err) {
+        setWelcomeStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const welcomeSkipBtn = $("cc-welcome-skip-btn");
+  if (welcomeSkipBtn) {
+    welcomeSkipBtn.addEventListener("click", async () => {
+      setWelcomeStatus("", false);
+      try {
+        const res = await fetchJson("/api/welcome/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ skip: true }),
+        });
+        setWelcomeStatus(String((res && res.message) || "Skipped welcome."), !(res && res.ok));
+        await loadWelcomeLive();
+      } catch (err) {
+        setWelcomeStatus(String(err && err.message ? err.message : err), true);
       }
     });
   }

@@ -1328,6 +1328,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_human_settings_get(path)
             or self._handle_habits_catchup_get(path)
             or self._handle_privacy_import_get(path)
+            or self._handle_rewind_welcome_get(path)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1556,6 +1557,32 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = post_ready_check_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_rewind_welcome_get(self, path: str) -> bool:
+        if path == "/api/welcome/status":
+            from sios.ui.rewind_welcome_api import get_welcome_status_api
+
+            status, payload = get_welcome_status_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_rewind_welcome_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/rewind/undo":
+            from sios.ui.rewind_welcome_api import post_rewind_undo_api
+
+            status, payload = post_rewind_undo_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/welcome/apply":
+            from sios.ui.rewind_welcome_api import post_welcome_apply_api
+
+            status, payload = post_welcome_apply_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2046,9 +2073,14 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self._send_json(status, payload)
             return
         if path == "/api/rewind/timeline":
-            from sios.ui.rewind_workspace_api import get_rewind_timeline
+            from sios.ui.rewind_welcome_api import get_rewind_timeline_combined_api
 
-            status, payload = get_rewind_timeline(self.bridge.base_dir)
+            qs = parse_qs(parsed.query)
+            try:
+                limit = int((qs.get("limit") or ["25"])[0])
+            except ValueError:
+                limit = 25
+            status, payload = get_rewind_timeline_combined_api(self.bridge.base_dir, limit=limit)
             self._send_json(status, payload)
             return
         if path == "/api/workspaces":
@@ -2153,6 +2185,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_resume_post(path, data)
             or self._handle_profiles_access_post(path, data)
             or self._handle_privacy_import_post(path, data)
+            or self._handle_rewind_welcome_post(path, data)
             or self._handle_importer_comfort_post(path, data)
             or self._handle_personal_trust_post(path, data)
             or self._handle_quick_journal_post(path, data)

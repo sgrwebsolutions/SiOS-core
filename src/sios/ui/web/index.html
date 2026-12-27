@@ -1122,6 +1122,57 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
       </div>
 
+      <div class="cc-section" id="cc-rewind-hub-welcome-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Rewind Anything Hub &amp; Quick Welcome</h3>
+          <span class="badge" id="cc-rh-count-badge">0</span>
+        </div>
+        <p class="cc-meta" id="cc-rh-summary">Open Rewind &amp; Focus to load your unified undo timeline across settings, workspaces, folder tidy, cleanup, imports, and plans.</p>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-rh-refresh-btn" class="mini-btn">Refresh Timeline</button>
+          <button type="button" id="cc-rh-undo-latest-btn" class="glass-bar-submit">Rewind Latest Change</button>
+        </div>
+        <div id="cc-rh-confirm-box" class="cc-status-msg" hidden></div>
+        <div id="cc-rh-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-rh-timeline-list"><p class="cc-empty">Open Rewind &amp; Focus to load your unified undo timeline.</p></div>
+
+        <div id="cc-welcome-subsection" style="margin-top:14px;">
+          <div class="cc-section-head">
+            <h4 class="cc-section-title" style="font-size:0.95rem;">15-Second Meet SiOS Welcome</h4>
+            <span class="badge off" id="cc-welcome-badge">ready</span>
+          </div>
+          <p class="cc-meta" id="cc-welcome-hw">Open Rewind &amp; Focus to view your hardware summary and 3 quick choices.</p>
+          <div class="cc-app-row" style="margin-top:6px;">
+            <select id="cc-welcome-mode" class="cc-input" aria-label="Interface style">
+              <option value="talk">Talk — Just talk to my PC</option>
+              <option value="hybrid">Hybrid — Talk + classic controls together</option>
+              <option value="manual">Manual — Classic desktop, helper only when I ask</option>
+            </select>
+            <select id="cc-welcome-power" class="cc-input" aria-label="Hardware feel">
+              <option value="eco">Eco — Cool &amp; quiet (older laptops)</option>
+              <option value="balanced">Balanced — Smart everyday balance</option>
+              <option value="full">Full Power — Maximum speed</option>
+            </select>
+          </div>
+          <div class="cc-app-row" style="margin-top:6px;">
+            <select id="cc-welcome-comfort" class="cc-input" aria-label="Reading comfort">
+              <option value="normal">Standard text &amp; natural colors</option>
+              <option value="easy_read">Easy Read — Larger text &amp; warm screen</option>
+            </select>
+            <label style="display:flex;align-items:center;gap:6px;font-size:0.86rem;">
+              <input type="checkbox" id="cc-welcome-local-only" checked>
+              <span>Keep 100% local on this PC</span>
+            </label>
+          </div>
+          <div class="cc-actions-row" style="margin-top:8px;">
+            <button type="button" id="cc-welcome-apply-btn" class="glass-bar-submit">Save My Style</button>
+            <button type="button" id="cc-welcome-skip-btn" class="mini-btn">Skip for Now</button>
+          </div>
+          <div id="cc-welcome-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+          <div id="cc-welcome-prompts-list"></div>
+        </div>
+      </div>
+
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Rewind Time-Machine</h3>

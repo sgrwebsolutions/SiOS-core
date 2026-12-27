@@ -721,6 +721,112 @@ def cmd_catchup(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_rewind_hub(args: argparse.Namespace) -> int:
+    """Unified 'Rewind Anything' Timeline & Undo Hub (ADR 0110, lazy-imported)."""
+    from sios.core.rewind_hub import (
+        apply_rewind_undo,
+        list_rewind_timeline,
+        request_rewind_undo,
+    )
+
+    action = str(getattr(args, "rewind_action", None) or "list").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    source = str(getattr(args, "source", None) or "").strip() or None
+    entry_id = str(getattr(args, "entry_id", None) or "").strip() or None
+
+    if action == "undo":
+        req = request_rewind_undo(source=source, entry_id=entry_id)
+        if not req.get("ok"):
+            if as_json:
+                _print(json.dumps(req, indent=2))
+            else:
+                _print(str(req.get("message") or "Nothing reversible to undo."))
+            return 1
+        if bool(getattr(args, "confirm", False)):
+            res = apply_rewind_undo(
+                str(req.get("confirm_token") or ""),
+                expected_source=source,
+                expected_entry_id=entry_id,
+            )
+            if as_json:
+                _print(json.dumps(res, indent=2))
+            else:
+                _print(str(res.get("message") or "Rewound change."))
+            return 0 if res.get("ok") else 1
+        if as_json:
+            _print(json.dumps(req, indent=2))
+        else:
+            _print(str(req.get("description") or req.get("message") or ""))
+            _print("Re-run with --confirm to apply this undo.")
+        return 0
+
+    limit = int(getattr(args, "limit", 25) or 25)
+    tl = list_rewind_timeline(limit=limit)
+    if as_json:
+        _print(json.dumps(tl, indent=2))
+        return 0
+    _print(str(tl.get("summary") or ""))
+    for entry in tl.get("entries") or []:
+        tag = "undoable" if entry.get("reversible") else "done"
+        _print(f"  - [{entry.get('source_label')}] {entry.get('summary')} ({tag}) id={entry.get('entry_id')}")
+    return 0
+
+
+def cmd_welcome(args: argparse.Namespace) -> int:
+    """15-Second 'Meet SiOS' Guided Welcome (ADR 0110, lazy-imported)."""
+    from sios.core.guided_welcome import (
+        apply_welcome_choices,
+        get_welcome_status,
+        skip_welcome,
+    )
+
+    action = str(getattr(args, "welcome_action", None) or "status").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "skip":
+        res = skip_welcome()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(str(res.get("message") or ""))
+        return 0 if res.get("ok") else 1
+
+    if action == "apply":
+        mode = str(getattr(args, "mode", None) or "talk")
+        power = str(getattr(args, "power", None) or "balanced")
+        comfort = str(getattr(args, "comfort", None) or "normal")
+        local_only = not bool(getattr(args, "allow_network", False))
+        res = apply_welcome_choices(
+            mode=mode,
+            power_profile=power,
+            comfort=comfort,
+            local_only=local_only,
+        )
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(str(res.get("message") or ""))
+            for p in res.get("starter_prompts") or []:
+                _print(f"  Try: {p}")
+        return 0 if res.get("ok") else 1
+
+    status = get_welcome_status()
+    if as_json:
+        _print(json.dumps(status, indent=2))
+        return 0
+    active = status.get("active") or {}
+    hw = status.get("hardware_summary") or {}
+    _print(str(status.get("message") or ""))
+    _print(
+        f"Current: mode={active.get('mode')}, power={active.get('power_profile')}, "
+        f"comfort={active.get('comfort')}, local_only={active.get('local_only')}"
+    )
+    _print(f"Hardware: {hw.get('summary') or hw.get('tier_label')}")
+    for p in status.get("starter_prompts") or []:
+        _print(f"  Try: {p}")
+    return 0
+
+
 def cmd_privacy_receipt(args: argparse.Namespace) -> int:
     """Verifiable 'Prove My Privacy' Receipt & Export (ADR 0109, lazy-imported)."""
     from sios.core.privacy_receipt import (
@@ -1939,6 +2045,25 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_catch.add_argument("catchup_args", nargs="*", help="Item text for 'add'")
     p_catch.add_argument("--json", action="store_true", help="Output JSON")
     p_catch.set_defaults(func=cmd_catchup)
+
+    p_rh = sub.add_parser("rewind-hub", help="Unified Rewind Anything timeline & one-click undo hub")
+    p_rh.add_argument("rewind_action", nargs="?", default="list", choices=("list", "undo"), help="list | undo")
+    p_rh.add_argument("--latest", action="store_true", help="Target the most recent reversible action")
+    p_rh.add_argument("--source", default=None, help="Filter/target source (human_settings, smart_resume, folder_organizer, storage_cleaner, old_os_import, task_planner)")
+    p_rh.add_argument("--entry-id", dest="entry_id", default=None, help="Specific timeline entry_id to undo")
+    p_rh.add_argument("--confirm", action="store_true", help="Confirm and execute the undo")
+    p_rh.add_argument("--limit", type=int, default=25, help="Max timeline entries to list")
+    p_rh.add_argument("--json", action="store_true", help="Output JSON")
+    p_rh.set_defaults(func=cmd_rewind_hub)
+
+    p_wel = sub.add_parser("welcome", help="15-second 'Meet SiOS' guided welcome & quick setup")
+    p_wel.add_argument("welcome_action", nargs="?", default="status", choices=("status", "apply", "skip"), help="status | apply | skip")
+    p_wel.add_argument("--mode", default="talk", choices=("talk", "hybrid", "manual"), help="Interface style")
+    p_wel.add_argument("--power", default="balanced", choices=("eco", "balanced", "full"), help="Hardware feel")
+    p_wel.add_argument("--comfort", default="normal", choices=("normal", "easy_read"), help="Comfort preset")
+    p_wel.add_argument("--allow-network", action="store_true", help="Opt out of strict local_only default")
+    p_wel.add_argument("--json", action="store_true", help="Output JSON")
+    p_wel.set_defaults(func=cmd_welcome)
 
     p_pr = sub.add_parser("privacy-receipt", help="Generate or export a verifiable Privacy Proof Receipt")
     p_pr.add_argument("--export", action="store_true", help="Export receipt text file to ~/Documents/")
