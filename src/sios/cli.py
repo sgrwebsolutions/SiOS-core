@@ -913,6 +913,76 @@ def cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_clip(args: argparse.Namespace) -> int:
+    """Privacy-First Clipboard Helper — list, add, clean, or pause (ADR 0116)."""
+    from sios.core.clipboard_vault import (
+        add_clipboard_item,
+        clean_paste_text,
+        list_clipboard_items,
+        set_clipboard_paused,
+    )
+
+    action = str(getattr(args, "action", None) or "list").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    if action == "add":
+        res = add_clipboard_item(
+            str(getattr(args, "text", None) or ""),
+            clean=bool(getattr(args, "clean", False)),
+            source="cli",
+        )
+    elif action == "clean":
+        raw = str(getattr(args, "text", None) or "")
+        cleaned = clean_paste_text(raw)
+        res = {"ok": True, "original": raw, "cleaned": cleaned, "summary": cleaned}
+    elif action == "pause":
+        state_val = str(getattr(args, "state", None) or "on").strip().lower()
+        paused = state_val not in ("off", "false", "0", "resume")
+        res = set_clipboard_paused(paused)
+    else:
+        res = list_clipboard_items(
+            query=str(getattr(args, "query", None) or ""),
+            pinned_only=bool(getattr(args, "pinned", False)),
+        )
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Clipboard command failed')}")
+        return 1
+    _print(str(res.get("summary") or ""))
+    if action == "list":
+        for item in res.get("items") or []:
+            pin_tag = "[PIN] " if item.get("pinned") else ""
+            _print(f"  {pin_tag}{item.get('id')}: {item.get('preview')}")
+    return 0
+
+
+def cmd_read_doc(args: argparse.Namespace) -> int:
+    """Offline Everyday Document & PDF Reader — inspect and extract text (ADR 0116)."""
+    from sios.core.doc_reader import inspect_document
+
+    as_json = bool(getattr(args, "json", False))
+    res = inspect_document(
+        str(getattr(args, "path", None) or ""),
+        max_preview_chars=int(getattr(args, "preview_chars", 1200)),
+        max_text_chars=int(getattr(args, "max_chars", 50000)),
+    )
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'Could not read document')}")
+        return 1
+    _print(str(res.get("summary") or ""))
+    if res.get("preview"):
+        _print("")
+        _print(str(res.get("preview")))
+    return 0
+
+
 def cmd_safe_share(args: argparse.Namespace) -> int:
     """Safe Share Privacy Scrubber — inspect photo metadata, make a clean copy, or undo (ADR 0113)."""
     from sios.core.safe_share import (
@@ -2639,6 +2709,23 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_conv.add_argument("--undo-id", default="", help="Undo ID from a previous conversion")
     p_conv.add_argument("--json", action="store_true")
     p_conv.set_defaults(func=cmd_convert)
+
+    p_clip = sub.add_parser("clip", help="Privacy-First Clipboard Helper (list, add, clean, pause)")
+    p_clip.add_argument("action", nargs="?", default="list", choices=["list", "add", "clean", "pause"])
+    p_clip.add_argument("--text", default="", help="Text to add or clean")
+    p_clip.add_argument("--query", "-q", default="", help="Search filter for list")
+    p_clip.add_argument("--pinned", action="store_true", help="Show pinned clips only")
+    p_clip.add_argument("--clean", action="store_true", help="Strip tracking URL params & extra spaces when adding")
+    p_clip.add_argument("--state", default="on", choices=["on", "off", "resume"], help="Pause state (on/off/resume)")
+    p_clip.add_argument("--json", action="store_true")
+    p_clip.set_defaults(func=cmd_clip)
+
+    p_rdoc = sub.add_parser("read-doc", help="Offline Everyday Document & PDF Reader")
+    p_rdoc.add_argument("path", help="Document path inside standard user folders")
+    p_rdoc.add_argument("--preview-chars", type=int, default=1200)
+    p_rdoc.add_argument("--max-chars", type=int, default=50000)
+    p_rdoc.add_argument("--json", action="store_true")
+    p_rdoc.set_defaults(func=cmd_read_doc)
 
 
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")

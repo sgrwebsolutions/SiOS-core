@@ -1868,6 +1868,112 @@ def _route_focus_and_converter(text: str, low: str, base_dir: Path) -> ChatRoute
     return None
 
 
+def _route_clipboard_and_doc_reader(
+    text: str, low: str, base_dir: Path
+) -> ChatRouteResult | None:
+    """Read-only plain-English intents for Clipboard Helper & Everyday Document Reader (ADR 0116)."""
+    if not re.search(r"\b(clear|wipe|erase|empty)\b.*\bclipboard\b", low):
+        m_search = re.search(
+            r"\b(?:search|find)\s+(?:my\s+)?clipboard\s+(?:for\s+)?(.+)$",
+            text,
+            re.I,
+        )
+        if m_search:
+            from sios.core.clipboard_vault import list_clipboard_items
+
+            q = m_search.group(1).strip().strip("'\"?.!")
+            res = list_clipboard_items(query=q, base_dir=base_dir)
+            items = res.get("items") or []
+            if items:
+                previews = "; ".join(str(it.get("preview") or "") for it in items[:3])
+                reply = (
+                    f"{res.get('summary', '')} Top match(es): {previews}. "
+                    "Open Rewind & Focus -> Clipboard Helper to pin or copy."
+                )
+            else:
+                reply = (
+                    f"No local clipboard clips matched '{q}'. "
+                    "Open Rewind & Focus -> Clipboard Helper to view or add clips."
+                )
+            return _result(
+                reply,
+                "clipboard_search",
+                "rewind",
+                {"read_only": True, "mutated": False, "clipboard": res},
+            )
+
+        clip_hist_pat = (
+            r"\b(?:show|open|view|list)\s+(?:my\s+)?clipboard(?:\s+history)?\b"
+            r"|\bclipboard\s+history\b"
+            r"|\brecent\s+clips?\b"
+        )
+        if re.search(clip_hist_pat, low):
+            from sios.core.clipboard_vault import list_clipboard_items
+
+            res = list_clipboard_items(base_dir=base_dir)
+            items = res.get("items") or []
+            if items:
+                previews = "; ".join(str(it.get("preview") or "") for it in items[:3])
+                reply = (
+                    f"{res.get('summary', '')} Recent: {previews}. "
+                    "Open Rewind & Focus -> Clipboard Helper for full history and cleaning tools."
+                )
+            else:
+                reply = (
+                    f"{res.get('summary', '')} "
+                    "Open Rewind & Focus -> Clipboard Helper or run `sios clip add --text ...` to save a clip locally."
+                )
+            return _result(
+                reply,
+                "clipboard_history",
+                "rewind",
+                {"read_only": True, "mutated": False, "clipboard": res},
+            )
+
+    m_doc = re.search(
+        r"(?:\bwhat(?:'s|\s+is)?\s+inside\s+|\b(?:read|inspect)\s+(?:this\s+|my\s+)?(?:document|doc|pdf|file)\s+)(.+)$",
+        text,
+        re.I,
+    )
+    if m_doc:
+        from sios.core.doc_reader import inspect_document
+
+        raw_path = m_doc.group(1).strip().strip("'\"?.!")
+        info = inspect_document(raw_path, max_preview_chars=400, max_text_chars=4000, base_dir=base_dir)
+        if info.get("ok"):
+            preview = str(info.get("preview") or "")
+            reply = (
+                f"{info.get('summary', '')}"
+                + (f" Preview: {preview}" if preview else "")
+            )
+        else:
+            reply = (
+                f"Could not read '{raw_path}': {info.get('error', 'unreadable')}. "
+                "Open Files -> Everyday Document Reader or run `sios read-doc <path>`."
+            )
+        return _result(
+            reply,
+            "doc_reader_inspect",
+            "files",
+            {"read_only": True, "mutated": False, "document": info},
+        )
+
+    if re.search(r"\b(?:read|inspect|open)\s+(?:a\s+|my\s+)?(?:document|pdf)\b|\bdocument\s+reader\b", low):
+        reply = (
+            "Everyday Document Reader inspects PDF, DOCX, ODT, TXT, MD, HTML, CSV, JSON, XML, and LOG files "
+            "100% offline inside your standard user folders without changing originals. "
+            "Open Files -> Everyday Document Reader or run `sios read-doc <path>`."
+        )
+        return _result(
+            reply,
+            "doc_reader_help",
+            "files",
+            {"read_only": True, "mutated": False},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1879,6 +1985,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_devices_and_phrasebook,
     _route_os_checkup,
     _route_focus_and_converter,
+    _route_clipboard_and_doc_reader,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,

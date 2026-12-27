@@ -3455,7 +3455,7 @@
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive()],
+    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
@@ -7592,6 +7592,306 @@
         setConvertStatus(String(res.summary || "Conversion undone."), false);
       } catch (err) {
         setConvertStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  // ---------- Upgrade 42: Privacy-First Clipboard Helper & Everyday Document Reader ----------
+  let clipVaultPaused = false;
+  let lastClipClearToken = "";
+  let lastDocExportToken = "";
+
+  function setClipStatus(msg, isError) {
+    const node = $("cc-clip-status");
+    if (!node) return;
+    if (!msg) {
+      node.hidden = true;
+      node.textContent = "";
+      return;
+    }
+    node.hidden = false;
+    node.textContent = String(msg);
+    node.classList.toggle("err", Boolean(isError));
+  }
+
+  function renderClipboardVault(data) {
+    const box = $("cc-clip-vault-box");
+    const badge = $("cc-clip-vault-badge");
+    const pauseBtn = $("cc-clip-pause-btn");
+    if (!box) return;
+    clipVaultPaused = Boolean(data && data.paused);
+    if (badge) {
+      badge.textContent = clipVaultPaused ? "paused" : String((data && data.total_count) || 0) + " local";
+      badge.className = "badge " + (clipVaultPaused ? "off" : "on");
+    }
+    if (pauseBtn) {
+      pauseBtn.textContent = clipVaultPaused ? "Resume" : "Pause";
+    }
+    const items = (data && Array.isArray(data.items)) ? data.items : [];
+    const frag = document.createDocumentFragment();
+    if (!items.length) {
+      frag.appendChild(el("p", "cc-empty", String((data && data.summary) || "Your local clipboard history is empty.")));
+      box.replaceChildren(frag);
+      return;
+    }
+    const list = el("div", "cc-list");
+    for (const item of items.slice(0, 15)) {
+      const row = el("div", "cc-item-row");
+      const textWrap = el("div", "cc-item-main");
+      const title = (item.pinned ? "[Pinned] " : "") + String(item.preview || "");
+      textWrap.appendChild(el("p", "", title));
+      textWrap.appendChild(el("p", "cc-meta", String(item.word_count || 0) + " words • " + String(item.char_count || 0) + " chars"));
+      row.appendChild(textWrap);
+
+      const actions = el("div", "cc-actions-row");
+      const pinBtn = el("button", "mini-btn", item.pinned ? "Unpin" : "Pin");
+      pinBtn.type = "button";
+      pinBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/clipboard/pin", {
+            method: "POST",
+            body: JSON.stringify({ item_id: item.id }),
+          });
+          setClipStatus(String(res.summary || "Updated pin."), !res.ok);
+          await loadClipboardVaultLive();
+        } catch (err) {
+          setClipStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+      const delBtn = el("button", "mini-btn", "Delete");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/clipboard/delete", {
+            method: "POST",
+            body: JSON.stringify({ item_id: item.id }),
+          });
+          setClipStatus(String(res.summary || "Removed clip."), !res.ok);
+          await loadClipboardVaultLive();
+        } catch (err) {
+          setClipStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+      actions.appendChild(pinBtn);
+      actions.appendChild(delBtn);
+      row.appendChild(actions);
+      list.appendChild(row);
+    }
+    frag.appendChild(list);
+    box.replaceChildren(frag);
+  }
+
+  async function loadClipboardVaultLive() {
+    const searchEl = $("cc-clip-search-input");
+    const q = searchEl ? String(searchEl.value || "").trim() : "";
+    const url = q ? "/api/clipboard?q=" + encodeURIComponent(q) : "/api/clipboard";
+    try {
+      const data = await fetchJson(url);
+      renderClipboardVault(data);
+    } catch (err) {
+      const box = $("cc-clip-vault-box");
+      if (box) box.replaceChildren(el("p", "cc-empty", "Could not load local clipboard history."));
+    }
+  }
+
+  const clipSearchInput = $("cc-clip-search-input");
+  if (clipSearchInput) {
+    clipSearchInput.addEventListener("input", () => {
+      loadClipboardVaultLive();
+    });
+  }
+
+  const clipAddBtn = $("cc-clip-add-btn");
+  if (clipAddBtn) {
+    clipAddBtn.addEventListener("click", async () => {
+      const inp = $("cc-clip-add-input");
+      const cleanEl = $("cc-clip-clean-check");
+      const text = inp ? String(inp.value || "") : "";
+      const clean = Boolean(cleanEl && cleanEl.checked);
+      if (!text.trim()) {
+        setClipStatus("Enter some text to save locally.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/clipboard/add", {
+          method: "POST",
+          body: JSON.stringify({ text, clean, source: "ui" }),
+        });
+        if (inp && res.saved) inp.value = "";
+        setClipStatus(String(res.summary || res.error || "Done."), !res.ok || Boolean(res.skipped_sensitive));
+        await loadClipboardVaultLive();
+      } catch (err) {
+        setClipStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const clipPauseBtn = $("cc-clip-pause-btn");
+  if (clipPauseBtn) {
+    clipPauseBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/clipboard/pause", {
+          method: "POST",
+          body: JSON.stringify({ paused: !clipVaultPaused }),
+        });
+        setClipStatus(String(res.summary || "Updated pause state."), !res.ok);
+        await loadClipboardVaultLive();
+      } catch (err) {
+        setClipStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const clipClearPreviewBtn = $("cc-clip-clear-preview-btn");
+  if (clipClearPreviewBtn) {
+    clipClearPreviewBtn.addEventListener("click", async () => {
+      const runBtn = $("cc-clip-clear-run-btn");
+      try {
+        const res = await fetchJson("/api/clipboard/clear/preview", {
+          method: "POST",
+          body: JSON.stringify({ include_pinned: false }),
+        });
+        lastClipClearToken = String(res.confirm_token || "");
+        if (runBtn) runBtn.hidden = !(lastClipClearToken && Number(res.count || 0) > 0);
+        setClipStatus(String(res.summary || "Preview ready."), !res.ok);
+      } catch (err) {
+        setClipStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const clipClearRunBtn = $("cc-clip-clear-run-btn");
+  if (clipClearRunBtn) {
+    clipClearRunBtn.addEventListener("click", async () => {
+      if (!lastClipClearToken) return;
+      try {
+        const res = await fetchJson("/api/clipboard/clear/run", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastClipClearToken }),
+        });
+        lastClipClearToken = "";
+        clipClearRunBtn.hidden = true;
+        setClipStatus(String(res.summary || "Cleared."), !res.ok);
+        await loadClipboardVaultLive();
+      } catch (err) {
+        setClipStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  function setDocStatus(msg, isError) {
+    const node = $("cc-doc-status");
+    if (!node) return;
+    if (!msg) {
+      node.hidden = true;
+      node.textContent = "";
+      return;
+    }
+    node.hidden = false;
+    node.textContent = String(msg);
+    node.classList.toggle("err", Boolean(isError));
+  }
+
+  function renderDocBox(lines) {
+    const box = $("cc-doc-result-box");
+    if (!box) return;
+    const frag = document.createDocumentFragment();
+    for (const line of lines) {
+      frag.appendChild(el("p", "cc-meta", String(line)));
+    }
+    box.replaceChildren(frag);
+  }
+
+  const docInspectBtn = $("cc-doc-inspect-btn");
+  if (docInspectBtn) {
+    docInspectBtn.addEventListener("click", async () => {
+      const inp = $("cc-doc-path-input");
+      const path = inp ? String(inp.value || "").trim() : "";
+      if (!path) {
+        setDocStatus("Enter a document path inside your standard user folders.", true);
+        return;
+      }
+      setDocStatus("Reading document offline...", false);
+      try {
+        const res = await fetchJson("/api/doc/inspect", {
+          method: "POST",
+          body: JSON.stringify({ path }),
+        });
+        if (!res.ok) {
+          setDocStatus(String(res.error || "Could not inspect document."), true);
+          return;
+        }
+        const lines = [String(res.summary || "")];
+        if (res.preview) lines.push(String(res.preview));
+        renderDocBox(lines);
+        setDocStatus("Document inspected offline (read-only).", false);
+      } catch (err) {
+        setDocStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const docExportPreviewBtn = $("cc-doc-export-preview-btn");
+  if (docExportPreviewBtn) {
+    docExportPreviewBtn.addEventListener("click", async () => {
+      const inp = $("cc-doc-path-input");
+      const runBtn = $("cc-doc-export-run-btn");
+      const sourcePath = inp ? String(inp.value || "").trim() : "";
+      if (!sourcePath) {
+        setDocStatus("Enter a document path first.", true);
+        return;
+      }
+      setDocStatus("Preparing safe .txt export preview...", false);
+      try {
+        const res = await fetchJson("/api/doc/export/preview", {
+          method: "POST",
+          body: JSON.stringify({ source_path: sourcePath }),
+        });
+        if (!res.ok) {
+          lastDocExportToken = "";
+          if (runBtn) runBtn.hidden = true;
+          setDocStatus(String(res.error || "Preview refused."), true);
+          return;
+        }
+        lastDocExportToken = String(res.confirm_token || "");
+        if (runBtn) runBtn.hidden = !lastDocExportToken;
+        renderDocBox([
+          String(res.summary || "Preview ready."),
+          "Output: " + String(res.output_path || ""),
+        ]);
+        setDocStatus("Preview ready. Click Export .txt Now to write the plain-text copy.", false);
+      } catch (err) {
+        setDocStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const docExportRunBtn = $("cc-doc-export-run-btn");
+  if (docExportRunBtn) {
+    docExportRunBtn.addEventListener("click", async () => {
+      if (!lastDocExportToken) {
+        setDocStatus("Preview the export first.", true);
+        return;
+      }
+      setDocStatus("Exporting plain text...", false);
+      try {
+        const res = await fetchJson("/api/doc/export/run", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastDocExportToken }),
+        });
+        lastDocExportToken = "";
+        docExportRunBtn.hidden = true;
+        if (!res.ok) {
+          setDocStatus(String(res.error || "Export failed."), true);
+          return;
+        }
+        renderDocBox([
+          String(res.summary || "Export complete."),
+          "Saved to: " + String(res.output_path || ""),
+        ]);
+        setDocStatus("Done! Original document untouched.", false);
+      } catch (err) {
+        setDocStatus(String(err && err.message ? err.message : err), true);
       }
     });
   }

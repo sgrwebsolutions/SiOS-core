@@ -1333,6 +1333,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_device_phrasebook_get(path, query)
             or self._handle_checkup_get(path)
             or self._handle_focus_convert_get(path)
+            or self._handle_clip_doc_get(path, query)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1395,6 +1396,78 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.focus_convert_api import post_convert_undo_api
 
             status, payload = post_convert_undo_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_clip_doc_get(self, path: str, query: str) -> bool:
+        if path == "/api/clipboard":
+            from sios.ui.clip_doc_api import get_clipboard_api
+
+            status, payload = get_clipboard_api(self.bridge.base_dir, query)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_clip_doc_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/clipboard/add":
+            from sios.ui.clip_doc_api import post_clipboard_add_api
+
+            status, payload = post_clipboard_add_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/clipboard/pin":
+            from sios.ui.clip_doc_api import post_clipboard_pin_api
+
+            status, payload = post_clipboard_pin_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/clipboard/delete":
+            from sios.ui.clip_doc_api import post_clipboard_delete_api
+
+            status, payload = post_clipboard_delete_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/clipboard/pause":
+            from sios.ui.clip_doc_api import post_clipboard_pause_api
+
+            status, payload = post_clipboard_pause_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/clipboard/clear/preview":
+            from sios.ui.clip_doc_api import post_clipboard_clear_preview_api
+
+            status, payload = post_clipboard_clear_preview_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/clipboard/clear/run":
+            from sios.ui.clip_doc_api import post_clipboard_clear_run_api
+
+            status, payload = post_clipboard_clear_run_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/doc/inspect":
+            from sios.ui.clip_doc_api import post_doc_inspect_api
+
+            status, payload = post_doc_inspect_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/doc/export/preview":
+            from sios.ui.clip_doc_api import post_doc_export_preview_api
+
+            status, payload = post_doc_export_preview_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/doc/export/run":
+            from sios.ui.clip_doc_api import post_doc_export_run_api
+
+            status, payload = post_doc_export_run_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
             self._send_json(status, payload)
@@ -2379,6 +2452,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_organize_ready_post(path, data)
             or self._handle_habits_catchup_post(path, data)
             or self._handle_focus_convert_post(path, data)
+            or self._handle_clip_doc_post(path, data)
         )
 
     def do_POST(self) -> None:

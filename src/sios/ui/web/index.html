@@ -1105,6 +1105,24 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-convert-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-convert-result-box"><p class="cc-empty">Open Files or pick a file to preview an offline conversion.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-doc-reader-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Everyday Document &amp; PDF Reader</h3>
+          <span class="badge off" id="cc-doc-reader-badge">offline</span>
+        </div>
+        <p class="cc-meta">Inspect PDF, DOCX, ODT, Markdown, HTML, CSV, JSON, XML, or text files offline inside your standard user folders. Never edits your original file.</p>
+        <div class="cc-app-row">
+          <input id="cc-doc-path-input" class="cc-input" type="text" placeholder="Document path (e.g. ~/Documents/report.pdf or ~/Downloads/notes.docx)" aria-label="Document path to read offline" autocomplete="off">
+        </div>
+        <div class="cc-actions-row" style="margin-top:8px;">
+          <button type="button" id="cc-doc-inspect-btn" class="glass-bar-submit">Read Offline</button>
+          <button type="button" id="cc-doc-export-preview-btn" class="mini-btn">Preview .txt Export</button>
+          <button type="button" id="cc-doc-export-run-btn" class="mini-btn" hidden>Export .txt Now</button>
+        </div>
+        <div id="cc-doc-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-doc-result-box"><p class="cc-empty">Enter a document path inside your standard user folders to inspect it offline.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="rewind" aria-label="Rewind, Focus Modes and Automations" hidden>
@@ -1412,6 +1430,31 @@ body.reduced-motion .glass-orb-img { animation: none; }
         </div>
         <div id="cc-focus-shield-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-focus-shield-box"><p class="cc-empty">Open Rewind &amp; Focus to view your Focus Shield status and recent sessions.</p></div>
+      </div>
+
+      <div class="cc-section" id="cc-clipboard-vault-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Privacy-First Clipboard Helper</h3>
+          <span class="badge off" id="cc-clip-vault-badge">local</span>
+        </div>
+        <p class="cc-meta">100% local clipboard history (max 50 clips). Automatically skips passwords, tokens, and private keys.</p>
+        <div class="cc-app-row">
+          <input id="cc-clip-search-input" class="cc-input" type="text" placeholder="Search saved clips..." aria-label="Search local clipboard history" autocomplete="off">
+          <button type="button" id="cc-clip-pause-btn" class="mini-btn">Pause</button>
+        </div>
+        <div class="cc-app-row" style="margin-top:8px;">
+          <input id="cc-clip-add-input" class="cc-input" type="text" placeholder="Save a clip or link locally..." aria-label="Text to save to local clipboard history" autocomplete="off">
+          <label class="cc-meta" style="display:flex;align-items:center;gap:4px;white-space:nowrap;">
+            <input id="cc-clip-clean-check" type="checkbox"> Clean links
+          </label>
+          <button type="button" id="cc-clip-add-btn" class="glass-bar-submit">Save</button>
+        </div>
+        <div class="cc-actions-row" style="margin-top:8px;">
+          <button type="button" id="cc-clip-clear-preview-btn" class="mini-btn">Clear Unpinned</button>
+          <button type="button" id="cc-clip-clear-run-btn" class="mini-btn" hidden>Confirm Clear</button>
+        </div>
+        <div id="cc-clip-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-clip-vault-box"><p class="cc-empty">Open Rewind &amp; Focus to view your local clipboard history.</p></div>
       </div>
     </section>
 
