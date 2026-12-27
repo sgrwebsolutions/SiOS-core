@@ -3450,7 +3450,7 @@
 
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
-    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive()],
+    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive()],
     privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
@@ -8783,6 +8783,246 @@
         renderImageBox(res.summary, []);
       } catch (err) {
         setImageStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+
+  // --- Upgrade 46: Battery, Thermal & Startup Advisor + Offline PDF Toolkit (ADR 0120, lazy & DOM-safe) ---
+  function setPowerStartupStatus(msg, isErr) {
+    setBoxStatus("cc-power-startup-status", msg, Boolean(isErr));
+  }
+
+  function renderPowerStartup(data) {
+    const host = $("cc-power-startup-box");
+    const pill = $("cc-power-startup-pill");
+    if (!host) return;
+    if (!data || !data.ok) {
+      if (pill) {
+        pill.textContent = "Unavailable";
+        pill.className = "badge off";
+      }
+      host.replaceChildren(el("p", "cc-empty", "Could not read power and thermal sensors right now."));
+      return;
+    }
+    const tVerdict = String((data.thermals && data.thermals.verdict) || "Unknown");
+    const bVerdict = String((data.battery && data.battery.verdict) || "Unknown");
+    const isWarn = tVerdict === "Hot" || bVerdict === "Aging";
+    if (pill) {
+      pill.textContent = isWarn ? "Needs Attention" : (bVerdict + " / " + tVerdict);
+      pill.className = isWarn ? "badge warn" : "badge ok";
+    }
+    const frag = document.createDocumentFragment();
+    frag.appendChild(el("p", "cc-meta", String(data.headline || "")));
+    const list = el("div", "cc-list");
+    const rows = [
+      ["Battery & Power", bVerdict, String((data.battery && data.battery.summary) || "")],
+      ["Thermals", tVerdict, String((data.thermals && data.thermals.summary) || "")],
+      ["Startup & Uptime", String((data.startup && data.startup.autostart_verdict) || "Clean"), String((data.startup && data.startup.summary) || "")],
+    ];
+    for (const [label, badgeTxt, summary] of rows) {
+      const row = el("div", "cc-list-row");
+      const head = el("div", "cc-section-head");
+      head.appendChild(el("strong", "", label));
+      const bad = badgeTxt === "Hot" || badgeTxt === "Aging" || badgeTxt === "Heavy";
+      head.appendChild(el("span", bad ? "badge warn" : "badge ok", badgeTxt));
+      row.appendChild(head);
+      row.appendChild(el("p", "cc-meta", summary));
+      list.appendChild(row);
+    }
+    frag.appendChild(list);
+    const recs = Array.isArray(data.recommendations) ? data.recommendations : [];
+    for (const rec of recs) {
+      frag.appendChild(el("p", "cc-meta", "Tip: " + String(rec)));
+    }
+    host.replaceChildren(frag);
+  }
+
+  async function loadPowerStartupLive(explicitClick) {
+    if (explicitClick) setPowerStartupStatus("Checking battery, thermals, and startup...", false);
+    try {
+      const data = await fetchJson("/api/power-startup");
+      renderPowerStartup(data);
+      if (explicitClick) setPowerStartupStatus("Power & startup report updated.", false);
+    } catch (err) {
+      setPowerStartupStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  const powerStartupRefreshBtn = $("cc-power-startup-refresh-btn");
+  if (powerStartupRefreshBtn) {
+    powerStartupRefreshBtn.addEventListener("click", () => { loadPowerStartupLive(true); });
+  }
+
+  let lastPdfMergeToken = "";
+  let lastPdfSplitToken = "";
+
+  function setPdfStatus(msg, isErr) {
+    setBoxStatus("cc-pdf-status", msg, Boolean(isErr));
+  }
+
+  function renderPdfBox(summary, lines) {
+    const host = $("cc-pdf-box");
+    if (!host) return;
+    const frag = document.createDocumentFragment();
+    if (summary) frag.appendChild(el("p", "cc-meta", String(summary)));
+    if (Array.isArray(lines) && lines.length > 0) {
+      const list = el("div", "cc-list");
+      for (const line of lines) {
+        list.appendChild(el("div", "cc-list-row", String(line)));
+      }
+      frag.appendChild(list);
+    }
+    host.replaceChildren(frag);
+  }
+
+  const pdfInspectBtn = $("cc-pdf-inspect-btn");
+  const pdfMergePreviewBtn = $("cc-pdf-merge-preview-btn");
+  const pdfMergeRunBtn = $("cc-pdf-merge-run-btn");
+  const pdfSplitPreviewBtn = $("cc-pdf-split-preview-btn");
+  const pdfSplitRunBtn = $("cc-pdf-split-run-btn");
+  const pdfUndoBtn = $("cc-pdf-undo-btn");
+
+  if (pdfInspectBtn) {
+    pdfInspectBtn.addEventListener("click", async () => {
+      const p = String(($("cc-pdf-path-input") || {}).value || "").trim();
+      if (!p) { setPdfStatus("Enter an allowlisted PDF path first.", true); return; }
+      setPdfStatus("Inspecting PDF...", false);
+      try {
+        const res = await fetchJson("/api/pdf/inspect", { method: "POST", body: JSON.stringify({ pdf_path: p }) });
+        if (!res.ok) { setPdfStatus(String(res.error || "Could not inspect PDF."), true); return; }
+        setPdfStatus(String(res.summary || "Inspected."), false);
+        const lines = [
+          "Pages: " + String(res.page_count || 0),
+          "Size: " + String(res.human_size || ""),
+        ];
+        if (res.title) lines.push("Title: " + String(res.title));
+        if (res.author) lines.push("Author: " + String(res.author));
+        renderPdfBox(res.summary, lines);
+      } catch (err) {
+        setPdfStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (pdfMergePreviewBtn) {
+    pdfMergePreviewBtn.addEventListener("click", async () => {
+      const raw = String(($("cc-pdf-path-input") || {}).value || "").trim();
+      const outName = String(($("cc-pdf-outname-input") || {}).value || "").trim();
+      const paths = raw.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
+      if (paths.length < 2) { setPdfStatus("Enter at least 2 comma-separated allowlisted PDF paths to merge.", true); return; }
+      setPdfStatus("Preparing merge preview...", false);
+      try {
+        const res = await fetchJson("/api/pdf/merge/preview", {
+          method: "POST",
+          body: JSON.stringify({ source_paths: paths, output_name: outName || undefined }),
+        });
+        if (!res.ok) {
+          lastPdfMergeToken = "";
+          if (pdfMergeRunBtn) pdfMergeRunBtn.hidden = true;
+          setPdfStatus(String(res.error || "Could not preview merge."), true);
+          return;
+        }
+        lastPdfMergeToken = String(res.confirm_token || "");
+        if (pdfMergeRunBtn) pdfMergeRunBtn.hidden = !lastPdfMergeToken;
+        setPdfStatus(String(res.summary || "Merge preview ready."), false);
+        renderPdfBox(res.summary, [
+          "Output PDF: " + String(res.output_name || ""),
+          "Total pages: " + String(res.total_pages || 0),
+        ]);
+      } catch (err) {
+        setPdfStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (pdfMergeRunBtn) {
+    pdfMergeRunBtn.addEventListener("click", async () => {
+      if (!lastPdfMergeToken) return;
+      setPdfStatus("Merging PDFs...", false);
+      try {
+        const res = await fetchJson("/api/pdf/merge/run", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastPdfMergeToken }),
+        });
+        lastPdfMergeToken = "";
+        pdfMergeRunBtn.hidden = true;
+        if (!res.ok) { setPdfStatus(String(res.error || "PDF merge failed."), true); return; }
+        setPdfStatus(String(res.summary || "Merged."), false);
+        renderPdfBox(res.summary, [
+          "Saved PDF: " + String(res.output_path || ""),
+          "Undo ID: " + String(res.undo_id || ""),
+        ]);
+      } catch (err) {
+        setPdfStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (pdfSplitPreviewBtn) {
+    pdfSplitPreviewBtn.addEventListener("click", async () => {
+      const p = String(($("cc-pdf-path-input") || {}).value || "").trim();
+      const range = String(($("cc-pdf-range-input") || {}).value || "").trim();
+      const outName = String(($("cc-pdf-outname-input") || {}).value || "").trim();
+      if (!p || !range) { setPdfStatus("Enter a PDF path and page range (e.g. 1-3) first.", true); return; }
+      setPdfStatus("Preparing split preview...", false);
+      try {
+        const res = await fetchJson("/api/pdf/split/preview", {
+          method: "POST",
+          body: JSON.stringify({ source_path: p, page_range: range, output_name: outName || undefined }),
+        });
+        if (!res.ok) {
+          lastPdfSplitToken = "";
+          if (pdfSplitRunBtn) pdfSplitRunBtn.hidden = true;
+          setPdfStatus(String(res.error || "Could not preview split."), true);
+          return;
+        }
+        lastPdfSplitToken = String(res.confirm_token || "");
+        if (pdfSplitRunBtn) pdfSplitRunBtn.hidden = !lastPdfSplitToken;
+        setPdfStatus(String(res.summary || "Split preview ready."), false);
+        renderPdfBox(res.summary, [
+          "Output PDF: " + String(res.output_name || ""),
+          "Selected pages: " + String((res.pages || []).join(", ")),
+        ]);
+      } catch (err) {
+        setPdfStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (pdfSplitRunBtn) {
+    pdfSplitRunBtn.addEventListener("click", async () => {
+      if (!lastPdfSplitToken) return;
+      setPdfStatus("Extracting pages...", false);
+      try {
+        const res = await fetchJson("/api/pdf/split/run", {
+          method: "POST",
+          body: JSON.stringify({ confirm_token: lastPdfSplitToken }),
+        });
+        lastPdfSplitToken = "";
+        pdfSplitRunBtn.hidden = true;
+        if (!res.ok) { setPdfStatus(String(res.error || "PDF split failed."), true); return; }
+        setPdfStatus(String(res.summary || "Split complete."), false);
+        renderPdfBox(res.summary, [
+          "Saved PDF: " + String(res.output_path || ""),
+          "Undo ID: " + String(res.undo_id || ""),
+        ]);
+      } catch (err) {
+        setPdfStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  if (pdfUndoBtn) {
+    pdfUndoBtn.addEventListener("click", async () => {
+      setPdfStatus("Moving last created PDF to SiOS trash...", false);
+      try {
+        const res = await fetchJson("/api/pdf/undo", { method: "POST", body: JSON.stringify({}) });
+        if (!res.ok) { setPdfStatus(String(res.error || "Nothing to undo."), true); return; }
+        setPdfStatus(String(res.summary || "Moved to trash."), false);
+        renderPdfBox(res.summary, []);
+      } catch (err) {
+        setPdfStatus(String(err && err.message ? err.message : err), true);
       }
     });
   }

@@ -2201,6 +2201,50 @@ def _route_rename_and_image(
 
     return None
 
+
+def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Read-only / preview intents for Battery, Thermal & Startup Advisor and PDF Toolkit (ADR 0120)."""
+    if re.search(
+        r"\b(?:check\s+(?:my\s+)?battery(?:\s+health)?|battery\s+health|is\s+(?:my\s+)?(?:pc|laptop|computer)\s+(?:overheating|running\s+hot)|(?:pc|laptop|cpu)\s+temp(?:erature)?s?|why\s+does\s+(?:my\s+)?(?:pc|laptop|computer)\s+(?:boot|start(?:\s+up)?)\s+slow(?:ly)?|startup\s+(?:speed|apps)|autostart\s+apps)\b",
+        low,
+    ):
+        from sios.core.power_startup import get_power_startup_report
+
+        rep = get_power_startup_report()
+        recs = rep.get("recommendations") or []
+        tip = f" Tip: {recs[0]}" if recs else ""
+        reply = (
+            f"{rep.get('headline', '')} "
+            f"{rep.get('battery', {}).get('summary', '')} "
+            f"{rep.get('thermals', {}).get('summary', '')} "
+            f"{rep.get('startup', {}).get('summary', '')}{tip}"
+        ).strip()
+        return _result(
+            reply,
+            "power_startup_check",
+            "health",
+            {"read_only": True, "mutated": False, "power_startup": rep},
+        )
+
+    if re.search(r"\b(?:merge|combine|join)\s+(?:my\s+)?pdfs?\b|\bpdf\s+merge\b", low):
+        return _result(
+            "Open Files -> PDF Combiner & Splitter (or run 'sios pdf merge <a.pdf> <b.pdf>') to preview and safely combine allowlisted PDFs into a new copy without touching your originals.",
+            "pdf_merge_preview",
+            "files",
+            {"read_only": True, "mutated": False},
+        )
+
+    if re.search(r"\b(?:split|extract\s+pages?\s+from)\s+(?:a\s+|my\s+)?pdfs?\b|\bpdf\s+split\b", low):
+        return _result(
+            "Open Files -> PDF Combiner & Splitter (or run 'sios pdf split <file.pdf> --pages 1-3') to preview and safely extract pages into a new PDF without overwriting the original.",
+            "pdf_split_preview",
+            "files",
+            {"read_only": True, "mutated": False},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -2216,6 +2260,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_notes_and_duplicates,
     _route_archive_and_calc,
     _route_rename_and_image,
+    _route_power_and_pdf,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,

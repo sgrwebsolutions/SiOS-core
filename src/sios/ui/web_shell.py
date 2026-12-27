@@ -1337,6 +1337,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_notes_dupes_get(path, query)
             or self._handle_archive_calc_get(path)
             or self._handle_rename_image_get(path)
+            or self._handle_power_pdf_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1527,6 +1528,54 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.archive_calc_api import post_calc_eval_api
 
             status, payload = post_calc_eval_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_power_pdf_get(self, path: str) -> bool:
+        if path == "/api/power-startup":
+            from sios.ui.power_pdf_api import get_power_startup_api
+
+            status, payload = get_power_startup_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_power_pdf_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/pdf/inspect":
+            from sios.ui.power_pdf_api import post_pdf_inspect_api
+
+            status, payload = post_pdf_inspect_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/pdf/merge/preview":
+            from sios.ui.power_pdf_api import post_pdf_merge_preview_api
+
+            status, payload = post_pdf_merge_preview_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/pdf/merge/run":
+            from sios.ui.power_pdf_api import post_pdf_merge_run_api
+
+            status, payload = post_pdf_merge_run_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/pdf/split/preview":
+            from sios.ui.power_pdf_api import post_pdf_split_preview_api
+
+            status, payload = post_pdf_split_preview_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/pdf/split/run":
+            from sios.ui.power_pdf_api import post_pdf_split_run_api
+
+            status, payload = post_pdf_split_run_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/pdf/undo":
+            from sios.ui.power_pdf_api import post_pdf_undo_api
+
+            status, payload = post_pdf_undo_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2635,6 +2684,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_notes_dupes_post(path, data)
             or self._handle_archive_calc_post(path, data)
             or self._handle_rename_image_post(path, data)
+            or self._handle_power_pdf_post(path, data)
         )
 
     def do_POST(self) -> None:

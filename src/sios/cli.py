@@ -1152,6 +1152,78 @@ def cmd_calc(args: argparse.Namespace) -> int:
 
 
 
+
+def cmd_power_check(args: argparse.Namespace) -> int:
+    """Plain-English Battery, Thermal & Startup Speed Advisor (ADR 0120)."""
+    from sios.core.power_startup import get_power_startup_report
+
+    res = get_power_startup_report()
+    if bool(getattr(args, "json", False)):
+        _print(json.dumps(res, indent=2))
+        return 0
+    _print(str(res.get("headline") or "Power & Startup Report"))
+    _print("  Battery:  " + str(res.get("battery", {}).get("summary", "")))
+    _print("  Thermals: " + str(res.get("thermals", {}).get("summary", "")))
+    _print("  Startup:  " + str(res.get("startup", {}).get("summary", "")))
+    for rec in res.get("recommendations") or []:
+        _print("  Tip: " + str(rec))
+    return 0
+
+
+def cmd_pdf(args: argparse.Namespace) -> int:
+    """Offline Everyday PDF Combiner & Splitter (ADR 0120)."""
+    from sios.core.pdf_toolkit import (
+        execute_merge_pdfs,
+        execute_split_pdf,
+        inspect_pdf,
+        preview_merge_pdfs,
+        preview_split_pdf,
+        undo_pdf_action,
+    )
+
+    action = str(getattr(args, "action", "inspect") or "inspect").strip().lower()
+    as_json = bool(getattr(args, "json", False))
+    files = [str(f).strip() for f in (getattr(args, "files", None) or []) if str(f).strip()]
+    out_name = str(getattr(args, "output_name", "") or "").strip() or None
+    out_dir = str(getattr(args, "output_dir", "") or "").strip() or None
+
+    if action == "inspect":
+        target = files[0] if files else str(getattr(args, "path", "") or "").strip()
+        res = inspect_pdf(target)
+    elif action == "merge":
+        tok = str(getattr(args, "token", "") or "").strip()
+        if tok:
+            res = execute_merge_pdfs(tok)
+        else:
+            res = preview_merge_pdfs(files, output_name=out_name, output_dir=out_dir)
+            if res.get("ok") and bool(getattr(args, "yes", False)) and res.get("confirm_token"):
+                res = execute_merge_pdfs(str(res["confirm_token"]))
+    elif action == "split":
+        tok = str(getattr(args, "token", "") or "").strip()
+        if tok:
+            res = execute_split_pdf(tok)
+        else:
+            target = files[0] if files else str(getattr(args, "path", "") or "").strip()
+            pages = str(getattr(args, "pages", "") or "").strip()
+            res = preview_split_pdf(target, pages, output_name=out_name, output_dir=out_dir)
+            if res.get("ok") and bool(getattr(args, "yes", False)) and res.get("confirm_token"):
+                res = execute_split_pdf(str(res["confirm_token"]))
+    elif action == "undo":
+        uid = str(getattr(args, "undo_id", "") or "").strip() or None
+        res = undo_pdf_action(undo_id=uid)
+    else:
+        res = {"ok": False, "error": f"Unknown pdf action: {action}"}
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        _print(f"Error: {res.get('error', 'PDF command failed')}")
+        return 1
+    _print(str(res.get("summary") or "Done."))
+    return 0
+
+
 def cmd_rename(args: argparse.Namespace) -> int:
     """Plain-English Safe Batch File Renamer (ADR 0119)."""
     from sios.core.batch_renamer import (
@@ -2936,6 +3008,25 @@ def _register_everyday_tools_subparsers(sub: argparse._SubParsersAction[argparse
     p_img.set_defaults(func=cmd_image)
 
 
+def _register_power_pdf_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_pwr = sub.add_parser("power-check", help="Plain-English Battery, Thermal & Startup Speed Advisor")
+    p_pwr.add_argument("--json", action="store_true")
+    p_pwr.set_defaults(func=cmd_power_check)
+
+    p_pdf = sub.add_parser("pdf", help="Offline Everyday PDF Combiner & Splitter (inspect, merge, split, undo)")
+    p_pdf.add_argument("action", nargs="?", default="inspect", choices=["inspect", "merge", "split", "undo"])
+    p_pdf.add_argument("files", nargs="*", help="Allowlisted PDF file path(s)")
+    p_pdf.add_argument("--path", default="", help="Allowlisted PDF file path")
+    p_pdf.add_argument("--pages", default="", help="Page range for split, e.g. '1-3' or '1,3,5-6'")
+    p_pdf.add_argument("--output-name", default="", help="Optional output PDF filename")
+    p_pdf.add_argument("--output-dir", default="", help="Optional allowlisted output folder")
+    p_pdf.add_argument("--token", default="", help="Single-use confirm_token from preview")
+    p_pdf.add_argument("--yes", action="store_true", help="Confirm and execute immediately after preview")
+    p_pdf.add_argument("--undo-id", default="", help="Specific undo_id for undo")
+    p_pdf.add_argument("--json", action="store_true")
+    p_pdf.set_defaults(func=cmd_pdf)
+
+
 def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_hist = sub.add_parser("history", help="Show past tasks")
     p_hist.add_argument("--limit", type=int, default=20)
@@ -3208,6 +3299,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     _register_core_subparsers(sub)
+    _register_power_pdf_subparsers(sub)
     _register_runtime_subparsers(sub)
     _register_module_subparsers(sub)
     return parser
