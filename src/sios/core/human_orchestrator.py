@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "smart_home_hub",
+        "label": "Today Hub & Hybrid Assist",
+        "category": "health",
+        "mode": "read_only",
+        "description": "Synthesizes your local resume moment, focus status, notes, pinned apps, habits, and power pulse into adaptive daily cards.",
+        "example": "show my today hub",
+        "cli_hint": "sios today",
+    },
+    {
         "id": "session_continuity",
         "label": "Pick Up Where I Left Off",
         "category": "rewind",
@@ -269,6 +278,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "archive_extract",
         re.compile(
             r"\b(?:extract|unzip|untar|unpack|zip\s+up|compress)\s+(?:my\s+|the\s+|a\s+)?[a-z0-9_.\-/]+",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "smart_home_hub",
+        re.compile(
+            r"\b(?:what\s+should\s+i\s+do\s+today|show\s+(?:my\s+)?today\s+hub|today\s+hub|smart\s+home\s+hub|hybrid\s+assist)\b",
             re.IGNORECASE,
         ),
     ),
@@ -549,6 +565,19 @@ def _run_readonly_capability(
         data = get_phrasebook(base_dir=base)
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
+        return summary, data
+
+    if cap_id == "smart_home_hub":
+        from sios.core.smart_home_hub import build_today_hub, suggest_hybrid_assist
+
+        low_clause = clause.lower()
+        if "hybrid assist" in low_clause:
+            hint = re.sub(r"^.*?hybrid\s+assist\s*", "", clause, flags=re.IGNORECASE).strip()
+            data = suggest_hybrid_assist(context_hint=hint, mode="hybrid", sios_home=base)
+            summary = str(data.get("question") or "Hybrid Assist suggestion ready.")
+            return summary, data
+        data = build_today_hub(sios_home=base)
+        summary = str(data.get("plain_brief") or data.get("greeting") or "Today Hub ready.")
         return summary, data
 
     if cap_id == "session_continuity":

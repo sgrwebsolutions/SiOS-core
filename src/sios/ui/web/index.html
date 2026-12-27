@@ -626,6 +626,30 @@ body.reduced-motion .glass-orb-img { animation: none; }
 
   <div class="cc-body">
     <section class="cc-panel active" role="tabpanel" data-cc-panel="health" aria-label="Health and Activity">
+      <div class="cc-section" id="cc-today-hub-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Today Hub &amp; Hybrid Assist</h3>
+          <span class="badge" id="cc-today-hub-badge">ready</span>
+        </div>
+        <p class="cc-meta" id="cc-today-hub-greeting">What do you want to do today?</p>
+        <p class="cc-meta" id="cc-today-hub-brief">Open to load your local adaptive cards.</p>
+        <div id="cc-today-hub-cards"><p class="cc-empty">Open to load Today Hub suggestions.</p></div>
+        <form id="cc-today-assist-form" class="cc-inline-form">
+          <input type="text" id="cc-today-assist-input" class="cc-input" maxlength="200" placeholder="Stuck on something? e.g. my disk is full or merge PDFs" aria-label="Hybrid Assist hint">
+          <button type="submit" class="mini-btn" id="cc-today-assist-btn">Hybrid Assist</button>
+        </form>
+        <div id="cc-today-assist-result"></div>
+        <form id="cc-today-qa-form" class="cc-inline-form">
+          <input type="text" id="cc-today-qa-title" class="cc-input" maxlength="80" placeholder="Pin quick action title" aria-label="Quick action title">
+          <input type="text" id="cc-today-qa-prompt" class="cc-input" maxlength="200" placeholder="Plain-English prompt" aria-label="Quick action prompt">
+          <button type="submit" class="mini-btn" id="cc-today-qa-btn">Pin Action</button>
+        </form>
+        <div class="cc-actions-row">
+          <button type="button" class="mini-btn" id="cc-today-hub-refresh-btn">Refresh Hub</button>
+          <button type="button" class="mini-btn" id="cc-today-hub-reset-btn">Reset Dismissed</button>
+        </div>
+        <div id="cc-today-hub-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+      </div>
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">System Watchdog</h3>

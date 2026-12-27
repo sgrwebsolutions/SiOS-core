@@ -1341,6 +1341,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_orchestrator_get(path)
             or self._handle_app_concierge_get(path)
             or self._handle_continuity_get(path)
+            or self._handle_smart_home_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1551,6 +1552,38 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = post_orchestrate_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_smart_home_get(self, path: str) -> bool:
+        if path == "/api/home/today":
+            from sios.ui.smart_home_api import get_home_today_api
+
+            status, payload = get_home_today_api(
+                self.bridge.base_dir, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_smart_home_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/home/assist":
+            from sios.ui.smart_home_api import post_home_assist_api
+
+            status, payload = post_home_assist_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/home/quick-action":
+            from sios.ui.smart_home_api import post_home_quick_action_api
+
+            status, payload = post_home_quick_action_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/home/dismiss":
+            from sios.ui.smart_home_api import post_home_dismiss_api
+
+            status, payload = post_home_dismiss_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2779,6 +2812,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_orchestrator_post(path, data)
             or self._handle_app_concierge_post(path, data)
             or self._handle_continuity_post(path, data)
+            or self._handle_smart_home_post(path, data)
         )
 
     def do_POST(self) -> None:

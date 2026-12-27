@@ -1153,6 +1153,37 @@ def cmd_calc(args: argparse.Namespace) -> int:
 
 
 
+def cmd_today(args: argparse.Namespace) -> int:
+    """Show the adaptive 'What Do You Want to Do Today?' local hub (ADR 0125)."""
+    from sios.core.smart_home_hub import build_today_hub
+
+    res = build_today_hub()
+    if bool(getattr(args, "json", False)):
+        print(json.dumps(res, indent=2, sort_keys=True))
+    else:
+        print(res.get("greeting", "What do you want to do today?"))
+        print(res.get("plain_brief", ""))
+        for card in res.get("cards") or []:
+            print(f"  - {card.get('title')}: {card.get('subtitle')}")
+    return 0
+
+
+def cmd_assist(args: argparse.Namespace) -> int:
+    """Run Hybrid/Manual-mode 'Is this what you wanted to do?' preview assist (ADR 0125)."""
+    from sios.core.smart_home_hub import suggest_hybrid_assist
+
+    hint = " ".join(getattr(args, "hint", []) or []).strip()
+    mode = str(getattr(args, "mode", "hybrid") or "hybrid")
+    res = suggest_hybrid_assist(context_hint=hint, mode=mode)
+    if bool(getattr(args, "json", False)):
+        print(json.dumps(res, indent=2, sort_keys=True))
+    else:
+        print(res.get("question", "Is this what you wanted to do?"))
+        for step in res.get("steps") or []:
+            print(f"  * {step}")
+    return 0
+
+
 def cmd_continuity(args: argparse.Namespace) -> int:
     """Manage privacy-safe local work moments ('Pick Up Where I Left Off', ADR 0124)."""
     from sios.core.session_continuity import capture_moment, get_resume_brief, list_moments
@@ -3110,6 +3141,18 @@ def _register_everyday_tools_subparsers(sub: argparse._SubParsersAction[argparse
     p_img.set_defaults(func=cmd_image)
 
 
+def _register_smart_home_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_today = sub.add_parser("today", help="Show the adaptive 'What Do You Want to Do Today?' local hub")
+    p_today.add_argument("--json", action="store_true")
+    p_today.set_defaults(func=cmd_today)
+
+    p_assist = sub.add_parser("assist", help="Hybrid/Manual-mode 'Is this what you wanted to do?' preview helper")
+    p_assist.add_argument("hint", nargs="+", help="Plain-English description of what you are trying to do")
+    p_assist.add_argument("--mode", default="hybrid", choices=["hybrid", "manual", "talk"])
+    p_assist.add_argument("--json", action="store_true")
+    p_assist.set_defaults(func=cmd_assist)
+
+
 def _register_continuity_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_cont = sub.add_parser("continuity", help="Pick Up Where I Left Off: status, list, or capture work moments")
     p_cont.add_argument("action", nargs="?", default="status", choices=["status", "list", "capture"])
@@ -3437,6 +3480,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_orchestrator_subparsers(sub)
     _register_app_concierge_subparsers(sub)
     _register_continuity_subparsers(sub)
+    _register_smart_home_subparsers(sub)
     _register_runtime_subparsers(sub)
     _register_module_subparsers(sub)
     return parser

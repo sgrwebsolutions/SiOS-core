@@ -3450,7 +3450,7 @@
 
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
-    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive()],
+    health: () => [loadTodayHubLive(), loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive()],
     privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
@@ -9339,6 +9339,160 @@
   const continuityRefreshBtn = $("cc-continuity-refresh-btn");
   if (continuityRefreshBtn) {
     continuityRefreshBtn.addEventListener("click", () => loadContinuityLive());
+  }
+
+
+  const renderTodayHub = (data) => {
+    const greetEl = $("cc-today-hub-greeting");
+    const briefEl = $("cc-today-hub-brief");
+    const badgeEl = $("cc-today-hub-badge");
+    const cardsEl = $("cc-today-hub-cards");
+    if (greetEl) greetEl.textContent = String((data && data.greeting) || "What do you want to do today?");
+    if (briefEl) briefEl.textContent = String((data && data.plain_brief) || "Ready locally.");
+    const cards = Array.isArray(data && data.cards) ? data.cards : [];
+    if (badgeEl) badgeEl.textContent = String(cards.length) + " card" + (cards.length === 1 ? "" : "s");
+    if (!cardsEl) return;
+    if (!cards.length) {
+      cardsEl.replaceChildren(el("p", "cc-empty", "All suggestions dismissed. Click Reset Dismissed to restore them."));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const card of cards) {
+      const row = el("div", "cc-row");
+      const info = el("div", "cc-row-main");
+      info.appendChild(el("strong", "", String(card.title || "")));
+      info.appendChild(el("div", "cc-meta", String(card.subtitle || "")));
+      row.appendChild(info);
+      const actions = el("div", "cc-actions-row");
+      if (card.source === "custom") {
+        const rmBtn = el("button", "mini-btn", "Unpin");
+        rmBtn.type = "button";
+        rmBtn.addEventListener("click", async () => {
+          try {
+            await fetchJson("/api/home/quick-action", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "remove", id: String(card.id || "") }),
+            });
+            showStatus("cc-today-hub-status", "Removed pinned action.", false);
+            await loadTodayHubLive();
+          } catch (err) {
+            showStatus("cc-today-hub-status", "Unpin failed: " + String((err && err.message) || err), true);
+          }
+        });
+        actions.appendChild(rmBtn);
+      } else {
+        const disBtn = el("button", "mini-btn", "Dismiss");
+        disBtn.type = "button";
+        disBtn.addEventListener("click", async () => {
+          try {
+            await fetchJson("/api/home/dismiss", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "dismiss", card_id: String(card.id || "") }),
+            });
+            showStatus("cc-today-hub-status", "Suggestion dismissed.", false);
+            await loadTodayHubLive();
+          } catch (err) {
+            showStatus("cc-today-hub-status", "Dismiss failed: " + String((err && err.message) || err), true);
+          }
+        });
+        actions.appendChild(disBtn);
+      }
+      row.appendChild(actions);
+      frag.appendChild(row);
+    }
+    cardsEl.replaceChildren(frag);
+  };
+
+  const loadTodayHubLive = async () => {
+    const card = $("cc-today-hub-card");
+    if (!card) return;
+    try {
+      const data = await fetchJson("/api/home/today");
+      renderTodayHub(data);
+    } catch (err) {
+      showStatus("cc-today-hub-status", "Could not load Today Hub: " + String((err && err.message) || err), true);
+    }
+  };
+
+  const todayAssistForm = $("cc-today-assist-form");
+  if (todayAssistForm) {
+    todayAssistForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const inputEl = $("cc-today-assist-input");
+      const outEl = $("cc-today-assist-result");
+      const hint = inputEl ? inputEl.value.trim() : "";
+      try {
+        const data = await fetchJson("/api/home/assist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hint, mode: "hybrid" }),
+        });
+        if (outEl) {
+          const box = el("div", "cc-row");
+          const main = el("div", "cc-row-main");
+          main.appendChild(el("strong", "", String((data && data.question) || "Is this what you wanted to do?")));
+          const steps = Array.isArray(data && data.steps) ? data.steps : [];
+          for (const st of steps) {
+            main.appendChild(el("div", "cc-meta", "• " + String(st)));
+          }
+          box.appendChild(main);
+          outEl.replaceChildren(box);
+        }
+        showStatus("cc-today-hub-status", "Preview suggestion ready (no changes made).", false);
+      } catch (err) {
+        showStatus("cc-today-hub-status", "Hybrid Assist failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const todayQaForm = $("cc-today-qa-form");
+  if (todayQaForm) {
+    todayQaForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const titleEl = $("cc-today-qa-title");
+      const promptEl = $("cc-today-qa-prompt");
+      try {
+        const data = await fetchJson("/api/home/quick-action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "add",
+            title: titleEl ? titleEl.value.trim() : "",
+            prompt: promptEl ? promptEl.value.trim() : "",
+          }),
+        });
+        if (titleEl) titleEl.value = "";
+        if (promptEl) promptEl.value = "";
+        showStatus("cc-today-hub-status", String((data && data.message) || "Pinned quick action."), false);
+        await loadTodayHubLive();
+      } catch (err) {
+        showStatus("cc-today-hub-status", "Pin failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const todayRefreshBtn = $("cc-today-hub-refresh-btn");
+  if (todayRefreshBtn) {
+    todayRefreshBtn.addEventListener("click", () => loadTodayHubLive());
+  }
+
+  const todayResetBtn = $("cc-today-hub-reset-btn");
+  if (todayResetBtn) {
+    todayResetBtn.addEventListener("click", async () => {
+      try {
+        await fetchJson("/api/home/dismiss", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reset" }),
+        });
+        showStatus("cc-today-hub-status", "Restored all dismissed suggestions.", false);
+        await loadTodayHubLive();
+      } catch (err) {
+        showStatus("cc-today-hub-status", "Reset failed: " + String((err && err.message) || err), true);
+      }
+    });
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };

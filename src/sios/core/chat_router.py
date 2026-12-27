@@ -2245,6 +2245,43 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_smart_home_hub(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route 'What do you want to do today?' hub and Hybrid Assist preview asks (ADR 0125)."""
+    m_assist = re.match(r"^(?:hybrid\s+assist|assist\s+me\s+with|help\s+assist)\s+(.+)$", text.strip(), re.I)
+    if m_assist:
+        from sios.core.smart_home_hub import suggest_hybrid_assist
+
+        hint = m_assist.group(1).strip()
+        res = suggest_hybrid_assist(context_hint=hint, mode="hybrid", sios_home=base_dir)
+        return _result(
+            str(res.get("question") or "Is this what you wanted to do?"),
+            "smart_home_hybrid_assist",
+            "health",
+            {"read_only": True, "mutated": False, "preview_only": True, **res},
+        )
+
+    if re.search(
+        r"\b(?:what\s+should\s+i\s+do\s+today|what\s+do\s+you\s+want\s+to\s+do\s+today|"
+        r"show\s+(?:my\s+)?today\s+hub|open\s+(?:my\s+)?today\s+hub|\btoday\s+hub\b|"
+        r"smart\s+home\s+hub)\b",
+        low,
+    ):
+        from sios.core.smart_home_hub import build_today_hub
+
+        hub = build_today_hub(sios_home=base_dir)
+        card_titles = [str(c.get("title") or "") for c in (hub.get("cards") or [])[:4]]
+        reply = f"{hub.get('greeting', 'What do you want to do today?')} {hub.get('plain_brief', '')}"
+        if card_titles:
+            reply += " Suggestions: " + "; ".join(card_titles) + "."
+        return _result(
+            reply.strip(),
+            "smart_home_today_hub",
+            "health",
+            {"read_only": True, "mutated": False, **hub},
+        )
+    return None
+
+
 def _route_session_continuity(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route Unified Session Continuity ('Pick Up Where I Left Off') asks (ADR 0124)."""
     if re.search(
@@ -2354,6 +2391,7 @@ RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_compound_orchestrator,
+    _route_smart_home_hub,
     _route_perf_diet,
     _route_safe_recovery,
     _route_manual_helper,

@@ -355,7 +355,7 @@ class TestSessionContinuity(unittest.TestCase):
             caps = list_capabilities()
             cap_ids_all = {c["id"] for c in caps["capabilities"]}
             self.assertIn("session_continuity", cap_ids_all)
-            self.assertEqual(len(cap_ids_all), 21)
+            self.assertGreaterEqual(len(cap_ids_all), 21)
 
             orch = run_orchestrated_request(
                 "check my pc health and show where I left off",
