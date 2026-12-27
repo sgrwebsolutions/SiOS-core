@@ -1768,6 +1768,36 @@ def _route_safe_share_and_text_helper(text: str, low: str, base_dir: Path) -> Ch
     return None
 
 
+def _route_os_checkup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route Unified Plain-English OS Checkup intents (ADR 0114, strictly read-only)."""
+    pat = (
+        r"\brun\s+(?:an?\s+)?(?:os\s+|system\s+|pc\s+|full\s+|unified\s+)?checkup\b"
+        r"|\b(?:os|system|pc|full|unified)\s+checkup\b"
+        r"|\bhow(?:'s| is)\s+my\s+(?:pc|computer|system|machine)\s+doing\b"
+        r"|\bcheck\s+my\s+(?:pc|computer)\s+health\b"
+    )
+    if not re.search(pat, low):
+        return None
+    from sios.core.os_checkup import run_os_checkup
+
+    report = run_os_checkup(base_dir=base_dir)
+    pillars_txt = "; ".join(
+        f"{p.get('label')}: {p.get('status')}" for p in (report.get("pillars") or [])
+    )
+    recs = report.get("recommendations") or []
+    rec_txt = f" Next step: {recs[0]}" if recs else ""
+    reply = (
+        f"OS Checkup — {report.get('grade_label', 'Checked')} (read-only). "
+        f"{report.get('headline', '')} Pillars: {pillars_txt}.{rec_txt}"
+    )
+    return _result(
+        reply,
+        "os_checkup",
+        "health",
+        {"read_only": True, "mutated": False, "checkup": report},
+    )
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1777,6 +1807,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_manual_helper,
     _route_human_shortcuts,
     _route_devices_and_phrasebook,
+    _route_os_checkup,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,

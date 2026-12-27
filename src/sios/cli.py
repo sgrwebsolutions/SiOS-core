@@ -821,6 +821,27 @@ def cmd_check_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_checkup(args: argparse.Namespace) -> int:
+    """Run a unified, read-only plain-English OS checkup across all 4 pillars (ADR 0114)."""
+    from sios.core.os_checkup import run_os_checkup
+
+    res = run_os_checkup()
+    if bool(getattr(args, "json", False)):
+        _print(json.dumps(res, indent=2))
+        return 0
+
+    _print(f"SiOS OS Checkup: {res.get('grade_label', res.get('grade', 'Unknown'))} (read-only)")
+    _print(str(res.get("headline") or ""))
+    for p in res.get("pillars") or []:
+        _print(f"  [{p.get('status', 'PASS')}] {p.get('label', p.get('id', 'Pillar'))}: {p.get('summary', '')}")
+    recs = res.get("recommendations") or []
+    if recs:
+        _print("Recommendations:")
+        for rec in recs:
+            _print(f"  - {rec}")
+    return 0
+
+
 def cmd_safe_share(args: argparse.Namespace) -> int:
     """Safe Share Privacy Scrubber — inspect photo metadata, make a clean copy, or undo (ADR 0113)."""
     from sios.core.safe_share import (
@@ -2524,6 +2545,10 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_th.add_argument("--text", required=True, help="Text to transform offline")
     p_th.add_argument("--json", action="store_true")
     p_th.set_defaults(func=cmd_text_helper)
+
+    p_ck = sub.add_parser("checkup", help="Run a unified, read-only plain-English OS checkup across all 4 pillars")
+    p_ck.add_argument("--json", action="store_true")
+    p_ck.set_defaults(func=cmd_checkup)
 
 
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")

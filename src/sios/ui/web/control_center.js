@@ -3450,7 +3450,7 @@
 
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
-    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive()],
+    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive()],
     privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
@@ -7311,6 +7311,75 @@
         setTextHelperStatus(String(err && err.message ? err.message : err), true);
       }
     });
+  }
+
+  // --- Upgrade 40: Unified Plain-English OS Checkup (ADR 0114, lazy & DOM-safe) ---
+  function setOsCheckupStatus(msg, isErr) {
+    setBoxStatus("cc-checkup-status", msg, Boolean(isErr));
+  }
+
+  function renderOsCheckup(data) {
+    const host = $("cc-checkup-result-box");
+    const pill = $("cc-checkup-grade-pill");
+    if (!host) return;
+    if (!data || !data.ok) {
+      if (pill) {
+        pill.textContent = "Unavailable";
+        pill.className = "badge off";
+      }
+      host.replaceChildren(el("p", "cc-empty", "Could not run OS checkup right now."));
+      return;
+    }
+    const isGood = data.grade === "all_good";
+    if (pill) {
+      pill.textContent = String(data.grade_label || (isGood ? "All Good" : "Needs Attention"));
+      pill.className = isGood ? "badge ok" : "badge warn";
+    }
+    const frag = document.createDocumentFragment();
+    frag.appendChild(el("p", "cc-meta", String(data.headline || "")));
+
+    const pillars = Array.isArray(data.pillars) ? data.pillars : [];
+    const list = el("div", "cc-list");
+    for (const p of pillars) {
+      const row = el("div", "cc-list-row");
+      const head = el("div", "cc-section-head");
+      head.appendChild(el("strong", "", String(p.label || p.id || "Pillar")));
+      const statusStr = String(p.status || "PASS");
+      head.appendChild(el("span", statusStr === "PASS" ? "badge ok" : "badge warn", statusStr));
+      row.appendChild(head);
+      row.appendChild(el("p", "cc-meta", String(p.summary || "")));
+      list.appendChild(row);
+    }
+    frag.appendChild(list);
+
+    const recs = Array.isArray(data.recommendations) ? data.recommendations : [];
+    if (recs.length) {
+      const recWrap = el("div", "cc-list");
+      recWrap.appendChild(el("strong", "", "Recommendations"));
+      for (const r of recs) {
+        recWrap.appendChild(el("p", "cc-meta", "• " + String(r)));
+      }
+      frag.appendChild(recWrap);
+    }
+    host.replaceChildren(frag);
+  }
+
+  async function loadOsCheckupLive(explicitClick) {
+    if (explicitClick) setOsCheckupStatus("Running read-only OS checkup...", false);
+    try {
+      const data = await fetchJson("/api/checkup");
+      renderOsCheckup(data);
+      if (explicitClick) setOsCheckupStatus("Checkup complete (read-only).", false);
+    } catch (err) {
+      const host = $("cc-checkup-result-box");
+      if (host) host.replaceChildren(el("p", "cc-empty", "Could not run OS checkup right now."));
+      if (explicitClick) setOsCheckupStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  const checkupRunBtn = $("cc-checkup-run-btn");
+  if (checkupRunBtn) {
+    checkupRunBtn.addEventListener("click", () => { loadOsCheckupLive(true); });
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
