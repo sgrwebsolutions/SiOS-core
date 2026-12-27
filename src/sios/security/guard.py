@@ -135,7 +135,11 @@ _SECRET_FILENAMES = frozenset(
         "local state",
     }
 )
-_SECRET_EXTENSIONS = frozenset({".pem", ".key", ".p12", ".pfx"})
+_SECRET_EXTENSIONS = frozenset({".pem", ".key", ".p12", ".pfx", ".kdbx"})
+_SENSITIVE_FILENAME_RE = re.compile(
+    r"(?:password|passwd|secret|private[_\-. ]?key|recovery[_\-. ]?code|seed[_\-. ]?phrase|credentials|wallet\.dat)",
+    re.IGNORECASE,
+)
 _BROWSER_PROFILE_SUBPATHS = (
     (".mozilla", "firefox"),
     (".config", "google-chrome"),
@@ -192,7 +196,9 @@ def _check_single_secret_path(cand: Path) -> tuple[bool, str]:
     if low_name in _SECRET_FILENAMES or low_name.startswith("id_rsa") or low_name.startswith("id_ed25519"):
         return True, f"Blocked secret/credential file: {cand.name}"
     if cand.suffix.lower() in _SECRET_EXTENSIONS:
-        return True, f"Blocked private key extension: {cand.suffix}"
+        return True, f"Blocked private key or vault extension: {cand.suffix}"
+    if _SENSITIVE_FILENAME_RE.search(low_name):
+        return True, f"Blocked sensitive credential filename: {cand.name}"
     return False, "ok"
 
 
@@ -306,6 +312,21 @@ def check_user_file_access(
 
 
 _SANDBOX_PROXY_NET = ipaddress.ip_network("198.18.0.0/15")
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_LOOPBACK_ALIAS_DOMAINS = (
+    "localtest.me",
+    "lvh.me",
+    "vcap.me",
+    "localhost.localdomain",
+)
+
+
+def _is_loopback_alias_host(host: str) -> bool:
+    h = host.rstrip(".").lower()
+    for dom in _LOOPBACK_ALIAS_DOMAINS:
+        if h == dom or h.endswith("." + dom):
+            return True
+    return False
 
 
 def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -313,6 +334,8 @@ def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
         ip = ip.ipv4_mapped
     if isinstance(ip, ipaddress.IPv4Address) and ip in _SANDBOX_PROXY_NET:
         return False
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NET:
+        return True
     return bool(
         ip.is_loopback
         or ip.is_private
@@ -358,6 +381,7 @@ def validate_safe_url(url: str, *, allow_private: bool = False, resolve_dns: boo
             host in ("localhost", "localhost.localdomain", "metadata.google.internal", "metadata")
             or host.endswith(".local")
             or host.endswith(".internal")
+            or _is_loopback_alias_host(host)
         ):
             return False, f"Blocked local/internal SSRF target: {host}"
 
@@ -369,14 +393,16 @@ def validate_safe_url(url: str, *, allow_private: bool = False, resolve_dns: boo
 
         if resolve_dns:
             try:
-                infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
-                for info in infos:
-                    addr_str = info[4][0]
-                    ip = _parse_numeric_or_short_ip(addr_str)
-                    if ip is not None and _is_non_public_ip(ip):
-                        return False, f"Blocked DNS-resolved non-public SSRF target: {host} -> {ip}"
-            except socket.gaierror:
-                pass
+                infos = socket.getaddrinfo(host, None)
+            except (socket.gaierror, OSError) as exc:
+                return False, f"Blocked unresolvable host (fail-closed): {host} ({exc})"
+            if not infos:
+                return False, f"Blocked host with no DNS records (fail-closed): {host}"
+            for info in infos:
+                addr_str = str(info[4][0]).split("%", 1)[0]
+                ip = _parse_numeric_or_short_ip(addr_str)
+                if ip is None or _is_non_public_ip(ip):
+                    return False, f"Blocked DNS-resolved non-public SSRF target: {host} -> {addr_str}"
     return True, "ok"
 
 

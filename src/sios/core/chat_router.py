@@ -110,6 +110,21 @@ def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     return _result(reply, "files_cleanup_preview", "files", data)
 
 
+def _route_file_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    from sios.core.file_recovery import extract_recovery_target, preview_file_recovery
+    from sios.core.nlu_intent import classify_semantic_intent
+
+    sem_id, _ = classify_semantic_intent(text)
+    if sem_id != "file_recovery":
+        return None
+    target = extract_recovery_target(text)
+    prev = preview_file_recovery(target, base_dir=base_dir)
+    reply = str(prev.get("summary") or "Checked Trash and Rewind for deleted files.")
+    if prev.get("requires_confirm"):
+        reply += " " + _confirm_note("rewind")
+    return _result(reply, "file_recovery_preview", "rewind", prev)
+
+
 def _route_rewind(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\brewind\b|\bundo my last\b|\brestore (my )?(last|previous)\b", low):
         return None
@@ -318,6 +333,7 @@ def _route_phone(text: str, low: str, base_dir: Path, lan_url: str) -> ChatRoute
 def _route_health(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     pat = (
         r"\b(system health|health check|check my health|pc slow|computer slow|laptop slow|why is .* slow"
+        r"|so slow|running slow|really slow|lagging|sluggish|freezing|stuttering|crawling|bogged down"
         r"|cpu|ram|disk (status|space|usage)|watchdog)\b"
     )
     if not re.search(pat, low):
@@ -2744,6 +2760,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_profiles_access,
     _route_memory_wipe,
     _route_cleanup,
+    _route_file_recovery,
     _route_rewind,
     _route_backup,
     _route_clipboard_clear,
@@ -2792,6 +2809,45 @@ def route_chat_message(
         shortcut = _route_personal_shortcut(raw, low, base)
         if shortcut is not None:
             return shortcut
+        sem = _route_semantic_fallback(raw, base)
+        if sem is not None:
+            return sem
     except _ROUTER_ERRORS as exc:
         return _unhandled("router_error", {"error": f"{type(exc).__name__}: {exc}"})
     return _unhandled()
+
+
+def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
+    """Offline semantic NLU fallback for everyday natural phrasings missed by rigid regexes."""
+    from sios.core.nlu_intent import classify_semantic_intent
+
+    cap_id, score = classify_semantic_intent(raw)
+    if not cap_id or score < 2.2:
+        return None
+    from sios.core.human_orchestrator import run_orchestrated_request
+
+    res = run_orchestrated_request(raw, execute_readonly=True, sios_home=base, max_steps=1)
+    if not res.get("ok") or not res.get("steps"):
+        return None
+    step = res["steps"][0]
+    if step.get("status") == "unmatched":
+        return None
+    tab_map = {
+        "file_recovery": "rewind",
+        "rewind_timeline": "rewind",
+        "personal_backup": "rewind",
+        "live_explainer": "health",
+        "power_startup": "health",
+        "os_checkup": "health",
+        "self_repair": "health",
+        "storage_cleanup": "files",
+        "duplicate_scan": "files",
+        "privacy_receipt": "privacy",
+        "trust_center": "privacy",
+        "focus_start": "comfort",
+        "voice_comfort": "comfort",
+        "app_concierge": "apps",
+        "device_helper": "devices",
+    }
+    tab = tab_map.get(cap_id, "health")
+    return _result(str(step.get("summary") or res.get("combined_reply") or ""), cap_id, tab, step.get("data") or {})

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from sios.ui.models_voice_api import HARDWARE_TIERS
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -96,7 +97,7 @@ class TestModelsAndVoiceLiveHTTP(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. GET /api/hardware/profile
@@ -257,9 +258,9 @@ class TestModelsAndVoiceHeadlessChrome(unittest.TestCase):
             root = Path(td)
             base = root / "sios_home"
             base.mkdir(parents=True, exist_ok=True)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
-            url = f"http://{host}:{port}/"
+            url = srv.launch_url()
 
             proc, cdp = _open_cdp_session(chrome_bin, root / "chrome-profile")
             try:
@@ -280,7 +281,7 @@ class TestModelsAndVoiceHeadlessChrome(unittest.TestCase):
                             "mobile": label == "mobile",
                         },
                     )
-                    cdp.call("Page.navigate", {"url": f"{url}?vp={label}"})
+                    cdp.call("Page.navigate", {"url": f"{url}&vp={label}"})
                     time.sleep(0.15)
                     ready = cdp.eval_js(
                         """new Promise((resolve) => {

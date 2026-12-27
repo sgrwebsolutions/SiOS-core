@@ -5,6 +5,18 @@ machine, adapts itself, and can improve its own code when you allow that.
 
 You should almost never need to think about technical details.
 
+## Try SiOS as an App on Existing Linux PCs
+
+Want to try SiOS and Undo-for-Everything on your current Linux PC without wiping a disk or using `sudo`?
+
+```bash
+./scripts/install_linux_app.sh      # installs ~/.local/bin/sios-app and ~/.local/share/applications/sios.desktop
+sios-app                            # launches the local SiOS web shell with authenticated session bootstrap
+./scripts/uninstall_linux_app.sh    # cleanly removes both files
+```
+
+Use `--dry-run` or `--prefix DIR` to preview or install into a custom user directory.
+
 ## Quick start
 
 You need Python 3.10 or newer.

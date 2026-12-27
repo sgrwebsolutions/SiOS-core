@@ -13,6 +13,7 @@ import unittest
 
 from sios.ants.signing import load_or_create
 from sios.games.compat import export_compat_dataset, sign_compat_dataset
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from sios.workspace.clipboard import ClipboardStore
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
@@ -76,7 +77,7 @@ class TestGamesDevicesClipboardShell(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td) / "sios_home"
             base.mkdir(parents=True, exist_ok=True)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. GET /api/games/live — honest runtime & zero pre-installed store policy
@@ -145,7 +146,7 @@ class TestGamesDevicesClipboardShell(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td) / "sios_home"
             base.mkdir(parents=True, exist_ok=True)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 st, data = _http_json(host, port, "GET", "/api/peripherals/status")
@@ -174,7 +175,7 @@ class TestGamesDevicesClipboardShell(unittest.TestCase):
             store.record("sk-live-secret-token-99999999999999999999", source_app="browser")
             store.record("password=SuperSecretValue123!", source_app="keepassxc")
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. GET /api/clipboard/status — safe item present, secrets excluded & never leaked
@@ -254,7 +255,7 @@ class TestGamesDevicesClipboardShell(unittest.TestCase):
             base.mkdir(parents=True, exist_ok=True)
             ClipboardStore(base_dir=base).record("Alex clipboard note for ProjectAlpha", source_app="editor")
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome_profile")
             try:
@@ -275,7 +276,7 @@ class TestGamesDevicesClipboardShell(unittest.TestCase):
                             "mobile": width < 600,
                         },
                     )
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     time.sleep(0.35)
 
                     # Default canvas clean & drawer closed on load

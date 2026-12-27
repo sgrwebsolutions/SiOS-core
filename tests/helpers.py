@@ -57,21 +57,11 @@ def copy_project() -> Path:
 
 
 def fetch_session_token(host: str, port: int) -> str:
-    """Fetch the live BreathShellServer session token from GET / for test helpers.
+    """Return the live in-process BreathShellServer session token for test helpers.
 
-    Always fetches fresh rather than caching by (host, port) so ephemeral port
-    reuse across BreathShellServer instances in a long test run never returns a
-    stale token from an earlier server.
+    Unauthenticated GET / never embeds or returns the session token (ADR 0133);
+    in-process tests read it directly from BreathShellServer's process-local registry.
     """
-    import http.client
-    import re
+    from sios.ui.web_shell import BreathShellServer
 
-    conn = http.client.HTTPConnection(host, port, timeout=15)
-    try:
-        conn.request("GET", "/", headers={"Host": f"{host}:{port}"})
-        resp = conn.getresponse()
-        body = resp.read().decode("utf-8", errors="replace")
-    finally:
-        conn.close()
-    m = re.search(r'<meta\s+name="sios-token"\s+content="([^"]+)"', body)
-    return m.group(1) if m else ""
+    return BreathShellServer.get_inprocess_session_token(host, port)

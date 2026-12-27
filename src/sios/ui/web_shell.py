@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import mimetypes
 import re
 import secrets
@@ -107,10 +108,17 @@ class BreathShellBridge:
         *,
         permission_broker: Any = None,
         user_root: Path | None = None,
+        approval_verifier: Any = None,
     ) -> None:
         self.base_dir = Path(base_dir) if base_dir is not None else sios_home()
         self.permission_broker: Any = permission_broker
         self.user_root: Path | None = Path(user_root) if user_root is not None else None
+        if approval_verifier is None:
+            from sios.ui.approval_dialog import NativeApprovalVerifier
+
+            self.approval_verifier: Any = NativeApprovalVerifier()
+        else:
+            self.approval_verifier = approval_verifier
         self.chat_lan_url = "http://127.0.0.1:8787"
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self.ants_enabled: bool = False  # Strictly OFF by default!
@@ -805,6 +813,35 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             cid = str(data.get("challenge_id") or "").strip()
             if not cid:
                 self._send_json(400, {"ok": False, "error": "missing_challenge_id"})
+                return True
+            ch = self.bridge.confirmation_store.get_challenge(cid)
+            if ch is None:
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "error": "invalid_or_expired_challenge",
+                        "reason": "Confirmation challenge not found or expired.",
+                    },
+                )
+                return True
+            decision = self.bridge.approval_verifier.verify(
+                action=ch.action,
+                target=ch.target,
+                summary=ch.summary,
+                challenge_id=cid,
+            )
+            if not getattr(decision, "approved", False):
+                self.bridge.confirmation_store.deny_challenge(cid)
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "error": "out_of_band_approval_denied",
+                        "reason": str(getattr(decision, "reason", "Out-of-band confirmation denied.")),
+                        "method": str(getattr(decision, "method", "fail_closed")),
+                    },
+                )
                 return True
             try:
                 details = self.bridge.confirmation_store.approve_challenge_details(cid)
@@ -2752,19 +2789,20 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if not self._check_origin_and_host():
             self._send_json(403, {"ok": False, "error": "forbidden_origin"})
             return
-        html_file = WEB_DIR / "index.html"
+        from urllib.parse import parse_qs
+
+        qs = parse_qs(urlparse(self.path).query)
+        launch_nonce = str((qs.get("sios_launch") or [""])[0]).strip()
+        consume_fn = getattr(self, "consume_launch_nonce", None)
         tok = getattr(self, "session_token", "") or ""
-        html_text = html_file.read_text(encoding="utf-8")
-        meta_tag = f'<meta name="sios-token" content="{tok}">'
-        if "</head>" in html_text:
-            html_text = html_text.replace("</head>", f"{meta_tag}\n</head>", 1)
-        else:
-            html_text = meta_tag + html_text
-        data = html_text.encode("utf-8")
+        bootstrapped = bool(launch_nonce and callable(consume_fn) and tok and consume_fn(launch_nonce))
+        html_file = WEB_DIR / "index.html"
+        data = html_file.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        if tok:
+        if bootstrapped:
             self.send_header("Set-Cookie", f"sios_session={tok}; HttpOnly; SameSite=Strict; Path=/")
+        self.send_header("Cache-Control", "no-store")
         self._add_sec_headers()
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -3394,6 +3432,15 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 class BreathShellServer:
     """Local HTTP server hosting the live Breath Evolved shell and JSON backend bridge."""
 
+    _active_lock = threading.Lock()
+    _active_tokens: dict[tuple[str, int], str] = {}
+
+    @classmethod
+    def get_inprocess_session_token(cls, host: str, port: int) -> str:
+        """Return the session token for a live in-process server (never exposed over unauthenticated HTTP)."""
+        with cls._active_lock:
+            return cls._active_tokens.get((host, int(port)), "")
+
     def __init__(
         self,
         *,
@@ -3402,6 +3449,7 @@ class BreathShellServer:
         base_dir: Path | None = None,
         permission_broker: Any = None,
         user_root: Path | None = None,
+        approval_verifier: Any = None,
     ) -> None:
         clean_host = (host or "").strip()
         if clean_host != "127.0.0.1":
@@ -3413,12 +3461,59 @@ class BreathShellServer:
             base_dir=base_dir,
             permission_broker=permission_broker,
             user_root=user_root,
+            approval_verifier=approval_verifier,
         )
         self.session_token: str = secrets.token_urlsafe(32)
+        self._launch_lock = threading.Lock()
+        self._launch_nonces: set[str] = set()
+        self._runtime_token_path: Path | None = None
         self._server: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._apps_server: _QuietThreadingHTTPServer | None = None
         self._apps_thread: threading.Thread | None = None
+
+    def issue_launch_nonce(self) -> str:
+        """Issue a single-use launch nonce for authenticated browser session bootstrap."""
+        nonce = secrets.token_urlsafe(32)
+        with self._launch_lock:
+            if len(self._launch_nonces) >= 16:
+                self._launch_nonces.clear()
+            self._launch_nonces.add(nonce)
+        return nonce
+
+    def consume_launch_nonce(self, nonce: str) -> bool:
+        """Atomically consume a valid single-use launch nonce."""
+        cand = (nonce or "").strip()
+        if not cand:
+            return False
+        with self._launch_lock:
+            matched: str | None = None
+            for existing in self._launch_nonces:
+                if hmac.compare_digest(existing, cand):
+                    matched = existing
+            if matched is not None:
+                self._launch_nonces.discard(matched)
+                return True
+        return False
+
+    def launch_url(self) -> str:
+        """Return a one-time authenticated browser bootstrap URL."""
+        nonce = self.issue_launch_nonce()
+        return f"http://{self.host}:{self.port}/?sios_launch={nonce}"
+
+    def _write_runtime_token_file(self) -> None:
+        try:
+            rt_dir = self.bridge.base_dir / "runtime"
+            rt_dir.mkdir(parents=True, exist_ok=True)
+            tok_path = rt_dir / f"web_session_{self.port}.token"
+            fd = os.open(str(tok_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, (self.session_token + "\n").encode("utf-8"))
+            finally:
+                os.close(fd)
+            self._runtime_token_path = tok_path
+        except OSError:
+            self._runtime_token_path = None
 
     def start(self) -> tuple[str, int]:
         apps_handler = type(
@@ -3432,19 +3527,35 @@ class BreathShellServer:
         self._apps_thread = threading.Thread(target=self._apps_server.serve_forever, daemon=True)
         self._apps_thread.start()
 
+        consume_nonce = self.consume_launch_nonce
         bound_handler = type(
             "_BoundBreathHandler",
             (_BreathRequestHandler,),
-            {"bridge": self.bridge, "session_token": self.session_token},
+            {
+                "bridge": self.bridge,
+                "session_token": self.session_token,
+                "consume_launch_nonce": staticmethod(consume_nonce),
+            },
         )
         self._server = _QuietThreadingHTTPServer((self.host, self.port), bound_handler)
         self.port = int(self._server.server_address[1])
         self.bridge.chat_lan_url = f"http://{self.host}:{self.port}"
+        with self._active_lock:
+            self._active_tokens[(self.host, self.port)] = self.session_token
+        self._write_runtime_token_file()
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
         return self.host, self.port
 
     def stop(self) -> None:
+        with self._active_lock:
+            self._active_tokens.pop((self.host, self.port), None)
+        if self._runtime_token_path is not None:
+            try:
+                self._runtime_token_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._runtime_token_path = None
         if self._apps_server is not None:
             self._apps_server.shutdown()
             self._apps_server.server_close()

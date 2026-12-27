@@ -328,7 +328,7 @@ class TestHiveChainChrome(unittest.TestCase):
                     cdp.page_errors.clear()
                     cdp.call("Emulation.setDeviceMetricsOverride",
                              {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600})
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     ready = cdp.eval_js(_wait_js('document.readyState === "complete" && window.__siosControlCenter', "true"))
                     self.assertTrue(ready, f"{label}: shell did not load")
                     time.sleep(0.5)

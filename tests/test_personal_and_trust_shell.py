@@ -16,6 +16,7 @@ from sios.ants.signing import Signer
 from sios.core.chat_router import route_chat_message
 from sios.personal.engine import PersonalLearningEngine
 from sios.trust.provenance import build_provenance, sign_provenance
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -67,7 +68,7 @@ class _ServerCase(unittest.TestCase):
         self.base = self.tmp / "sios_home"
         self.base.mkdir()
         self.eng = _seed(self.base)
-        self.srv = BreathShellServer(base_dir=self.base)
+        self.srv = BreathShellServer(base_dir=self.base, approval_verifier=StaticApprovalVerifier(approved=True))
         self.host, self.port = self.srv.start()
 
     def tearDown(self) -> None:
@@ -319,7 +320,7 @@ class TestPersonalTrustChrome(unittest.TestCase):
             artifact = Path(td) / "artifact.bin"
             artifact.write_bytes(b"ProjectAlpha artifact\n")
             digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome_profile")
             checked = 0
@@ -332,7 +333,7 @@ class TestPersonalTrustChrome(unittest.TestCase):
                     cdp.page_errors.clear()
                     cdp.call("Emulation.setDeviceMetricsOverride",
                              {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600})
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     ready = cdp.eval_js(_wait_js('document.readyState === "complete" && window.__siosControlCenter', "true"))
                     self.assertTrue(ready, f"{label}: shell did not load")
                     time.sleep(0.5)

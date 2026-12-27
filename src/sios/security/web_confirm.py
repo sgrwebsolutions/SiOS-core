@@ -187,6 +187,20 @@ class WebConfirmationStore:
         )
         return challenge
 
+    def get_challenge(self, challenge_id: str) -> ConfirmationChallenge | None:
+        """Read-only lookup of a pending, non-expired challenge without approving or consuming it."""
+        cid = (challenge_id or "").strip()
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            key = self._find_challenge_key_locked(cid)
+            if key is None:
+                return None
+            rec = self._challenges[key]
+            if rec.approved or rec.challenge.expires_at <= now:
+                return None
+            return rec.challenge
+
     def approve_challenge_details(self, challenge_id: str) -> dict[str, Any]:
         """Approve a pending challenge and return token plus bound action/target metadata."""
         cid = (challenge_id or "").strip()

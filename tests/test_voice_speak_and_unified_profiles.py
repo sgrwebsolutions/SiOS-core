@@ -14,6 +14,7 @@ from typing import Any
 from unittest import mock
 
 from sios.family.profiles import FamilyStore
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -97,7 +98,7 @@ class _ServerCase(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.base = Path(self._td.name) / "sios_home"
         self.base.mkdir(parents=True)
-        self.srv = BreathShellServer(base_dir=self.base)
+        self.srv = BreathShellServer(base_dir=self.base, approval_verifier=StaticApprovalVerifier(approved=True))
         self.host, self.port = self.srv.start()
 
     def tearDown(self) -> None:
@@ -405,7 +406,7 @@ class TestUnifiedProfilesSpokenRepliesChrome(unittest.TestCase):
             base = Path(td) / "home"
             base.mkdir()
             _seed(base, "Alex")
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome_profile")
             checked = 0
@@ -422,7 +423,7 @@ class TestUnifiedProfilesSpokenRepliesChrome(unittest.TestCase):
                         "Emulation.setDeviceMetricsOverride",
                         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600},
                     )
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     self.assertTrue(cdp.eval_js(_READY_JS), f"{label}: shell did not load")
                     header = cdp.eval_js(_HEADER_READY_JS)
                     self.assertEqual(sorted(o["value"] for o in header["options"]), ["alex", "robin", "sam"], f"{label}: {header}")
@@ -464,7 +465,7 @@ class TestUnifiedProfilesSpokenRepliesChrome(unittest.TestCase):
                         host, port, "POST", "/api/accessibility/settings", {"spoken_replies": True}
                     )
                     self.assertEqual(st, 200)
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     self.assertTrue(cdp.eval_js(_READY_JS), f"{label}: reload failed")
                     time.sleep(0.8)
                     auto = cdp.eval_js(_CHAT_JS)

@@ -16,6 +16,7 @@ from sios.backup._crypto_compat import x25519_exchange, x25519_generate
 from sios.offline.queue import OfflineGoalQueue
 from sios.phone.pairing import PhonePairingManager, b64u_decode, b64u_encode, compute_pair_proof, _derive_pair_keys
 from sios.phone.qr import encode_qr_matrix
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -96,7 +97,7 @@ class TestBackupPhoneOfflineLiveHTTP(unittest.TestCase):
             ssh_dir.mkdir(parents=True, exist_ok=True)
             (ssh_dir / "id_rsa").write_text("PRIVATE-KEY-PLACEHOLDER", encoding="utf-8")
 
-            srv = BreathShellServer(base_dir=base, user_root=docs)
+            srv = BreathShellServer(base_dir=base, user_root=docs, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. GET /api/backup/status on fresh repo -> honest zeros
@@ -190,7 +191,7 @@ class TestBackupPhoneOfflineLiveHTTP(unittest.TestCase):
             base = Path(td) / "sios_home"
             base.mkdir(parents=True, exist_ok=True)
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. GET /api/phone/status -> E2EE & sealed key
@@ -281,7 +282,7 @@ class TestBackupPhoneOfflineLiveHTTP(unittest.TestCase):
             q = OfflineGoalQueue(base_dir=base / "offline")
             q.enqueue("ProjectAlpha summary sync", priority="user_goal", estimated_mb=1.5)
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. Default local mode -> queue visible, sync_allowed False
@@ -352,7 +353,7 @@ class TestBackupPhoneOfflineHeadlessChrome(unittest.TestCase):
             docs.mkdir(parents=True, exist_ok=True)
             (docs / "alpha.txt").write_text("ProjectAlpha backup check by Alex.\n", encoding="utf-8")
 
-            srv = BreathShellServer(base_dir=base, user_root=docs)
+            srv = BreathShellServer(base_dir=base, user_root=docs, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome-profile")
             try:
@@ -373,7 +374,7 @@ class TestBackupPhoneOfflineHeadlessChrome(unittest.TestCase):
                             "mobile": width < 600,
                         },
                     )
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     time.sleep(0.35)
 
                     # Default canvas clean & drawer closed on load

@@ -12,6 +12,7 @@ import unittest
 from typing import Any
 
 from sios.cli import build_parser
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from sios.updates.tuf import (
     UpdateUnit,
@@ -140,7 +141,7 @@ class TestSelfImproveUpdatesHelperAPI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td) / "sios_home"
             base.mkdir(parents=True, exist_ok=True)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. Live status
@@ -242,7 +243,7 @@ class TestSelfImproveUpdatesHelperAPI(unittest.TestCase):
             base.mkdir(parents=True, exist_ok=True)
             _root_path, bundle_path = _build_signed_update_fixture(base)
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. Live updates status
@@ -303,7 +304,7 @@ class TestSelfImproveUpdatesHelperAPI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td) / "sios_home"
             base.mkdir(parents=True, exist_ok=True)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 st0, d0 = _http_json(host, port, "GET", "/api/helper/status")
@@ -357,7 +358,7 @@ class TestSelfImproveUpdatesHeadlessChrome(unittest.TestCase):
             base.mkdir(parents=True, exist_ok=True)
             _build_signed_update_fixture(base)
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome-profile")
             try:
@@ -378,7 +379,7 @@ class TestSelfImproveUpdatesHeadlessChrome(unittest.TestCase):
                             "mobile": width < 600,
                         },
                     )
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     time.sleep(0.35)
 
                     # Default canvas clean & drawer closed on load

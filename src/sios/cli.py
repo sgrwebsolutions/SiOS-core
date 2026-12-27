@@ -2206,7 +2206,7 @@ def cmd_web(args: argparse.Namespace) -> int:
     _print(f"SiOS Breath Evolved web shell running at {url} (Ctrl+C to stop)")
     if not getattr(args, "no_browser", False):
         try:
-            webbrowser.open(url)
+            webbrowser.open(srv.launch_url())
         except Exception:
             pass
     try:

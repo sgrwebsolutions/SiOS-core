@@ -13,6 +13,7 @@ from typing import Any
 
 from sios.core.chat_router import route_chat_message
 from sios.family.profiles import FamilyStore
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -85,7 +86,7 @@ class _ServerCase(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.base = Path(self._td.name) / "sios_home"
         self.base.mkdir(parents=True)
-        self.srv = BreathShellServer(base_dir=self.base)
+        self.srv = BreathShellServer(base_dir=self.base, approval_verifier=StaticApprovalVerifier(approved=True))
         self.host, self.port = self.srv.start()
 
     def tearDown(self) -> None:
@@ -348,7 +349,7 @@ class TestProfilesAccessibilityHeadlessChrome(unittest.TestCase):
             base.mkdir()
             _seed_profiles(base)
             _set_active(base, "Alex")
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome_profile")
             checked = 0
@@ -365,7 +366,7 @@ class TestProfilesAccessibilityHeadlessChrome(unittest.TestCase):
                         "Emulation.setDeviceMetricsOverride",
                         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600},
                     )
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     self.assertTrue(cdp.eval_js(_READY_JS), f"{label}: shell did not load")
                     time.sleep(0.6)
                     initial = cdp.eval_js(_ROOT_STATE_JS)
@@ -399,7 +400,7 @@ class TestProfilesAccessibilityHeadlessChrome(unittest.TestCase):
                     self.assertTrue(live["settings"]["reduced_motion"])
 
                     # Saved settings are re-applied on reload.
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     self.assertTrue(cdp.eval_js(_READY_JS), f"{label}: reload failed")
                     time.sleep(0.6)
                     reloaded = cdp.eval_js(_ROOT_STATE_JS)

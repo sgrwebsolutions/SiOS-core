@@ -457,7 +457,7 @@ class TestArchiveHelperAndEverydayCalc(unittest.TestCase):
                         """
                     },
                 )
-                cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                cdp.call("Page.navigate", {"url": srv.launch_url()})
                 time.sleep(1.5)
 
                 # 12 tabs unchanged

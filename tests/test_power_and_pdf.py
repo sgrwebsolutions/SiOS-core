@@ -459,7 +459,7 @@ class TestPowerAndPdf(unittest.TestCase):
                         """
                     },
                 )
-                cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                cdp.call("Page.navigate", {"url": srv.launch_url()})
                 time.sleep(1.5)
 
                 tab_count = cdp.eval_js("document.querySelectorAll('.cc-tab[data-cc-tab]').length")

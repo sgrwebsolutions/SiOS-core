@@ -331,7 +331,7 @@ class SelfRepairEngineTests(unittest.TestCase):
                     "Emulation.setDeviceMetricsOverride",
                     {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
                 )
-                cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                cdp.call("Page.navigate", {"url": srv.launch_url()})
                 cdp.eval_js(
                     _wait_js(
                         'document.readyState === "complete" && Boolean(window.__siosControlCenter) && Boolean(document.getElementById("cc-self-repair-card"))'

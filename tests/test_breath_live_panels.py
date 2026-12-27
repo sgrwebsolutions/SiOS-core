@@ -390,7 +390,7 @@ class TestBreathLivePanels(unittest.TestCase):
             base.mkdir(parents=True, exist_ok=True)
             srv = BreathShellServer(host="127.0.0.1", port=0, base_dir=base)
             host, port = srv.start()
-            base_url = f"http://{host}:{port}/"
+            base_url = srv.launch_url()
 
             # Pre-forge one verified local web app so the Local Apps tab has live data immediately
             st_create, _ = self._req(host, port, "POST", "/api/apps/create", {"prompt": "Quick Pomodoro timer", "kind": "web"})

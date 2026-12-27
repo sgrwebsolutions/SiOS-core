@@ -32,6 +32,7 @@ from sios.core.human_shortcuts import (
 )
 from sios.core.workspace_mode import get_interface_mode
 from sios.ui.perf_recovery_api import verify_protected_core
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 
 
@@ -170,7 +171,7 @@ class TestHumanShortcutsAPIAndCLI(unittest.TestCase):
     def test_http_endpoints_auth_security_and_two_step_delete(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # Unauthenticated GET/POST rejected with 403
@@ -351,7 +352,7 @@ class TestHumanShortcutsHeadlessChrome(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             base = Path(td) / "sios_home"
             base.mkdir()
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome_profile")
             try:
@@ -363,7 +364,7 @@ class TestHumanShortcutsHeadlessChrome(unittest.TestCase):
                     "Emulation.setDeviceMetricsOverride",
                     {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
                 )
-                cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                cdp.call("Page.navigate", {"url": srv.launch_url()})
                 ready = cdp.eval_js(
                     _wait_js('document.readyState === "complete" && window.__siosControlCenter', 'true')
                 )

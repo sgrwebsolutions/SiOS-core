@@ -31,14 +31,65 @@ if [ "$ACTUAL_SHA" != "$MODEL_SHA256" ]; then
   exit 1
 fi
 
-cleanup_mounts() {
-  for m in "$ROOTFS/dev/pts" "$ROOTFS/dev" "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/run"; do
-    mountpoint -q "$m" 2>/dev/null && umount -lf "$m" || true
-  done
+safe_unmount_tree() {
+  local target_dir="${1:-}"
+  [ -n "$target_dir" ] || return 0
+  [ -e "$target_dir" ] || return 0
+  local real_target
+  real_target="$(readlink -f "$target_dir" 2>/dev/null || printf '%s' "$target_dir")"
+  real_target="${real_target%/}"
+  [ -n "$real_target" ] && [ "$real_target" != "/" ] || {
+    echo "Refusing to unmount root directory" >&2
+    return 1
+  }
+
+  local mounts
+  mounts="$(awk -v prefix="$real_target" '
+    {
+      mp = $2
+      gsub(/\\040/, " ", mp)
+      if (mp == prefix || index(mp, prefix "/") == 1) {
+        print length(mp) "	" mp
+      }
+    }
+  ' /proc/mounts | sort -rn | cut -f2-)"
+
+  if [ -n "$mounts" ]; then
+    while IFS= read -r mp; do
+      [ -n "$mp" ] || continue
+      umount "$mp" 2>/dev/null || umount -R "$mp" 2>/dev/null || true
+    done <<< "$mounts"
+  fi
+
+  local remaining
+  remaining="$(awk -v prefix="$real_target" '
+    {
+      mp = $2
+      gsub(/\\040/, " ", mp)
+      if (mp == prefix || index(mp, prefix "/") == 1) {
+        print mp
+      }
+    }
+  ' /proc/mounts)"
+
+  if [ -n "$remaining" ]; then
+    echo "ERROR: Refusing to delete $target_dir — active mountpoints remain:" >&2
+    printf '%s\n' "$remaining" >&2
+    return 1
+  fi
+  return 0
 }
-trap cleanup_mounts EXIT
+
+cleanup_mounts() {
+  safe_unmount_tree "$WORK_DIR" || true
+}
+trap cleanup_mounts EXIT INT TERM
 
 mkdir -p "$OUT_DIR"
+if ! safe_unmount_tree "$WORK_DIR"; then
+  echo "ERROR: Cannot safely clean $WORK_DIR while filesystems are still mounted. Aborting before rm -rf." >&2
+  exit 1
+fi
 rm -rf "$WORK_DIR"
 mkdir -p "$ROOTFS" "$ISO_DIR/live" "$ISO_DIR/boot/grub" "$ISO_DIR/EFI/BOOT" "$ISO_DIR/EFI/debian"
 
@@ -306,12 +357,12 @@ cat > /usr/share/polkit-1/actions/org.sios.priv-helper.policy <<'POLKIT_EOF'
 </policyconfig>
 POLKIT_EOF
 
-# Sudoers: NEVER NOPASSWD for install-disk, set-sios-password, or apt-install!
+# Sudoers: NEVER NOPASSWD for install-disk, set-sios-password, apt-install, or firewall (kidnet-*)!
 cat > /etc/sudoers.d/sios-helper <<'SUDOERS_EOF'
-# Sensitive operations require user's account password
-sios ALL=(root) /usr/local/libexec/sios-priv-helper install-disk *, /usr/local/libexec/sios-priv-helper set-sios-password, /usr/local/libexec/sios-priv-helper apt-install *
+# Sensitive operations (disk install, password change, software install, firewall mutations) require user's account password
+sios ALL=(root) /usr/local/libexec/sios-priv-helper install-disk *, /usr/local/libexec/sios-priv-helper set-sios-password, /usr/local/libexec/sios-priv-helper apt-install *, /usr/local/libexec/sios-priv-helper kidnet-clear, /usr/local/libexec/sios-priv-helper kidnet-apply *
 # Narrow non-destructive / session / family operations
-sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers, /usr/local/libexec/sios-priv-helper kidnet-clear, /usr/local/libexec/sios-priv-helper kidnet-apply *
+sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
 SUDOERS_EOF
 chmod 440 /etc/sudoers.d/sios-helper
 

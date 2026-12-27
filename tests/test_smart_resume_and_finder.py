@@ -33,6 +33,7 @@ from sios.core.smart_resume import (
 )
 from sios.core.workspace_mode import get_interface_mode, set_interface_mode
 from sios.ui.perf_recovery_api import verify_protected_core
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.helpers import fetch_session_token
 
@@ -333,7 +334,7 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
             pdf = home / "Downloads" / "guide_alex.pdf"
             pdf.write_bytes(b"%PDF-1.4 hello")
 
-            srv = BreathShellServer(base_dir=base, user_root=home)
+            srv = BreathShellServer(base_dir=base, user_root=home, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # Missing token rejected
@@ -480,7 +481,7 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
             (home / "Downloads").mkdir(parents=True, exist_ok=True)
             (home / "Downloads" / "project_notes.pdf").write_bytes(b"%PDF-1.4 hi")
 
-            srv = BreathShellServer(base_dir=base, user_root=home)
+            srv = BreathShellServer(base_dir=base, user_root=home, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, root / "chrome_profile")
             try:
@@ -489,7 +490,7 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
                     "Emulation.setDeviceMetricsOverride",
                     {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
                 )
-                cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                cdp.call("Page.navigate", {"url": srv.launch_url()})
                 ready = cdp.eval_js(
                     _wait_js('document.readyState === "complete" && window.__siosControlCenter', "true")
                 )

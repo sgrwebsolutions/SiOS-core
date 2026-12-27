@@ -15,6 +15,7 @@ from typing import Any
 from sios.core.chat_router import route_chat_message
 from sios.resume.models import DocumentEntry, TerminalEntry, WindowEntry
 from sios.resume.store import SessionStore
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -97,7 +98,7 @@ class _ServerCase(unittest.TestCase):
         self._td = tempfile.TemporaryDirectory()
         self.base = Path(self._td.name) / "sios_home"
         self.base.mkdir(parents=True)
-        self.srv = BreathShellServer(base_dir=self.base)
+        self.srv = BreathShellServer(base_dir=self.base, approval_verifier=StaticApprovalVerifier(approved=True))
         self.host, self.port = self.srv.start()
 
     def tearDown(self) -> None:
@@ -209,7 +210,7 @@ class TestResumeChatRouter(unittest.TestCase):
             base = Path(td) / "home"
             base.mkdir()
             sid = _seed_session(base)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 st, res = _http_json(host, port, "POST", "/api/chat", {"text": "what was I working on", "lang": "en"})
@@ -303,7 +304,7 @@ class TestDeepLinkAndResumeHeadlessChrome(unittest.TestCase):
             base = Path(td) / "home"
             base.mkdir()
             sid = _seed_session(base)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome_profile")
             checked = 0
@@ -315,7 +316,7 @@ class TestDeepLinkAndResumeHeadlessChrome(unittest.TestCase):
                         "Emulation.setDeviceMetricsOverride",
                         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600},
                     )
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     self.assertTrue(cdp.eval_js(_READY_JS), f"{label}: shell did not load")
                     time.sleep(0.3)
                     initial = cdp.eval_js(

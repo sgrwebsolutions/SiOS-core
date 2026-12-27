@@ -12,6 +12,7 @@ from typing import Any
 from sios.rewind.engine import RewindEngine
 from sios.rewind.store import RewindStore
 from sios.security.broker import PermissionBroker
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from sios.workspace.automations import AutomationEngine
 from sios.workspace.modes import WorkspaceStore
@@ -72,7 +73,7 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
             doc.write_text("ProjectAlpha v2 modified content (to be rewound)\n", encoding="utf-8")
 
             # 1. Fail-closed server (default broker has confirm=None -> denies)
-            srv_closed = BreathShellServer(base_dir=base)
+            srv_closed = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv_closed.start()
             try:
                 st_tl, d_tl = _http_json(host, port, "GET", "/api/rewind/timeline")
@@ -115,7 +116,7 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
 
             # 2. Approving broker -> restore rolls back file & creates pre_rewind safety checkpoint
             approving_broker = PermissionBroker(confirm=lambda _prompt: True, base_dir=base)
-            srv_open = BreathShellServer(base_dir=base, permission_broker=approving_broker)
+            srv_open = BreathShellServer(base_dir=base, permission_broker=approving_broker, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv_open.start()
             try:
                 st_res, d_res = _http_json(
@@ -147,7 +148,7 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
             ws_store.save_workspace("ProjectAlpha Dev", apps=["editor", "terminal"])
             ws_store.save_workspace("Deep Research", apps=["browser", "notes"])
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 st_get, d_get = _http_json(host, port, "GET", "/api/workspaces")
@@ -188,7 +189,7 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
                 srv.stop()
 
             # Verify persistence across server restart
-            srv2 = BreathShellServer(base_dir=base)
+            srv2 = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host2, port2 = srv2.start()
             try:
                 st_p, d_p = _http_json(host2, port2, "GET", "/api/workspaces")
@@ -220,7 +221,7 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
             rule_id = added["rule"]["id"]
 
             # 1. Fail-closed server denies without confirmed=True and when broker denies
-            srv_closed = BreathShellServer(base_dir=base, user_root=user_root)
+            srv_closed = BreathShellServer(base_dir=base, user_root=user_root, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv_closed.start()
             try:
                 st_ls, d_ls = _http_json(host, port, "GET", "/api/automations")
@@ -248,7 +249,7 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
 
             # 2. Approved run executes automation and creates Rewind snapshot
             approving_broker = PermissionBroker(confirm=lambda _prompt: True, base_dir=base)
-            srv_open = BreathShellServer(base_dir=base, permission_broker=approving_broker, user_root=user_root)
+            srv_open = BreathShellServer(base_dir=base, permission_broker=approving_broker, user_root=user_root, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv_open.start()
             try:
                 st_run, d_run = _http_json(
@@ -299,9 +300,9 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
             rule_id = added["rule"]["id"]
 
             approving_broker = PermissionBroker(confirm=lambda _prompt: True, base_dir=base)
-            srv = BreathShellServer(base_dir=base, permission_broker=approving_broker, user_root=user_root)
+            srv = BreathShellServer(base_dir=base, permission_broker=approving_broker, user_root=user_root, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
-            url = f"http://{host}:{port}/"
+            url = srv.launch_url()
 
             proc, cdp = _open_cdp_session(chrome_bin, root / "chrome-profile")
             try:

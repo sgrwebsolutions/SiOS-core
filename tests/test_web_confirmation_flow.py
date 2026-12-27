@@ -15,6 +15,7 @@ from sios.rewind.engine import RewindEngine
 from sios.rewind.store import RewindStore
 from sios.security.broker import broker_decisions_path, read_broker_decisions
 from sios.security.web_confirm import WebConfirmationStore
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from sios.workspace.automations import AutomationEngine
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
@@ -180,7 +181,7 @@ class TestWebConfirmationLiveHTTP(unittest.TestCase):
             self.assertTrue(forged.ok, forged.error)
 
             # Start DEFAULT server (NO custom approving broker injected!)
-            srv = BreathShellServer(base_dir=base, user_root=user_root)
+            srv = BreathShellServer(base_dir=base, user_root=user_root, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # A. Blind confirmed:true with NO token -> HTTP 403 denied
@@ -349,9 +350,9 @@ class TestWebConfirmationHeadlessChrome(unittest.TestCase):
             doc.write_text("ProjectAlpha modified state\n", encoding="utf-8")
 
             # IMPORTANT: default BreathShellServer with NO custom approving broker!
-            srv = BreathShellServer(base_dir=base, user_root=user_root)
+            srv = BreathShellServer(base_dir=base, user_root=user_root, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
-            url = f"http://{host}:{port}/"
+            url = srv.launch_url()
 
             proc, cdp = _open_cdp_session(chrome_bin, root / "chrome-profile")
             try:

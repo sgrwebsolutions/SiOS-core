@@ -16,6 +16,7 @@ from pathlib import Path
 from sios.core.chat_router import route_chat_message
 from sios.core.drop_advisor import suggest_file_actions
 from sios.core.storage_cleaner import clean_items, list_trash_batches, scan_storage, undo_cleanup
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 
 
@@ -228,7 +229,7 @@ class TestStorageCleanupAndDrop(unittest.TestCase):
                 pdf_file = home / "Downloads" / "guide.pdf"
                 pdf_file.write_bytes(b"%PDF-1.4")
 
-                srv = BreathShellServer(base_dir=base)
+                srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
                 host, port = srv.start()
                 token = srv.session_token
                 try:
@@ -454,7 +455,7 @@ class TestStorageCleanupAndDrop(unittest.TestCase):
             prev_home = os.environ.get("HOME")
             os.environ["HOME"] = str(home)
             try:
-                srv = BreathShellServer(base_dir=base)
+                srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
                 host, port = srv.start()
                 proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome_profile")
                 try:
@@ -463,7 +464,7 @@ class TestStorageCleanupAndDrop(unittest.TestCase):
                         "Emulation.setDeviceMetricsOverride",
                         {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
                     )
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     ready = cdp.eval_js(
                         _wait_js('document.readyState === "complete" && window.__siosControlCenter', "true")
                     )

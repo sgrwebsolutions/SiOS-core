@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from sios.core.chat_router import route_chat_message
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -108,7 +109,7 @@ class _ServerCase(unittest.TestCase):
         self.base = self.tmp / "sios_home"
         self.base.mkdir()
         self._prev_home = os.environ.get("SIOS_HOME")
-        self.srv = BreathShellServer(base_dir=self.base)
+        self.srv = BreathShellServer(base_dir=self.base, approval_verifier=StaticApprovalVerifier(approved=True))
         self.host, self.port = self.srv.start()
 
     def tearDown(self) -> None:
@@ -300,7 +301,7 @@ class TestHelperRecipesChat(unittest.TestCase):
                 self.assertEqual(r.suggested_tab, "apps", q)
             self.assertFalse(route_chat_message("I wanna use the pc manually", base_dir=base).handled)
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 st, d = _request(host, port, "POST", "/api/chat", {"text": "I wanna use the pc manually"})
@@ -334,7 +335,7 @@ class TestHelperRecipesChrome(unittest.TestCase):
             base = Path(td) / "sios_home"
             base.mkdir()
             _seed_custom(base)
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / "chrome_profile")
             checked = 0
@@ -345,7 +346,7 @@ class TestHelperRecipesChrome(unittest.TestCase):
                     cdp.page_errors.clear()
                     cdp.call("Emulation.setDeviceMetricsOverride",
                              {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600})
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     ready = cdp.eval_js(_wait_js('document.readyState === "complete" && window.__siosControlCenter', "true"))
                     self.assertTrue(ready, f"{label}: shell did not load")
                     time.sleep(0.5)

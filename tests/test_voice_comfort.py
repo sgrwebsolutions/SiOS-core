@@ -396,7 +396,7 @@ class TestVoiceComfortStudio(unittest.TestCase):
                     "Emulation.setDeviceMetricsOverride",
                     {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
                 )
-                cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                cdp.call("Page.navigate", {"url": srv.launch_url()})
                 time.sleep(1.5)
 
                 # Initial load: 12 tabs unchanged, 0 eager /api/comfort/* fetches

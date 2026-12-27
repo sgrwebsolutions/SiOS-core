@@ -288,7 +288,7 @@ class TestChatRouterHeadlessChrome(_Base):
                     "Emulation.setDeviceMetricsOverride",
                     {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600},
                 )
-                cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                cdp.call("Page.navigate", {"url": srv.launch_url()})
                 ready = cdp.eval_js(
                     """
                     new Promise((resolve) => {

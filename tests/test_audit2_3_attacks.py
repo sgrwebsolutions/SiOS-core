@@ -306,17 +306,27 @@ class TestAudit2And3Attacks(unittest.TestCase):
                 )
                 self.assertEqual(st_no_tok, 403, "GET /api/* without session token must return 403")
 
-                # GET / sets HttpOnly SameSite=Strict cookie and embeds token; using token succeeds
+                # Audit 5 (ADR 0133): unauthenticated GET / must NEVER embed token or set sios_session cookie
                 st_root, root_hdrs, root_body = _raw_http(
                     h, p, "GET", "/",
                     headers={"Host": f"{h}:{p}"},
                 )
                 self.assertEqual(st_root, 200)
-                set_cookie = root_hdrs.get("set-cookie", "")
+                self.assertNotIn("sios_session=", root_hdrs.get("set-cookie", ""))
+                self.assertNotIn(srv.session_token.encode("utf-8"), root_body)
+                self.assertNotIn(b"sios-token", root_body)
+
+                # One-time launch_url() sets HttpOnly SameSite=Strict cookie and redirects 302 to /
+                launch_path = "/" + srv.launch_url().split("/", 3)[3]
+                st_launch, launch_hdrs, _ = _raw_http(
+                    h, p, "GET", launch_path,
+                    headers={"Host": f"{h}:{p}"},
+                )
+                self.assertEqual(st_launch, 200)
+                set_cookie = launch_hdrs.get("set-cookie", "")
                 self.assertIn("sios_session=", set_cookie)
                 self.assertIn("httponly", set_cookie.lower())
                 self.assertIn("samesite=strict", set_cookie.lower())
-                self.assertIn(srv.session_token.encode("utf-8"), root_body)
 
                 st_ok, _, _ = _raw_http(
                     h, p, "GET", "/api/overview",
@@ -335,7 +345,8 @@ class TestAudit2And3Attacks(unittest.TestCase):
             store.request_switch("Alice")
             store.confirm_switch("1111")
 
-            srv = BreathShellServer(host="127.0.0.1", port=0, base_dir=base)
+            from sios.ui.approval_dialog import StaticApprovalVerifier
+            srv = BreathShellServer(host="127.0.0.1", port=0, base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             srv.start()
             try:
                 h, p = srv.host, srv.port

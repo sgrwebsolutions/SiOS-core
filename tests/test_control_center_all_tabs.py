@@ -107,19 +107,19 @@ class TestControlCenterAllTabs(unittest.TestCase):
             try:
                 cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": _INSTALL_FETCH_LOG})
                 for label, width, height in VIEWPORTS:
-                    self._check_viewport(cdp, host, port, label, width, height)
+                    self._check_viewport(cdp, srv, host, port, label, width, height)
             finally:
                 _stop_chrome(proc, cdp)
                 srv.stop()
 
-    def _check_viewport(self, cdp: Any, host: str, port: int, label: str, width: int, height: int) -> None:
+    def _check_viewport(self, cdp: Any, srv: Any, host: str, port: int, label: str, width: int, height: int) -> None:
         cdp.console_errors.clear()
         cdp.page_errors.clear()
         cdp.call(
             "Emulation.setDeviceMetricsOverride",
             {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 600},
         )
-        cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+        cdp.call("Page.navigate", {"url": srv.launch_url()})
         ready = cdp.eval_js(
             """
             new Promise((resolve) => {

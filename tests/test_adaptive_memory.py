@@ -26,6 +26,7 @@ from sios.memory import (
     recall,
     remember,
 )
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -284,7 +285,7 @@ class TestAdaptiveMemoryLiveHTTP(unittest.TestCase):
                     occurred_at=f"2026-12-0{day}T19:04:00+00:00",
                 )
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 # 1. GET /api/memory/live
@@ -366,7 +367,7 @@ class TestAdaptiveMemoryHeadlessChrome(unittest.TestCase):
                     occurred_at=f"2026-12-0{day}T09:03:00+00:00",
                 )
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             proc, cdp = _open_cdp_session(chrome, Path(td) / 'chrome-profile')
             try:
@@ -387,7 +388,7 @@ class TestAdaptiveMemoryHeadlessChrome(unittest.TestCase):
                             "mobile": width < 600,
                         },
                     )
-                    cdp.call("Page.navigate", {"url": f"http://{host}:{port}/"})
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
                     time.sleep(0.35)
 
                     initial = cdp.eval_js(

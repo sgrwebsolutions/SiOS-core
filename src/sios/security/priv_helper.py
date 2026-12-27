@@ -15,6 +15,8 @@ PASSWORD_REQUIRED_OPS = frozenset(
         "install-disk",
         "set-sios-password",
         "apt-install",
+        "kidnet-clear",
+        "kidnet-apply",
     }
 )
 

@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "file_recovery",
+        "label": "Deleted-File Recovery (Trash & Rewind)",
+        "category": "rewind",
+        "mode": "read_only",
+        "description": "Searches XDG Trash and SiOS Rewind for accidentally deleted files and prepares a safe, reversible restore preview.",
+        "example": "I deleted my essay by accident, get it back",
+        "cli_hint": "sios rewind",
+    },
+    {
         "id": "voice_comfort",
         "label": "Voice, Comfort & Accessibility Studio + Spoken Daily Brief",
         "category": "comfort",
@@ -524,13 +533,18 @@ def list_capabilities() -> dict[str, Any]:
 
 
 def match_clause(clause: str) -> str | None:
-    """Deterministically map one natural-language clause to a capability id (or None)."""
+    """Map one natural-language clause to a capability id via exact rules + semantic fallback."""
     clean = str(clause or "").strip()
     if not clean:
         return None
     for cap_id, pattern in _MATCH_RULES:
         if pattern.search(clean):
             return cap_id
+    from sios.core.nlu_intent import classify_semantic_intent
+
+    sem_id, _score = classify_semantic_intent(clean)
+    if sem_id and sem_id in _CAP_BY_ID:
+        return sem_id
     return None
 
 
@@ -574,6 +588,18 @@ def _clean_calc_query(clause: str) -> str:
     q = re.sub(r"^(?:calculate|compute|calc)\s+", "", q, flags=re.IGNORECASE).strip()
     q = re.sub(r"\bwhat\s+time\s+it\s+is\s+in\b", "what time is it in", q, flags=re.IGNORECASE)
     return q or clause.strip()
+
+
+def _run_file_recovery_step(
+    clause: str,
+    base: Path | None,
+    home_dir: Path | str | None,
+) -> tuple[str, dict[str, Any]]:
+    from sios.core.file_recovery import extract_recovery_target, preview_file_recovery
+
+    target = extract_recovery_target(clause)
+    data = preview_file_recovery(target, home_dir=home_dir, base_dir=base)
+    return str(data.get("summary") or "Checked Trash and Rewind for deleted files."), data
 
 
 def _run_voice_comfort_step(clause: str, base: Path) -> dict[str, Any]:
@@ -702,6 +728,9 @@ def _run_readonly_capability(
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
         return summary, data
+
+    if cap_id == "file_recovery":
+        return _run_file_recovery_step(clause, base, home_dir)
 
     if cap_id == "voice_comfort":
         return _run_voice_comfort_step(clause, base)

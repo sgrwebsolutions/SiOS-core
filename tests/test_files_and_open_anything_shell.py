@@ -13,6 +13,7 @@ from typing import Any
 
 from sios.files.index import LocalFileIndex
 from sios.security.broker import PermissionBroker
+from sios.ui.approval_dialog import StaticApprovalVerifier
 from sios.ui.web_shell import BreathShellServer
 from tests.test_breath_live_panels import _find_chrome, _open_cdp_session
 
@@ -75,7 +76,7 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
             idx_res = idx.index_directory(docs)
             self.assertGreaterEqual(idx_res["indexed"], 2)
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 status, data = _http_json(host, port, "GET", "/api/files/search?q=ProjectAlpha&limit=10")
@@ -150,7 +151,7 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
             txt_path = samples / "readme.txt"
             txt_path.write_text("Hello from ProjectAlpha local notes.\n", encoding="utf-8")
 
-            srv = BreathShellServer(base_dir=base)
+            srv = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
             try:
                 st, d_exe = _http_json(host, port, "POST", "/api/files/open-inspect", {"path": str(exe_path)})
@@ -197,7 +198,7 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
             original_files = sorted(p.relative_to(dl).as_posix() for p in dl.rglob("*") if p.is_file())
 
             # 1. Fail-closed server (no approving PermissionBroker)
-            srv_closed = BreathShellServer(base_dir=base)
+            srv_closed = BreathShellServer(base_dir=base, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv_closed.start()
             try:
                 st, prev = _http_json(host, port, "POST", "/api/files/cleanup-preview", {"dir": str(dl)})
@@ -231,7 +232,7 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
 
             # 2. Approved PermissionBroker server -> Apply + Undo restores exact original layout
             approving_broker = PermissionBroker(confirm=lambda _prompt: True, base_dir=base)
-            srv_open = BreathShellServer(base_dir=base, permission_broker=approving_broker)
+            srv_open = BreathShellServer(base_dir=base, permission_broker=approving_broker, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv_open.start()
             try:
                 st_app, d_app = _http_json(host, port, "POST", "/api/files/cleanup-apply", {"dir": str(dl), "confirmed": True})
@@ -281,9 +282,9 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
 
             LocalFileIndex(base_dir=base).index_directory(docs)
             approving_broker = PermissionBroker(confirm=lambda _prompt: True, base_dir=base)
-            srv = BreathShellServer(base_dir=base, permission_broker=approving_broker)
+            srv = BreathShellServer(base_dir=base, permission_broker=approving_broker, approval_verifier=StaticApprovalVerifier(approved=True))
             host, port = srv.start()
-            url = f"http://{host}:{port}/"
+            url = srv.launch_url()
 
             proc, cdp = _open_cdp_session(chrome_bin, root / "chrome-profile")
             try:
