@@ -3447,7 +3447,7 @@
 
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
-    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive()],
+    health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive()],
     privacy: () => [loadPrivacyLive()],
     apps: () => [loadApps(), loadRecipesLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
@@ -4894,6 +4894,252 @@
         out.replaceChildren(wrap);
       } catch (err) {
         out.replaceChildren(el("p", "cc-empty", String(err && err.message ? err.message : err)));
+      }
+    });
+  }
+
+  // --- Fix It For Me & Help Companion (ADR 0104, lazy-loaded, DOM-safe) ---
+  let companionEnabled = true;
+
+  function setFixStatus(msg, isError) {
+    const st = $("cc-fix-status");
+    if (!st) return;
+    st.textContent = String(msg || "");
+    st.hidden = !msg;
+    st.classList.toggle("error", Boolean(isError));
+  }
+
+  function renderTroubleshootDiagnosis(diag) {
+    const host = $("cc-fix-result");
+    if (!host || !diag || typeof diag !== "object") return;
+    const wrap = el("div", "cc-preview-card");
+    const head = el("div", "cc-item-title", String(diag.headline || "Diagnosis complete."));
+    wrap.appendChild(head);
+    wrap.appendChild(el("div", "cc-item-sub", "Category: " + String(diag.category || "general")));
+    const fixes = Array.isArray(diag.suggested_fixes) ? diag.suggested_fixes : [];
+    if (!fixes.length) {
+      wrap.appendChild(el("p", "cc-empty", "No automatic fixes are needed right now."));
+    } else {
+      fixes.forEach((fx) => {
+        const row = el("div", "cc-item");
+        const info = el("div", "cc-item-main");
+        info.appendChild(el("div", "cc-item-title", String(fx.label || fx.action_id || "Fix")));
+        info.appendChild(el("div", "cc-item-sub", String(fx.plain_description || "")));
+        const btn = el("button", "mini-btn", String(fx.label || "Apply Fix"));
+        btn.type = "button";
+        btn.setAttribute("data-fix-action", String(fx.action_id || ""));
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            const res = await fetchJson("/api/troubleshoot/apply", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action_id: fx.action_id,
+                confirm_token: fx.confirm_token || "",
+                params: fx.params || {},
+              }),
+            });
+            setFixStatus(String(res && res.message ? res.message : "Fix applied safely."), false);
+          } catch (err) {
+            setFixStatus(String(err && err.message ? err.message : err), true);
+            btn.disabled = false;
+          }
+        });
+        row.appendChild(info);
+        row.appendChild(btn);
+        wrap.appendChild(row);
+      });
+    }
+    host.replaceChildren(wrap);
+  }
+
+  async function runTroubleshootDiagnose(query, category) {
+    setFixStatus("", false);
+    const body = {};
+    if (query) body.query = query;
+    if (category) body.category = category;
+    try {
+      const diag = await fetchJson("/api/troubleshoot/diagnose", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      renderTroubleshootDiagnosis(diag);
+    } catch (err) {
+      setFixStatus(String(err && err.message ? err.message : err), true);
+    }
+  }
+
+  function buildOfferNodes(offer, onDone) {
+    const wrap = el("div", "cc-preview-card");
+    wrap.appendChild(el("div", "cc-item-title", String(offer.step1_prompt || "Do you want some help?")));
+    const step2 = el("div", "cc-item-sub", String(offer.step2_confirm || ""));
+    step2.hidden = true;
+    const actionsRow = el("div", "cc-actions-row");
+    const yesStep1 = el("button", "glass-bar-submit", "Yes, show me");
+    yesStep1.type = "button";
+    const dismissBtn = el("button", "mini-btn", "No thanks");
+    dismissBtn.type = "button";
+    const acceptBtn = el("button", "glass-bar-submit", "Yes, that's what I wanted");
+    acceptBtn.type = "button";
+    acceptBtn.hidden = true;
+
+    yesStep1.addEventListener("click", () => {
+      step2.hidden = false;
+      yesStep1.hidden = true;
+      acceptBtn.hidden = false;
+    });
+
+    acceptBtn.addEventListener("click", async () => {
+      acceptBtn.disabled = true;
+      try {
+        const res = await fetchJson("/api/companion/respond", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "accept",
+            offer_id: offer.offer_id,
+            confirm_token: offer.confirm_token || "",
+          }),
+        });
+        if (res && res.engine === "troubleshooter" && res.handoff) {
+          renderTroubleshootDiagnosis(res.handoff);
+        }
+        setFixStatus("Companion handed off to " + String(res && res.engine ? res.engine : "troubleshooter") + ".", false);
+        if (onDone) onDone();
+      } catch (err) {
+        setFixStatus(String(err && err.message ? err.message : err), true);
+        acceptBtn.disabled = false;
+      }
+    });
+
+    dismissBtn.addEventListener("click", async () => {
+      try {
+        await fetchJson("/api/companion/respond", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "dismiss", offer_id: offer.offer_id }),
+        });
+      } catch (_err) {
+        // ignore dismiss errors
+      }
+      if (onDone) onDone();
+    });
+
+    actionsRow.appendChild(yesStep1);
+    actionsRow.appendChild(acceptBtn);
+    actionsRow.appendChild(dismissBtn);
+    wrap.appendChild(step2);
+    wrap.appendChild(actionsRow);
+    return wrap;
+  }
+
+  function renderCompanionState(data) {
+    const badge = $("cc-companion-badge");
+    const toggleBtn = $("cc-companion-toggle-btn");
+    const host = $("cc-companion-offer");
+    companionEnabled = Boolean(data && data.enabled !== false);
+    if (badge) {
+      badge.textContent = companionEnabled ? "active" : "paused";
+      badge.classList.toggle("off", !companionEnabled);
+    }
+    if (toggleBtn) {
+      toggleBtn.textContent = companionEnabled ? "Pause Companion" : "Resume Companion";
+    }
+    if (!host) return;
+    if (!companionEnabled) {
+      host.replaceChildren(el("p", "cc-empty", "Help Companion is paused. Resume anytime."));
+      return;
+    }
+    if (data && data.has_offer && data.offer) {
+      host.replaceChildren(buildOfferNodes(data.offer, () => { loadCompanionStatusLive(); }));
+    } else {
+      host.replaceChildren(el("p", "cc-empty", "No active help offers right now (" + String((data && data.signal_count) || 0) + " local signal(s))."));
+    }
+  }
+
+  async function loadCompanionStatusLive() {
+    try {
+      const data = await fetchJson("/api/companion/status");
+      renderCompanionState(data);
+    } catch (_err) {
+      // stay quiet if offline
+    }
+  }
+
+  const fixForm = $("cc-fix-form");
+  if (fixForm) {
+    fixForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = $("cc-fix-query");
+      const q = inp ? inp.value.trim() : "";
+      runTroubleshootDiagnose(q, q ? null : "general");
+    });
+  }
+  const fixScanBtn = $("cc-fix-scan-btn");
+  if (fixScanBtn) {
+    fixScanBtn.addEventListener("click", () => { runTroubleshootDiagnose("", "general"); });
+  }
+  const compToggleBtn = $("cc-companion-toggle-btn");
+  if (compToggleBtn) {
+    compToggleBtn.addEventListener("click", async () => {
+      try {
+        await fetchJson("/api/companion/respond", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "toggle", enabled: !companionEnabled }),
+        });
+        await loadCompanionStatusLive();
+      } catch (err) {
+        setFixStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+  const compClearBtn = $("cc-companion-clear-btn");
+  if (compClearBtn) {
+    compClearBtn.addEventListener("click", async () => {
+      try {
+        await fetchJson("/api/companion/respond", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "clear" }),
+        });
+        await loadCompanionStatusLive();
+      } catch (err) {
+        setFixStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  // Lightweight Hybrid/Manual-mode "Need help?" button (only queries on explicit click, zero eager polling)
+  const hybridNeedHelpBtn = $("btn-hybrid-need-help");
+  if (hybridNeedHelpBtn) {
+    hybridNeedHelpBtn.addEventListener("click", async () => {
+      const banner = $("companion-offer-banner");
+      const body = $("companion-offer-banner-body");
+      if (!banner || !body) return;
+      try {
+        let data = await fetchJson("/api/companion/status");
+        if (!data || !data.has_offer) {
+          data = await fetchJson("/api/companion/signal", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ event_type: "user_stuck", topic: "manual mode help" }),
+          });
+        }
+        if (data && data.offer) {
+          body.replaceChildren(
+            buildOfferNodes(data.offer, () => {
+              banner.hidden = true;
+              banner.classList.remove("visible");
+            })
+          );
+          banner.hidden = false;
+          banner.classList.add("visible");
+        }
+      } catch (_err) {
+        // stay quiet on error
       }
     });
   }

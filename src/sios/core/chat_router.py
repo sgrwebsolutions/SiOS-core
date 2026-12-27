@@ -1173,6 +1173,49 @@ def _route_storage_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResu
     return None
 
 
+def _route_troubleshooter_and_companion(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(
+        r"\bi(?:'|\u2019)?m\s+stuck\b|\bim\s+stuck\b|\bhelp\s+me\s+with\s+what\s+i\s+was\s+doing\b|\bneed\s+some\s+help\b",
+        low,
+    ):
+        from sios.core.help_companion import record_signal
+
+        rec = record_signal("user_stuck", text, base_dir=base_dir)
+        offer = rec.get("offer") or {}
+        if offer:
+            reply = f"{offer['step1_prompt']} {offer['step2_confirm']} " + _confirm_note("health")
+        else:
+            reply = "The Help Companion is currently paused. You can re-enable it in Health & Activity."
+        return _result(
+            reply.strip(),
+            "help_companion_offer",
+            "health",
+            {"read_only": True, "mutated": False, "companion": rec},
+        )
+
+    if re.search(
+        r"\bmy\s+wi-?fi\s+(?:isn.?t|is\s+not|won.?t)\s+work|\bwi-?fi\s+not\s+working\b"
+        r"|\bno\s+sound\b|\baudio\s+(?:isn.?t|is\s+not)\s+working\b"
+        r"|\bmy\s+pc\s+is\s+slow\b"
+        r"|\bfix\s+my\s+pc\b|\bcheck\s+what.?s\s+wrong\b|\btroubleshoot\b",
+        low,
+    ):
+        from sios.core.troubleshooter import diagnose
+
+        diag = diagnose(text, base_dir=base_dir)
+        fixes = diag.get("suggested_fixes") or []
+        fix_hint = f" Suggested safe fix: {fixes[0]['label']}." if fixes else ""
+        reply = f"{diag['headline']}{fix_hint} " + _confirm_note("health")
+        return _result(
+            reply.strip(),
+            "troubleshoot_diagnose",
+            "health",
+            {"read_only": True, "mutated": False, "diagnosis": diag},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1182,6 +1225,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_manual_helper,
     _route_human_shortcuts,
     _route_storage_cleanup,
+    _route_troubleshooter_and_companion,
     _route_interface_mode,
     _route_task_planner,
     _route_compat_tuner,

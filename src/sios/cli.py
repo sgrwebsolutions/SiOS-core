@@ -473,6 +473,29 @@ def cmd_shortcut(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_fix(args: argparse.Namespace) -> int:
+    """Plain-English Fix-It troubleshooter (ADR 0104, lazy-imported)."""
+    from sios.core.troubleshooter import diagnose
+
+    query_parts = list(getattr(args, "query", None) or [])
+    query = " ".join(str(p) for p in query_parts).strip()
+    category = "general" if getattr(args, "scan", False) else getattr(args, "category", None)
+    as_json = bool(getattr(args, "json", False))
+
+    res = diagnose(query, category=category)
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0
+
+    _print(f"[{res['category']}] {res['headline']}")
+    fixes = res.get("suggested_fixes") or []
+    if fixes:
+        _print("Suggested safe fixes:")
+        for fx in fixes:
+            _print(f"  - {fx['label']} ({fx['action_id']}): {fx['plain_description']}")
+    return 0
+
+
 def cmd_cleanup(args: argparse.Namespace) -> int:
     from sios.core.storage_cleaner import clean_items, scan_storage, undo_cleanup
 
@@ -1545,6 +1568,13 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_cleanup.add_argument("--yes", action="store_true", help="Confirm clean or undo")
     p_cleanup.add_argument("--json", action="store_true", help="Output JSON")
     p_cleanup.set_defaults(func=cmd_cleanup)
+
+    p_fix = sub.add_parser("fix", help="Plain-English Fix-It troubleshooter for everyday PC issues")
+    p_fix.add_argument("query", nargs="*", help="Describe what is wrong in plain English")
+    p_fix.add_argument("--scan", action="store_true", help="Run a quick overall health scan")
+    p_fix.add_argument("--category", choices=["network", "audio", "performance", "storage", "app_compat", "general"], default=None)
+    p_fix.add_argument("--json", action="store_true", help="Output JSON")
+    p_fix.set_defaults(func=cmd_fix)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

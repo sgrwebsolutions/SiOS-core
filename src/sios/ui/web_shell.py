@@ -126,6 +126,9 @@ class BreathShellBridge:
         from sios.security.web_confirm import WebConfirmationStore
 
         self.confirmation_store = WebConfirmationStore(base_dir=self.base_dir)
+        from sios.core.troubleshooter import FixConfirmTokenStore
+
+        self.fix_token_store = FixConfirmTokenStore()
 
     # --- Self-Improvement ---
     def get_self_improve(self) -> dict[str, Any]:
@@ -1321,6 +1324,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_compat_get(path)
             or self._handle_shortcuts_get(path)
             or self._handle_storage_drop_get(path, query)
+            or self._handle_troubleshoot_companion_get(path)
         )
 
     def _handle_compat_get(self, path: str) -> bool:
@@ -1392,6 +1396,61 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             from sios.ui.storage_drop_api import suggest_file_actions_api
 
             status, payload = suggest_file_actions_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_troubleshoot_companion_get(self, path: str) -> bool:
+        if path == "/api/companion/status":
+            from sios.ui.troubleshoot_companion_api import get_companion_status_api
+
+            status, payload = get_companion_status_api(
+                self.bridge.base_dir,
+                token_store=self.bridge.fix_token_store,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_troubleshoot_companion_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/troubleshoot/diagnose":
+            from sios.ui.troubleshoot_companion_api import post_troubleshoot_diagnose_api
+
+            status, payload = post_troubleshoot_diagnose_api(
+                self.bridge.base_dir,
+                data,
+                token_store=self.bridge.fix_token_store,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/troubleshoot/apply":
+            from sios.ui.troubleshoot_companion_api import post_troubleshoot_apply_api
+
+            status, payload = post_troubleshoot_apply_api(
+                self.bridge.base_dir,
+                data,
+                token_store=self.bridge.fix_token_store,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/companion/signal":
+            from sios.ui.troubleshoot_companion_api import post_companion_signal_api
+
+            status, payload = post_companion_signal_api(
+                self.bridge.base_dir,
+                data,
+                token_store=self.bridge.fix_token_store,
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/companion/respond":
+            from sios.ui.troubleshoot_companion_api import post_companion_respond_api
+
+            status, payload = post_companion_respond_api(
+                self.bridge.base_dir,
+                data,
+                token_store=self.bridge.fix_token_store,
+            )
             self._send_json(status, payload)
             return True
         return False
@@ -1889,6 +1948,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_compat_post(path, data)
             or self._handle_shortcuts_post(path, data)
             or self._handle_storage_drop_post(path, data)
+            or self._handle_troubleshoot_companion_post(path, data)
         )
 
     def do_POST(self) -> None:

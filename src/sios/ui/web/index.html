@@ -297,7 +297,12 @@ body.reduced-motion .glass-orb-img { animation: none; }
   <span class="hybrid-floating-tag">Hybrid • Ctrl+Space</span>
   <input id="hybrid-chat-input" class="hybrid-floating-input" type="text" placeholder="Ask SiOS to take over any step..." aria-label="Ask SiOS to take over any step" autocomplete="off">
   <button type="submit" id="hybrid-chat-submit" class="glass-bar-submit">Go</button>
+  <button type="button" id="btn-hybrid-need-help" class="mini-btn" aria-label="Ask Help Companion for help">Need help?</button>
 </form>
+
+<aside id="companion-offer-banner" class="helper-toast" role="dialog" aria-label="Manual Mode Help Companion" hidden>
+  <div id="companion-offer-banner-body"></div>
+</aside>
 
 <aside id="helper-toast" class="helper-toast" role="dialog" aria-label="Manual Mode Struggle Helper">
   <p id="helper-prompt">Do you want some help?</p>
@@ -689,6 +694,30 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <button type="button" class="mini-btn" id="cc-recovery-rollback-btn">Rollback Last Change</button>
         </div>
         <div id="cc-recovery-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+      </div>
+
+      <div class="cc-section" id="cc-troubleshoot-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Fix It For Me &amp; Help Companion</h3>
+          <span class="badge off" id="cc-companion-badge">ready</span>
+        </div>
+        <p class="cc-meta">Describe any everyday PC issue in plain English (Wi-Fi, sound, slow PC, disk space, app won&rsquo;t open). Local read-only probes only; every fix requires confirmation and is reversible.</p>
+        <form id="cc-fix-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-fix-query" class="cc-input" type="text" placeholder="e.g. my wifi isn't working, no sound, my pc is slow..." aria-label="Describe what is wrong in plain English" autocomplete="off">
+            <button type="submit" id="cc-fix-diagnose-btn" class="glass-bar-submit">Diagnose</button>
+            <button type="button" id="cc-fix-scan-btn" class="mini-btn">Quick Scan</button>
+          </div>
+        </form>
+        <div id="cc-fix-result"><p class="cc-empty">Run Diagnose or Quick Scan to check your PC.</p></div>
+        <div id="cc-fix-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-companion-box" style="margin-top:10px;">
+          <div class="cc-actions-row">
+            <button type="button" class="mini-btn" id="cc-companion-toggle-btn">Pause Companion</button>
+            <button type="button" class="mini-btn" id="cc-companion-clear-btn">Clear Signals</button>
+          </div>
+          <div id="cc-companion-offer"><p class="cc-empty">Open Health &amp; Activity to check for gentle help offers.</p></div>
+        </div>
       </div>
     </section>
 
