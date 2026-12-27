@@ -3452,7 +3452,7 @@
   const TAB_LOADERS = {
     health: () => [loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive()],
     privacy: () => [loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
-    apps: () => [loadApps(), loadRecipesLive()],
+    apps: () => [loadApps(), loadRecipesLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
     rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
@@ -9025,6 +9025,156 @@
         setPdfStatus(String(err && err.message ? err.message : err), true);
       }
     });
+  }
+
+  // --- One-Ask App & Game Concierge (ADR 0122) ---
+  const setAppConciergeStatus = (msg, isErr) => {
+    setBoxStatus("cc-app-concierge-status", msg, Boolean(isErr));
+  };
+
+  const renderAppConciergePins = (pinned) => {
+    const host = $("cc-app-concierge-pins-box");
+    if (!host) return;
+    host.replaceChildren();
+    const items = Array.isArray(pinned) ? pinned : [];
+    if (!items.length) {
+      host.appendChild(el("p", "cc-meta", "No pinned apps yet. Enter a name and click Pin to save favorites locally."));
+      return;
+    }
+    const ul = el("ul", "cc-list");
+    items.forEach((item) => {
+      const li = el("li", "cc-list-item");
+      const row = el("div", "cc-list-row");
+      const nameTxt = String(item.name || "");
+      row.appendChild(el("strong", "", nameTxt + " (" + String(item.category || "app") + ")"));
+      const unpinBtn = el("button", "cc-btn", "Unpin");
+      unpinBtn.type = "button";
+      unpinBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/apps/unpin", {
+            method: "POST",
+            body: JSON.stringify({ name: nameTxt }),
+          });
+          if (res.ok) {
+            setAppConciergeStatus("Unpinned " + nameTxt + ".", false);
+            renderAppConciergePins(res.pinned || []);
+          }
+        } catch (err) {
+          setAppConciergeStatus(String(err && err.message ? err.message : err), true);
+        }
+      });
+      row.appendChild(unpinBtn);
+      li.appendChild(row);
+      ul.appendChild(li);
+    });
+    host.appendChild(ul);
+  };
+
+  const renderAppConciergePlan = (res) => {
+    const host = $("cc-app-concierge-plan-box");
+    if (!host) return;
+    host.hidden = false;
+    host.replaceChildren();
+    const wrap = el("div", "cc-list-item");
+    const head = el("div", "cc-list-row");
+    head.appendChild(el("strong", "", String(res.display_name || res.target || "Plan")));
+    head.appendChild(badge(String(res.status || "plan"), res.ready ? "ok" : "warn"));
+    wrap.appendChild(head);
+    wrap.appendChild(el("p", "cc-meta", String(res.summary || res.prompt || "")));
+    if (res.recommended_profile || res.hardware_tier) {
+      wrap.appendChild(el("p", "cc-meta", "Hardware: " + String(res.hardware_tier || "") + " • Recommended mode: " + String(res.recommended_profile || "")));
+    }
+    const steps = Array.isArray(res.steps) ? res.steps : [];
+    if (steps.length) {
+      const ol = el("ol", "cc-list");
+      steps.forEach((step) => ol.appendChild(el("li", "cc-meta", String(step))));
+      wrap.appendChild(ol);
+    }
+    const alts = Array.isArray(res.alternatives) ? res.alternatives : [];
+    if (alts.length) {
+      wrap.appendChild(el("p", "cc-meta", "Alternatives: " + alts.map(String).join(" • ")));
+    }
+    host.appendChild(wrap);
+  };
+
+  const loadAppConciergeLive = async () => {
+    const host = $("cc-app-concierge-box");
+    const pill = $("cc-app-concierge-pill");
+    if (!host) return;
+    try {
+      const res = await fetchJson("/api/apps/concierge");
+      if (!res.ok) {
+        host.replaceChildren(el("p", "cc-error", String(res.error || "Could not load App Concierge.")));
+        return;
+      }
+      if (pill) pill.textContent = String(res.total_found || 0) + " apps";
+      host.replaceChildren();
+      host.appendChild(el("p", "cc-meta", String(res.summary || "")));
+      const runtimes = Array.isArray(res.available_runtimes) ? res.available_runtimes : [];
+      host.appendChild(el("p", "cc-meta", "Ready runtimes: " + (runtimes.length ? runtimes.join(", ") : "none detected")));
+      renderAppConciergePins(res.pinned || []);
+    } catch (err) {
+      renderError(host, "App Concierge", err);
+    }
+  };
+
+  const appConciergeForm = $("cc-app-concierge-form");
+  if (appConciergeForm) {
+    appConciergeForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = $("cc-app-concierge-query");
+      const query = input ? String(input.value || "").trim() : "";
+      if (!query) {
+        setAppConciergeStatus("Type an app, game, or installer name first.", true);
+        return;
+      }
+      setAppConciergeStatus("Planning '" + query + "'...", false);
+      try {
+        const res = await fetchJson("/api/apps/plan", {
+          method: "POST",
+          body: JSON.stringify({ query }),
+        });
+        if (!res.ok) {
+          setAppConciergeStatus(String(res.prompt || res.error || "Could not plan request."), true);
+          return;
+        }
+        setAppConciergeStatus(String(res.status || "planned"), false);
+        renderAppConciergePlan(res);
+      } catch (err) {
+        setAppConciergeStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const appConciergePinBtn = $("cc-app-concierge-pin-btn");
+  if (appConciergePinBtn) {
+    appConciergePinBtn.addEventListener("click", async () => {
+      const input = $("cc-app-concierge-query");
+      const name = input ? String(input.value || "").trim() : "";
+      if (!name) {
+        setAppConciergeStatus("Type an app or game name to pin.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/apps/pin", {
+          method: "POST",
+          body: JSON.stringify({ name, category: "app" }),
+        });
+        if (!res.ok) {
+          setAppConciergeStatus(String(res.message || res.error || "Pin failed."), true);
+          return;
+        }
+        setAppConciergeStatus("Pinned " + name + ".", false);
+        renderAppConciergePins(res.pinned || []);
+      } catch (err) {
+        setAppConciergeStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const appConciergeRefreshBtn = $("cc-app-concierge-refresh-btn");
+  if (appConciergeRefreshBtn) {
+    appConciergeRefreshBtn.addEventListener("click", () => loadAppConciergeLive());
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };

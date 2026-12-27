@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "app_concierge",
+        "label": "One-Ask App & Game Concierge",
+        "category": "apps",
+        "mode": "read_only",
+        "description": "Checks installed apps and builds a safe, hardware-aware plan to run any app or game.",
+        "example": "see if I can run Cyberpunk",
+        "cli_hint": "sios app-plan Cyberpunk",
+    },
+    {
         "id": "os_checkup",
         "label": "OS Health Checkup",
         "category": "health",
@@ -251,6 +260,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "archive_extract",
         re.compile(
             r"\b(?:extract|unzip|untar|unpack|zip\s+up|compress)\s+(?:my\s+|the\s+|a\s+)?[a-z0-9_.\-/]+",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "app_concierge",
+        re.compile(
+            r"\b(?:what\s+apps\s+are\s+ready|apps\s+ready|app\s+concierge|plan\s+app\s+\S+|(?:see\s+if\s+i\s+|check\s+if\s+i\s+)?can\s+i\s+(?:run|play|open)\s+\S+|(?:run|play)\s+(?:cyberpunk|elden\s+ring|witcher|minecraft|photoshop|blender|vlc|firefox|obs|gimp|libreoffice|\S+\.(?:exe|msi|dmg|pkg|appimage)))\b",
             re.IGNORECASE,
         ),
     ),
@@ -517,6 +533,18 @@ def _run_readonly_capability(
         data = get_phrasebook(base_dir=base)
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
+        return summary, data
+
+    if cap_id == "app_concierge":
+        from sios.core.app_concierge import discover_installed_apps, plan_app_request
+
+        low_clause = clause.lower()
+        if any(k in low_clause for k in ("what apps are ready", "apps ready", "installed apps")):
+            data = discover_installed_apps()
+            summary = str(data.get("summary") or "Checked installed apps.")
+            return summary, data
+        data = plan_app_request(clause, sios_home=base)
+        summary = str(data.get("summary") or data.get("prompt") or "App plan ready.")
         return summary, data
 
     if cap_id == "offline_catchup":

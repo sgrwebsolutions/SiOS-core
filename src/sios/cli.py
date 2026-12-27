@@ -1153,6 +1153,40 @@ def cmd_calc(args: argparse.Namespace) -> int:
 
 
 
+def cmd_apps_ready(args: argparse.Namespace) -> int:
+    """List installed desktop apps and ready local runtimes (ADR 0122)."""
+    from sios.core.app_concierge import discover_installed_apps, list_pinned_apps
+
+    disc = discover_installed_apps()
+    pins = list_pinned_apps()
+    payload = {**disc, "pinned": pins["pinned"], "pinned_count": pins["count"]}
+    if bool(getattr(args, "json", False)):
+        _print(json.dumps(payload, indent=2))
+        return 0
+    _print(str(disc["summary"]))
+    if disc["available_runtimes"]:
+        _print("Runtimes: " + ", ".join(disc["available_runtimes"]))
+    for app in disc["apps"][:20]:
+        _print(f"  - {app['name']}" + (f" ({app['binary']})" if app.get("binary") else ""))
+    return 0
+
+
+def cmd_app_plan(args: argparse.Namespace) -> int:
+    """Plan how to run or install any app or game safely offline (ADR 0122)."""
+    from sios.core.app_concierge import plan_app_request
+
+    parts = list(getattr(args, "query", []) or [])
+    query = " ".join(parts).strip()
+    res = plan_app_request(query)
+    if bool(getattr(args, "json", False)):
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    _print(str(res.get("summary") or res.get("prompt") or ""))
+    for idx, step in enumerate(res.get("steps") or [], 1):
+        _print(f"  {idx}. {step}")
+    return 0 if res.get("ok") else 1
+
+
 def cmd_chain(args: argparse.Namespace) -> int:
     """Unified Natural-Language Multi-Step Orchestrator (ADR 0121)."""
     from sios.core.human_orchestrator import list_capabilities, run_orchestrated_request
@@ -3044,6 +3078,17 @@ def _register_everyday_tools_subparsers(sub: argparse._SubParsersAction[argparse
     p_img.set_defaults(func=cmd_image)
 
 
+def _register_app_concierge_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_ready = sub.add_parser("apps-ready", help="List installed desktop apps and ready local runtimes")
+    p_ready.add_argument("--json", action="store_true")
+    p_ready.set_defaults(func=cmd_apps_ready)
+
+    p_plan = sub.add_parser("app-plan", help="Plan how to run or install any app or game safely")
+    p_plan.add_argument("query", nargs="*", help="App, game, or installer query (e.g. 'VLC', 'play Cyberpunk')")
+    p_plan.add_argument("--json", action="store_true")
+    p_plan.set_defaults(func=cmd_app_plan)
+
+
 def _register_orchestrator_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_chain = sub.add_parser("chain", help="Run a natural-language multi-step SiOS request safely offline")
     p_chain.add_argument("request", nargs="*", help="Compound natural-language request")
@@ -3346,6 +3391,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_core_subparsers(sub)
     _register_power_pdf_subparsers(sub)
     _register_orchestrator_subparsers(sub)
+    _register_app_concierge_subparsers(sub)
     _register_runtime_subparsers(sub)
     _register_module_subparsers(sub)
     return parser

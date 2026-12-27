@@ -2245,6 +2245,29 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_app_concierge(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route One-Ask App & Game Concierge read-only/preview asks (ADR 0122)."""
+    if any(p in low for p in ("what apps are ready", "which apps are ready", "apps ready", "app concierge")):
+        from sios.core.app_concierge import discover_installed_apps
+
+        data = discover_installed_apps()
+        runtimes = ", ".join(data.get("available_runtimes") or []) or "none detected"
+        reply = f"{data['summary']} Ready runtimes: {runtimes}."
+        return _result(reply, "app_concierge_ready", "apps", {"read_only": True, "mutated": False, **data})
+
+    m = re.match(r"^(?:plan\s+app|app\s+plan|check\s+app|can\s+i\s+run|see\s+if\s+i\s+can\s+run)\s+(.+)$", text.strip(), re.IGNORECASE)
+    if m:
+        target = m.group(1).strip(" ?.!\"")
+        if not target:
+            return None
+        from sios.core.app_concierge import plan_app_request
+
+        plan = plan_app_request(target, sios_home=base_dir)
+        reply = str(plan.get("summary") or plan.get("prompt") or "App plan ready.")
+        return _result(reply, "app_concierge_plan", "apps", {"read_only": True, "mutated": False, **plan})
+    return None
+
+
 def _route_compound_orchestrator(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route compound natural-language requests that chain 2+ distinct SiOS capabilities (ADR 0121)."""
     if not any(
@@ -2333,6 +2356,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_health,
     _route_privacy,
     _route_games,
+    _route_app_concierge,
     _route_modes,
     _route_updates,
     _route_self_improve,
