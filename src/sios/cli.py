@@ -1153,6 +1153,38 @@ def cmd_calc(args: argparse.Namespace) -> int:
 
 
 
+def cmd_continuity(args: argparse.Namespace) -> int:
+    """Manage privacy-safe local work moments ('Pick Up Where I Left Off', ADR 0124)."""
+    from sios.core.session_continuity import capture_moment, get_resume_brief, list_moments
+
+    action = str(getattr(args, "action", "status") or "status")
+    as_json = bool(getattr(args, "json", False))
+    if action == "capture":
+        res = capture_moment(
+            label=str(getattr(args, "label", "") or ""),
+            note=str(getattr(args, "note", "") or ""),
+            mode=getattr(args, "mode", None),
+            workspace=getattr(args, "workspace", None),
+        )
+        _print(json.dumps(res, indent=2) if as_json else str(res.get("plain_summary") or ""))
+        return 0 if res.get("ok") else 1
+    if action == "list":
+        res = list_moments(limit=int(getattr(args, "limit", 10) or 10))
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        items = res.get("moments") or []
+        if not items:
+            _print("No saved work moments yet.")
+            return 0
+        for item in items:
+            _print(f"{item['id']}  {item.get('label', 'Work moment')} — {item.get('summary', '')}")
+        return 0
+    res = get_resume_brief()
+    _print(json.dumps(res, indent=2) if as_json else str(res.get("plain_summary") or ""))
+    return 0
+
+
 def cmd_apps_ready(args: argparse.Namespace) -> int:
     """List installed desktop apps and ready local runtimes (ADR 0122)."""
     from sios.core.app_concierge import discover_installed_apps, list_pinned_apps
@@ -3078,6 +3110,18 @@ def _register_everyday_tools_subparsers(sub: argparse._SubParsersAction[argparse
     p_img.set_defaults(func=cmd_image)
 
 
+def _register_continuity_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_cont = sub.add_parser("continuity", help="Pick Up Where I Left Off: status, list, or capture work moments")
+    p_cont.add_argument("action", nargs="?", default="status", choices=["status", "list", "capture"])
+    p_cont.add_argument("--label", default="", help="Plain-English label when capturing a moment")
+    p_cont.add_argument("--note", default="", help="Optional short note when capturing a moment")
+    p_cont.add_argument("--mode", default=None, help="Optional mode override (talk/hybrid/manual)")
+    p_cont.add_argument("--workspace", default=None, help="Optional safe workspace label or home folder")
+    p_cont.add_argument("--limit", type=int, default=10, help="Max moments to list")
+    p_cont.add_argument("--json", action="store_true")
+    p_cont.set_defaults(func=cmd_continuity)
+
+
 def _register_app_concierge_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_ready = sub.add_parser("apps-ready", help="List installed desktop apps and ready local runtimes")
     p_ready.add_argument("--json", action="store_true")
@@ -3392,6 +3436,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_power_pdf_subparsers(sub)
     _register_orchestrator_subparsers(sub)
     _register_app_concierge_subparsers(sub)
+    _register_continuity_subparsers(sub)
     _register_runtime_subparsers(sub)
     _register_module_subparsers(sub)
     return parser

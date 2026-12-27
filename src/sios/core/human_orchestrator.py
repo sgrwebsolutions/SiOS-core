@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "session_continuity",
+        "label": "Pick Up Where I Left Off",
+        "category": "rewind",
+        "mode": "read_only",
+        "description": "Shows your last saved privacy-safe work moment and where you left off.",
+        "example": "show where I left off",
+        "cli_hint": "sios resume",
+    },
+    {
         "id": "app_concierge",
         "label": "One-Ask App & Game Concierge",
         "category": "apps",
@@ -260,6 +269,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "archive_extract",
         re.compile(
             r"\b(?:extract|unzip|untar|unpack|zip\s+up|compress)\s+(?:my\s+|the\s+|a\s+)?[a-z0-9_.\-/]+",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "session_continuity",
+        re.compile(
+            r"\b(?:where\s+(?:did\s+)?i\s+left\s+off|pick\s+up\s+where\s+i\s+left\s+off|resume\s+(?:my\s+)?session|session\s+continuity|continuity\s+brief|last\s+saved\s+moment)\b",
             re.IGNORECASE,
         ),
     ),
@@ -533,6 +549,13 @@ def _run_readonly_capability(
         data = get_phrasebook(base_dir=base)
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
+        return summary, data
+
+    if cap_id == "session_continuity":
+        from sios.core.session_continuity import get_resume_brief
+
+        data = get_resume_brief(sios_home=base)
+        summary = str(data.get("plain_summary") or data.get("summary") or "Session continuity brief ready.")
         return summary, data
 
     if cap_id == "app_concierge":

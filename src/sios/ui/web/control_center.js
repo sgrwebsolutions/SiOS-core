@@ -3455,7 +3455,7 @@
     apps: () => [loadApps(), loadRecipesLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
-    rewind: () => [loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
+    rewind: () => [loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
     models: () => [loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadMemoryLive(), loadPersonalLive()],
@@ -9175,6 +9175,170 @@
   const appConciergeRefreshBtn = $("cc-app-concierge-refresh-btn");
   if (appConciergeRefreshBtn) {
     appConciergeRefreshBtn.addEventListener("click", () => loadAppConciergeLive());
+  }
+
+  let pendingContinuityToken = "";
+  let pendingContinuityMomentId = "";
+
+  const renderContinuityMoments = (data) => {
+    const briefEl = $("cc-continuity-brief");
+    const pillEl = $("cc-continuity-pill");
+    const listEl = $("cc-continuity-list");
+    const undoBtn = $("cc-continuity-undo-btn");
+    if (briefEl) {
+      briefEl.textContent = (data && data.plain_summary) || "No work moments saved yet.";
+    }
+    const moments = Array.isArray(data && data.moments) ? data.moments : [];
+    const total = Number((data && data.total_count) || moments.length || 0);
+    if (pillEl) {
+      pillEl.textContent = total + (total === 1 ? " moment" : " moments");
+      pillEl.className = "badge " + (total > 0 ? "ok" : "off");
+    }
+    if (undoBtn) {
+      undoBtn.disabled = Number((data && data.undo_count) || 0) <= 0;
+    }
+    if (!listEl) return;
+    if (!moments.length) {
+      listEl.replaceChildren(el("p", "cc-empty", "No saved moments yet. Capture your current work moment above."));
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    moments.slice(0, 8).forEach((m) => {
+      const row = el("div", "cc-row");
+      const meta = el("div", "cc-row-main");
+      const title = el("strong", "", String(m.label || "Work moment"));
+      const desc = el("p", "cc-meta", String(m.summary || ""));
+      meta.appendChild(title);
+      meta.appendChild(desc);
+      if (m.note) {
+        meta.appendChild(el("p", "cc-meta", "Note: " + String(m.note)));
+      }
+      const btn = el("button", "mini-btn", "Preview Restore");
+      btn.type = "button";
+      btn.addEventListener("click", () => runContinuityPreview(String(m.id || "")));
+      row.appendChild(meta);
+      row.appendChild(btn);
+      frag.appendChild(row);
+    });
+    listEl.replaceChildren(frag);
+  };
+
+  const loadContinuityLive = async () => {
+    const card = $("cc-continuity-card");
+    if (!card) return;
+    try {
+      const data = await fetchJson("/api/continuity");
+      renderContinuityMoments(data);
+    } catch (err) {
+      showStatus("cc-continuity-status", "Could not load session continuity: " + String((err && err.message) || err), true);
+    }
+  };
+
+  const runContinuityPreview = async (momentId) => {
+    const box = $("cc-continuity-preview-box");
+    const confirmBtn = $("cc-continuity-confirm-btn");
+    try {
+      const data = await fetchJson("/api/continuity/preview-restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(momentId ? { moment_id: momentId } : {}),
+      });
+      if (!data || !data.ok) {
+        showStatus("cc-continuity-status", String((data && data.message) || "Nothing to restore."), true);
+        return;
+      }
+      pendingContinuityToken = String(data.confirm_token || "");
+      pendingContinuityMomentId = String((data.moment && data.moment.id) || momentId || "");
+      if (box) {
+        const wrap = el("div", "cc-row");
+        wrap.appendChild(el("p", "cc-meta", String(data.plain_summary || "Preview ready.")));
+        box.replaceChildren(wrap);
+      }
+      if (confirmBtn) confirmBtn.hidden = false;
+      showStatus("cc-continuity-status", "Preview ready — click Confirm Restore to apply.", false);
+    } catch (err) {
+      showStatus("cc-continuity-status", "Preview failed: " + String((err && err.message) || err), true);
+    }
+  };
+
+  const continuityCaptureForm = $("cc-continuity-capture-form");
+  if (continuityCaptureForm) {
+    continuityCaptureForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const labelEl = $("cc-continuity-label");
+      const noteEl = $("cc-continuity-note");
+      try {
+        const data = await fetchJson("/api/continuity/capture", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            label: labelEl ? labelEl.value.trim() : "",
+            note: noteEl ? noteEl.value.trim() : "",
+          }),
+        });
+        if (labelEl) labelEl.value = "";
+        if (noteEl) noteEl.value = "";
+        showStatus("cc-continuity-status", String((data && data.plain_summary) || "Moment saved."), false);
+        await loadContinuityLive();
+      } catch (err) {
+        showStatus("cc-continuity-status", "Capture failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const continuityPreviewBtn = $("cc-continuity-preview-btn");
+  if (continuityPreviewBtn) {
+    continuityPreviewBtn.addEventListener("click", () => runContinuityPreview(""));
+  }
+
+  const continuityConfirmBtn = $("cc-continuity-confirm-btn");
+  if (continuityConfirmBtn) {
+    continuityConfirmBtn.addEventListener("click", async () => {
+      if (!pendingContinuityToken) return;
+      try {
+        const data = await fetchJson("/api/continuity/apply-restore", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            moment_id: pendingContinuityMomentId,
+            confirm_token: pendingContinuityToken,
+          }),
+        });
+        pendingContinuityToken = "";
+        pendingContinuityMomentId = "";
+        continuityConfirmBtn.hidden = true;
+        const box = $("cc-continuity-preview-box");
+        if (box) box.replaceChildren();
+        showStatus("cc-continuity-status", String((data && data.plain_summary) || "Moment restored."), false);
+        await loadContinuityLive();
+        await loadRewindHubLive();
+      } catch (err) {
+        showStatus("cc-continuity-status", "Restore failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const continuityUndoBtn = $("cc-continuity-undo-btn");
+  if (continuityUndoBtn) {
+    continuityUndoBtn.addEventListener("click", async () => {
+      try {
+        const data = await fetchJson("/api/continuity/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        showStatus("cc-continuity-status", String((data && data.plain_summary) || "Restore undone."), false);
+        await loadContinuityLive();
+        await loadRewindHubLive();
+      } catch (err) {
+        showStatus("cc-continuity-status", "Undo failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const continuityRefreshBtn = $("cc-continuity-refresh-btn");
+  if (continuityRefreshBtn) {
+    continuityRefreshBtn.addEventListener("click", () => loadContinuityLive());
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };

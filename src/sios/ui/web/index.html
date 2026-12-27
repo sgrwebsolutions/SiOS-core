@@ -1279,6 +1279,30 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="rewind" aria-label="Rewind, Focus Modes and Automations" hidden>
+      <div class="cc-section" id="cc-continuity-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Pick Up Where I Left Off</h3>
+          <span class="badge off" id="cc-continuity-pill">0 moments</span>
+        </div>
+        <p class="cc-meta" id="cc-continuity-brief">Open Rewind &amp; Focus to load your latest privacy-safe work moment.</p>
+        <form id="cc-continuity-capture-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-continuity-label" class="cc-input" type="text" placeholder="What are you working on? (e.g. Writing report)" aria-label="Work moment label" autocomplete="off">
+            <input id="cc-continuity-note" class="cc-input" type="text" placeholder="Short note (optional, secrets auto-redacted)" aria-label="Work moment note" autocomplete="off">
+            <button type="submit" id="cc-continuity-capture-btn" class="glass-bar-submit">Capture Moment</button>
+          </div>
+        </form>
+        <div class="cc-actions-row" style="margin-top:8px;">
+          <button type="button" id="cc-continuity-preview-btn" class="mini-btn">Preview Latest Restore</button>
+          <button type="button" id="cc-continuity-confirm-btn" class="glass-bar-submit" hidden>Confirm Restore</button>
+          <button type="button" id="cc-continuity-undo-btn" class="mini-btn" disabled>Undo Restore</button>
+          <button type="button" id="cc-continuity-refresh-btn" class="mini-btn">Refresh</button>
+        </div>
+        <div id="cc-continuity-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-continuity-preview-box"></div>
+        <div id="cc-continuity-list"><p class="cc-empty">Open Rewind &amp; Focus to view saved moments.</p></div>
+      </div>
+
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Workspaces &amp; Focus / Gaming Modes</h3>

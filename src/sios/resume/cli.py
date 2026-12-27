@@ -82,7 +82,46 @@ def _run_smart_workspace_cli(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def _wants_continuity_brief(args: argparse.Namespace) -> bool:
+    if getattr(args, "resume_action", None) is not None:
+        return False
+    return not any(
+        [
+            bool(getattr(args, "save", None)),
+            bool(getattr(args, "list_workspaces", False)),
+            bool(getattr(args, "undo", False)),
+            bool(getattr(args, "note", None)),
+            bool(getattr(args, "folder", None)),
+            bool(getattr(args, "resume_dir", None)),
+            bool(getattr(args, "query", None)),
+            bool(getattr(args, "subset", None)),
+            bool(getattr(args, "allow_heavy", False)),
+            bool(getattr(args, "launch", False)),
+            bool(getattr(args, "rewind_files", False)),
+        ]
+    )
+
+
 def cmd_resume(args: argparse.Namespace) -> int:
+    if _wants_continuity_brief(args):
+        from sios.core.session_continuity import get_resume_brief, preview_restore
+
+        brief = get_resume_brief()
+        preview = preview_restore() if brief.get("has_moment") else None
+        payload = {
+            "ok": True,
+            "brief": brief,
+            "preview": preview,
+            "plain_summary": brief.get("plain_summary", ""),
+        }
+        if bool(getattr(args, "json", False)):
+            print(json.dumps(payload, indent=2))
+        else:
+            print(payload["plain_summary"])
+            if preview and preview.get("ok"):
+                print(preview.get("plain_summary", ""))
+        return 0
+
     if _wants_smart_workspace(args):
         return _run_smart_workspace_cli(args)
 

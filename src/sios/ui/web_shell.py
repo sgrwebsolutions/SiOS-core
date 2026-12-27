@@ -1340,6 +1340,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_power_pdf_get(path)
             or self._handle_orchestrator_get(path)
             or self._handle_app_concierge_get(path)
+            or self._handle_continuity_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1550,6 +1551,44 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = post_orchestrate_api(
                 self.bridge.base_dir, data, home_dir=self.bridge.user_root
             )
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_continuity_get(self, path: str) -> bool:
+        if path == "/api/continuity":
+            from sios.ui.session_continuity_api import get_continuity_api
+
+            status, payload = get_continuity_api(self.bridge.base_dir)
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_continuity_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/continuity/capture":
+            from sios.ui.session_continuity_api import post_continuity_capture_api
+
+            status, payload = post_continuity_capture_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/continuity/preview-restore":
+            from sios.ui.session_continuity_api import post_continuity_preview_restore_api
+
+            status, payload = post_continuity_preview_restore_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/continuity/apply-restore":
+            from sios.ui.session_continuity_api import post_continuity_apply_restore_api
+
+            status, payload = post_continuity_apply_restore_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/continuity/undo":
+            from sios.ui.session_continuity_api import post_continuity_undo_api
+
+            status, payload = post_continuity_undo_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
             return True
         return False
@@ -2739,6 +2778,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_power_pdf_post(path, data)
             or self._handle_orchestrator_post(path, data)
             or self._handle_app_concierge_post(path, data)
+            or self._handle_continuity_post(path, data)
         )
 
     def do_POST(self) -> None:

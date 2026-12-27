@@ -16,6 +16,7 @@ plain-English timeline so users never have to remember which tool made a change:
   12. image_helper     (SIOS_HOME/image_history.json)
   13. pdf_toolkit      (SIOS_HOME/pdf_history.json)
   14. focus_shield     (SIOS_HOME/focus_state.json active session)
+  15. session_continuity (SIOS_HOME/session_continuity.json undo history)
 
 Security invariants:
 - Strictly read-only timeline listing (never creates files or fabricates items).
@@ -57,6 +58,7 @@ SOURCE_LABELS: dict[str, str] = {
     "image_helper": "Photo Quick-Fixer",
     "pdf_toolkit": "PDF Toolkit",
     "focus_shield": "Focus Shield",
+    "session_continuity": "Session Continuity",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -561,6 +563,36 @@ def _collect_focus_shield(base: Path) -> list[dict[str, Any]]:
     ]
 
 
+def _collect_session_continuity(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "session_continuity.json")
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("undo_history")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict) or item.get("undone"):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        ts = str(item.get("timestamp") or "")
+        label = str(item.get("moment_label") or "work moment").strip()
+        out.append(
+            {
+                "entry_id": f"cont-{uid}",
+                "source": "session_continuity",
+                "source_label": SOURCE_LABELS["session_continuity"],
+                "summary": f"Restored session moment '{label}'",
+                "timestamp": ts,
+                "reversible": True,
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -585,6 +617,7 @@ def list_rewind_timeline(
         _collect_image_helper,
         _collect_pdf_toolkit,
         _collect_focus_shield,
+        _collect_session_continuity,
     )
     items: list[dict[str, Any]] = []
     for collect_fn in collectors:
@@ -780,6 +813,10 @@ def _dispatch_subsystem_undo(
         from sios.core.focus_shield import stop_focus_session
 
         return stop_focus_session(reason="rewind_hub", sios_home=base)
+    if src == "session_continuity":
+        from sios.core.session_continuity import undo_restore
+
+        return undo_restore(undo_id=bid or None, sios_home=base)
     return None
 
 

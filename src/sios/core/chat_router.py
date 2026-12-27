@@ -2245,6 +2245,52 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_session_continuity(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route Unified Session Continuity ('Pick Up Where I Left Off') asks (ADR 0124)."""
+    if re.search(
+        r"\b(?:save|capture)\s+(?:my\s+|this\s+|current\s+)?(?:work\s+)?moment\b"
+        r"|\bsave\s+where\s+i\s+left\s+off\b",
+        low,
+    ):
+        from sios.core.session_continuity import capture_moment
+
+        m_lbl = re.search(r"\b(?:as|named|called|for)\s+([A-Za-z0-9 _-]{1,60})", text, re.I)
+        lbl = m_lbl.group(1).strip(" .!?") if m_lbl else ""
+        res = capture_moment(label=lbl, sios_home=base_dir)
+        return _result(
+            str(res.get("plain_summary") or "Saved your current work moment."),
+            "session_continuity_capture",
+            "rewind",
+            {"read_only": False, "mutated": True, **res},
+        )
+
+    explicit_resume = bool(
+        re.search(
+            r"\bwhere\s+did\s+i\s+leave\s+off\b|\bresume\s+my\s+session\b"
+            r"|\bsession\s+continuity\b|\bcontinuity\s+(?:brief|status)\b",
+            low,
+        )
+    )
+    pick_up = bool(re.search(r"\bpick\s+up\s+where\s+i\s+left\s+off\b", low))
+    if explicit_resume or pick_up:
+        from sios.core.session_continuity import get_resume_brief, preview_restore
+
+        brief = get_resume_brief(sios_home=base_dir)
+        if pick_up and not brief.get("has_moment"):
+            return None
+        preview = preview_restore(sios_home=base_dir) if brief.get("has_moment") else None
+        reply = str(brief.get("plain_summary") or "Session continuity ready.")
+        if preview and preview.get("ok"):
+            reply = f"{reply} Preview ready to restore when you confirm."
+        return _result(
+            reply,
+            "session_continuity_resume",
+            "rewind",
+            {"read_only": True, "mutated": False, "brief": brief, "preview": preview},
+        )
+    return None
+
+
 def _route_app_concierge(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route One-Ask App & Game Concierge read-only/preview asks (ADR 0122)."""
     if any(p in low for p in ("what apps are ready", "which apps are ready", "apps ready", "app concierge")):
@@ -2327,6 +2373,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_storage_cleanup,
     _route_troubleshooter_and_companion,
     _route_human_settings_and_explainer,
+    _route_session_continuity,
     _route_smart_resume_and_finder,
     _route_organizer_and_ready,
     _route_interface_mode,
