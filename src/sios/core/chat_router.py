@@ -2247,6 +2247,59 @@ def _route_power_and_pdf(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_personal_backup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\b(?:ants|hive)\b", low):
+        return None
+    m_ver = re.search(r"\bverify\s+backup\s+([A-Za-z0-9._/-]+)", text, flags=re.IGNORECASE)
+    if m_ver:
+        from sios.core.personal_backup import verify_backup_bundle
+
+        res = verify_backup_bundle(m_ver.group(1), sios_home=base_dir)
+        return _result(
+            str(res.get("plain_summary") or res.get("message") or "Backup verification finished."),
+            "personal_backup_verify",
+            "rewind",
+            {
+                "read_only": True,
+                "mutated": False,
+                "verification": res,
+            },
+        )
+    m_res = re.search(r"\brestore\s+backup\s+([A-Za-z0-9._/-]+)", text, flags=re.IGNORECASE)
+    if m_res:
+        from sios.core.personal_backup import preview_restore_backup
+
+        prev = preview_restore_backup(m_res.group(1), sios_home=base_dir)
+        return _result(
+            str(prev.get("summary") or prev.get("message") or "Backup restore preview ready."),
+            "personal_backup_restore_preview",
+            "rewind",
+            {
+                "read_only": True,
+                "mutated": False,
+                "preview": prev,
+            },
+        )
+    if re.search(
+        r"\b(?:list\s+my\s+backups|show\s+my\s+backups|back\s*up\s+my\s+sios|take\s+my\s+sios\s+with\s+me|personal\s+backups?)\b",
+        low,
+    ):
+        from sios.core.personal_backup import list_backups
+
+        report = list_backups(sios_home=base_dir)
+        return _result(
+            str(report.get("plain_summary") or "Personal backups checked."),
+            "personal_backup_list",
+            "rewind",
+            {
+                "read_only": True,
+                "mutated": False,
+                "backups": report,
+            },
+        )
+    return None
+
+
 def _route_local_ai_advisor(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(r"\b(?:ants|hive)\b", low):
         return None
@@ -2546,6 +2599,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_compound_orchestrator,
     _route_command_palette,
+    _route_personal_backup,
     _route_local_ai_advisor,
     _route_trust_center,
     _route_personal_recipes,

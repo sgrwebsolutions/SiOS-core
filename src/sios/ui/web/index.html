@@ -1320,6 +1320,27 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="rewind" aria-label="Rewind, Focus Modes and Automations" hidden>
+      <div class="cc-section" id="cc-personal-backup-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Personal OS Backup &amp; Restore</h3>
+          <span class="badge off" id="cc-personal-backup-pill">0 backups</span>
+        </div>
+        <p class="cc-meta" id="cc-personal-backup-brief">Take your SiOS notes, recipes, saved moments, habits, and preferences with you in a SHA-256 verified local bundle (clipboard &amp; secrets always excluded).</p>
+        <form id="cc-personal-backup-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-personal-backup-label" class="cc-input" type="text" placeholder="Optional label (e.g. Before update)" aria-label="Backup label" autocomplete="off">
+            <button type="submit" id="cc-personal-backup-create-btn" class="glass-bar-submit">Create Backup</button>
+          </div>
+        </form>
+        <div class="cc-actions-row" style="margin-top:8px;">
+          <button type="button" id="cc-personal-backup-refresh-btn" class="mini-btn">Refresh Backups</button>
+          <button type="button" id="cc-personal-backup-confirm-btn" class="glass-bar-submit" hidden>Confirm Restore</button>
+          <button type="button" id="cc-personal-backup-undo-btn" class="mini-btn" hidden>Undo Last Restore</button>
+        </div>
+        <div id="cc-personal-backup-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-personal-backup-list" class="cc-list"></div>
+      </div>
+
       <div class="cc-section" id="cc-continuity-card">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Pick Up Where I Left Off</h3>

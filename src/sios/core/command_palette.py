@@ -38,6 +38,21 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 # Plain-English synonyms, starter prompts, Control Center tabs, and base priority
 # for each human_orchestrator capability.
 _CAPABILITY_META: dict[str, dict[str, Any]] = {
+    "personal_backup": {
+        "title": "Personal OS Backup & Safe Restore (Take My SiOS With Me)",
+        "prompt": "list my backups",
+        "tab": "rewind",
+        "priority": 19,
+        "keywords": [
+            "backup",
+            "take my sios with me",
+            "restore backup",
+            "personal backup",
+            "verify backup",
+            "save my sios",
+            "export sios",
+        ],
+    },
     "local_ai_advisor": {
         "title": "Local AI Readiness, Hardware Fit & Knowledge Continuity",
         "prompt": "check ai readiness",

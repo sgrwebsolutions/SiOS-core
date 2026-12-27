@@ -25,6 +25,15 @@ MAX_STEPS = 5
 
 _CAPABILITIES: tuple[dict[str, str], ...] = (
     {
+        "id": "personal_backup",
+        "label": "Personal OS Backup & Safe Restore",
+        "category": "rewind",
+        "mode": "read_only",
+        "description": "Lists and verifies SHA-256 local personal OS backups (excluding clipboard and secrets) and previews reversible restores.",
+        "example": "list my backups",
+        "cli_hint": "sios backup",
+    },
+    {
         "id": "local_ai_advisor",
         "label": "Local AI Model Readiness & Hardware-Fit Advisor",
         "category": "models",
@@ -275,6 +284,13 @@ _LEADING_FILLER_RE = re.compile(
 )
 
 _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "personal_backup",
+        re.compile(
+            r"\b(?:list\s+my\s+backups|show\s+my\s+backups|back\s*up\s+my\s+sios|take\s+my\s+sios\s+with\s+me|verify\s+backup|restore\s+backup|personal\s+backups?)\b",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "local_ai_advisor",
         re.compile(
@@ -630,6 +646,24 @@ def _run_readonly_capability(
         total = int(data.get("total_phrases") or 0)
         summary = f"Human Phrasebook ready with {total} offline plain-English phrases."
         return summary, data
+
+    if cap_id == "personal_backup":
+        from sios.core.personal_backup import (
+            list_backups,
+            preview_restore_backup,
+            verify_backup_bundle,
+        )
+
+        m_ver = re.search(r"\bverify\s+backup\s+([A-Za-z0-9._-]+)", clause, flags=re.IGNORECASE)
+        if m_ver:
+            data = verify_backup_bundle(m_ver.group(1), sios_home=base)
+            return str(data.get("plain_summary") or data.get("message") or "Backup verified."), data
+        m_res = re.search(r"\brestore\s+backup\s+([A-Za-z0-9._-]+)", clause, flags=re.IGNORECASE)
+        if m_res:
+            data = preview_restore_backup(m_res.group(1), sios_home=base)
+            return str(data.get("summary") or data.get("message") or "Backup restore preview ready."), data
+        data = list_backups(sios_home=base)
+        return str(data.get("plain_summary") or "Personal backups checked."), data
 
     if cap_id == "local_ai_advisor":
         from sios.core.local_ai_advisor import assess_local_ai_readiness, preview_model_profile

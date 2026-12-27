@@ -2450,6 +2450,33 @@ def cmd_run_recipe(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_restore_backup(args: argparse.Namespace) -> int:
+    """Preview, apply, or undo a Personal OS backup restore (ADR 0130)."""
+    from sios.core.personal_backup import (
+        apply_restore_backup,
+        list_backups,
+        preview_restore_backup,
+        undo_restore_backup,
+    )
+
+    if getattr(args, "undo", False):
+        res = undo_restore_backup()
+    elif getattr(args, "bundle_id", None):
+        bid = str(args.bundle_id)
+        if getattr(args, "confirm_token", None) and not getattr(args, "preview", False):
+            res = apply_restore_backup(bid, confirm_token=str(args.confirm_token))
+        else:
+            res = preview_restore_backup(bid)
+    else:
+        res = list_backups()
+
+    if getattr(args, "json", False):
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    _print(str(res.get("summary") or res.get("plain_summary") or res.get("message") or "Done."))
+    return 0 if res.get("ok") else 1
+
+
 def cmd_ai_ready(args: argparse.Namespace) -> int:
     """Assess local AI readiness, hardware fit, and Knowledge Continuity (ADR 0129)."""
     from sios.core.local_ai_advisor import assess_local_ai_readiness
@@ -3439,6 +3466,14 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_run_recipe.add_argument("--confirm-token", dest="confirm_token", help="Single-use confirmation token for mutating recipes")
     p_run_recipe.add_argument("--json", action="store_true", help="Output JSON")
     p_run_recipe.set_defaults(func=cmd_run_recipe)
+
+    p_rbak = sub.add_parser("restore-backup", help="Preview, apply, or undo a Personal OS backup restore")
+    p_rbak.add_argument("bundle_id", nargs="?", help="Backup bundle ID to preview or restore")
+    p_rbak.add_argument("--preview", action="store_true", help="Preview restore and issue single-use confirm token")
+    p_rbak.add_argument("--confirm-token", dest="confirm_token", help="Single-use confirmation token to apply restore")
+    p_rbak.add_argument("--undo", action="store_true", help="Undo the last personal backup restore")
+    p_rbak.add_argument("--json", action="store_true", help="Output JSON")
+    p_rbak.set_defaults(func=cmd_restore_backup)
 
     p_ai_ready = sub.add_parser("ai-ready", help="Check local AI readiness, hardware fit, and Knowledge Continuity")
     p_ai_ready.add_argument("--json", action="store_true", help="Output JSON")

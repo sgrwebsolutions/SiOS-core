@@ -1,4 +1,4 @@
-"""CLI subcommands for SiOS encrypted backups: sios backup ..."""
+"""CLI subcommands for SiOS backups: encrypted vault (ADR 0061) & personal OS bundles (ADR 0130)."""
 
 from __future__ import annotations
 
@@ -6,12 +6,36 @@ import argparse
 import json
 from pathlib import Path
 
-from sios.backup.engine import BackupEngine
+
+def _cmd_personal_backup(args: argparse.Namespace) -> int:
+    from sios.core.personal_backup import (
+        create_backup_bundle,
+        list_backups,
+        verify_backup_bundle,
+    )
+
+    if getattr(args, "verify", None):
+        res = verify_backup_bundle(str(args.verify))
+    elif getattr(args, "create", False):
+        res = create_backup_bundle(label=str(getattr(args, "label", "") or ""))
+    else:
+        res = list_backups()
+
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+    else:
+        print(str(res.get("plain_summary") or res.get("message") or "Personal backup checked."))
+    return 0 if res.get("ok") else 1
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
+    sub = getattr(args, "backup_cmd", None)
+    if sub is None:
+        return _cmd_personal_backup(args)
+
+    from sios.backup.engine import BackupEngine
+
     eng = BackupEngine(perf_tier=getattr(args, "tier", "balanced") or "balanced")
-    sub = args.backup_cmd
     if sub == "init":
         km, phrase = eng.init_vault()
         print(eng.recovery_card())
@@ -53,10 +77,16 @@ def cmd_backup(args: argparse.Namespace) -> int:
 
 
 def register_backup_cli(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("backup", help="Encrypted, deduplicated, resumable backups (ADR 0061)")
+    p = sub.add_parser(
+        "backup",
+        help="Personal OS backups (ADR 0130) & encrypted vault backups (ADR 0061)",
+    )
     p.add_argument("--tier", default="balanced", choices=["weak", "balanced", "strong"])
+    p.add_argument("--create", action="store_true", help="Create a verified personal OS backup bundle")
+    p.add_argument("--label", default="", help="Optional plain-English label for the personal backup")
+    p.add_argument("--verify", dest="verify", help="Verify a personal OS backup bundle ID")
     p.add_argument("--json", action="store_true")
-    bsub = p.add_subparsers(dest="backup_cmd", required=True)
+    bsub = p.add_subparsers(dest="backup_cmd", required=False)
     bsub.add_parser("init", help="Initialize backup vault and print recovery phrase card")
     bsub.add_parser("phrase", help="Print backup recovery phrase card")
     r = bsub.add_parser("run", help="Run an encrypted backup")

@@ -3455,7 +3455,7 @@
     apps: () => [loadApps(), loadRecipesLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
-    rewind: () => [loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
+    rewind: () => [loadPersonalBackupsLive(), loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
     models: () => [loadLocalAiAdvisorLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
@@ -10138,6 +10138,187 @@
         await loadLocalAiAdvisorLive();
       } catch (err) {
         showStatus("cc-local-ai-status", "Undo failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  let personalBackupPendingToken = "";
+  let personalBackupPendingBundleId = "";
+
+  const makePersonalBackupRow = (item) => {
+    const row = document.createElement("div");
+    row.className = "cc-row";
+    const main = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = String(item.label || item.bundle_id || "Personal Backup");
+    main.appendChild(strong);
+    const sub = document.createElement("div");
+    sub.className = "cc-meta";
+    const shaShort = item.bundle_sha256 ? String(item.bundle_sha256).slice(0, 12) + "..." : "unverified";
+    sub.textContent =
+      String(item.bundle_id || "") +
+      " · " +
+      String(item.stores_count || 0) +
+      " store(s) · SHA-256 " +
+      shaShort;
+    main.appendChild(sub);
+    row.appendChild(main);
+
+    const actions = document.createElement("div");
+    actions.className = "cc-actions-row";
+    const pill = document.createElement("span");
+    pill.className = "badge " + (item.verified ? "cc-badge-ok" : "off");
+    pill.textContent = item.verified ? "SHA-256 OK" : "Tampered";
+    actions.appendChild(pill);
+
+    const verifyBtn = document.createElement("button");
+    verifyBtn.type = "button";
+    verifyBtn.className = "mini-btn";
+    verifyBtn.textContent = "Verify";
+    verifyBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/backups/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ bundle_id: item.bundle_id }),
+        });
+        showStatus("cc-personal-backup-status", String((res && res.plain_summary) || "Verified."), !(res && res.verified));
+      } catch (err) {
+        showStatus("cc-personal-backup-status", "Verify failed: " + String((err && err.message) || err), true);
+      }
+    });
+    actions.appendChild(verifyBtn);
+
+    const previewBtn = document.createElement("button");
+    previewBtn.type = "button";
+    previewBtn.className = "mini-btn";
+    previewBtn.textContent = "Preview Restore";
+    previewBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/backups/restore/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ bundle_id: item.bundle_id }),
+        });
+        personalBackupPendingToken = String((res && res.confirm_token) || "");
+        personalBackupPendingBundleId = String((res && res.bundle_id) || item.bundle_id || "");
+        const confirmBtn = $("cc-personal-backup-confirm-btn");
+        if (confirmBtn) confirmBtn.hidden = !personalBackupPendingToken;
+        showStatus("cc-personal-backup-status", String((res && res.summary) || "Restore preview ready."), false);
+      } catch (err) {
+        showStatus("cc-personal-backup-status", "Preview failed: " + String((err && err.message) || err), true);
+      }
+    });
+    actions.appendChild(previewBtn);
+
+    row.appendChild(actions);
+    return row;
+  };
+
+  async function loadPersonalBackupsLive() {
+    const listBox = $("cc-personal-backup-list");
+    const pill = $("cc-personal-backup-pill");
+    const brief = $("cc-personal-backup-brief");
+    const undoBtn = $("cc-personal-backup-undo-btn");
+    if (!listBox) return;
+    try {
+      const data = await fetchJson("/api/backups");
+      const items = Array.isArray(data && data.backups) ? data.backups : [];
+      if (pill) {
+        pill.textContent = String(items.length) + (items.length === 1 ? " backup" : " backups");
+        pill.className = "badge " + (items.length > 0 ? "cc-badge-ok" : "off");
+      }
+      if (brief && data && data.plain_summary) {
+        brief.textContent = String(data.plain_summary);
+      }
+      if (undoBtn) {
+        undoBtn.hidden = !(data && data.undo_available);
+      }
+      while (listBox.firstChild) listBox.removeChild(listBox.firstChild);
+      if (items.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "cc-empty";
+        empty.textContent = "No personal backups yet. Click Create Backup above to save a SHA-256 verified bundle.";
+        listBox.appendChild(empty);
+      } else {
+        for (const item of items) {
+          listBox.appendChild(makePersonalBackupRow(item));
+        }
+      }
+    } catch (err) {
+      if (brief) brief.textContent = "Could not load personal backups: " + String((err && err.message) || err);
+    }
+  }
+
+  const personalBackupForm = $("cc-personal-backup-form");
+  if (personalBackupForm) {
+    personalBackupForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const input = $("cc-personal-backup-label");
+      const label = input ? String(input.value || "").trim() : "";
+      try {
+        const res = await fetchJson("/api/backups/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ label }),
+        });
+        if (input) input.value = "";
+        showStatus("cc-personal-backup-status", String((res && res.plain_summary) || "Backup created."), false);
+        await loadPersonalBackupsLive();
+      } catch (err) {
+        showStatus("cc-personal-backup-status", "Backup failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const personalBackupRefreshBtn = $("cc-personal-backup-refresh-btn");
+  if (personalBackupRefreshBtn) {
+    personalBackupRefreshBtn.addEventListener("click", () => {
+      loadPersonalBackupsLive();
+    });
+  }
+
+  const personalBackupConfirmBtn = $("cc-personal-backup-confirm-btn");
+  if (personalBackupConfirmBtn) {
+    personalBackupConfirmBtn.addEventListener("click", async () => {
+      if (!personalBackupPendingToken || !personalBackupPendingBundleId) return;
+      try {
+        const res = await fetchJson("/api/backups/restore/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            bundle_id: personalBackupPendingBundleId,
+            confirm_token: personalBackupPendingToken,
+          }),
+        });
+        personalBackupPendingToken = "";
+        personalBackupPendingBundleId = "";
+        personalBackupConfirmBtn.hidden = true;
+        showStatus("cc-personal-backup-status", String((res && res.summary) || "Backup restored."), false);
+        await loadPersonalBackupsLive();
+      } catch (err) {
+        showStatus("cc-personal-backup-status", "Restore failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const personalBackupUndoBtn = $("cc-personal-backup-undo-btn");
+  if (personalBackupUndoBtn) {
+    personalBackupUndoBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/backups/restore/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        personalBackupPendingToken = "";
+        personalBackupPendingBundleId = "";
+        const confirmBtn = $("cc-personal-backup-confirm-btn");
+        if (confirmBtn) confirmBtn.hidden = true;
+        showStatus("cc-personal-backup-status", String((res && res.summary) || "Restore undone."), false);
+        await loadPersonalBackupsLive();
+      } catch (err) {
+        showStatus("cc-personal-backup-status", "Undo failed: " + String((err && err.message) || err), true);
       }
     });
   }
