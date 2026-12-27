@@ -880,6 +880,49 @@ def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteRe
     return _result(reply, "personal_shortcut_lookup", "memory", data)
 
 
+def _route_interface_mode(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route natural phrases for Talk / Hybrid / Manual interface mode (ADR 0099)."""
+    if re.search(r"\bhelper\b", low):
+        return None
+    from sios.core.workspace_mode import get_interface_mode, set_interface_mode
+
+    if re.search(
+        r"\b(what|which|current)\s+(interface\s+)?mode\b|\binterface\s+mode\s+am\s+i\s+in\b|\bam\s+i\s+in\s+(talk|hybrid|manual)\s+mode\b",
+        low,
+    ):
+        state = get_interface_mode(base_dir)
+        reply = (
+            f"You are currently in {state['label']} mode ({state['mode']}): "
+            f"{state['tagline']} Say 'switch to talk mode', 'switch to hybrid mode', or 'switch to manual mode' anytime."
+        )
+        return _result(reply, "interface_mode_status", "", {"read_only": True, "mutated": False, **state})
+
+    target = ""
+    if re.search(r"\bhybrid\s+mode\b|\bgo\s+hybrid\b|\buse\s+hybrid\b", low):
+        target = "hybrid"
+    elif re.search(
+        r"\bi\s+want\s+to\s+use\s+the\s+pc\s+manually\b|\b(switch|change|go|set|use|enable)\s+(to\s+)?manual\s+mode\b|\butiliser\s+le\s+pc\s+manuellement\b|\bиспользовать\s+пк\s+вручную\b",
+        low,
+    ):
+        target = "manual"
+    elif re.search(
+        r"\b(back\s+to\s+)?talk\s+mode\b|\bback\s+to\s+breath\b|\bbreath\s+mode\b|\bretour\s+[àa]\s+breath\b",
+        low,
+    ):
+        target = "talk"
+    if not target:
+        return None
+
+    state = set_interface_mode(target, base_dir, source="chat")
+    action_map = {"talk": "switch_breath", "hybrid": "switch_hybrid", "manual": "switch_manual"}
+    reply = (
+        f"Switched to {state['label']} mode. {state['tagline']} "
+        "You can switch between Talk, Hybrid, and Manual anytime."
+    )
+    data = {**state, "action": action_map[target], "interface_mode": target}
+    return _result(reply, "interface_mode_switch", "", data)
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -887,6 +930,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_perf_diet,
     _route_safe_recovery,
     _route_manual_helper,
+    _route_interface_mode,
     _route_goal_recipes,
     _route_action_journal,
     _route_quick_settings,

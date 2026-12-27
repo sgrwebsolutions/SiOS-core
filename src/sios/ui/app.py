@@ -49,6 +49,24 @@ from sios.voice import (
 )
 from sios.voice.stt import PushToTalkRecorder
 
+def gtk_live_setup_actions(live_iso: bool | None = None) -> dict[str, Any]:
+    """Return lightweight first-boot Wi-Fi & Install SiOS hook metadata for GTK UI."""
+    from sios.core.workspace_mode import get_interface_mode
+    from sios.ui.live_setup_api import is_live_iso, scan_wifi_networks
+
+    in_live = is_live_iso() if live_iso is None else bool(live_iso)
+    _, wifi = scan_wifi_networks()
+    iface = get_interface_mode()
+    return {
+        "live_iso": in_live,
+        "show_install_button": in_live,
+        "install_command": ["sios", "install", "--interactive"],
+        "wifi_available": bool(wifi.get("nmcli_available")),
+        "wifi_note": str(wifi.get("note") or ""),
+        "interface_mode": str(iface.get("mode") or "talk"),
+    }
+
+
 def scale_css_px(css: str, scale: float) -> str:
     """Return css with every px length multiplied by scale (display scaling for the SiOS shell)."""
     import re as _re
@@ -627,6 +645,14 @@ class _BreathAppMixin:
         footer.set_margin_end(28)
         footer.set_margin_bottom(22)
 
+        from sios.core.workspace_mode import get_interface_mode
+
+        iface_state = get_interface_mode()
+        self._iface_mode_btn = self._Gtk.Button(label=f"Mode: {iface_state['label']}")
+        self._iface_mode_btn.add_css_class("sios-subtle-pill")
+        self._iface_mode_btn.connect("clicked", lambda _b: self._cycle_interface_mode())
+        footer.append(self._iface_mode_btn)
+
         manual_btn = self._Gtk.Button(label="Manual mode")
         manual_btn.add_css_class("sios-subtle-pill")
         manual_btn.connect("clicked", lambda _b: self._open_manual())
@@ -722,7 +748,59 @@ class _BreathAppMixin:
         btn_row.set_row_spacing(10)
         self.fb_btn_row = btn_row
         box.append(btn_row)
+
+        live_bar = self._build_first_boot_live_setup_bar()
+        if live_bar is not None:
+            box.append(live_bar)
         return box
+
+    def _cycle_interface_mode(self) -> None:
+        from sios.core.workspace_mode import VALID_INTERFACE_MODES, get_interface_mode, set_interface_mode
+
+        cur = str(get_interface_mode().get("mode") or "talk")
+        idx = (VALID_INTERFACE_MODES.index(cur) + 1) % len(VALID_INTERFACE_MODES) if cur in VALID_INTERFACE_MODES else 0
+        nxt = VALID_INTERFACE_MODES[idx]
+        state = set_interface_mode(nxt, source="gtk")
+        if hasattr(self, "_iface_mode_btn") and self._iface_mode_btn is not None:
+            self._iface_mode_btn.set_label(f"Mode: {state['label']}")
+        if nxt == "manual":
+            self._open_manual()
+
+    def _build_first_boot_live_setup_bar(self) -> Gtk.Widget | None:
+        info = gtk_live_setup_actions()
+        bar = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
+        bar.set_halign(self._Gtk.Align.CENTER)
+        bar.set_margin_top(8)
+
+        wifi_lbl = "Wi-Fi: Ready" if info["wifi_available"] else "Wi-Fi: Preview"
+        wifi_btn = self._Gtk.Button(label=wifi_lbl)
+        wifi_btn.add_css_class("sios-subtle-pill")
+        wifi_btn.connect("clicked", lambda _b: self._open_live_wifi_hint(wifi_btn))
+        bar.append(wifi_btn)
+
+        if info["show_install_button"]:
+            inst_btn = self._Gtk.Button(label="Install SiOS")
+            inst_btn.add_css_class("sios-subtle-pill")
+            inst_btn.connect("clicked", lambda _b: self._launch_live_installer())
+            bar.append(inst_btn)
+        return bar
+
+    def _open_live_wifi_hint(self, btn: Any) -> None:
+        from sios.ui.live_setup_api import scan_wifi_networks
+
+        _, res = scan_wifi_networks()
+        nets = res.get("networks") or []
+        btn.set_label(f"Wi-Fi: {len(nets)} found" if nets else "Wi-Fi: No networks")
+
+    def _launch_live_installer(self) -> None:
+        from sios.ui.live_setup_api import is_live_iso
+
+        if not is_live_iso():
+            return
+        try:
+            subprocess.Popen(["sios", "web", "--host", "127.0.0.1", "--port", "7860"])
+        except OSError:
+            pass
 
     def _render_first_boot(self) -> None:
         flow = self._ctrl.first_boot_flow

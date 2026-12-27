@@ -2684,6 +2684,7 @@
     if (!$("cc-quick-settings-card")) return;
     try {
       renderQuickSettings(await fetchJson("/api/quick-settings/live"));
+      await loadLiveSetupPanels();
     } catch (err) {
       setBoxStatus("cc-qs-status", "Quick settings unavailable: " + (err && err.message ? err.message : String(err)), true);
     }
@@ -2724,13 +2725,185 @@
   qsBind("cc-qs-scale", "change", () => updateQuickSetting("display_scale", Number($("cc-qs-scale").value)));
   qsBind("cc-qs-layout", "change", () => updateQuickSetting("keyboard_layout", String($("cc-qs-layout").value)));
   qsBind("cc-qs-browser", "change", () => updateQuickSetting("default_browser", String($("cc-qs-browser").value)));
+  const renderSetupWifi = (payload) => {
+    const note = $("cc-qs-wifi-note");
+    const list = $("cc-qs-networks");
+    if (note) note.textContent = String((payload && payload.note) || "Wi-Fi status loaded.");
+    if (!list) return;
+    list.textContent = "";
+    const nets = (payload && Array.isArray(payload.networks)) ? payload.networks : [];
+    if (!nets.length) {
+      const p = el("p", "cc-empty", payload && payload.simulated ? "No Wi-Fi adapter detected (preview mode)." : "No Wi-Fi networks found.");
+      list.appendChild(p);
+      return;
+    }
+    nets.forEach((n) => {
+      const row = el("div", "cc-row");
+      const info = el("span", "", String(n.ssid || "") + " (" + String(n.signal || 0) + "% • " + String(n.security || "Open") + (n.active ? " • Connected" : "") + ")");
+      const pick = el("button", "mini-btn", "Select");
+      pick.type = "button";
+      pick.addEventListener("click", () => {
+        const ssidEl = $("cc-setup-wifi-ssid");
+        if (ssidEl) ssidEl.value = String(n.ssid || "");
+      });
+      row.appendChild(info);
+      row.appendChild(pick);
+      list.appendChild(row);
+    });
+  };
+
+  let installStatusCache = null;
+  const renderInstallStatus = (payload) => {
+    installStatusCache = payload || null;
+    const badge = $("cc-install-live-badge");
+    const note = $("cc-install-note");
+    const diskSel = $("cc-install-disk");
+    const pwInput = $("cc-install-password");
+    const runBtn = $("cc-install-run-btn");
+    const isLive = Boolean(payload && payload.live_iso);
+    if (badge) {
+      badge.textContent = isLive ? "Live ISO Ready" : "Installed System (Preview Only)";
+      badge.classList.toggle("off", !isLive);
+    }
+    if (note) note.textContent = String((payload && payload.note) || "");
+    if (diskSel) {
+      diskSel.textContent = "";
+      const disks = (payload && Array.isArray(payload.disks) && payload.disks.length)
+        ? payload.disks
+        : [{ path: "/dev/sda", label: "/dev/sda (dry-run preview)" }];
+      disks.forEach((d) => {
+        const opt = document.createElement("option");
+        opt.value = String(d.path || "/dev/sda");
+        opt.textContent = String(d.label || d.path || "/dev/sda");
+        diskSel.appendChild(opt);
+      });
+    }
+    if (pwInput) pwInput.hidden = !isLive;
+    if (runBtn) runBtn.hidden = !isLive;
+  };
+
+  const loadLiveSetupPanels = async () => {
+    if (!$("cc-setup-install-card")) return;
+    try {
+      const [wifiData, instData] = await Promise.all([
+        fetchJson("/api/setup/wifi/scan"),
+        fetchJson("/api/setup/install/status"),
+      ]);
+      renderSetupWifi(wifiData);
+      renderInstallStatus(instData);
+    } catch (err) {
+      setBoxStatus("cc-install-status", "Setup status unavailable: " + (err && err.message ? err.message : String(err)), true);
+    }
+  };
+
   qsBind("cc-qs-scan-btn", "click", async () => {
     const note = $("cc-qs-wifi-note");
     if (note) note.textContent = "Scanning for Wi-Fi networks...";
     try {
-      renderQuickSettings(await fetchJson("/api/quick-settings/live?scan=1"));
+      renderSetupWifi(await fetchJson("/api/setup/wifi/scan"));
     } catch (err) {
       if (note) note.textContent = "Wi-Fi scan failed: " + (err && err.message ? err.message : String(err));
+    }
+  });
+
+  qsBind("cc-setup-wifi-connect-btn", "click", async () => {
+    const ssid = $("cc-setup-wifi-ssid") ? String($("cc-setup-wifi-ssid").value || "").trim() : "";
+    const password = $("cc-setup-wifi-pass") ? String($("cc-setup-wifi-pass").value || "") : "";
+    if (!ssid) {
+      setBoxStatus("cc-setup-wifi-status", "Enter or select a Wi-Fi network name first.", true);
+      return;
+    }
+    setBoxStatus("cc-setup-wifi-status", "Connecting to " + ssid + "...", false);
+    try {
+      const res = await fetchJson("/api/setup/wifi/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ssid, password }),
+      });
+      if ($("cc-setup-wifi-pass")) $("cc-setup-wifi-pass").value = "";
+      setBoxStatus("cc-setup-wifi-status", String(res.message || "Wi-Fi updated."), !res.ok);
+    } catch (err) {
+      setBoxStatus("cc-setup-wifi-status", "Wi-Fi connect failed: " + (err && err.message ? err.message : String(err)), true);
+    }
+  });
+
+  const selectedInstallChoice = () => {
+    const checked = document.querySelector('input[name="cc-install-choice"]:checked');
+    return checked ? String(checked.value || "alongside") : "alongside";
+  };
+
+  qsBind("cc-install-plan-btn", "click", async () => {
+    const choice = selectedInstallChoice();
+    const targetDisk = $("cc-install-disk") ? String($("cc-install-disk").value || "/dev/sda") : "/dev/sda";
+    const box = $("cc-install-plan-box");
+    setBoxStatus("cc-install-status", "Building dry-run install plan...", false);
+    try {
+      const res = await fetchJson("/api/setup/install/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ choice, target_disk: targetDisk }),
+      });
+      if (box) {
+        box.textContent = "";
+        const head = el("p", "cc-meta", String(res.summary || "Dry-run plan ready."));
+        box.appendChild(head);
+        const ul = document.createElement("ul");
+        ul.style.margin = "4px 0 0 18px";
+        (res.steps || []).forEach((step) => {
+          const li = document.createElement("li");
+          li.textContent = String(step);
+          ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      }
+      setBoxStatus("cc-install-status", "Dry-run plan ready (no disk changes made).", false);
+    } catch (err) {
+      setBoxStatus("cc-install-status", "Could not build install plan: " + (err && err.message ? err.message : String(err)), true);
+    }
+  });
+
+  qsBind("cc-install-run-btn", "click", async () => {
+    if (!installStatusCache || !installStatusCache.live_iso) {
+      setBoxStatus("cc-install-status", "Disk installation is only allowed from the live SiOS ISO.", true);
+      return;
+    }
+    const choice = selectedInstallChoice();
+    const targetDisk = $("cc-install-disk") ? String($("cc-install-disk").value || "") : "";
+    const password = $("cc-install-password") ? String($("cc-install-password").value || "") : "";
+    if (!password) {
+      setBoxStatus("cc-install-status", "Enter your account password to authorize disk installation.", true);
+      return;
+    }
+    const label = choice === "replace" ? "Replace everything with SiOS only" : "Alongside your current OS";
+    const token = await requestInteractiveConfirmation({
+      action: "live_install_disk",
+      target: choice + ":" + targetDisk,
+      title: "Confirm Disk Installation",
+      summary: label + " on " + targetDisk + ". This will write partitions to the selected disk.",
+    });
+    if (!token) {
+      setBoxStatus("cc-install-status", "Installation cancelled.", false);
+      return;
+    }
+    setBoxStatus("cc-install-status", "Installing SiOS to " + targetDisk + "...", false);
+    try {
+      const res = await fetchJson("/api/setup/install/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          choice,
+          target_disk: targetDisk,
+          confirmed: true,
+          confirm_replace: choice === "replace",
+          approval_token: token,
+          password,
+        }),
+      });
+      if ($("cc-install-password")) $("cc-install-password").value = "";
+      setBoxStatus("cc-install-status", String(res.message || "Installed."), !res.ok);
+    } catch (err) {
+      if ($("cc-install-password")) $("cc-install-password").value = "";
+      setBoxStatus("cc-install-status", "Install failed: " + (err && err.message ? err.message : String(err)), true);
     }
   });
 

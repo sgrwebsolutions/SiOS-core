@@ -111,3 +111,30 @@ def run_priv_helper_interactive(
     cmd = _build_helper_cmd(op, *args)
     proc = subprocess.run(cmd, check=False)
     return int(proc.returncode)
+
+
+def run_priv_helper_with_password(
+    op: str,
+    *args: str,
+    password: str,
+    timeout: int = 900,
+) -> subprocess.CompletedProcess[str]:
+    """Run a password-required privileged helper op via sudo -S with password on stdin."""
+    if op not in ALLOWED_OPS:
+        raise ValueError(f"Unallowlisted privileged operation: {op}")
+    if op not in PASSWORD_REQUIRED_OPS:
+        raise ValueError(f"Operation {op!r} does not use password stdin flow")
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        cmd = [str(PRIV_HELPER_PATH), op, *args]
+        stdin_text = None
+    else:
+        cmd = ["sudo", "-S", "-k", str(PRIV_HELPER_PATH), op, *args]
+        stdin_text = f"{password}\n"
+    return subprocess.run(
+        cmd,
+        input=stdin_text,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )

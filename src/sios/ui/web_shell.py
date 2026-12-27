@@ -335,6 +335,7 @@ class BreathShellBridge:
     # --- Peripherals, Backup & Phone QR, Family & Accessibility, 6 Signature Features ---
     def get_overview(self, lang: str = "en") -> dict[str, Any]:
         from sios.privacy.receipt import build_weekly_receipt
+        from sios.core.workspace_mode import get_interface_mode
 
         rec = build_weekly_receipt(self.base_dir)
         rp = rec["payload"]
@@ -363,6 +364,7 @@ class BreathShellBridge:
             "backup_phone": {"encrypted_backup": "Ready", "phone_qr_pairing": "LAN-only zero-cloud QR ready"},
             "family": {"active_profile": self.family_profile, "profiles": ["owner", "family_member", "guest"]},
             "accessibility": dict(self.accessibility),
+            "interface_mode": get_interface_mode(self.base_dir),
         }
 
     def _route_chat(self, raw: str, lang: str = "en") -> dict[str, Any] | None:
@@ -386,6 +388,8 @@ class BreathShellBridge:
             out.update({"action": "show_card", "card": "games"})
         elif routed.intent == "self_improve_status":
             out.update({"action": "show_card", "card": "self_improve"})
+        elif routed.intent == "interface_mode_switch":
+            out.update({"action": routed.data.get("action", "reply"), "interface_mode": routed.data.get("mode", "talk")})
         return out
 
     def handle_chat(self, text: str, lang: str = "en") -> dict[str, Any]:
@@ -396,9 +400,15 @@ class BreathShellBridge:
             if routed_helper is not None:
                 return routed_helper
         if re.search(r"use the pc manually|manual mode|utiliser le pc manuellement|использовать пк вручную", low):
-            return {"ok": True, "action": "switch_manual", "reply": "Switching to Manual Mode. Say or click 'Back to Breath' anytime."}
+            from sios.core.workspace_mode import set_interface_mode
+
+            state = set_interface_mode("manual", self.base_dir, source="chat")
+            return {"ok": True, "action": "switch_manual", "interface_mode": "manual", "data": state, "reply": "Switching to Manual Mode. Say or click 'Back to Breath' anytime."}
         if re.search(r"back to breath|breath mode|retour [àa] breath|вернуться в breath", low):
-            return {"ok": True, "action": "switch_breath", "reply": "Welcome back to Breath mode."}
+            from sios.core.workspace_mode import set_interface_mode
+
+            state = set_interface_mode("talk", self.base_dir, source="chat")
+            return {"ok": True, "action": "switch_breath", "interface_mode": "talk", "data": state, "reply": "Welcome back to Breath mode."}
         routed = self._route_chat(raw, lang=lang)
         if routed is not None:
             return routed
@@ -1295,6 +1305,61 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_live_setup_get(self, path: str) -> bool:
+        if path == "/api/interface/mode":
+            from sios.core.workspace_mode import get_interface_mode
+
+            self._send_json(200, {"ok": True, **get_interface_mode(self.bridge.base_dir)})
+            return True
+        if path == "/api/setup/wifi/scan":
+            from sios.ui.live_setup_api import scan_wifi_networks
+
+            status, payload = scan_wifi_networks()
+            self._send_json(status, payload)
+            return True
+        if path == "/api/setup/install/status":
+            from sios.ui.live_setup_api import get_install_status
+
+            status, payload = get_install_status()
+            self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_live_setup_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/interface/mode":
+            from sios.core.workspace_mode import set_interface_mode
+
+            try:
+                state = set_interface_mode(str(data.get("mode") or ""), self.bridge.base_dir, source="web")
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": "invalid_interface_mode", "message": str(exc)})
+                return True
+            self._send_json(200, state)
+            return True
+        if path == "/api/setup/wifi/connect":
+            from sios.ui.live_setup_api import connect_wifi_network
+
+            status, payload = connect_wifi_network(data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/setup/install/plan":
+            from sios.ui.live_setup_api import plan_install
+
+            status, payload = plan_install(data)
+            self._send_json(status, payload)
+            return True
+        if path == "/api/setup/install/run":
+            from sios.ui.live_setup_api import run_live_install
+
+            status, payload = run_live_install(
+                data,
+                approval_token=self._extract_approval_token(data),
+                confirmation_store=self.bridge.confirmation_store,
+            )
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_personal_trust_get(self, path: str) -> bool:
         if path == "/api/personal/live":
             from sios.ui.personal_trust_api import get_personal_live
@@ -1607,6 +1672,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return
         if self._handle_hive_explorer_get(path):
             return
+        if self._handle_live_setup_get(path):
+            return
         if path == "/api/family":
             from sios.ui.profiles_access_api import get_family_compat
 
@@ -1674,6 +1741,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if self._handle_perf_recovery_post(path, data):
             return
         if self._handle_hive_explorer_post(path, data):
+            return
+        if self._handle_live_setup_post(path, data):
             return
         if path == "/api/chat":
             self._send_json(200, self.bridge.handle_chat(str(data.get("text", "")), lang=str(data.get("lang", "en"))))

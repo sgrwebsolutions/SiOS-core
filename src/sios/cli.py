@@ -290,6 +290,20 @@ def cmd_mode(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_interface(args: argparse.Namespace) -> int:
+    from sios.core.workspace_mode import get_interface_mode, set_interface_mode
+
+    if getattr(args, "value", None):
+        state = set_interface_mode(args.value, source="cli")
+    else:
+        state = get_interface_mode()
+    if getattr(args, "json", False):
+        _print(json.dumps(state, indent=2))
+    else:
+        _print(f"Interface mode: {state['label']} ({state['mode']}) — {state['tagline']}")
+    return 0
+
+
 def cmd_remote(args: argparse.Namespace) -> int:
     if args.url is None:
         cfg = load_config()
@@ -1266,6 +1280,11 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_mode = sub.add_parser("mode", help="Show or switch local/connected mode")
     p_mode.add_argument("value", nargs="?", choices=["local", "connected"])
     p_mode.set_defaults(func=cmd_mode)
+
+    p_iface = sub.add_parser("interface", help="Show or switch Talk / Hybrid / Manual interface mode")
+    p_iface.add_argument("value", nargs="?", choices=["talk", "hybrid", "manual"])
+    p_iface.add_argument("--json", action="store_true", help="Output JSON")
+    p_iface.set_defaults(func=cmd_interface)
 
     p_remote = sub.add_parser("remote", help="Show or set the mother repository URL")
     p_remote.add_argument("url", nargs="?")

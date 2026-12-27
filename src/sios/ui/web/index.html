@@ -139,6 +139,38 @@ body.reduced-motion .glass-orb-img { animation: none; }
 }
 .desktop-item img { width: 44px; height: 44px; display: block; }
 .desktop-item span { font-size: 0.84em; font-weight: 500; word-break: break-word; }
+/* 3-Mode Pill Toggle & Hybrid Floating Breath Bar (ADR 0099) */
+.interface-mode-group {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+  background: var(--glass-bg); border: 1px solid var(--glass-border);
+  border-radius: 999px; box-shadow: 0 2px 10px rgba(24,26,36,0.06);
+}
+.mode-pill-btn {
+  border: 0; background: transparent; color: var(--text-secondary);
+  border-radius: 999px; padding: 4px 11px; font-size: 0.84em; font-weight: 600;
+  cursor: pointer; transition: background 0.15s ease, color 0.15s ease;
+}
+.mode-pill-btn.active {
+  background: var(--accent); color: #ffffff;
+}
+.hybrid-floating-bar {
+  display: none; position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+  width: min(680px, calc(100vw - 32px)); z-index: 35;
+  background: rgba(255, 255, 255, 0.9); border: 1.5px solid var(--accent);
+  backdrop-filter: blur(var(--blur)); border-radius: 999px;
+  padding: 8px 12px 8px 16px; box-shadow: 0 14px 36px rgba(24,26,36,0.16);
+  align-items: center; gap: 8px;
+}
+.hybrid-floating-bar.visible { display: flex; }
+.hybrid-floating-tag {
+  font-size: 0.75em; font-weight: 700; color: var(--accent);
+  background: rgba(94, 106, 210, 0.12); padding: 3px 8px; border-radius: 999px;
+  white-space: nowrap;
+}
+.hybrid-floating-input {
+  flex: 1; border: 0; background: transparent; font-size: 0.95em;
+  color: var(--text-primary); outline: none; min-width: 120px;
+}
 /* Struggle Helper Toast */
 .helper-toast {
   position: fixed; right: 18px; bottom: 18px; max-width: 360px; z-index: 40;
@@ -165,6 +197,11 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" id="btn-large-text" class="pill-btn" aria-pressed="false">A+</button>
     <button type="button" id="btn-high-contrast" class="pill-btn" aria-pressed="false">Contrast</button>
     <button type="button" id="btn-reduced-motion" class="pill-btn" aria-pressed="false">Still</button>
+    <div id="interface-mode-toggle" class="interface-mode-group" role="group" aria-label="Interface mode">
+      <button type="button" class="mode-pill-btn active" data-interface-mode="talk" aria-pressed="true">Talk</button>
+      <button type="button" class="mode-pill-btn" data-interface-mode="hybrid" aria-pressed="false">Hybrid</button>
+      <button type="button" class="mode-pill-btn" data-interface-mode="manual" aria-pressed="false">Manual</button>
+    </div>
     <button type="button" id="btn-mode-toggle" class="pill-btn">Use PC manually</button>
     <button type="button" id="btn-control-center" class="pill-btn" aria-expanded="false" aria-controls="control-center-drawer" title="Control Center (Ctrl+K / Cmd+K)">Control Center</button>
   </nav>
@@ -253,6 +290,12 @@ body.reduced-motion .glass-orb-img { animation: none; }
     <button type="button" class="desktop-item" role="listitem"><img src="/assets/icons/icon-settings.svg" alt="Settings"><span>Settings</span></button>
   </div>
 </section>
+
+<form id="hybrid-floating-bar" class="hybrid-floating-bar" role="search" aria-label="Floating Breath bar (Hybrid mode)">
+  <span class="hybrid-floating-tag">Hybrid • Ctrl+Space</span>
+  <input id="hybrid-chat-input" class="hybrid-floating-input" type="text" placeholder="Ask SiOS to take over any step..." aria-label="Ask SiOS to take over any step" autocomplete="off">
+  <button type="submit" id="hybrid-chat-submit" class="glass-bar-submit">Go</button>
+</form>
 
 <aside id="helper-toast" class="helper-toast" role="dialog" aria-label="Manual Mode Struggle Helper">
   <p id="helper-prompt">Do you want some help?</p>
@@ -364,10 +407,39 @@ body.reduced-motion .glass-orb-img { animation: none; }
     "accessibility": ["profiles", "Profiles & Access"],
   };
   const showChatReply = (msg, suggestedTab) => renderReply(msg, suggestedTab, true);
+  let currentInterfaceMode = "talk";
+  const applyInterfaceMode = (mode) => {
+    const clean = (mode === "hybrid" || mode === "manual") ? mode : "talk";
+    currentInterfaceMode = clean;
+    document.body.dataset.interfaceMode = clean;
+    const showDesktop = clean === "manual" || clean === "hybrid";
+    const showFloating = clean === "hybrid";
+    $("breath-stage").classList.toggle("hidden", showDesktop);
+    $("manual-desktop").classList.toggle("active", showDesktop);
+    const fb = $("hybrid-floating-bar");
+    if (fb) fb.classList.toggle("visible", showFloating);
+    $("btn-mode-toggle").textContent = showDesktop ? $("btn-back-breath").textContent : (window.__copy?.manual_btn || "Use PC manually");
+    document.querySelectorAll("#interface-mode-toggle [data-interface-mode]").forEach((btn) => {
+      const active = btn.getAttribute("data-interface-mode") === clean;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+  };
+  const setInterfaceMode = async (mode, persist = true) => {
+    applyInterfaceMode(mode);
+    if (!persist) return;
+    try {
+      await fetch("/api/interface/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: currentInterfaceMode }),
+      });
+    } catch (_err) {
+      // Offline / local fallback keeps visual mode applied
+    }
+  };
   const setMode = (manual) => {
-    $("breath-stage").classList.toggle("hidden", manual);
-    $("manual-desktop").classList.toggle("active", manual);
-    $("btn-mode-toggle").textContent = manual ? $("btn-back-breath").textContent : (window.__copy?.manual_btn || "Use PC manually");
+    setInterfaceMode(manual ? "manual" : "talk", true);
   };
   const loadOverview = async () => {
     const res = await fetch(`/api/overview?lang=${encodeURIComponent(currentLang)}`);
@@ -389,6 +461,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     $("ants-badge").classList.toggle("off", !antsEnabled);
     $("ants-text").textContent = d.ants.status_text;
     $("btn-ants-toggle").textContent = antsEnabled ? "Turn Ants OFF (Kill-switch)" : "Turn Ants ON (opt-in)";
+    if (d.interface_mode && d.interface_mode.mode) applyInterfaceMode(d.interface_mode.mode);
     $("sig-text").textContent = `Rewind • Resume • Borrow Power • App Maker • Offline • Privacy Receipt (${d.privacy_receipt.total_bytes_sent} B sent, ${d.privacy_receipt.encrypted_pct}% encrypted) • Peripherals • Backup & Phone QR`;
   };
   const sendChat = async (text) => {
@@ -401,8 +474,9 @@ body.reduced-motion .glass-orb-img { animation: none; }
     const d = await res.json();
     $("glass-orb").src = "/assets/glass/ready.png";
     showChatReply(d.reply || "", d.suggested_tab);
-    if (d.action === "switch_manual") setMode(true);
-    if (d.action === "switch_breath") setMode(false);
+    if (d.action === "switch_manual") applyInterfaceMode("manual");
+    if (d.action === "switch_hybrid") applyInterfaceMode("hybrid");
+    if (d.action === "switch_breath" || d.action === "switch_talk") applyInterfaceMode("talk");
     if (d.card === "games" && d.data) $("games-text").textContent = `${d.data.game}: ${d.data.prompt}`;
     if (d.card === "open_anything" && d.data) $("open-text").textContent = d.data.recommended_action || d.data.message || "";
     if (d.card === "ants_privacy" && d.data) $("ants-text").textContent = d.data.explanation;
@@ -418,6 +492,19 @@ body.reduced-motion .glass-orb-img { animation: none; }
   });
   $("btn-mode-toggle").addEventListener("click", () => setMode(!$("manual-desktop").classList.contains("active")));
   $("btn-back-breath").addEventListener("click", () => setMode(false));
+  document.querySelectorAll("#interface-mode-toggle [data-interface-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => setInterfaceMode(btn.getAttribute("data-interface-mode") || "talk", true));
+  });
+  const hybridForm = $("hybrid-floating-bar");
+  if (hybridForm) {
+    hybridForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const inp = $("hybrid-chat-input");
+      const val = inp ? inp.value : "";
+      if (inp) inp.value = "";
+      sendChat(val);
+    });
+  }
   $("lang-select").addEventListener("change", (e) => { currentLang = e.target.value; loadOverview(); });
   const bindA11y = (btnId, cls, key) => {
     $(btnId).addEventListener("click", async () => {
@@ -472,6 +559,15 @@ body.reduced-motion .glass-orb-img { animation: none; }
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") $("helper-toast").classList.remove("visible");
+    if (e.ctrlKey && e.code === "Space") {
+      e.preventDefault();
+      if (currentInterfaceMode === "hybrid" && $("hybrid-chat-input")) {
+        $("hybrid-chat-input").focus();
+      } else if ($("chat-input")) {
+        $("chat-input").focus();
+      }
+      return;
+    }
     if (e.code === "Space" && !["INPUT", "BUTTON", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "") && !$("control-center-drawer")?.classList.contains("open")) {
       e.preventDefault();
       showReply("Push-to-talk listening (local Whisper)...");
@@ -1210,6 +1306,45 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-qs-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-qs-wifi-note" class="cc-meta">Wi-Fi scan results appear here.</div>
         <div id="cc-qs-networks" class="cc-list" style="margin-top:6px;"></div>
+        <div id="cc-setup-wifi-connect" class="cc-btn-row" style="margin-top:8px; flex-wrap:wrap; align-items:center;">
+          <input type="text" id="cc-setup-wifi-ssid" class="cc-input" placeholder="Wi-Fi network name (SSID)" aria-label="Wi-Fi network name" style="max-width:200px;" />
+          <input type="password" id="cc-setup-wifi-pass" class="cc-input" placeholder="Wi-Fi password (if secured)" aria-label="Wi-Fi password" autocomplete="off" style="max-width:200px;" />
+          <button type="button" class="mini-btn" id="cc-setup-wifi-connect-btn">Connect Wi-Fi</button>
+        </div>
+        <div id="cc-setup-wifi-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+
+        <hr style="margin:14px 0; border:0; border-top:1px solid rgba(24,26,36,0.1);" />
+
+        <div id="cc-setup-install-card" aria-label="Install SiOS Wizard">
+          <div class="cc-section-head">
+            <h4 style="margin:0;">Install SiOS</h4>
+            <span class="badge off" id="cc-install-live-badge">Checking...</span>
+          </div>
+          <p class="cc-meta" id="cc-install-note">Preview a safe two-choice install plan or install SiOS when booted from the live ISO.</p>
+          <div class="cc-btn-row" style="margin-top:6px; align-items:center; flex-wrap:wrap;">
+            <label for="cc-install-disk">Target Disk</label>
+            <select id="cc-install-disk" class="cc-select" aria-label="Target disk">
+              <option value="/dev/sda">/dev/sda (preview)</option>
+            </select>
+          </div>
+          <div class="cc-btn-row" style="margin-top:8px; flex-direction:column; align-items:flex-start; gap:6px;" role="radiogroup" aria-label="Install choice">
+            <label class="cc-toggle-label">
+              <input type="radio" name="cc-install-choice" id="cc-install-choice-alongside" value="alongside" checked />
+              <span><strong>Alongside your current OS</strong> — Keep existing OS and files with dual-boot.</span>
+            </label>
+            <label class="cc-toggle-label">
+              <input type="radio" name="cc-install-choice" id="cc-install-choice-replace" value="replace" />
+              <span><strong>Replace everything with SiOS only</strong> — Erase selected disk and install SiOS with Btrfs snapshots.</span>
+            </label>
+          </div>
+          <div class="cc-btn-row" style="margin-top:8px; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="mini-btn" id="cc-install-plan-btn">Preview Install Plan</button>
+            <input type="password" id="cc-install-password" class="cc-input" placeholder="Account password (live ISO only)" aria-label="Account password for disk install" autocomplete="off" style="max-width:220px;" hidden />
+            <button type="button" class="glass-bar-submit" id="cc-install-run-btn" hidden>Install SiOS</button>
+          </div>
+          <div id="cc-install-plan-box" class="cc-list" style="margin-top:8px;"></div>
+          <div id="cc-install-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
       </div>
     </section>
     <section class="cc-panel" role="tabpanel" data-cc-panel="profiles" aria-label="Local Profiles and Accessibility" hidden>
