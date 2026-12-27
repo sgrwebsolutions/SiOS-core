@@ -7109,5 +7109,209 @@
     });
   }
 
+  // ---------- Safe Share & Offline Text Helper (ADR 0113, lazy user-triggered) ----------
+  let lastShareCleanToken = "";
+  let lastShareBundleToken = "";
+
+  function setShareStatus(msg, isErr) {
+    setBoxStatus("cc-share-status-msg", msg, Boolean(isErr));
+  }
+
+  function setTextHelperStatus(msg, isErr) {
+    setBoxStatus("cc-text-helper-status-msg", msg, Boolean(isErr));
+  }
+
+  function renderShareResult(res) {
+    const box = $("cc-share-result-box");
+    if (!box) return;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    const wrap = document.createElement("div");
+    wrap.className = "cc-item-row";
+    const main = document.createElement("div");
+    main.className = "cc-item-main";
+    const title = document.createElement("strong");
+    title.textContent = String((res && (res.file_name || res.output_name || res.batch_id)) || "Safe Share Result");
+    main.appendChild(title);
+    const summary = document.createElement("p");
+    summary.className = "cc-meta";
+    summary.textContent = String((res && (res.plain_summary || res.error)) || "");
+    main.appendChild(summary);
+    const metaTypes = Array.isArray(res && res.metadata_types) ? res.metadata_types : [];
+    if (metaTypes.length) {
+      const mLine = document.createElement("p");
+      mLine.className = "cc-meta";
+      mLine.textContent = "Detected metadata: " + metaTypes.join(", ");
+      main.appendChild(mLine);
+    }
+    if (res && res.output_path) {
+      const outLine = document.createElement("p");
+      outLine.className = "cc-meta";
+      outLine.textContent = "Saved copy: " + String(res.output_path);
+      main.appendChild(outLine);
+    }
+    wrap.appendChild(main);
+    box.appendChild(wrap);
+  }
+
+  function renderTextHelperResult(res) {
+    const box = $("cc-text-helper-output");
+    if (!box) return;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    const pre = document.createElement("pre");
+    pre.className = "cc-code-block";
+    pre.style.whiteSpace = "pre-wrap";
+    pre.textContent = String((res && res.output) || "");
+    box.appendChild(pre);
+  }
+
+  const shareInspectBtn = $("cc-share-inspect-btn");
+  if (shareInspectBtn) {
+    shareInspectBtn.addEventListener("click", async () => {
+      const inp = $("cc-share-path-input");
+      const cleanBtn = $("cc-share-clean-btn");
+      lastShareCleanToken = "";
+      if (cleanBtn) cleanBtn.hidden = true;
+      const rawPath = inp ? String(inp.value || "").trim() : "";
+      if (!rawPath) {
+        setShareStatus("Enter a file path inside your 6 standard folders first.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/share/inspect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: rawPath }),
+        });
+        renderShareResult(res);
+        setShareStatus(String(res.plain_summary || "Inspection complete."), false);
+        if (res && res.confirm_token) {
+          lastShareCleanToken = String(res.confirm_token);
+          if (cleanBtn) cleanBtn.hidden = false;
+        }
+      } catch (err) {
+        setShareStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const shareCleanBtn = $("cc-share-clean-btn");
+  if (shareCleanBtn) {
+    shareCleanBtn.addEventListener("click", async () => {
+      if (!lastShareCleanToken) {
+        setShareStatus("Check a photo first to get a single-use token.", true);
+        return;
+      }
+      const tok = lastShareCleanToken;
+      lastShareCleanToken = "";
+      shareCleanBtn.hidden = true;
+      try {
+        const res = await fetchJson("/api/share/clean-copy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: tok }),
+        });
+        renderShareResult(res);
+        setShareStatus(String(res.plain_summary || "Clean copy created."), false);
+      } catch (err) {
+        setShareStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const shareUndoBtn = $("cc-share-undo-btn");
+  if (shareUndoBtn) {
+    shareUndoBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/share/undo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        renderShareResult(res);
+        setShareStatus(String(res.plain_summary || "Undid last Safe Share action."), false);
+      } catch (err) {
+        setShareStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const shareBundlePreviewBtn = $("cc-share-bundle-preview-btn");
+  if (shareBundlePreviewBtn) {
+    shareBundlePreviewBtn.addEventListener("click", async () => {
+      const inp = $("cc-share-bundle-input");
+      const nameInp = $("cc-share-bundle-name-input");
+      const confirmBtn = $("cc-share-bundle-confirm-btn");
+      lastShareBundleToken = "";
+      if (confirmBtn) confirmBtn.hidden = true;
+      const rawPaths = inp ? String(inp.value || "").trim() : "";
+      if (!rawPaths) {
+        setShareStatus("Enter 1-20 comma-separated file paths inside your 6 standard folders.", true);
+        return;
+      }
+      const paths = rawPaths.split(",").map((s) => s.trim()).filter(Boolean);
+      const bundleName = nameInp ? String(nameInp.value || "").trim() : "";
+      try {
+        const res = await fetchJson("/api/share/bundle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paths, bundle_name: bundleName || undefined }),
+        });
+        renderShareResult(res);
+        setShareStatus(String(res.plain_summary || "Bundle preview ready."), false);
+        if (res && res.confirm_token) {
+          lastShareBundleToken = String(res.confirm_token);
+          if (confirmBtn) confirmBtn.hidden = false;
+        }
+      } catch (err) {
+        setShareStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const shareBundleConfirmBtn = $("cc-share-bundle-confirm-btn");
+  if (shareBundleConfirmBtn) {
+    shareBundleConfirmBtn.addEventListener("click", async () => {
+      if (!lastShareBundleToken) {
+        setShareStatus("Preview a bundle first to get a single-use token.", true);
+        return;
+      }
+      const tok = lastShareBundleToken;
+      lastShareBundleToken = "";
+      shareBundleConfirmBtn.hidden = true;
+      try {
+        const res = await fetchJson("/api/share/bundle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: tok }),
+        });
+        renderShareResult(res);
+        setShareStatus(String(res.plain_summary || "Bundle created."), false);
+      } catch (err) {
+        setShareStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
+  const textHelperRunBtn = $("cc-text-helper-run-btn");
+  if (textHelperRunBtn) {
+    textHelperRunBtn.addEventListener("click", async () => {
+      const modeEl = $("cc-text-mode-select");
+      const inpEl = $("cc-text-helper-input");
+      const mode = modeEl ? String(modeEl.value || "clean_text") : "clean_text";
+      const text = inpEl ? String(inpEl.value || "") : "";
+      try {
+        const res = await fetchJson("/api/text/transform", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode, text }),
+        });
+        renderTextHelperResult(res);
+        setTextHelperStatus(String(res.plain_summary || "Transformed offline."), false);
+      } catch (err) {
+        setTextHelperStatus(String(err && err.message ? err.message : err), true);
+      }
+    });
+  }
+
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

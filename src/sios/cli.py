@@ -821,6 +821,74 @@ def cmd_check_download(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_safe_share(args: argparse.Namespace) -> int:
+    """Safe Share Privacy Scrubber — inspect photo metadata, make a clean copy, or undo (ADR 0113)."""
+    from sios.core.safe_share import (
+        create_clean_copy,
+        inspect_share_privacy,
+        undo_last_share,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    if bool(getattr(args, "undo", False)):
+        batch_id = getattr(args, "batch_id", None)
+        res = undo_last_share(batch_id=batch_id)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(res.get("plain_summary") or res.get("error") or str(res))
+        return 0 if res.get("ok") else 1
+
+    target = getattr(args, "path", None)
+    if not target:
+        err = {"ok": False, "error": "Provide a file path to inspect, or pass --undo."}
+        _print(json.dumps(err, indent=2) if as_json else err["error"])
+        return 1
+
+    res = inspect_share_privacy(target)
+    if not res.get("ok"):
+        _print(json.dumps(res, indent=2) if as_json else str(res.get("error") or "Inspection failed."))
+        return 1
+
+    if bool(getattr(args, "clean_copy", False)):
+        tok = str(res.get("confirm_token") or "")
+        if not tok:
+            err = {"ok": False, "error": "Clean copy is only available for JPEG and PNG photos."}
+            _print(json.dumps(err, indent=2) if as_json else err["error"])
+            return 1
+        cres = create_clean_copy(tok)
+        combined = {"inspection": res, "clean_copy": cres, "ok": bool(cres.get("ok"))}
+        if as_json:
+            _print(json.dumps(combined, indent=2))
+        else:
+            _print(res.get("plain_summary", ""))
+            _print(cres.get("plain_summary") or cres.get("error") or "")
+        return 0 if cres.get("ok") else 1
+
+    if as_json:
+        _print(json.dumps(res, indent=2))
+    else:
+        _print(res.get("plain_summary", ""))
+    return 0
+
+
+def cmd_text_helper(args: argparse.Namespace) -> int:
+    """100%-Offline Everyday Text Helper — clean, checklist, stats, or redact secrets (ADR 0113)."""
+    from sios.core.text_helper import transform_text
+
+    as_json = bool(getattr(args, "json", False))
+    mode = str(getattr(args, "mode", "") or "")
+    text = str(getattr(args, "text", "") or "")
+    res = transform_text(mode, text)
+    if as_json:
+        _print(json.dumps(res, indent=2))
+    elif res.get("ok"):
+        _print(res.get("output", ""))
+    else:
+        _print(str(res.get("error") or "Text transformation failed."))
+    return 0 if res.get("ok") else 1
+
+
 def cmd_devices(args: argparse.Namespace) -> int:
     """Plain-English Connected Device Helper — USB drives, displays, cameras, Bluetooth, audio (ADR 0112)."""
     from sios.core.device_helper import get_connected_devices_summary
@@ -2442,6 +2510,20 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_mt.add_argument("--confirm", action="store_true", help="Confirm deletion of a mini-tool")
     p_mt.add_argument("--json", action="store_true")
     p_mt.set_defaults(func=cmd_minitool)
+
+    p_ss = sub.add_parser("safe-share", help="Inspect photo metadata, create a clean copy, or undo a Safe Share action")
+    p_ss.add_argument("path", nargs="?", help="File path inside Downloads, Desktop, Documents, Pictures, Music, or Videos")
+    p_ss.add_argument("--clean-copy", action="store_true", help="Create a clean metadata-stripped copy without touching the original")
+    p_ss.add_argument("--undo", action="store_true", help="Undo the latest (or --batch-id) Safe Share copy or bundle")
+    p_ss.add_argument("--batch-id", help="Optional Safe Share batch id to undo")
+    p_ss.add_argument("--json", action="store_true")
+    p_ss.set_defaults(func=cmd_safe_share)
+
+    p_th = sub.add_parser("text-helper", help="100%-offline everyday text helper (clean, checklist, stats, redact)")
+    p_th.add_argument("mode", choices=["clean_text", "extract_checklist", "summarize_stats", "redact_secrets"])
+    p_th.add_argument("--text", required=True, help="Text to transform offline")
+    p_th.add_argument("--json", action="store_true")
+    p_th.set_defaults(func=cmd_text_helper)
 
 
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")

@@ -1587,6 +1587,47 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             return True
         return False
 
+    def _handle_share_text_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/share/inspect":
+            from sios.ui.share_text_api import post_share_inspect_api
+
+            status, payload = post_share_inspect_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/share/clean-copy":
+            from sios.ui.share_text_api import post_share_clean_copy_api
+
+            status, payload = post_share_clean_copy_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/share/bundle":
+            from sios.ui.share_text_api import post_share_bundle_api
+
+            status, payload = post_share_bundle_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/share/undo":
+            from sios.ui.share_text_api import post_share_undo_api
+
+            status, payload = post_share_undo_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
+        if path == "/api/text/transform":
+            from sios.ui.share_text_api import post_text_transform_api
+
+            status, payload = post_text_transform_api(data)
+            self._send_json(status, payload)
+            return True
+        return False
+
     def _handle_guardian_forge_post(self, path: str, data: dict[str, Any]) -> bool:
         if path == "/api/guardian/check":
             from sios.ui.guardian_forge_api import post_guardian_check_api
@@ -2252,6 +2293,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_privacy_import_post(path, data)
             or self._handle_rewind_welcome_post(path, data)
             or self._handle_guardian_forge_post(path, data)
+            or self._handle_share_text_post(path, data)
             or self._handle_importer_comfort_post(path, data)
             or self._handle_personal_trust_post(path, data)
             or self._handle_quick_journal_post(path, data)

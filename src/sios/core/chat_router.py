@@ -1705,6 +1705,69 @@ def _route_devices_and_phrasebook(
     return None
 
 
+def _route_safe_share_and_text_helper(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route Safe Share photo privacy & Offline Everyday Text Helper intents (ADR 0113, read-only)."""
+    if re.search(
+        r"\bcheck\s+photo\s+privacy\b|\bstrip\s+metadata\s+from\s+photo\b|\bremove\s+(?:photo\s+)?(?:exif|metadata)\b|\bsafe\s+share\b",
+        low,
+    ):
+        from sios.core.safe_share import inspect_share_privacy
+
+        m_path = re.search(r"((?:~|/)[^\s'\"]+)", text)
+        if m_path:
+            report = inspect_share_privacy(m_path.group(1), base_dir=base_dir)
+            if report.get("ok"):
+                reply = (
+                    f"Safe Share: {report['plain_summary']} "
+                    "Open Privacy & Kernel -> Safe Share & Offline Text Helper to make a clean copy without touching your original."
+                )
+            else:
+                reply = f"Safe Share: {report.get('error', 'Could not inspect that path.')} Nothing was changed."
+            return _result(
+                reply,
+                "safe_share_privacy",
+                "privacy",
+                {"read_only": True, "mutated": False, "report": report},
+            )
+        return _result(
+            "Open Privacy & Kernel -> Safe Share & Offline Text Helper to inspect a photo for hidden EXIF/GPS or PNG metadata and create a clean copy without touching your original.",
+            "safe_share_privacy",
+            "privacy",
+            {"read_only": True, "mutated": False},
+        )
+
+    if re.search(
+        r"\bredact\s+sensitive\s+info\b|\bredact\s+secrets\b|\bturn\s+this\s+into\s+a\s+checklist\b|\boffline\s+text\s+helper\b",
+        low,
+    ):
+        from sios.core.text_helper import transform_text
+
+        mode = "extract_checklist" if "checklist" in low else "redact_secrets"
+        payload_text = ""
+        if ":" in text:
+            payload_text = text.split(":", 1)[1].strip()
+        if payload_text:
+            res = transform_text(mode, payload_text)
+            if res.get("ok"):
+                reply = f"Offline Text Helper ({mode}): {res['plain_summary']}\n{res['output']}"
+            else:
+                reply = f"Offline Text Helper: {res.get('error', 'Could not transform text.')}"
+            return _result(
+                reply,
+                "offline_text_helper",
+                "privacy",
+                {"read_only": True, "mutated": False, "mode": mode, "result": res},
+            )
+        return _result(
+            "Open Privacy & Kernel -> Safe Share & Offline Text Helper to clean text, build a checklist, check stats, or redact emails, phone numbers, tokens, and card numbers 100% offline.",
+            "offline_text_helper",
+            "privacy",
+            {"read_only": True, "mutated": False, "mode": mode},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -1714,6 +1777,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_manual_helper,
     _route_human_shortcuts,
     _route_devices_and_phrasebook,
+    _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
     _route_habits_and_catchup,

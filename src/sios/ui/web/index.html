@@ -844,6 +844,58 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-minitool-list"><p class="cc-empty">Open Privacy &amp; Kernel to load saved mini-tools.</p></div>
         <div id="cc-minitool-preview-host" hidden></div>
       </div>
+
+      <div class="cc-section" id="cc-safe-share-text-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Safe Share &amp; Offline Text Helper</h3>
+          <span class="badge on" id="cc-share-badge">100% OFFLINE</span>
+        </div>
+        <p class="cc-meta">Check photos for hidden EXIF/GPS or PNG metadata, make a clean copy without touching your original, bundle files into a safe zip, or clean &amp; redact text locally.</p>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-share-path-input" class="cc-input" type="text" placeholder="Photo or file inside Downloads, Desktop, Documents, Pictures, Music, or Videos" aria-label="File path for Safe Share inspection" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-share-inspect-btn" class="glass-bar-submit">Check Privacy</button>
+            <button type="button" id="cc-share-clean-btn" class="mini-btn" hidden>Make Clean Copy</button>
+            <button type="button" id="cc-share-undo-btn" class="mini-btn">Undo Last Share</button>
+          </div>
+          <div id="cc-share-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-share-result-box"><p class="cc-empty">Enter a photo or file path above to inspect hidden metadata before sharing.</p></div>
+        <div class="cc-app-form" style="margin-top:8px;">
+          <div class="cc-app-row">
+            <input id="cc-share-bundle-input" class="cc-input" type="text" placeholder="Bundle 1-20 files (comma-separated paths inside your 6 user folders)" aria-label="File paths to bundle into a zip" autocomplete="off">
+            <input id="cc-share-bundle-name-input" class="cc-input" type="text" placeholder="Optional bundle name (e.g. TripPhotos)" aria-label="Optional zip bundle name" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-share-bundle-preview-btn" class="mini-btn">Preview Safe Zip</button>
+            <button type="button" id="cc-share-bundle-confirm-btn" class="glass-bar-submit" hidden>Confirm Create Zip</button>
+          </div>
+        </div>
+        <hr class="cc-divider">
+        <div class="cc-section-head">
+          <h4 class="cc-section-title">Offline Everyday Text Helper</h4>
+          <span class="badge" id="cc-text-helper-badge">LOCAL ONLY</span>
+        </div>
+        <p class="cc-meta">Clean messy text, turn notes into a Markdown checklist, count words/lines, or redact emails, phone numbers, API tokens, and card numbers without leaving your PC.</p>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <select id="cc-text-mode-select" class="cc-input" aria-label="Text helper mode">
+              <option value="clean_text">Clean Text</option>
+              <option value="extract_checklist">Turn Into Checklist</option>
+              <option value="summarize_stats">Word &amp; Line Stats</option>
+              <option value="redact_secrets">Redact Sensitive Info</option>
+            </select>
+            <button type="button" id="cc-text-helper-run-btn" class="glass-bar-submit">Transform Locally</button>
+          </div>
+          <div class="cc-app-row">
+            <textarea id="cc-text-helper-input" class="cc-input" rows="3" placeholder="Paste notes, a list, or text to clean or redact offline..." aria-label="Text to transform offline"></textarea>
+          </div>
+          <div id="cc-text-helper-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-text-helper-output"><p class="cc-empty">Your offline text result will appear here.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="apps" aria-label="Local Apps" hidden>
