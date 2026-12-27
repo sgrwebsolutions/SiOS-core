@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Reusable automated QEMU ISO install-to-desktop proof for SiOS (ADR 0099 / ADR 0123).
+"""Reusable automated QEMU ISO install-to-desktop proof for SiOS (ADR 0099 / ADR 0123 / ADR 0134).
 
-Boots a built SiOS live ISO in QEMU, verifies live networking + apt-update,
-installs SiOS onto a fresh virtual disk via authenticated sios-priv-helper,
-reboots from the installed disk ONLY (no ISO attached), and verifies:
+Boots a built SiOS live ISO in QEMU, verifies live networking + apt-update +
+unauthenticated firewall rejection, installs SiOS onto a fresh virtual disk via
+authenticated sios-priv-helper, reboots from the installed disk ONLY (no ISO attached),
+and verifies:
   1. /home/sios ownership is sios:sios (mode 700)
   2. NetworkManager is active with an IPv4 address
   3. /etc/sios-live-iso marker was removed on the installed system
   4. install-disk is refused on the installed system (non-zero exit code)
   5. Breath desktop processes (labwc / sios ui) start on tty1
   6. verify_protected_core() reports healthy=True (0 mismatches, 0 missing)
-  7. Upgrade 47-48 live CLI & core features (chain, apps-ready, app-plan, checkup, 14-subsystem rewind_hub)
-  8. Optional QEMU screendump PNG is captured after desktop renders
+  7. Core CLI & rewind_hub features (chain, apps-ready, app-plan, checkup, rewind_hub)
+  8. Audit 5 live security & NLU checks (SSRF localtest.me, Documents/passwords.txt,
+     natural-language slow-laptop & deleted-essay routing, BreathShellServer GET / token/cookie leak)
+  9. Optional QEMU screendump PNG is captured after desktop renders
 
 Usage:
   python3 tools/e2e/qemu_iso_proof.py --iso path/to/sios.iso [--screenshot out.png]
@@ -96,7 +99,7 @@ class SerialClient:
         deadline = time.time() + timeout
         start_len = len(self.buf)
         while time.time() < deadline:
-            r, _, _ = select.select([self.s], [], [], 0.5)
+            r, _, _ = select.select([self.s], [], [], 0.25)
             if r:
                 try:
                     data = self.s.recv(8192)
@@ -169,13 +172,17 @@ def login_ttyS0(sc: SerialClient, mon: Path, password: str) -> None:
 
 
 def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
-    """Verify protected core manifest and Upgrade 47-48 features on the installed OS."""
+    """Verify protected core manifest, core CLI features, and Audit 5 security/NLU checks on the installed OS."""
     import base64
 
     probe_src = (
-        "import json, subprocess\n"
+        "import http.client, json, subprocess, tempfile\n"
+        "from pathlib import Path\n"
         "from sios.ui.perf_recovery_api import verify_protected_core\n"
         "from sios.core.rewind_hub import VALID_REWIND_SOURCES, list_rewind_timeline\n"
+        "from sios.security.guard import is_secret_path, validate_safe_url\n"
+        "from sios.core.human_orchestrator import match_clause\n"
+        "from sios.ui.web_shell import BreathShellServer\n"
         "core = verify_protected_core()\n"
         "rw = list_rewind_timeline()\n"
         "def run_j(args):\n"
@@ -186,6 +193,25 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "ar = run_j(['apps-ready', '--json'])\n"
         "ap = run_j(['app-plan', 'VLC', '--json'])\n"
         "ck = run_j(['checkup', '--json'])\n"
+        "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
+        "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
+        "nlu_slow = match_clause('why is my laptop so slow lately')\n"
+        "nlu_essay = match_clause('I deleted my essay by accident, get it back')\n"
+        "with tempfile.TemporaryDirectory(prefix='sios-vm-web-') as td:\n"
+        "    srv = BreathShellServer(host='127.0.0.1', port=0, base_dir=Path(td))\n"
+        "    wh, wp = srv.start()\n"
+        "    try:\n"
+        "        conn = http.client.HTTPConnection(wh, wp, timeout=15)\n"
+        "        conn.request('GET', '/', headers={'Host': f'{wh}:{wp}'})\n"
+        "        resp = conn.getresponse()\n"
+        "        body = resp.read().decode('utf-8', errors='replace')\n"
+        "        hdrs = {k.lower(): v for k, v in resp.getheaders()}\n"
+        "        web_status = resp.status\n"
+        "        web_no_tok = (srv.session_token not in body) and ('sios-token' not in body)\n"
+        "        web_no_cookie = 'sios_session=' not in hdrs.get('set-cookie', '')\n"
+        "        conn.close()\n"
+        "    finally:\n"
+        "        srv.stop()\n"
         "res = {\n"
         "    'core_healthy': bool(core.get('healthy')),\n"
         "    'core_files_checked': int(core.get('files_checked', 0)),\n"
@@ -194,13 +220,24 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'rewind_sources': len(VALID_REWIND_SOURCES),\n"
         "    'rewind_ok': bool(rw.get('ok')),\n"
         "    'chain_ok': bool((ch['data'] or {}).get('ok')),\n"
-        "    'chain_capabilities': int((ch['data'] or {}).get('count', 0)),\n"
+        "    'chain_capabilities': len((ch['data'] or {}).get('capabilities', [])),\n"
         "    'apps_ready_ok': bool((ar['data'] or {}).get('ok')),\n"
-        "    'apps_ready_count': len((ar['data'] or {}).get('apps', [])),\n"
+        "    'apps_ready_count': int((ar['data'] or {}).get('ready_count', 0)),\n"
         "    'app_plan_vlc_ok': bool((ap['data'] or {}).get('ok')) and (ap['data'] or {}).get('display_name') == 'VLC Media Player',\n"
         "    'app_plan_vlc_status': (ap['data'] or {}).get('status', ''),\n"
         "    'checkup_ok': bool((ck['data'] or {}).get('ok')) and bool((ck['data'] or {}).get('read_only')),\n"
         "    'checkup_pillars': len((ck['data'] or {}).get('pillars', [])),\n"
+        "    'ssrf_localtest_blocked': (not bool(ssrf_ok)),\n"
+        "    'ssrf_localtest_reason': str(ssrf_why),\n"
+        "    'secret_passwords_blocked': bool(sec_blocked),\n"
+        "    'secret_passwords_reason': str(sec_why),\n"
+        "    'nlu_slow_laptop_cap': str(nlu_slow),\n"
+        "    'nlu_slow_laptop_ok': nlu_slow in {'live_explainer', 'system_health', 'os_checkup'},\n"
+        "    'nlu_deleted_essay_cap': str(nlu_essay),\n"
+        "    'nlu_deleted_essay_ok': nlu_essay in {'file_recovery', 'file_recovery_preview'},\n"
+        "    'web_get_status': web_status,\n"
+        "    'web_get_no_token_leak': bool(web_no_tok),\n"
+        "    'web_get_no_session_cookie': bool(web_no_cookie),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -257,7 +294,7 @@ def run_live_install_phase(
     boot_timeout: int,
     install_timeout: int,
 ) -> dict[str, Any]:
-    """Phase 1-3: create empty disk, boot live ISO, check networking, install to disk."""
+    """Phase 1-3: create empty disk, boot live ISO, check networking & firewall auth, install to disk."""
     subprocess.run(["qemu-img", "create", "-f", "qcow2", str(disk), disk_size], check=True)
     mon = workdir / "live-mon.sock"
     ser = workdir / "live-ser.sock"
@@ -289,12 +326,17 @@ def run_live_install_phase(
             "echo '=== LIVE_NM ==='; systemctl is-active NetworkManager; "
             "echo '=== LIVE_IP ==='; ip -4 addr show; "
             "echo '=== LIVE_APT ==='; sudo -n /usr/local/libexec/sios-priv-helper apt-update && echo APT_OK || echo APT_FAIL; "
+            "echo '=== LIVE_FW_UNAUTH ==='; sudo -n /usr/local/libexec/sios-priv-helper kidnet-clear 2>&1; echo FW_CLEAR_RC=$?; "
+            "sudo -n /usr/local/libexec/sios-priv-helper kidnet-apply /dev/null 2>&1; echo FW_APPLY_RC=$?; "
             "echo '__LIVE''_NET_DONE__'\n"
         )
         sc.send(net_cmd)
         net_out = sc.read_until(["__LIVE_NET_DONE__"], timeout=120)
         live_nm_active = "active" in net_out
         live_apt_ok = "APT_OK" in net_out
+        fw_clear_rejected = ("FW_CLEAR_RC=" in net_out) and ("FW_CLEAR_RC=0" not in net_out)
+        fw_apply_rejected = ("FW_APPLY_RC=" in net_out) and ("FW_APPLY_RC=0" not in net_out)
+        live_firewall_unauth_rejected = fw_clear_rejected and fw_apply_rejected
 
         inst_cmd = (
             f"printf '%s\\n' '{password}' | sudo -S /usr/local/libexec/sios-priv-helper install-disk "
@@ -314,6 +356,7 @@ def run_live_install_phase(
         return {
             "live_nm_active": live_nm_active,
             "live_apt_ok": live_apt_ok,
+            "live_firewall_unauth_rejected": live_firewall_unauth_rejected,
             "install_ok": install_ok,
         }
     finally:
@@ -333,7 +376,7 @@ def run_installed_boot_phase(
     cpus: int,
     boot_timeout: int,
 ) -> dict[str, Any]:
-    """Phase 4: boot ONLY from installed disk, verify OS, protected core, U47-48 features, desktop."""
+    """Phase 4: boot ONLY from installed disk, verify OS, protected core, Audit 5 security/NLU, desktop."""
     mon = workdir / "installed-mon.sock"
     ser = workdir / "installed-ser.sock"
     for sock in (mon, ser):
@@ -461,6 +504,7 @@ def main(argv: list[str] | None = None) -> int:
         feat = boot_res.get("features") or {}
         all_ok = all([
             live_res["live_nm_active"],
+            live_res["live_firewall_unauth_rejected"],
             live_res["install_ok"],
             boot_res["home_ownership_ok"],
             boot_res["network_manager_active"],
@@ -470,12 +514,19 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("core_healthy")),
             feat.get("core_mismatches") == 0,
             feat.get("core_missing") == 0,
-            feat.get("rewind_sources") == 14,
+            int(feat.get("rewind_sources") or 0) >= 14,
             bool(feat.get("rewind_ok")),
             bool(feat.get("chain_ok")),
             bool(feat.get("apps_ready_ok")),
             bool(feat.get("app_plan_vlc_ok")),
             bool(feat.get("checkup_ok")),
+            bool(feat.get("ssrf_localtest_blocked")),
+            bool(feat.get("secret_passwords_blocked")),
+            bool(feat.get("nlu_slow_laptop_ok")),
+            bool(feat.get("nlu_deleted_essay_ok")),
+            feat.get("web_get_status") == 200,
+            bool(feat.get("web_get_no_token_leak")),
+            bool(feat.get("web_get_no_session_cookie")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)
