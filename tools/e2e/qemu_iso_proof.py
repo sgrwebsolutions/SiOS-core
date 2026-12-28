@@ -207,6 +207,9 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "cu = run_j(['catchup', 'status', '--json'])\n"
         "pr = run_j(['privacy-receipt', '--verify', '--json'])\n"
         "wt = run_j(['want', 'play Cyberpunk', '--json'])\n"
+        "mf = run_j(['model-fit', 'status', '--json'])\n"
+        "mb = run_j(['model-fit', 'bundle', '--json'])\n"
+        "mg = run_j(['migrate', 'status', '--json'])\n"
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -273,6 +276,16 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'app_goal_fit': str((wt['data'] or {}).get('hardware_fit', '')),\n"
         "    'app_goal_on_demand': bool((wt['data'] or {}).get('game_store_on_demand')),\n"
         "    'app_goal_ok': wt['rc'] == 0 and isinstance(wt['data'], dict) and bool(wt['data'].get('ok')) and wt['data'].get('hardware_fit') == 'heavy_for_this_pc' and bool(wt['data'].get('game_store_on_demand')) and ('Steam' in str(wt['data'].get('steps', ''))) and ('Proton' in str(wt['data'].get('steps', ''))),\n"
+        "    'model_fit_tier': str(((mf['data'] or {}).get('recommendation') or {}).get('tier', '')),\n"
+        "    'model_fit_recommended': str(((mf['data'] or {}).get('recommendation') or {}).get('recommended_model', '')),\n"
+        "    'model_fit_glitch_free': bool(((mf['data'] or {}).get('recommendation') or {}).get('glitch_free_guarantee')),\n"
+        "    'model_fit_ok': mf['rc'] == 0 and isinstance(mf['data'], dict) and bool(mf['data'].get('ok')) and bool(((mf['data'].get('recommendation') or {}).get('glitch_free_guarantee'))),\n"
+        "    'model_bundle_digest_len': len(str((mb['data'] or {}).get('digest_sha256', ''))),\n"
+        "    'model_bundle_secrets_excluded': bool((mb['data'] or {}).get('secrets_excluded')),\n"
+        "    'model_bundle_ok': mb['rc'] == 0 and isinstance(mb['data'], dict) and bool(mb['data'].get('ok')) and len(str(mb['data'].get('digest_sha256', ''))) == 64 and bool(mb['data'].get('secrets_excluded')),\n"
+        "    'migrate_optional': bool((mg['data'] or {}).get('optional')),\n"
+        "    'migrate_source_readonly': bool((mg['data'] or {}).get('source_readonly')),\n"
+        "    'migrate_status_ok': mg['rc'] == 0 and isinstance(mg['data'], dict) and bool(mg['data'].get('ok')) and bool(mg['data'].get('optional')) and bool(mg['data'].get('skippable')) and bool(mg['data'].get('source_readonly')),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -571,6 +584,9 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("catchup_ok")),
             bool(feat.get("privacy_receipt_ok")),
             bool(feat.get("app_goal_ok")),
+            bool(feat.get("model_fit_ok")),
+            bool(feat.get("model_bundle_ok")),
+            bool(feat.get("migrate_status_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)
