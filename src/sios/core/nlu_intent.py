@@ -279,6 +279,8 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
             "fix my computer",
             "something is broken",
             "something broke",
+            "what went wrong",
+            "why did it fail",
             "fix it",
             "repair my system",
             "self repair",

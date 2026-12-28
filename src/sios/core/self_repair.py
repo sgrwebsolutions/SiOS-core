@@ -450,6 +450,26 @@ def diagnose_self_repair(sios_home: Path | str | None = None) -> dict[str, Any]:
         checks.append(check_item)
         issues.extend(check_issues)
 
+    from sios.core.human_errors import get_recent_friendly_errors
+
+    recent_errors = get_recent_friendly_errors(limit=5, sios_home=base)
+    recovery_suggestions: list[dict[str, str]] = []
+    seen_labels: set[str] = set()
+    for err_entry in recent_errors:
+        for act in err_entry.get("suggested_actions") or []:
+            if not isinstance(act, dict):
+                continue
+            label = str(act.get("label") or "").strip()
+            if label and label not in seen_labels:
+                seen_labels.add(label)
+                recovery_suggestions.append(
+                    {
+                        "label": label,
+                        "capability": str(act.get("capability") or "self_repair"),
+                        "command": str(act.get("command") or "sios self-repair"),
+                    }
+                )
+
     auto_fixable_count = sum(1 for item in issues if item.get("auto_fixable"))
     healthy = len(issues) == 0
     if healthy:
@@ -459,6 +479,12 @@ def diagnose_self_repair(sios_home: Path | str | None = None) -> dict[str, Any]:
             f"Found {len(issues)} issue(s) across 5 local checks "
             f"({auto_fixable_count} safely auto-fixable with preview and one-click undo)."
         )
+    if recent_errors:
+        latest_msg = str(recent_errors[0].get("human_message") or "").strip()
+        next_lbl = recovery_suggestions[0]["label"] if recovery_suggestions else "Run a quick self-check"
+        plain_summary += (
+            f" Recent hiccup ({len(recent_errors)}): {latest_msg} Suggested next step: {next_lbl}."
+        )
 
     return {
         "ok": True,
@@ -467,6 +493,9 @@ def diagnose_self_repair(sios_home: Path | str | None = None) -> dict[str, Any]:
         "issue_count": len(issues),
         "auto_fixable_count": auto_fixable_count,
         "checks": checks,
+        "recent_friendly_errors": recent_errors,
+        "recent_error_count": len(recent_errors),
+        "recovery_suggestions": recovery_suggestions,
         "plain_summary": plain_summary,
         "checked_at": _utc_now_iso(),
     }

@@ -694,13 +694,33 @@ def _serve_forged_app_request(handler: BaseHTTPRequestHandler, bridge: BreathShe
     _write_body(handler, data)
 
 
+def _enrich_json_error(status: int, obj: Any) -> Any:
+    """Add plain-English human_message & suggested_action to 4xx/5xx JSON dicts without altering existing keys."""
+    if status < 400 or not isinstance(obj, dict):
+        return obj
+    if "human_message" in obj and "suggested_action" in obj:
+        return obj
+    from sios.core.human_errors import translate_error
+
+    raw_err = str(obj.get("error") or obj.get("message") or f"HTTP {status}")
+    tr = translate_error(raw_err, context=f"http_{status}")
+    out = dict(obj)
+    out.setdefault("human_message", tr["human_message"])
+    out.setdefault("why_it_happened", tr["why_it_happened"])
+    actions = tr.get("suggested_actions") or []
+    out.setdefault("suggested_action", str(actions[0]["label"]) if actions else "Run a quick self-check")
+    out.setdefault("suggested_actions", actions)
+    return out
+
+
 class _IsolatedAppsRequestHandler(BaseHTTPRequestHandler):
     """Dedicated origin (separate port) serving ONLY verified forged apps — never /api/* or session tokens."""
 
     bridge: BreathShellBridge
 
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
-        raw = json.dumps(payload).encode("utf-8")
+        out = _enrich_json_error(status, payload)
+        raw = json.dumps(out).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
@@ -759,7 +779,8 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
 
     def _send_json(self, code: int, obj: Any) -> None:
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        out = _enrich_json_error(code, obj)
+        body = json.dumps(out, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self._add_sec_headers()

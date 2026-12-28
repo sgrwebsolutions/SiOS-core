@@ -2346,7 +2346,7 @@ def _route_self_repair(text: str, low: str, base_dir: Path) -> ChatRouteResult |
             },
         )
     if re.search(
-        r"\b(?:diagnose\s+my\s+sios|check\s+for\s+broken\s+settings|self[\s-]+repair\s+diagnos(?:e|tic)|self[\s-]+repair\s+status)\b",
+        r"\b(?:diagnose\s+my\s+sios|check\s+for\s+broken\s+settings|self[\s-]+repair\s+diagnos(?:e|tic)|self[\s-]+repair\s+status|what\s+went\s+wrong|something\s+broke)\b",
         low,
     ):
         from sios.core.self_repair import diagnose_self_repair
@@ -2813,7 +2813,24 @@ def route_chat_message(
         if sem is not None:
             return sem
     except _ROUTER_ERRORS as exc:
-        return _unhandled("router_error", {"error": f"{type(exc).__name__}: {exc}"})
+        from sios.core.human_errors import record_friendly_error
+
+        friendly = record_friendly_error(
+            exc,
+            context=raw[:80],
+            source="chat_router",
+            sios_home=base,
+        )
+        return _unhandled(
+            "router_error",
+            {
+                "error": friendly["code"],
+                "human_message": friendly["human_message"],
+                "why_it_happened": friendly["why_it_happened"],
+                "suggested_actions": friendly["suggested_actions"],
+                "friendly_error": friendly,
+            },
+        )
     return _unhandled()
 
 

@@ -3921,18 +3921,61 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _handle_cli_exception(exc: BaseException, *, as_json: bool = False, command: str = "") -> int:
+    """Translate unexpected CLI exceptions into plain English without leaking tracebacks."""
+    from sios.core.human_errors import record_friendly_error
+
+    tr = record_friendly_error(exc, context=command or "cli", source="cli")
+    actions = tr.get("suggested_actions") or []
+    next_step = str(actions[0]["label"]) if actions else "Run a quick self-check"
+    next_cmd = str(actions[0].get("command") or "") if actions else ""
+    if as_json:
+        _print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "error": tr["code"],
+                    "human_message": tr["human_message"],
+                    "why_it_happened": tr["why_it_happened"],
+                    "suggested_action": next_step,
+                    "suggested_actions": actions,
+                },
+                indent=2,
+            )
+        )
+        return 1
+    _print(tr["human_message"])
+    _print(tr["why_it_happened"])
+    if next_cmd:
+        _print(f"Next step: {next_step} ({next_cmd})")
+    else:
+        _print(f"Next step: {next_step}")
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ensure_home()
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
-    if getattr(args, "receipt", False) and not getattr(args, "command", None):
-        from sios.privacy.cli import cmd_privacy
-        return cmd_privacy(argparse.Namespace(privacy_action="receipt", privacy_dir=None, json=False))
-    if not getattr(args, "command", None):
-        # Default: start chat in the simplest way.
-        chat_args = argparse.Namespace(mock=False, yes=False, once=None, voice=False)
-        return cmd_chat(chat_args)
-    return int(args.func(args))
+    try:
+        if getattr(args, "receipt", False) and not getattr(args, "command", None):
+            from sios.privacy.cli import cmd_privacy
+            return cmd_privacy(argparse.Namespace(privacy_action="receipt", privacy_dir=None, json=False))
+        if not getattr(args, "command", None):
+            # Default: start chat in the simplest way.
+            chat_args = argparse.Namespace(mock=False, yes=False, once=None, voice=False)
+            return cmd_chat(chat_args)
+        return int(args.func(args))
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:
+        if os.environ.get("SIOS_DEBUG") == "1":
+            raise
+        return _handle_cli_exception(
+            exc,
+            as_json=bool(getattr(args, "json", False)),
+            command=str(getattr(args, "command", "") or ""),
+        )
 
 
 if __name__ == "__main__":

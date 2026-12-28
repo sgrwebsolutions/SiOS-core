@@ -986,22 +986,48 @@ def run_orchestrated_request(
             )
             continue
 
-        summary, data = _run_readonly_capability(cap_id, clause, base, home_dir)
-        executed_count += 1
-        steps.append(
-            {
-                "step": idx,
-                "clause": clause,
-                "capability": cap_id,
-                "label": cap["label"],
-                "mode": "read_only",
-                "status": "executed",
-                "executed": True,
-                "mutated": False,
-                "summary": summary,
-                "data": data,
-            }
-        )
+        try:
+            summary, data = _run_readonly_capability(cap_id, clause, base, home_dir)
+            executed_count += 1
+            steps.append(
+                {
+                    "step": idx,
+                    "clause": clause,
+                    "capability": cap_id,
+                    "label": cap["label"],
+                    "mode": "read_only",
+                    "status": "executed",
+                    "executed": True,
+                    "mutated": False,
+                    "summary": summary,
+                    "data": data,
+                }
+            )
+        except Exception as exc:
+            from sios.core.human_errors import record_friendly_error
+
+            friendly = record_friendly_error(
+                exc,
+                context=cap_id,
+                source="human_orchestrator",
+                sios_home=base,
+            )
+            actions = friendly.get("suggested_actions") or []
+            next_label = str(actions[0].get("label")) if actions else "Run a quick self-check"
+            steps.append(
+                {
+                    "step": idx,
+                    "clause": clause,
+                    "capability": cap_id,
+                    "label": cap["label"],
+                    "mode": "read_only",
+                    "status": "recovered_error",
+                    "executed": False,
+                    "mutated": False,
+                    "summary": f"{friendly['human_message']} {friendly['why_it_happened']} Next step: {next_label}.",
+                    "data": {"friendly_error": friendly},
+                }
+            )
 
     lines = [f"{s['step']}. {s['label']}: {s['summary']}" for s in steps]
     combined_reply = "\n".join(lines) if lines else "No matching steps found."
