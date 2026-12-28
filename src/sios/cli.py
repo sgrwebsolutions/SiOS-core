@@ -383,10 +383,36 @@ def cmd_chat(args: argparse.Namespace) -> int:
 
 
 def cmd_mode(args: argparse.Namespace) -> int:
-    if args.value:
-        _print(set_mode(args.value))
+    val = getattr(args, "value", None)
+    as_json = bool(getattr(args, "json", False))
+    if val in ("local", "connected"):
+        _print(set_mode(val))
+        return 0
+    from sios.core.mode_bridge import evaluate_struggle_assist, get_mode_state, switch_mode
+
+    if val in ("talk", "hybrid", "manual"):
+        data = switch_mode(val, reason="cli")
+        if as_json:
+            _print(json.dumps(data, indent=2))
+        else:
+            _print(f"{data['summary']} {data['description']}")
+        return 0
+    if val == "assist":
+        data = evaluate_struggle_assist()
+        if as_json:
+            _print(json.dumps(data, indent=2))
+        elif data.get("should_offer"):
+            _print(f"{data['headline']} {data['question']}")
+        else:
+            _print(f"Calm helper is quiet ({data.get('reason', 'no_friction_detected')}).")
+        return 0
+    data = get_mode_state()
+    if as_json:
+        _print(json.dumps(data, indent=2))
+    elif val == "status":
+        _print(f"Mode: {data['label']} ({data['mode']}) — {data['description']}")
     else:
-        _print(mode_status())
+        _print(f"{mode_status()} | Interface: {data['label']} ({data['mode']}) — {data['description']}")
     return 0
 
 
@@ -3145,8 +3171,13 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_chat.add_argument("--verbose", action="store_true", help="Show which model and tools are used")
     p_chat.set_defaults(func=cmd_chat)
 
-    p_mode = sub.add_parser("mode", help="Show or switch local/connected mode")
-    p_mode.add_argument("value", nargs="?", choices=["local", "connected"])
+    p_mode = sub.add_parser("mode", help="Show or switch Talk / Hybrid / Manual (or local/connected) mode")
+    p_mode.add_argument(
+        "value",
+        nargs="?",
+        choices=["status", "talk", "hybrid", "manual", "assist", "local", "connected"],
+    )
+    p_mode.add_argument("--json", action="store_true", help="Output JSON")
     p_mode.set_defaults(func=cmd_mode)
 
     p_iface = sub.add_parser("interface", help="Show or switch Talk / Hybrid / Manual interface mode")

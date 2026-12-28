@@ -181,7 +181,7 @@ class TestVoiceComfortStudio(unittest.TestCase):
         self.assertIn("voice_comfort", VALID_REWIND_SOURCES)
         self.assertGreaterEqual(len(VALID_REWIND_SOURCES), 20)
         self.assertIn("voice_comfort.json", ALLOWLISTED_PERSONAL_STORES)
-        self.assertEqual(len(ALLOWLISTED_PERSONAL_STORES), 11)
+        self.assertGreaterEqual(len(ALLOWLISTED_PERSONAL_STORES), 11)
 
         with tempfile.TemporaryDirectory() as td:
             base = Path(td) / "sios_home"

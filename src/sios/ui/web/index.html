@@ -153,6 +153,9 @@ body.reduced-motion .glass-orb-img { animation: none; }
 .mode-pill-btn.active {
   background: var(--accent); color: #ffffff;
 }
+.mode-bridge-status {
+  font-size: 0.8em; color: var(--text-secondary); padding: 0 4px;
+}
 .hybrid-floating-bar {
   display: none; position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
   width: min(680px, calc(100vw - 32px)); z-index: 35;
@@ -202,6 +205,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
       <button type="button" class="mode-pill-btn" data-interface-mode="hybrid" aria-pressed="false">Hybrid</button>
       <button type="button" class="mode-pill-btn" data-interface-mode="manual" aria-pressed="false">Manual</button>
     </div>
+    <span id="mode-bridge-status" class="mode-bridge-status" aria-live="polite" hidden></span>
     <button type="button" id="btn-mode-toggle" class="pill-btn">Use PC manually</button>
     <button type="button" id="btn-undo-last" class="pill-btn" aria-expanded="false" aria-controls="undo-last-modal" title="Preview and undo your most recent file or OS change">Undo last change</button>
     <button type="button" id="btn-command-palette" class="pill-btn" aria-expanded="false" aria-controls="cc-palette-overlay" title="Ask Anything Command Palette (Ctrl+K / Cmd+K)">Ask · ⌘K</button>
@@ -437,12 +441,18 @@ body.reduced-motion .glass-orb-img { animation: none; }
   const setInterfaceMode = async (mode, persist = true) => {
     applyInterfaceMode(mode);
     if (!persist) return;
+    const statusEl = $("mode-bridge-status");
     try {
-      await fetch("/api/interface/mode", {
+      const res = await fetch("/api/mode/switch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: currentInterfaceMode }),
+        body: JSON.stringify({ mode: currentInterfaceMode, reason: "web" }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (statusEl && data && data.label) {
+        statusEl.textContent = String(data.label) + " mode";
+        statusEl.hidden = false;
+      }
     } catch (_err) {
       // Offline / local fallback keeps visual mode applied
     }

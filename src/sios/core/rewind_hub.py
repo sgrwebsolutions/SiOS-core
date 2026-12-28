@@ -70,6 +70,7 @@ SOURCE_LABELS: dict[str, str] = {
     "self_repair": "Self-Repair",
     "voice_comfort": "Voice & Comfort",
     "file_snapshots": "File Snapshots",
+    "mode_bridge": "Mode Switcher",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -782,6 +783,37 @@ def _collect_file_snapshots(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_mode_bridge(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "mode_bridge.json")
+    if not isinstance(raw, dict):
+        return []
+    history = raw.get("history")
+    if not isinstance(history, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        frm = str(item.get("from_mode") or "hybrid")
+        to = str(item.get("to_mode") or "hybrid")
+        ts = str(item.get("timestamp") or "")
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "mode_bridge",
+                "source_label": SOURCE_LABELS["mode_bridge"],
+                "summary": f"Switched mode from {frm} to {to}",
+                "timestamp": ts,
+                "reversible": not bool(item.get("undone")),
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -792,6 +824,7 @@ def list_rewind_timeline(
     cap = max(1, min(int(limit or 25), 200))
 
     collectors = (
+        _collect_mode_bridge,
         _collect_file_snapshots,
         _collect_human_settings,
         _collect_smart_resume,
@@ -1038,6 +1071,10 @@ def _dispatch_subsystem_undo(
         from sios.core.file_recovery import restore_file_snapshot_by_id
 
         return restore_file_snapshot_by_id(bid or eid, home_dir=home_dir, base_dir=base)
+    if src == "mode_bridge":
+        from sios.core.mode_bridge import undo_last_mode_switch
+
+        return undo_last_mode_switch(undo_id=bid or eid or None, sios_home=base)
     return None
 
 

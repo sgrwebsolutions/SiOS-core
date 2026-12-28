@@ -911,10 +911,22 @@ def _route_personal_shortcut(text: str, low: str, base_dir: Path) -> ChatRouteRe
 
 
 def _route_interface_mode(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    """Route natural phrases for Talk / Hybrid / Manual interface mode (ADR 0099)."""
+    """Route natural phrases for Talk / Hybrid / Manual mode & calm assist (ADR 0099, ADR 0139)."""
     if re.search(r"\bhelper\b", low):
         return None
-    from sios.core.workspace_mode import get_interface_mode, set_interface_mode
+    from sios.core.mode_bridge import evaluate_struggle_assist, switch_mode
+    from sios.core.workspace_mode import get_interface_mode
+
+    if re.search(
+        r"\b(?:do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|what\s+am\s+i\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
+        low,
+    ):
+        assist = evaluate_struggle_assist(sios_home=base_dir)
+        if assist.get("should_offer"):
+            reply = f"{assist['headline']} {assist['question']}"
+        else:
+            reply = "Everything looks calm right now — no recent snags detected. Just tell me if you want a hand."
+        return _result(reply, "mode_bridge_assist", "", {"read_only": True, "mutated": False, **assist})
 
     if re.search(
         r"\b(what|which|current)\s+(interface\s+)?mode\b|\binterface\s+mode\s+am\s+i\s+in\b|\bam\s+i\s+in\s+(talk|hybrid|manual)\s+mode\b",
@@ -931,7 +943,7 @@ def _route_interface_mode(text: str, low: str, base_dir: Path) -> ChatRouteResul
     if re.search(r"\bhybrid\s+mode\b|\bgo\s+hybrid\b|\buse\s+hybrid\b", low):
         target = "hybrid"
     elif re.search(
-        r"\bi\s+want\s+to\s+use\s+the\s+pc\s+manually\b|\b(switch|change|go|set|use|enable)\s+(to\s+)?manual\s+mode\b|\butiliser\s+le\s+pc\s+manuellement\b|\bиспользовать\s+пк\s+вручную\b",
+        r"\bi\s+want\s+to\s+use\s+the\s+pc\s+manually\b|\bleave\s+me\s+alone(?:\s+for\s+now)?\b|\b(switch|change|go|set|use|enable)\s+(to\s+)?manual\s+mode\b|\butiliser\s+le\s+pc\s+manuellement\b|\bиспользовать\s+пк\s+вручную\b",
         low,
     ):
         target = "manual"
@@ -943,13 +955,14 @@ def _route_interface_mode(text: str, low: str, base_dir: Path) -> ChatRouteResul
     if not target:
         return None
 
-    state = set_interface_mode(target, base_dir, source="chat")
+    bridge_state = switch_mode(target, reason="chat", sios_home=base_dir)
+    ws_state = get_interface_mode(base_dir)
     action_map = {"talk": "switch_breath", "hybrid": "switch_hybrid", "manual": "switch_manual"}
     reply = (
-        f"Switched to {state['label']} mode. {state['tagline']} "
+        f"Switched to {ws_state['label']} mode. {ws_state['tagline']} "
         "You can switch between Talk, Hybrid, and Manual anytime."
     )
-    data = {**state, "action": action_map[target], "interface_mode": target}
+    data = {**ws_state, "undo_id": bridge_state.get("undo_id", ""), "action": action_map[target], "interface_mode": target}
     return _result(reply, "interface_mode_switch", "", data)
 
 
@@ -2325,6 +2338,22 @@ def _route_voice_comfort(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_mode_bridge_assist(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(
+        r"\b(?:do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|what\s+am\s+i\s+stuck\s+on)\b",
+        low,
+    ):
+        from sios.core.mode_bridge import evaluate_struggle_assist
+
+        assist = evaluate_struggle_assist(sios_home=base_dir)
+        if assist.get("should_offer"):
+            reply = f"{assist['headline']} {assist['question']}"
+        else:
+            reply = "Everything looks calm right now — no recent snags detected. Just tell me if you want a hand."
+        return _result(reply, "mode_bridge_assist", "", {"read_only": True, "mutated": False, **assist})
+    return None
+
+
 def _route_hardware_preflight(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(
         r"\b(?:hardware\s+pre[\s-]?flight|sios\s+preflight|will\s+sios\s+work\s+on\s+my\s+(?:laptop|pc|computer|mac)|can\s+i\s+dual[\s-]?boot|dual[\s-]?boot\s+with\s+windows|check\s+my\s+hardware\s+before\s+installing|is\s+my\s+(?:pc|laptop|computer)\s+ready\s+for\s+sios|can\s+my\s+(?:laptop|pc|computer)\s+run\s+sios)\b",
@@ -2739,6 +2768,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_compound_orchestrator,
     _route_command_palette,
     _route_voice_comfort,
+    _route_mode_bridge_assist,
     _route_hardware_preflight,
     _route_self_repair,
     _route_personal_backup,
@@ -2860,6 +2890,8 @@ def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
     """Offline semantic NLU fallback for everyday natural phrasings missed by rigid regexes."""
     from sios.core.nlu_intent import classify_semantic_intent
 
+    if re.search(r"\bi\s+wanna\s+use\s+(?:the\s+)?(?:pc|computer)\s+manually\b", raw, re.IGNORECASE):
+        return None
     cap_id, score = classify_semantic_intent(raw)
     if not cap_id or score < 2.2:
         return None
@@ -2879,6 +2911,7 @@ def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
         "power_startup": "health",
         "os_checkup": "health",
         "hardware_preflight": "health",
+        "mode_bridge": "",
         "self_repair": "health",
         "storage_cleanup": "files",
         "duplicate_scan": "files",

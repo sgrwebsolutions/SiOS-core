@@ -413,14 +413,14 @@ class BreathShellBridge:
             if routed_helper is not None:
                 return routed_helper
         if re.search(r"use the pc manually|manual mode|utiliser le pc manuellement|использовать пк вручную", low):
-            from sios.core.workspace_mode import set_interface_mode
+            from sios.core.mode_bridge import switch_mode
 
-            state = set_interface_mode("manual", self.base_dir, source="chat")
+            state = switch_mode("manual", reason="chat", sios_home=self.base_dir)
             return {"ok": True, "action": "switch_manual", "interface_mode": "manual", "data": state, "reply": "Switching to Manual Mode. Say or click 'Back to Breath' anytime."}
         if re.search(r"back to breath|breath mode|retour [àa] breath|вернуться в breath", low):
-            from sios.core.workspace_mode import set_interface_mode
+            from sios.core.mode_bridge import switch_mode
 
-            state = set_interface_mode("talk", self.base_dir, source="chat")
+            state = switch_mode("talk", reason="chat", sios_home=self.base_dir)
             return {"ok": True, "action": "switch_breath", "interface_mode": "talk", "data": state, "reply": "Welcome back to Breath mode."}
         routed = self._route_chat(raw, lang=lang)
         if routed is not None:
@@ -1408,6 +1408,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_self_repair_get(path)
             or self._handle_voice_comfort_get(path)
             or self._handle_hardware_preflight_get(path)
+            or self._handle_mode_bridge_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1688,6 +1689,49 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             payload = run_hardware_preflight()
             self._send_json(200, payload)
+            return True
+        return False
+
+    def _handle_mode_bridge_get(self, path: str) -> bool:
+        if path == "/api/mode/state":
+            from sios.core.mode_bridge import get_mode_state
+
+            self._send_json(200, get_mode_state(sios_home=self.bridge.base_dir))
+            return True
+        if path == "/api/mode/assist":
+            from sios.core.mode_bridge import evaluate_struggle_assist
+
+            self._send_json(200, evaluate_struggle_assist(sios_home=self.bridge.base_dir))
+            return True
+        return False
+
+    def _handle_mode_bridge_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/mode/switch":
+            from sios.core.mode_bridge import switch_mode
+
+            try:
+                state = switch_mode(
+                    str(data.get("mode") or ""),
+                    reason=str(data.get("reason") or "web"),
+                    sios_home=self.bridge.base_dir,
+                )
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": "invalid_mode", "message": str(exc)})
+                return True
+            self._send_json(200, state)
+            return True
+        if path == "/api/mode/assist/dismiss":
+            from sios.core.mode_bridge import dismiss_assist_hint
+
+            try:
+                res = dismiss_assist_hint(
+                    str(data.get("code") or ""),
+                    sios_home=self.bridge.base_dir,
+                )
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": "invalid_hint_code", "message": str(exc)})
+                return True
+            self._send_json(200, res)
             return True
         return False
 
@@ -3127,6 +3171,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_helper_recipes_post(path, data)
             or self._handle_perf_recovery_post(path, data)
             or self._handle_hive_explorer_post(path, data)
+            or self._handle_mode_bridge_post(path, data)
             or self._handle_live_setup_post(path, data)
             or self._handle_task_planner_post(path, data)
             or self._handle_compat_post(path, data)

@@ -10759,5 +10759,24 @@
     hwPreflightBtn.addEventListener("click", () => { runHardwarePreflightCheck(); });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  const switchBridgeMode = async (mode) => {
+    const res = await fetchJson("/api/mode/switch", {
+      method: "POST",
+      body: JSON.stringify({ mode: String(mode || ""), reason: "web" }),
+    });
+    const clean = String((res && res.mode) || mode || "hybrid");
+    document.querySelectorAll("#interface-mode-toggle [data-interface-mode]").forEach((btn) => {
+      const active = btn.getAttribute("data-interface-mode") === clean;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    const statusEl = $("mode-bridge-status");
+    if (statusEl && res && res.label) {
+      statusEl.textContent = String(res.label) + " mode";
+      statusEl.hidden = false;
+    }
+    return res;
+  };
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

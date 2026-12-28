@@ -43,6 +43,15 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios comfort --brief",
     },
     {
+        "id": "mode_bridge",
+        "label": "Talk / Hybrid / Manual Mode Switcher & Calm Helper",
+        "category": "comfort",
+        "mode": "read_only",
+        "description": "Switch reversibly between Talk, Hybrid, and Manual modes or check calm offline friction assistance.",
+        "example": "switch to hybrid mode",
+        "cli_hint": "sios mode status",
+    },
+    {
         "id": "hardware_preflight",
         "label": "Real-Hardware & Dual-Boot Pre-Flight Check",
         "category": "health",
@@ -324,6 +333,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "voice_comfort",
         re.compile(
             r"\b(?:read\s+my\s+daily\s+brief|spoken\s+(?:daily\s+)?brief|voice\s+comfort|comfort\s+profile|accessibility\s+settings|make\s+text\s+bigger|reduced\s+motion|high\s+contrast)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "mode_bridge",
+        re.compile(
+            r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|switch\s+to\s+(?:talk|hybrid|manual)\s+mode|back\s+to\s+(?:talk\s+mode|breath)|leave\s+me\s+alone(?:\s+for\s+now)?|do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
             re.IGNORECASE,
         ),
     ),
@@ -766,6 +782,25 @@ def _run_readonly_capability(
 
     if cap_id == "voice_comfort":
         return _run_voice_comfort_step(clause, base)
+
+    if cap_id == "mode_bridge":
+        from sios.core.mode_bridge import evaluate_struggle_assist, get_mode_state
+
+        low = clause.lower()
+        if any(k in low for k in ("stuck", "need a hand")):
+            assist = evaluate_struggle_assist(sios_home=base)
+            msg = (
+                f"{assist['headline']} {assist['question']}"
+                if assist.get("should_offer")
+                else "Everything looks calm right now — no recent snags detected."
+            )
+            return {"status": "executed", "summary": msg, "data": assist}
+        st = get_mode_state(sios_home=base)
+        return {
+            "status": "executed",
+            "summary": f"Current mode: {st['label']} ({st['mode']}) — {st['description']}",
+            "data": st,
+        }
 
     if cap_id == "hardware_preflight":
         from sios.core.hardware_preflight import run_hardware_preflight

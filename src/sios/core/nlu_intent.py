@@ -43,12 +43,6 @@ _CONTRACTIONS: tuple[tuple[str, str], ...] = (
     ("today's", "today"),
 )
 
-# Explicit manual-mode / non-assistant requests must NEVER be hijacked by semantic fallback.
-_MANUAL_EXCLUSION_RE = re.compile(
-    r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|manual\s+mode|leave\s+me\s+alone|stop\s+helping|don't\s+help)\b",
-    re.IGNORECASE,
-)
-
 # Each intent has:
 # - strong_phrases: multi-word patterns giving a strong direct boost (+2.5)
 # - concept_groups: list of (weight, frozenset_of_synonyms); matching >=1 token in a group adds weight
@@ -340,6 +334,33 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "mode_bridge",
+        "min_score": 2.2,
+        "strong_phrases": (
+            "use the pc manually",
+            "use the computer manually",
+            "use the laptop manually",
+            "switch to manual mode",
+            "switch to hybrid mode",
+            "switch to talk mode",
+            "back to talk mode",
+            "back to breath",
+            "manual mode",
+            "hybrid mode",
+            "talk mode",
+            "leave me alone",
+            "leave me alone for now",
+            "what i am stuck on",
+            "see what i am stuck on",
+            "am i stuck",
+            "need a hand",
+        ),
+        "concept_groups": (
+            (1.6, frozenset({"manual", "manually", "hybrid", "talk", "breath", "alone", "stuck"})),
+            (1.0, frozenset({"mode", "switch", "back", "leave", "hand", "quiet", "helper", "pc"})),
+        ),
+    },
+    {
         "id": "voice_comfort",
         "min_score": 2.2,
         "strong_phrases": (
@@ -499,7 +520,7 @@ def _tokenize_with_stems(norm: str) -> set[str]:
 def classify_semantic_intent(text: str) -> tuple[str | None, float]:
     """Return (capability_id, score) for an everyday natural-language sentence, or (None, 0.0)."""
     raw = str(text or "").strip()
-    if not raw or _MANUAL_EXCLUSION_RE.search(raw):
+    if not raw:
         return None, 0.0
     norm = _normalize_text(raw)
     if not norm:
