@@ -2050,6 +2050,12 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = get_app_concierge_api(self.bridge.base_dir)
             self._send_json(status, payload)
             return True
+        if path == "/api/apps/goals":
+            from sios.core.app_goal_concierge import list_app_goals
+
+            res = list_app_goals(sios_home=self.bridge.base_dir)
+            self._send_json(200, res)
+            return True
         return False
 
     def _handle_app_concierge_post(self, path: str, data: dict[str, Any]) -> bool:
@@ -2070,6 +2076,31 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             status, payload = post_app_unpin_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        if path == "/api/apps/goal-plan":
+            from sios.core.app_goal_concierge import plan_app_goal
+
+            req_text = str(data.get("request") or data.get("request_text") or data.get("goal") or "").strip()
+            save_flag = bool(data.get("save", True))
+            tier_ov = data.get("tier_override")
+            free_ov = data.get("free_gb_override")
+            res = plan_app_goal(
+                req_text,
+                save=save_flag,
+                tier_override=str(tier_ov) if tier_ov else None,
+                free_gb_override=float(free_ov) if free_ov is not None else None,
+                sios_home=self.bridge.base_dir,
+            )
+            st = 200 if res.get("ok") else (403 if res.get("blocked") else 400)
+            self._send_json(st, res)
+            return True
+        if path == "/api/apps/goals/dismiss":
+            from sios.core.app_goal_concierge import dismiss_app_goal
+
+            gid = str(data.get("goal_id") or data.get("id") or "").strip()
+            res = dismiss_app_goal(gid, sios_home=self.bridge.base_dir)
+            st = 200 if res.get("ok") else (404 if res.get("error") == "goal_not_found" else 400)
+            self._send_json(st, res)
             return True
         return False
 

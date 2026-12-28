@@ -889,6 +889,33 @@ body.reduced-motion *::after {
   margin-top: 12px;
 }
 
+/* Goal-to-Ready App & Game Concierge (ADR 0145) */
+.cc-app-goal-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  font-size: 0.86rem;
+}
+
+.cc-app-goal-step {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cc-app-goal-handoff {
+  margin: 8px 0 2px;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+#cc-app-goal-input:focus-visible,
+#cc-app-goal-plan-btn:focus-visible {
+  outline: 3px solid var(--accent, #5e6ad2);
+  outline-offset: 2px;
+}
+
 .mini-btn:focus-visible {
   outline: 3px solid var(--accent, #5e6ad2);
   outline-offset: 2px;

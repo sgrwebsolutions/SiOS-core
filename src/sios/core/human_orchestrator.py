@@ -52,6 +52,15 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios mode status",
     },
     {
+        "id": "app_goal_concierge",
+        "label": "Goal-to-Ready App & Game Concierge",
+        "category": "apps",
+        "mode": "read_only",
+        "description": "Turn any app, game, or plain-English task into a hardware-honest Weak/Standard/Strong plan with a calm ready-to-open handoff.",
+        "example": "I want to edit a video",
+        "cli_hint": "sios want edit a video",
+    },
+    {
         "id": "offline_catchup_plan",
         "label": "Offline Catch-Up Plan",
         "category": "backup",
@@ -376,6 +385,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "mode_bridge",
         re.compile(
             r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|switch\s+to\s+(?:talk|hybrid|manual)\s+mode|back\s+to\s+(?:talk\s+mode|breath)|leave\s+me\s+alone(?:\s+for\s+now)?|do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "app_goal_concierge",
+        re.compile(
+            r"\b(?:i\s+want\s+to\s+(?:play\s+cyberpunk|edit\s+(?:a\s+)?(?:video|photos?)|make\s+music|record\s+my\s+screen|stream\s+games|code\s+a\s+website|write\s+a\s+document)|ask\s+for\s+(?:an?\s+)?(?:app|game))\b",
             re.IGNORECASE,
         ),
     ),
@@ -1001,6 +1017,13 @@ def _run_readonly_capability(
 
         data = get_resume_brief(sios_home=base)
         summary = str(data.get("plain_summary") or data.get("summary") or "Session continuity brief ready.")
+        return summary, data
+
+    if cap_id == "app_goal_concierge":
+        from sios.core.app_goal_concierge import plan_app_goal
+
+        data = plan_app_goal(clause, save=False, sios_home=base)
+        summary = str(data.get("handoff_prompt") or data.get("message") or "App goal plan ready.")
         return summary, data
 
     if cap_id == "app_concierge":

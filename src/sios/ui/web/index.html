@@ -1141,6 +1141,23 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
         <div id="cc-recipes-preview-box" hidden></div>
       </div>
 
+      <div class="cc-section" id="cc-app-goal-concierge-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Goal-to-Ready App &amp; Game Concierge</h3>
+          <span class="badge" id="cc-app-goal-fit-badge">Hardware-honest</span>
+        </div>
+        <p class="cc-meta">Ask for any app, game, or plain-English task (like &ldquo;edit a video&rdquo; or &ldquo;Cyberpunk 2077&rdquo;). SiOS checks your real hardware tier and disk space first, never pre-installs game stores, and previews every step calmly.</p>
+        <form id="cc-app-goal-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-app-goal-input" class="cc-input" type="text" placeholder="What app, game, or task do you want?" aria-label="What app, game, or task do you want?" autocomplete="off">
+            <button type="submit" id="cc-app-goal-plan-btn" class="glass-bar-submit">Plan it</button>
+          </div>
+        </form>
+        <div id="cc-app-goal-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-app-goal-plan-result" class="cc-list" hidden></div>
+        <div id="cc-app-goal-saved-list" class="cc-list"><p class="cc-empty">Open Local Apps to load saved app goals.</p></div>
+      </div>
+
       <div class="cc-section" id="cc-app-concierge-card">
         <div class="cc-section-head">
           <h3 class="cc-section-title">One-Ask App &amp; Game Concierge</h3>

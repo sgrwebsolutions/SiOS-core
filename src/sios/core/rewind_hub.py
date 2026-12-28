@@ -73,6 +73,7 @@ SOURCE_LABELS: dict[str, str] = {
     "mode_bridge": "Mode Switcher",
     "continuity_engine": "Continuity & Rhythm",
     "offline_catchup": "Offline Catch-Up Queue",
+    "app_goal_concierge": "App & Game Goal Concierge",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -846,6 +847,36 @@ def _collect_continuity_engine(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_app_goal_concierge(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "app_goals.json")
+    if not isinstance(raw, dict):
+        return []
+    history = raw.get("undo_history")
+    if not isinstance(history, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("id") or "").strip()
+        if not uid:
+            continue
+        summary = str(item.get("summary") or "App goal concierge change")
+        ts = str(item.get("timestamp") or "")
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "app_goal_concierge",
+                "source_label": SOURCE_LABELS["app_goal_concierge"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not bool(item.get("undone")),
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def _collect_offline_catchup(base: Path) -> list[dict[str, Any]]:
     raw = _read_json_safe(base / "offline_catchup.json")
     if not isinstance(raw, dict):
@@ -886,6 +917,7 @@ def list_rewind_timeline(
     cap = max(1, min(int(limit or 25), 200))
 
     collectors = (
+        _collect_app_goal_concierge,
         _collect_offline_catchup,
         _collect_continuity_engine,
         _collect_mode_bridge,
@@ -1147,6 +1179,10 @@ def _dispatch_subsystem_undo(
         from sios.core.offline_catchup_receipt import undo_offline_catchup_action
 
         return undo_offline_catchup_action(bid or eid, sios_home=base)
+    if src == "app_goal_concierge":
+        from sios.core.app_goal_concierge import undo_app_goal_action
+
+        return undo_app_goal_action(bid or eid, sios_home=base)
     return None
 
 

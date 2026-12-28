@@ -2354,6 +2354,42 @@ def _route_mode_bridge_assist(text: str, low: str, base_dir: Path) -> ChatRouteR
     return None
 
 
+def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(
+        r"\b(?:i\s+want\s+to\s+(?:play|edit|make|record|stream|code|write|open\s+a\s+pdf|watch|listen)|ask\s+for\s+(?:an?\s+)?(?:app|game)|goal[- ]to[- ]ready|app\s+goal\s+concierge|my\s+saved\s+app\s+goals)\b",
+        low,
+    ):
+        from sios.core.app_goal_concierge import list_app_goals, plan_app_goal
+
+        if "saved app goals" in low or low.strip() in {"app goals", "my app goals"}:
+            data = list_app_goals(sios_home=base_dir)
+            return _result(
+                str(data.get("summary") or "App goals ready."),
+                "app_goal_concierge_list",
+                "apps",
+                {"read_only": True, "mutated": False, **data},
+            )
+        plan = plan_app_goal(text, save=False, sios_home=base_dir)
+        if not plan.get("ok"):
+            return _result(
+                str(plan.get("message") or "Could not plan that app goal."),
+                "app_goal_concierge_blocked",
+                "apps",
+                {"read_only": True, "mutated": False, **plan},
+            )
+        reply = (
+            f"{plan['app_name']} ({plan['hardware_fit'].replace('_', ' ')}): "
+            f"{plan['hardware_note']} {plan['handoff_prompt']}"
+        )
+        return _result(
+            reply,
+            "app_goal_concierge",
+            "apps",
+            {"read_only": True, "mutated": False, **plan},
+        )
+    return None
+
+
 def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(r"\bweekly\s+privacy\s+receipt\b", low):
         from sios.core.offline_catchup_receipt import (
@@ -2916,6 +2952,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
+    _route_app_goal_concierge,
     _route_offline_catchup_receipt,
     _route_habits_and_catchup,
     _route_storage_cleanup,

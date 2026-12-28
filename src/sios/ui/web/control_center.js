@@ -3452,7 +3452,7 @@
   const TAB_LOADERS = {
     health: () => [loadTodayHubLive(), loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive(), loadSelfRepairLive()],
     privacy: () => [loadTrustCenterLive(), loadPrivacyLive(), loadWeeklyPrivacyReceiptLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
-    apps: () => [loadApps(), loadRecipesLive(), loadAppConciergeLive()],
+    apps: () => [loadApps(), loadRecipesLive(), loadAppGoalConciergeLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
     rewind: () => [loadPersonalBackupsLive(), loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
@@ -11332,5 +11332,146 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // --- Goal-to-Ready App & Game Concierge (ADR 0145, lazy pure-DOM) ---
+  const formatHardwareFitLabel = (fit) => {
+    if (fit === "heavy_for_this_pc") return "Heavy for this PC";
+    if (fit === "runs_great") return "Runs great";
+    if (fit === "good_fit") return "Good fit";
+    return "Hardware-honest";
+  };
+
+  const renderAppGoalPlan = (plan) => {
+    const box = $("cc-app-goal-plan-result");
+    const badge = $("cc-app-goal-fit-badge");
+    if (!box) return;
+    box.textContent = "";
+    if (!plan || !plan.ok) {
+      box.hidden = true;
+      return;
+    }
+    if (badge) {
+      badge.textContent = formatHardwareFitLabel(plan.hardware_fit);
+      badge.className = "badge" + (plan.hardware_fit === "heavy_for_this_pc" ? " off" : "");
+    }
+    box.hidden = false;
+
+    const card = el("div", "cc-item cc-app-goal-preview");
+    const head = el("div", "cc-item-head");
+    head.appendChild(el("strong", "", String(plan.app_name || "Requested App")));
+    const meta = el(
+      "span",
+      "badge",
+      String(plan.status === "ready" ? "Ready to open" : "Preview plan") +
+        " · ~" +
+        String(plan.estimated_size_gb != null ? plan.estimated_size_gb : "?") +
+        " GB"
+    );
+    head.appendChild(meta);
+    card.appendChild(head);
+
+    if (plan.hardware_note) {
+      card.appendChild(el("p", "cc-meta", String(plan.hardware_note)));
+    }
+
+    const steps = Array.isArray(plan.steps) ? plan.steps : [];
+    if (steps.length) {
+      const list = el("div", "cc-app-goal-steps");
+      steps.forEach((step) => {
+        const row = el("div", "cc-app-goal-step");
+        row.appendChild(el("strong", "", String((step && step.tier) || "Step") + ": "));
+        row.appendChild(el("span", "", String((step && step.detail) || "")));
+        list.appendChild(row);
+      });
+      card.appendChild(list);
+    }
+
+    if (plan.handoff_prompt) {
+      const handoff = el("p", "cc-app-goal-handoff", String(plan.handoff_prompt));
+      card.appendChild(handoff);
+    }
+    box.appendChild(card);
+  };
+
+  const renderSavedAppGoals = (data) => {
+    const listBox = $("cc-app-goal-saved-list");
+    if (!listBox) return;
+    listBox.textContent = "";
+    const goals = (data && Array.isArray(data.goals)) ? data.goals : [];
+    if (!goals.length) {
+      listBox.appendChild(el("p", "cc-empty", "No saved app or game goals yet — type a request above and click Plan it."));
+      return;
+    }
+    goals.forEach((goal) => {
+      const row = el("div", "cc-item");
+      const head = el("div", "cc-item-head");
+      const title = el("strong", "", String(goal.app_name || goal.request_text || "App goal"));
+      const pill = el("span", "badge", formatHardwareFitLabel(goal.hardware_fit) + " · " + String(goal.status || "planned"));
+      head.appendChild(title);
+      head.appendChild(pill);
+      row.appendChild(head);
+
+      if (goal.handoff_prompt) {
+        row.appendChild(el("p", "cc-meta", String(goal.handoff_prompt)));
+      }
+
+      const actions = el("div", "cc-btn-row");
+      const dismissBtn = el("button", "mini-btn", "Dismiss");
+      dismissBtn.type = "button";
+      dismissBtn.addEventListener("click", async () => {
+        try {
+          const res = await fetchJson("/api/apps/goals/dismiss", {
+            method: "POST",
+            body: JSON.stringify({ goal_id: String(goal.id || "") }),
+          });
+          showStatus("cc-app-goal-status", String((res && res.message) || "Goal dismissed."), false);
+          await loadAppGoalConciergeLive();
+        } catch (err) {
+          showStatus("cc-app-goal-status", "Could not dismiss goal: " + String((err && err.message) || err), true);
+        }
+      });
+      actions.appendChild(dismissBtn);
+      row.appendChild(actions);
+      listBox.appendChild(row);
+    });
+  };
+
+  async function loadAppGoalConciergeLive() {
+    const listBox = $("cc-app-goal-saved-list");
+    if (!listBox) return null;
+    try {
+      const data = await fetchJson("/api/apps/goals");
+      renderSavedAppGoals(data);
+      return data;
+    } catch (err) {
+      showStatus("cc-app-goal-status", "Could not load saved app goals: " + String((err && err.message) || err), true);
+      return null;
+    }
+  }
+
+  const appGoalForm = $("cc-app-goal-form");
+  if (appGoalForm) {
+    appGoalForm.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const inp = $("cc-app-goal-input");
+      const req = inp ? String(inp.value || "").trim() : "";
+      if (!req) {
+        showStatus("cc-app-goal-status", "Type an app, game, or task first (for example: edit a video or VLC).", true);
+        return;
+      }
+      showStatus("cc-app-goal-status", "Checking hardware fit and planning " + req + "...", false);
+      try {
+        const plan = await fetchJson("/api/apps/goal-plan", {
+          method: "POST",
+          body: JSON.stringify({ request: req, save: true }),
+        });
+        renderAppGoalPlan(plan);
+        showStatus("cc-app-goal-status", String((plan && plan.handoff_prompt) || "Plan ready."), false);
+        await loadAppGoalConciergeLive();
+      } catch (err) {
+        showStatus("cc-app-goal-status", "Could not plan goal: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, loadAppGoalConciergeLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

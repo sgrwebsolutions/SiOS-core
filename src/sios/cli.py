@@ -801,6 +801,52 @@ def cmd_habit(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_want(args: argparse.Namespace) -> int:
+    """Goal-to-Ready App & Game Concierge ('Ask for an app, get an app', ADR 0145, lazy-imported)."""
+    from sios.core.app_goal_concierge import (
+        dismiss_app_goal,
+        list_app_goals,
+        plan_app_goal,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    parts = [str(x) for x in (getattr(args, "want_args", None) or []) if str(x).strip()]
+    first = parts[0].lower() if parts else "list"
+
+    if first == "list" and len(parts) <= 1:
+        res = list_app_goals()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        _print(res["summary"])
+        for g in res.get("goals") or []:
+            _print(f"  - [{g.get('status')}] {g.get('app_name')} ({g.get('id')}) — {g.get('hardware_fit')}")
+        return 0
+
+    if first == "dismiss" and len(parts) >= 2:
+        res = dismiss_app_goal(parts[1])
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0 if res.get("ok") else 1
+        _print(str(res.get("message") or "Done."))
+        return 0 if res.get("ok") else 1
+
+    request_text = " ".join(parts).strip()
+    res = plan_app_goal(request_text, save=True)
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        _print(str(res.get("message") or "Could not plan request."))
+        return 1
+    _print(f"{res['app_name']} [{res['status']} | {res['hardware_fit']}]")
+    _print(str(res.get("hardware_note") or ""))
+    for step in res.get("steps") or []:
+        _print(f"  {step.get('tier')}: {step.get('detail')}")
+    _print(str(res.get("handoff_prompt") or ""))
+    return 0
+
+
 def cmd_catchup(args: argparse.Namespace) -> int:
     """'Weeks Offline, Then Catch Up' Queue & Briefing (ADR 0108 / ADR 0144, lazy-imported)."""
     from sios.core.offline_catchup import (
@@ -3232,6 +3278,13 @@ def _register_open_any_subparsers(sub: argparse._SubParsersAction[argparse.Argum
     p_open_any.set_defaults(func=cmd_open_any)
 
 
+def _register_concierge_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_want = sub.add_parser("want", help="Goal-to-Ready App & Game Concierge (ask for any app, game, or task)")
+    p_want.add_argument("want_args", nargs="*", help="<request...> | list | dismiss <id>")
+    p_want.add_argument("--json", action="store_true", help="Output JSON")
+    p_want.set_defaults(func=cmd_want)
+
+
 def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
     p_hw = sub.add_parser("hardware", help="Show hardware and the adaptive profile")
@@ -4056,6 +4109,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     _register_core_subparsers(sub)
+    _register_concierge_subparsers(sub)
     _register_open_any_subparsers(sub)
     _register_power_pdf_subparsers(sub)
     _register_orchestrator_subparsers(sub)
