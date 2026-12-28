@@ -69,6 +69,7 @@ SOURCE_LABELS: dict[str, str] = {
     "personal_backup": "Personal Backup",
     "self_repair": "Self-Repair",
     "voice_comfort": "Voice & Comfort",
+    "file_snapshots": "File Snapshots",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -753,6 +754,34 @@ def _collect_voice_comfort(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_file_snapshots(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "file_snapshots" / "index.json")
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict) or item.get("undone"):
+            continue
+        sid = str(item.get("id") or "").strip()
+        fname = str(item.get("filename") or "").strip()
+        if not sid or not fname:
+            continue
+        ts = str(item.get("created_at") or "")
+        reason = str(item.get("reason") or "pre_change").replace("_", " ")
+        out.append(
+            {
+                "entry_id": sid,
+                "source": "file_snapshots",
+                "source_label": SOURCE_LABELS["file_snapshots"],
+                "summary": f"Earlier version of '{fname}' ({reason})",
+                "timestamp": ts,
+                "reversible": True,
+                "batch_id": sid,
+            }
+        )
+    return out
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -783,6 +812,7 @@ def list_rewind_timeline(
         _collect_personal_backup,
         _collect_self_repair,
         _collect_voice_comfort,
+        _collect_file_snapshots,
     )
     items: list[dict[str, Any]] = []
     for collect_fn in collectors:
@@ -1002,6 +1032,10 @@ def _dispatch_subsystem_undo(
         from sios.core.voice_comfort import undo_comfort_update
 
         return undo_comfort_update(undo_id=bid or None, sios_home=base)
+    if src == "file_snapshots":
+        from sios.core.file_recovery import restore_file_snapshot_by_id
+
+        return restore_file_snapshot_by_id(bid or entry_id, home_dir=home_dir, base_dir=base)
     return None
 
 

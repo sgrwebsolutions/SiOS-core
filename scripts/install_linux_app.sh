@@ -51,8 +51,8 @@ mkdir -p "${BIN_DIR}" "${APP_DIR}"
 cat > "${LAUNCHER}" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
-export PYTHONPATH="${REPO_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}"
-exec python3 -m sios web "$@"
+export PYTHONPATH="${REPO_ROOT}/src\${PYTHONPATH:+:\${PYTHONPATH}}"
+exec python3 -m sios web "\$@"
 EOF
 chmod 0755 "${LAUNCHER}"
 

@@ -590,19 +590,42 @@ def _clean_calc_query(clause: str) -> str:
     return q or clause.strip()
 
 
+def _run_rewind_timeline_step(
+    clause: str,
+    base: Path | None,
+    home_dir: Path | str | None,
+) -> tuple[str, dict[str, Any]]:
+    from sios.core.file_recovery import preview_undo_anything
+    from sios.core.rewind_hub import list_rewind_timeline
+
+    data = list_rewind_timeline(limit=15, base_dir=base)
+    if re.search(r"\b(?:undo|revert|put\s+everything\s+back|how\s+it\s+was)\b", clause, flags=re.IGNORECASE):
+        prev = preview_undo_anything("", home_dir=home_dir, base_dir=base)
+        if prev.get("requires_confirm") and prev.get("confirm_token"):
+            data = {
+                **data,
+                "confirm_token": prev["confirm_token"],
+                "requires_confirm": True,
+                "top_match": prev.get("top_match"),
+                "undo_preview": prev,
+            }
+            return str(prev.get("summary") or data.get("summary") or "Ready to undo your last change."), data
+    summary = str(data.get("summary") or f"{data.get('reversible_count', 0)} reversible action(s) in Rewind Hub.")
+    return summary, data
+
+
 def _run_file_recovery_step(
     clause: str,
     base: Path | None,
     home_dir: Path | str | None,
 ) -> tuple[str, dict[str, Any]]:
-    from sios.core.file_recovery import extract_recovery_target, preview_file_recovery
+    from sios.core.file_recovery import preview_file_recovery
 
-    target = extract_recovery_target(clause)
-    data = preview_file_recovery(target, home_dir=home_dir, base_dir=base)
-    return str(data.get("summary") or "Checked Trash and Rewind for deleted files."), data
+    data = preview_file_recovery(clause, home_dir=home_dir, base_dir=base)
+    return str(data.get("summary") or "Checked Trash, File Snapshots, and Rewind for recoverable items."), data
 
 
-def _run_voice_comfort_step(clause: str, base: Path) -> dict[str, Any]:
+def _run_voice_comfort_step(clause: str, base: Path | None) -> tuple[str, dict[str, Any]]:
     from sios.core.voice_comfort import (
         build_spoken_brief,
         get_voice_comfort_profile,
@@ -620,10 +643,7 @@ def _run_voice_comfort_step(clause: str, base: Path) -> dict[str, Any]:
         data = preview_comfort_update(changes={"high_contrast": True}, sios_home=base)
     else:
         data = get_voice_comfort_profile(sios_home=base)
-    return {
-        "summary": str(data.get("plain_summary") or "Voice & comfort profile ready."),
-        "data": data,
-    }
+    return str(data.get("plain_summary") or "Voice & comfort profile ready."), data
 
 
 def _run_readonly_capability(
@@ -715,11 +735,7 @@ def _run_readonly_capability(
         return summary, data
 
     if cap_id == "rewind_timeline":
-        from sios.core.rewind_hub import list_rewind_timeline
-
-        data = list_rewind_timeline(limit=15, base_dir=base)
-        summary = str(data.get("summary") or f"{data.get('reversible_count', 0)} reversible action(s) in Rewind Hub.")
-        return summary, data
+        return _run_rewind_timeline_step(clause, base, home_dir)
 
     if cap_id == "phrasebook":
         from sios.core.phrasebook import get_phrasebook

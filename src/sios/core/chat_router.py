@@ -462,7 +462,7 @@ def _route_games(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
 
 
 def _route_modes(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    m = re.search(r"\b(focus|gaming|normal)\s+mode\b", low)
+    m = re.search(r"\b(focus|gaming|normal)\s+(?:desktop\s+)?mode\b", low)
     if not m or not re.search(r"\b(switch|change|go|turn|set|enable|activate|use)\b|mode\s+(on|please)", low):
         return None
     from sios.ui.rewind_workspace_api import switch_workspace_or_mode
