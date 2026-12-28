@@ -2119,6 +2119,26 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
         <div id="cc-import-preview"><p class="cc-empty">Preview shows what would be copied. Nothing is copied until you confirm.</p></div>
         <div id="cc-import-receipts"><p class="cc-empty">No previous imports.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-old-os-migration-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Old-OS Import Assistant</h3>
+          <span class="badge" id="cc-mig-optional-badge">Optional — skip anytime</span>
+        </div>
+        <p class="cc-meta" id="cc-mig-summary">Strictly optional and read-only on your old Windows, macOS, or Linux drive. Secrets, keys, and browser cookies are always excluded, and any copy can be undone in one click.</p>
+        <div id="cc-mig-sources-list"><p class="cc-empty">Open Backup &amp; Phone to check for optional old-OS drives.</p></div>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-mig-source-input" class="cc-input" type="text" placeholder="Optional old-OS or drive path (e.g. /mnt/old-pc)" aria-label="Optional old-OS source folder path" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-mig-preview-btn" class="glass-bar-submit">Preview import</button>
+            <button type="button" id="cc-mig-skip-btn" class="mini-btn">Skip for now</button>
+          </div>
+          <div id="cc-mig-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-mig-preview-box"></div>
+      </div>
     </section>
 
     <section class="cc-panel" data-cc-panel="memory" role="tabpanel" hidden>

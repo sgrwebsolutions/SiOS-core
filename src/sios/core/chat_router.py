@@ -2354,6 +2354,31 @@ def _route_mode_bridge_assist(text: str, low: str, base_dir: Path) -> ChatRouteR
     return None
 
 
+def _route_old_os_migration(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(
+        r"\b(?:bring\s+my\s+(?:windows|mac|macos|linux)\s+files\s+over|skip\s+old\s+os\s+import|skip\s+(?:the\s+)?migration|old\s+os\s+migration)\b",
+        low,
+    ):
+        from sios.core.old_os_migration import get_migration_status, skip_migration
+
+        if "skip" in low:
+            data = skip_migration(sios_home=base_dir)
+            return _result(
+                str(data.get("message") or "Skipped optional old-OS import."),
+                "old_os_migration_skip",
+                "backup",
+                {"read_only": False, "mutated": True, **data},
+            )
+        data = get_migration_status(sios_home=base_dir)
+        return _result(
+            str(data.get("summary") or "Optional old-OS migration ready."),
+            "old_os_migration_status",
+            "backup",
+            {"read_only": True, "mutated": False, **data},
+        )
+    return None
+
+
 def _route_model_lifecycle_transfer(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(
         r"\b(?:best\s+local\s+(?:model|ai)\s+for\s+my\s+(?:pc|computer|laptop)|upgrade\s+my\s+local\s+(?:ai|model)|transfer\s+my\s+(?:ai|local)\s+knowledge|local\s+model\s+lifecycle|knowledge\s+transfer\s+bundle|verify\s+(?:my\s+)?knowledge\s+bundle)\b",
@@ -2993,6 +3018,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
+    _route_old_os_migration,
     _route_model_lifecycle_transfer,
     _route_app_goal_concierge,
     _route_offline_catchup_receipt,

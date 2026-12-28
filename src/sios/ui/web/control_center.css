@@ -942,6 +942,37 @@ body.reduced-motion *::after {
   outline-offset: 2px;
 }
 
+/* Optional Old-OS Migration Assistant (ADR 0148) */
+.cc-mig-source-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cc-mig-source-info {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.cc-mig-preview-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+#cc-mig-source-input:focus-visible,
+#cc-mig-preview-btn:focus-visible,
+#cc-mig-skip-btn:focus-visible {
+  outline: 3px solid var(--accent, #5e6ad2);
+  outline-offset: 2px;
+}
+
 .mini-btn:focus-visible {
   outline: 3px solid var(--accent, #5e6ad2);
   outline-offset: 2px;

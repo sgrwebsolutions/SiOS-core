@@ -73,6 +73,22 @@ _CAPABILITY_META: dict[str, dict[str, Any]] = {
             "use pc manually",
         ],
     },
+    "old_os_migration": {
+        "title": "Import files from my old OS (optional)",
+        "subtitle": "Preview safe files from Windows, macOS, Linux, or an external drive — skip anytime, zero secrets copied",
+        "prompt": "import files from my old os",
+        "tab": "backup",
+        "priority": 24,
+        "cli_hint": "sios migrate status",
+        "keywords": [
+            "import files from my old os",
+            "bring my windows files over",
+            "skip old os import",
+            "old os migration",
+            "optional import",
+            "migrate files",
+        ],
+    },
     "model_lifecycle_fit": {
         "title": "Best local AI for my PC",
         "subtitle": "See the optimal local AI model for your RAM, CPU, and GPU with guaranteed headroom",

@@ -1397,6 +1397,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_rename_image_get(path)
             or self._handle_power_pdf_get(path)
             or self._handle_orchestrator_get(path)
+            or self._handle_old_os_migration_get(path)
             or self._handle_model_lifecycle_get(path)
             or self._handle_app_concierge_get(path)
             or self._handle_continuity_get(path)
@@ -2041,6 +2042,44 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             status, payload = post_continuity_undo_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_old_os_migration_get(self, path: str) -> bool:
+        if path == "/api/migration/status":
+            from sios.core.old_os_migration import get_migration_status
+
+            res = get_migration_status(sios_home=self.bridge.base_dir)
+            self._send_json(200, res)
+            return True
+        return False
+
+    def _handle_old_os_migration_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/migration/plan":
+            from sios.core.old_os_migration import plan_optional_import
+
+            src = str(data.get("source_root") or data.get("path") or "").strip()
+            if not src:
+                self._send_json(400, {"ok": False, "message": "Please provide a source folder path to preview."})
+                return True
+            raw_cats = data.get("categories")
+            cats = [str(c) for c in raw_cats] if isinstance(raw_cats, list) else None
+            dest_root = str(data.get("dest_root") or "").strip() or None
+            save_flag = bool(data.get("save", True))
+            res = plan_optional_import(
+                src,
+                categories=cats,
+                dest_root=dest_root,
+                save=save_flag,
+                sios_home=self.bridge.base_dir,
+            )
+            self._send_json(200 if res.get("ok") else 400, res)
+            return True
+        if path == "/api/migration/skip":
+            from sios.core.old_os_migration import skip_migration
+
+            res = skip_migration(sios_home=self.bridge.base_dir)
+            self._send_json(200, res)
             return True
         return False
 
@@ -3397,6 +3436,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_rename_image_post(path, data)
             or self._handle_power_pdf_post(path, data)
             or self._handle_orchestrator_post(path, data)
+            or self._handle_old_os_migration_post(path, data)
             or self._handle_model_lifecycle_post(path, data)
             or self._handle_app_concierge_post(path, data)
             or self._handle_continuity_post(path, data)

@@ -465,6 +465,25 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "old_os_migration",
+        "min_score": 2.2,
+        "strong_phrases": (
+            "import files from my old os",
+            "import from my old os",
+            "bring my windows files over",
+            "bring my mac files over",
+            "bring my linux files over",
+            "skip old os import",
+            "skip migration",
+            "old os migration",
+            "old os import",
+        ),
+        "concept_groups": (
+            (1.4, frozenset({"migrate", "migration", "import", "bring", "skip"})),
+            (1.2, frozenset({"old", "windows", "macos", "drive", "os", "files"})),
+        ),
+    },
+    {
         "id": "model_lifecycle_transfer",
         "min_score": 2.2,
         "strong_phrases": (

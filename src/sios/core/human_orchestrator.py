@@ -52,6 +52,15 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios mode status",
     },
     {
+        "id": "old_os_migration",
+        "label": "Import files from my old OS (optional)",
+        "category": "backup",
+        "mode": "read_only",
+        "description": "Optionally preview safe files from Windows, macOS, or Linux (read-only on source, zero secrets copied, skippable anytime).",
+        "example": "import files from my old os",
+        "cli_hint": "sios migrate status",
+    },
+    {
         "id": "model_lifecycle_fit",
         "label": "Best local AI for my PC",
         "category": "models",
@@ -403,6 +412,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "mode_bridge",
         re.compile(
             r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|switch\s+to\s+(?:talk|hybrid|manual)\s+mode|back\s+to\s+(?:talk\s+mode|breath)|leave\s+me\s+alone(?:\s+for\s+now)?|do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "old_os_migration",
+        re.compile(
+            r"\b(?:import\s+(?:files\s+)?from\s+(?:my\s+)?old\s+os|bring\s+my\s+(?:windows|mac|macos|linux|old\s+os)\s+files\s+over|skip\s+old\s+os\s+import|old\s+os\s+(?:import|migration))\b",
             re.IGNORECASE,
         ),
     ),
@@ -831,6 +847,17 @@ def _run_extended_readonly_capability(
 
         data = get_resume_brief(sios_home=base)
         summary = str(data.get("plain_summary") or data.get("summary") or "Session continuity brief ready.")
+        return summary, data
+
+    if cap_id == "old_os_migration":
+        from sios.core.old_os_migration import get_migration_status, skip_migration
+
+        if "skip" in clause.lower():
+            data = skip_migration(sios_home=base)
+            summary = str(data.get("message") or "Skipped optional old-OS import.")
+            return summary, data
+        data = get_migration_status(sios_home=base)
+        summary = str(data.get("summary") or "Optional old-OS migration ready.")
         return summary, data
 
     if cap_id in {"model_lifecycle_fit", "model_knowledge_transfer"}:

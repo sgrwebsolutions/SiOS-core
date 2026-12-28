@@ -3457,7 +3457,7 @@
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
     rewind: () => [loadPersonalBackupsLive(), loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
     models: () => [loadVoiceComfortLive(), loadLocalAiAdvisorLive(), loadModelLifecycleLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
-    backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineCatchupPlanLive(), loadOfflineQueue(), loadImportLive()],
+    backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineCatchupPlanLive(), loadOfflineQueue(), loadImportLive(), loadOldOsMigrationLive()],
     memory: () => [loadLivingContinuityLive(), loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
     "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive(), loadCompatTunerLive(), loadDevicePhrasebookLive()],
@@ -11656,5 +11656,131 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, loadAppGoalConciergeLive, loadModelLifecycleLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // Optional Old-OS Migration Assistant (ADR 0148, pure DOM, lazy)
+  const renderOldOsMigrationStatus = (data) => {
+    const summaryEl = $("cc-mig-summary");
+    const badgeEl = $("cc-mig-optional-badge");
+    const listBox = $("cc-mig-sources-list");
+    if (summaryEl && data && data.summary) {
+      summaryEl.textContent = String(data.summary);
+    }
+    if (badgeEl) {
+      if (data && data.skipped) {
+        badgeEl.textContent = "Skipped (re-open anytime)";
+        badgeEl.className = "badge off";
+      } else {
+        badgeEl.textContent = "Optional — skip anytime";
+        badgeEl.className = "badge ok";
+      }
+    }
+    if (!listBox) return;
+    listBox.textContent = "";
+    const sources = data && Array.isArray(data.sources) ? data.sources : [];
+    if (!sources.length) {
+      listBox.appendChild(el("p", "cc-empty", "No old-OS drives detected right now. Start fresh, or enter a folder path below to preview."));
+      return;
+    }
+    sources.forEach((src) => {
+      const row = el("div", "cc-mig-source-row");
+      const info = el("div", "cc-mig-source-info");
+      info.appendChild(el("strong", "", String(src.label || src.os_type || "Drive")));
+      const cats = Array.isArray(src.available_categories) && src.available_categories.length
+        ? src.available_categories.join(", ")
+        : "No standard folders";
+      info.appendChild(el("div", "cc-meta", String(src.source_root || "") + " • " + cats));
+      row.appendChild(info);
+      const useBtn = el("button", "mini-btn", "Use path");
+      useBtn.type = "button";
+      useBtn.addEventListener("click", () => {
+        const inp = $("cc-mig-source-input");
+        if (inp) inp.value = String(src.source_root || "");
+      });
+      row.appendChild(useBtn);
+      listBox.appendChild(row);
+    });
+  };
+
+  const renderOldOsMigrationPreview = (plan) => {
+    const box = $("cc-mig-preview-box");
+    if (!box) return;
+    box.textContent = "";
+    if (!plan || !plan.ok) {
+      box.appendChild(el("p", "cc-empty", String((plan && plan.message) || "Could not build import preview.")));
+      return;
+    }
+    const card = el("div", "cc-mig-preview-card");
+    const head = el("div", "cc-section-head");
+    head.appendChild(el("strong", "", String(plan.os_type || "Old OS") + " — Preview Only"));
+    head.appendChild(el("span", "badge ok", String(plan.total_safe_files || 0) + " safe • " + String(plan.excluded_secret_count || 0) + " secrets excluded"));
+    card.appendChild(head);
+    card.appendChild(el("p", "cc-meta", String(plan.summary || "")));
+    card.appendChild(el("p", "cc-meta", "Destination: " + String(plan.dest_folder || "") + " • Free disk: " + String(plan.free_disk_mb || 0) + " MB (" + (plan.disk_ok ? "Space OK" : "Low disk space") + ")"));
+    if (plan.rollback_note) {
+      card.appendChild(el("p", "cc-meta", String(plan.rollback_note)));
+    }
+    box.appendChild(card);
+  };
+
+  async function loadOldOsMigrationLive() {
+    const card = $("cc-old-os-migration-card");
+    if (!card) return null;
+    try {
+      const data = await fetchJson("/api/migration/status");
+      renderOldOsMigrationStatus(data);
+      return data;
+    } catch (err) {
+      showStatus("cc-mig-status", "Could not load migration status: " + String((err && err.message) || err), true);
+      return null;
+    }
+  }
+
+  const migPreviewBtn = $("cc-mig-preview-btn");
+  if (migPreviewBtn) {
+    migPreviewBtn.addEventListener("click", async () => {
+      const inp = $("cc-mig-source-input");
+      const srcPath = inp ? inp.value.trim() : "";
+      if (!srcPath) {
+        showStatus("cc-mig-status", "Enter a folder or drive path to preview (or click Skip for now).", true);
+        return;
+      }
+      migPreviewBtn.disabled = true;
+      showStatus("cc-mig-status", "Scanning safely (read-only, excluding secrets and cookies)...", false);
+      try {
+        const plan = await fetchJson("/api/migration/plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_root: srcPath, save: true }),
+        });
+        renderOldOsMigrationPreview(plan);
+        showStatus("cc-mig-status", String(plan.summary || "Preview ready."), !plan.ok);
+        await loadOldOsMigrationLive();
+      } catch (err) {
+        showStatus("cc-mig-status", "Preview failed: " + String((err && err.message) || err), true);
+      } finally {
+        migPreviewBtn.disabled = false;
+      }
+    });
+  }
+
+  const migSkipBtn = $("cc-mig-skip-btn");
+  if (migSkipBtn) {
+    migSkipBtn.addEventListener("click", async () => {
+      migSkipBtn.disabled = true;
+      try {
+        const res = await fetchJson("/api/migration/skip", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        showStatus("cc-mig-status", String((res && res.message) || "Skipped optional old-OS import."), false);
+        await loadOldOsMigrationLive();
+      } catch (err) {
+        showStatus("cc-mig-status", "Could not skip right now: " + String((err && err.message) || err), true);
+      } finally {
+        migSkipBtn.disabled = false;
+      }
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, loadAppGoalConciergeLive, loadModelLifecycleLive, loadOldOsMigrationLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

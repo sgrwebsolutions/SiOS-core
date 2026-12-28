@@ -866,6 +866,66 @@ def cmd_model_fit(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_migrate(args: argparse.Namespace) -> int:
+    """Optional Old-OS Import & Calm Migration Assistant (ADR 0148, lazy-imported)."""
+    from sios.core.old_os_migration import (
+        detect_old_os_sources,
+        get_migration_status,
+        plan_optional_import,
+        skip_migration,
+    )
+
+    parts = list(getattr(args, "migrate_args", []) or [])
+    action = str(parts[0]).strip().lower() if parts else "status"
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "status":
+        res = get_migration_status()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        _print(str(res["summary"]))
+        _print(f"Detected sources: {res['source_count']} | Saved plans: {res['plan_count']} | Skipped: {res['skipped']}")
+        return 0
+
+    if action == "scan":
+        res = detect_old_os_sources()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        _print(str(res["message"]))
+        for src in res.get("sources") or []:
+            cats = ", ".join(src.get("available_categories") or []) or "none"
+            _print(f"  - {src['label']}: {src['source_root']} (categories: {cats})")
+        return 0
+
+    if action == "plan":
+        if len(parts) < 2:
+            _print("Usage: sios migrate plan <path> [--json]")
+            return 1
+        res = plan_optional_import(parts[1], save=True)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0 if res.get("ok") else 1
+        if not res.get("ok"):
+            _print(str(res.get("message") or "Could not build import preview."))
+            return 1
+        _print(str(res["summary"]))
+        _print(f"Plan ID: {res['plan_id']} | Destination: {res['dest_folder']} | Disk OK: {res['disk_ok']}")
+        return 0
+
+    if action == "skip":
+        res = skip_migration()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        _print(str(res["message"]))
+        return 0
+
+    _print("Usage: sios migrate [status|scan|plan <path>|skip] [--json]")
+    return 1
+
+
 def cmd_want(args: argparse.Namespace) -> int:
     """Goal-to-Ready App & Game Concierge ('Ask for an app, get an app', ADR 0145, lazy-imported)."""
     from sios.core.app_goal_concierge import (
@@ -4117,6 +4177,20 @@ def cmd_self_repair(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def _register_old_os_migration_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_mig = sub.add_parser(
+        "migrate",
+        help="Optional old-OS import & calm migration assistant (read-only preview, skip anytime)",
+    )
+    p_mig.add_argument(
+        "migrate_args",
+        nargs="*",
+        help="status | scan | plan <path> | skip",
+    )
+    p_mig.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_mig.set_defaults(func=cmd_migrate)
+
+
 def _register_model_lifecycle_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_mf = sub.add_parser(
         "model-fit",
@@ -4199,6 +4273,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_runtime_subparsers(sub)
     _register_module_subparsers(sub)
     _register_model_lifecycle_subparser(sub)
+    _register_old_os_migration_subparser(sub)
     return parser
 
 
