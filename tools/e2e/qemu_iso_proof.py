@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reusable automated QEMU ISO install-to-desktop proof for SiOS (ADR 0099 / ADR 0123 / ADR 0134).
+"""Reusable automated QEMU ISO install-to-desktop proof for SiOS (ADR 0099 / ADR 0123 / ADR 0134 / ADR 0142).
 
 Boots a built SiOS live ISO in QEMU, verifies live networking + apt-update +
 unauthenticated firewall rejection, installs SiOS onto a fresh virtual disk via
@@ -14,7 +14,9 @@ and verifies:
   7. Core CLI & rewind_hub features (chain, apps-ready, app-plan, checkup, rewind_hub)
   8. Audit 5 live security & NLU checks (SSRF localtest.me, Documents/passwords.txt,
      natural-language slow-laptop & deleted-essay routing, BreathShellServer GET / token/cookie leak)
-  9. Optional QEMU screendump PNG is captured after desktop renders
+  9. Upgrades 59-65 live VM checks (sios undo, preflight 7 pillars, mode status,
+     open-any vlc-setup.exe native route, human_errors.translate_error)
+ 10. Optional QEMU screendump PNG is captured after desktop renders
 
 Usage:
   python3 tools/e2e/qemu_iso_proof.py --iso path/to/sios.iso [--screenshot out.png]
@@ -183,6 +185,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "from sios.security.guard import is_secret_path, validate_safe_url\n"
         "from sios.core.human_orchestrator import match_clause\n"
         "from sios.ui.web_shell import BreathShellServer\n"
+        "from sios.core import human_errors\n"
         "core = verify_protected_core()\n"
         "rw = list_rewind_timeline()\n"
         "def run_j(args):\n"
@@ -193,6 +196,11 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "ar = run_j(['apps-ready', '--json'])\n"
         "ap = run_j(['app-plan', 'VLC', '--json'])\n"
         "ck = run_j(['checkup', '--json'])\n"
+        "un = run_j(['undo', '--json'])\n"
+        "pf = run_j(['preflight', '--json'])\n"
+        "md = run_j(['mode', 'status', '--json'])\n"
+        "oa = run_j(['open-any', 'vlc-setup.exe', '--json'])\n"
+        "he = human_errors.translate_error(FileNotFoundError('essay.txt'))\n"
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -238,6 +246,17 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'web_get_status': web_status,\n"
         "    'web_get_no_token_leak': bool(web_no_tok),\n"
         "    'web_get_no_session_cookie': bool(web_no_cookie),\n"
+        "    'undo_ok': un['rc'] == 0 and isinstance(un['data'], dict) and bool(un['data'].get('ok')),\n"
+        "    'preflight_verdict': str((pf['data'] or {}).get('verdict', '')),\n"
+        "    'preflight_pillars': len((pf['data'] or {}).get('checks', [])),\n"
+        "    'preflight_ok': pf['rc'] == 0 and (pf['data'] or {}).get('verdict') in {'ready', 'ready_with_notes'} and len((pf['data'] or {}).get('checks', [])) == 7,\n"
+        "    'mode_current': str((md['data'] or {}).get('mode', '')),\n"
+        "    'mode_status_ok': md['rc'] == 0 and bool((md['data'] or {}).get('ok')) and (md['data'] or {}).get('mode') in {'talk', 'hybrid', 'manual'},\n"
+        "    'open_any_tier': str((oa['data'] or {}).get('recommended_tier', '')),\n"
+        "    'open_any_vlc_native_ok': oa['rc'] == 0 and bool((oa['data'] or {}).get('ok')) and (oa['data'] or {}).get('recommended_tier') == 'native' and bool(((oa['data'] or {}).get('native_route') or {}).get('available')),\n"
+        "    'human_error_code': str((he or {}).get('code', '')),\n"
+        "    'human_error_message': str((he or {}).get('human_message', '')),\n"
+        "    'human_error_ok': isinstance(he, dict) and he.get('code') == 'file_not_found' and bool(he.get('human_message')) and ('Traceback' not in str(he)) and ('FileNotFoundError' not in str(he.get('human_message', ''))),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -527,6 +546,11 @@ def main(argv: list[str] | None = None) -> int:
             feat.get("web_get_status") == 200,
             bool(feat.get("web_get_no_token_leak")),
             bool(feat.get("web_get_no_session_cookie")),
+            bool(feat.get("undo_ok")),
+            bool(feat.get("preflight_ok")),
+            bool(feat.get("mode_status_ok")),
+            bool(feat.get("open_any_vlc_native_ok")),
+            bool(feat.get("human_error_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)
