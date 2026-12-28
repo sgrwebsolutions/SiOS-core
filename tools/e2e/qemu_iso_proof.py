@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reusable automated QEMU ISO install-to-desktop proof for SiOS (ADR 0099 / ADR 0123 / ADR 0134 / ADR 0142).
+"""Reusable automated QEMU ISO install-to-desktop proof for SiOS (ADR 0099 / ADR 0123 / ADR 0134 / ADR 0142 / ADR 0146).
 
 Boots a built SiOS live ISO in QEMU, verifies live networking + apt-update +
 unauthenticated firewall rejection, installs SiOS onto a fresh virtual disk via
@@ -16,7 +16,9 @@ and verifies:
      natural-language slow-laptop & deleted-essay routing, BreathShellServer GET / token/cookie leak)
   9. Upgrades 59-65 live VM checks (sios undo, preflight 7 pillars, mode status,
      open-any vlc-setup.exe native route, human_errors.translate_error)
- 10. Optional QEMU screendump PNG is captured after desktop renders
+ 10. Upgrades 67-69 live VM checks (sios resume continuity, sios catchup status preview_only,
+     sios privacy-receipt --verify SHA-256, sios want "play Cyberpunk" hardware-honest guidance)
+ 11. Optional QEMU screendump PNG is captured after desktop renders
 
 Usage:
   python3 tools/e2e/qemu_iso_proof.py --iso path/to/sios.iso [--screenshot out.png]
@@ -201,6 +203,10 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "md = run_j(['mode', 'status', '--json'])\n"
         "oa = run_j(['open-any', 'vlc-setup.exe', '--json'])\n"
         "he = human_errors.translate_error(FileNotFoundError('essay.txt'))\n"
+        "rs = run_j(['resume', '--json'])\n"
+        "cu = run_j(['catchup', 'status', '--json'])\n"
+        "pr = run_j(['privacy-receipt', '--verify', '--json'])\n"
+        "wt = run_j(['want', 'play Cyberpunk', '--json'])\n"
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -257,6 +263,16 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'human_error_code': str((he or {}).get('code', '')),\n"
         "    'human_error_message': str((he or {}).get('human_message', '')),\n"
         "    'human_error_ok': isinstance(he, dict) and he.get('code') == 'file_not_found' and bool(he.get('human_message')) and ('Traceback' not in str(he)) and ('FileNotFoundError' not in str(he.get('human_message', ''))),\n"
+        "    'continuity_ok': rs['rc'] == 0 and isinstance(rs['data'], dict) and bool(rs['data'].get('ok')) and isinstance(rs['data'].get('continuity'), dict) and bool(rs['data']['continuity'].get('ok')),\n"
+        "    'catchup_preview_only': bool((cu['data'] or {}).get('preview_only')),\n"
+        "    'catchup_ok': cu['rc'] == 0 and isinstance(cu['data'], dict) and bool(cu['data'].get('ok')) and bool(cu['data'].get('preview_only')) and bool(((cu['data'].get('catchup_plan') or {}).get('preview_only'))),\n"
+        "    'privacy_receipt_digest_len': len(str(((pr['data'] or {}).get('receipt') or {}).get('digest_sha256', ''))),\n"
+        "    'privacy_receipt_valid': bool(((pr['data'] or {}).get('verification') or {}).get('valid')),\n"
+        "    'privacy_receipt_ok': pr['rc'] == 0 and isinstance(pr['data'], dict) and bool(pr['data'].get('ok')) and len(str((pr['data'].get('receipt') or {}).get('digest_sha256', ''))) == 64 and bool((pr['data'].get('verification') or {}).get('valid')),\n"
+        "    'app_goal_tier': str((wt['data'] or {}).get('hardware_tier', '')),\n"
+        "    'app_goal_fit': str((wt['data'] or {}).get('hardware_fit', '')),\n"
+        "    'app_goal_on_demand': bool((wt['data'] or {}).get('game_store_on_demand')),\n"
+        "    'app_goal_ok': wt['rc'] == 0 and isinstance(wt['data'], dict) and bool(wt['data'].get('ok')) and wt['data'].get('hardware_fit') == 'heavy_for_this_pc' and bool(wt['data'].get('game_store_on_demand')) and ('Steam' in str(wt['data'].get('steps', ''))) and ('Proton' in str(wt['data'].get('steps', ''))),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -551,6 +567,10 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("mode_status_ok")),
             bool(feat.get("open_any_vlc_native_ok")),
             bool(feat.get("human_error_ok")),
+            bool(feat.get("continuity_ok")),
+            bool(feat.get("catchup_ok")),
+            bool(feat.get("privacy_receipt_ok")),
+            bool(feat.get("app_goal_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)
