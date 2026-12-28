@@ -3451,7 +3451,7 @@
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadTodayHubLive(), loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive(), loadSelfRepairLive()],
-    privacy: () => [loadTrustCenterLive(), loadPrivacyLive(), loadWeeklyPrivacyReceiptLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
+    privacy: () => [loadTrustCenterLive(), loadPrivacyLive(), loadBootSafetySentinelLive(), loadWeeklyPrivacyReceiptLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive(), loadAppGoalConciergeLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
@@ -11782,5 +11782,148 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, loadAppGoalConciergeLive, loadModelLifecycleLive, loadOldOsMigrationLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // --- Boot-Safety Sentinel & Verifiable Self-Improvement Audit Ledger (ADR 0150, lazy pure-DOM) ---
+  const renderSentinelPillars = (data) => {
+    const badge = $("cc-sentinel-verdict-badge");
+    const summary = $("cc-sentinel-summary");
+    const box = $("cc-sentinel-pillars");
+    if (badge) {
+      badge.textContent = String((data && data.verdict_label) || "READY").toUpperCase();
+      badge.className = "badge " + (data && data.verdict === "all_safe" ? "cc-badge-ok" : "cc-badge-warn");
+    }
+    if (summary && data && data.summary) {
+      summary.textContent = String(data.summary) + (data.duration_ms != null ? " (" + String(data.duration_ms) + " ms)" : "");
+    }
+    if (!box) return;
+    const pillars = (data && Array.isArray(data.pillars)) ? data.pillars : [];
+    if (!pillars.length) {
+      const p = document.createElement("p");
+      p.className = "cc-empty";
+      p.textContent = "No safety pillars reported.";
+      box.replaceChildren(p);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    pillars.forEach((pl) => {
+      const row = document.createElement("div");
+      row.className = "cc-sentinel-pillar-row";
+      const left = document.createElement("div");
+      left.className = "cc-sentinel-pillar-info";
+      const title = document.createElement("strong");
+      title.textContent = String(pl.title || pl.id || "Pillar");
+      const desc = document.createElement("div");
+      desc.className = "cc-meta";
+      desc.textContent = String(pl.summary || "");
+      left.appendChild(title);
+      left.appendChild(desc);
+      const st = document.createElement("span");
+      st.className = "badge " + (pl.status === "safe" ? "cc-badge-ok" : "cc-badge-warn");
+      st.textContent = String(pl.status || "check").toUpperCase();
+      row.appendChild(left);
+      row.appendChild(st);
+      frag.appendChild(row);
+    });
+    box.replaceChildren(frag);
+  };
+
+  const renderSentinelLedger = (ledgerData) => {
+    const chainBadge = $("cc-sentinel-chain-badge");
+    const listBox = $("cc-sentinel-ledger-list");
+    const ver = (ledgerData && ledgerData.verification) || {};
+    if (chainBadge) {
+      chainBadge.textContent = String(ver.status_label || (ver.valid === false ? "TAMPER DETECTED" : "CHAIN VERIFIED"));
+      chainBadge.className = "badge " + (ver.valid === false ? "cc-badge-warn" : "cc-badge-ok");
+    }
+    if (!listBox) return;
+    const entries = (ledgerData && Array.isArray(ledgerData.entries)) ? ledgerData.entries : [];
+    if (!entries.length) {
+      const p = document.createElement("p");
+      p.className = "cc-empty";
+      p.textContent = "No self-improvement cycles recorded yet — chain anchor intact.";
+      listBox.replaceChildren(p);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    entries.slice(0, 6).forEach((entry) => {
+      const row = document.createElement("div");
+      row.className = "cc-sentinel-ledger-row";
+      const head = document.createElement("div");
+      head.className = "cc-sentinel-ledger-head";
+      const title = document.createElement("strong");
+      title.textContent = String(entry.title || entry.entry_id || "Cycle");
+      const out = document.createElement("span");
+      out.className = "badge " + (entry.outcome === "applied" ? "cc-badge-ok" : "cc-badge-warn");
+      out.textContent = String(entry.outcome || "recorded").toUpperCase();
+      head.appendChild(title);
+      head.appendChild(out);
+      const meta = document.createElement("div");
+      meta.className = "cc-meta";
+      const hashShort = String(entry.entry_hash || "").slice(0, 12);
+      meta.textContent = String(entry.measure || entry.observe || "") + (hashShort ? " · SHA-256 " + hashShort : "");
+      row.appendChild(head);
+      row.appendChild(meta);
+      frag.appendChild(row);
+    });
+    listBox.replaceChildren(frag);
+  };
+
+  async function loadBootSafetySentinelLive() {
+    const box = $("cc-sentinel-pillars");
+    if (!box) return null;
+    try {
+      const [statusData, ledgerData] = await Promise.all([
+        fetchJson("/api/sentinel/status"),
+        fetchJson("/api/sentinel/ledger"),
+      ]);
+      renderSentinelPillars(statusData);
+      renderSentinelLedger(ledgerData);
+      return { status: statusData, ledger: ledgerData };
+    } catch (err) {
+      renderError(box, "Boot-Safety Sentinel unavailable", err);
+      return null;
+    }
+  }
+
+  const sentinelCheckBtn = $("cc-sentinel-check-btn");
+  if (sentinelCheckBtn) {
+    sentinelCheckBtn.addEventListener("click", async () => {
+      sentinelCheckBtn.disabled = true;
+      try {
+        const res = await loadBootSafetySentinelLive();
+        if (res && res.status) {
+          showStatus("cc-sentinel-status-msg", String(res.status.verdict_label || "Check complete") + ": " + String(res.status.summary || ""), res.status.verdict === "attention_needed");
+        }
+      } catch (err) {
+        showStatus("cc-sentinel-status-msg", "Safety check failed: " + String((err && err.message) || err), true);
+      } finally {
+        sentinelCheckBtn.disabled = false;
+      }
+    });
+  }
+
+  const sentinelVerifyBtn = $("cc-sentinel-verify-btn");
+  if (sentinelVerifyBtn) {
+    sentinelVerifyBtn.addEventListener("click", async () => {
+      sentinelVerifyBtn.disabled = true;
+      try {
+        const ver = await fetchJson("/api/sentinel/verify-ledger", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const chainBadge = $("cc-sentinel-chain-badge");
+        if (chainBadge) {
+          chainBadge.textContent = String((ver && ver.status_label) || (ver && ver.valid ? "CHAIN VERIFIED" : "TAMPER DETECTED"));
+          chainBadge.className = "badge " + (ver && ver.valid ? "cc-badge-ok" : "cc-badge-warn");
+        }
+        showStatus("cc-sentinel-status-msg", String((ver && ver.message) || "Ledger verified."), !(ver && ver.valid));
+      } catch (err) {
+        showStatus("cc-sentinel-status-msg", "Ledger verification failed: " + String((err && err.message) || err), true);
+      } finally {
+        sentinelVerifyBtn.disabled = false;
+      }
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, loadBootSafetySentinelLive, loadAppGoalConciergeLive, loadModelLifecycleLive, loadOldOsMigrationLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

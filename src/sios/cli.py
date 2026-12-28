@@ -866,6 +866,51 @@ def cmd_model_fit(args: argparse.Namespace) -> int:
     return 1
 
 
+def cmd_sentinel(args: argparse.Namespace) -> int:
+    """Boot-Safety Sentinel & Verifiable Self-Improvement Ledger (ADR 0150, lazy-imported)."""
+    from sios.core.boot_safety_sentinel import (
+        get_improvement_ledger,
+        run_boot_safety_sentinel,
+        verify_improvement_ledger,
+    )
+
+    parts = list(getattr(args, "sentinel_args", []) or [])
+    action = str(parts[0]).strip().lower() if parts else "status"
+    as_json = bool(getattr(args, "json", False))
+
+    if action == "status":
+        res = run_boot_safety_sentinel()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0 if res.get("verdict") != "attention_needed" else 1
+        _print(f"Boot-Safety Sentinel: {res['verdict_label']} ({res['duration_ms']} ms)")
+        _print(str(res["summary"]))
+        for p in res.get("pillars") or []:
+            _print(f"  - [{p['status'].upper()}] {p['title']}: {p['summary']}")
+        return 0 if res.get("verdict") != "attention_needed" else 1
+
+    if action == "ledger":
+        res = get_improvement_ledger(limit=20)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        _print(str(res["summary"]))
+        for item in res.get("entries") or []:
+            _print(f"  - [{item['outcome'].upper()}] {item['title']} ({item['recorded_at']}) #{str(item['entry_hash'])[:12]}")
+        return 0
+
+    if action == "verify":
+        res = verify_improvement_ledger()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0 if res.get("valid") else 1
+        _print(f"{res['status_label']}: {res['message']}")
+        return 0 if res.get("valid") else 1
+
+    _print("Usage: sios sentinel [status|ledger|verify] [--json]")
+    return 1
+
+
 def cmd_migrate(args: argparse.Namespace) -> int:
     """Optional Old-OS Import & Calm Migration Assistant (ADR 0148, lazy-imported)."""
     from sios.core.old_os_migration import (
@@ -4177,6 +4222,20 @@ def cmd_self_repair(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def _register_boot_safety_sentinel_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_snt = sub.add_parser(
+        "sentinel",
+        help="Boot-Safety Sentinel & SHA-256 self-improvement audit ledger (read-only)",
+    )
+    p_snt.add_argument(
+        "sentinel_args",
+        nargs="*",
+        help="status | ledger | verify",
+    )
+    p_snt.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_snt.set_defaults(func=cmd_sentinel)
+
+
 def _register_old_os_migration_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_mig = sub.add_parser(
         "migrate",
@@ -4274,6 +4333,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_module_subparsers(sub)
     _register_model_lifecycle_subparser(sub)
     _register_old_os_migration_subparser(sub)
+    _register_boot_safety_sentinel_subparser(sub)
     return parser
 
 

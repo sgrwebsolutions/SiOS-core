@@ -2354,6 +2354,43 @@ def _route_mode_bridge_assist(text: str, low: str, base_dir: Path) -> ChatRouteR
     return None
 
 
+def _route_boot_safety_sentinel(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(
+        r"\b(?:check\s+boot\s+safety|boot\s+safety\s+(?:check|sentinel)|am\s+i\s+safe\s+to\s+reboot|safe\s+to\s+reboot|self[- ]improvement\s+audit\s+(?:log|ledger)|verify\s+(?:the\s+)?(?:improvement|audit)\s+ledger)\b",
+        low,
+    ):
+        from sios.core.boot_safety_sentinel import (
+            get_improvement_ledger,
+            run_boot_safety_sentinel,
+            verify_improvement_ledger,
+        )
+
+        if "verify" in low and ("ledger" in low or "chain" in low):
+            data = verify_improvement_ledger(sios_home=base_dir)
+            return _result(
+                str(data.get("message") or "Self-improvement ledger verified."),
+                "boot_safety_ledger_verify",
+                "privacy",
+                {"read_only": True, "mutated": False, **data},
+            )
+        if "audit" in low or "ledger" in low:
+            data = get_improvement_ledger(limit=10, sios_home=base_dir)
+            return _result(
+                str(data.get("summary") or "Self-improvement audit ledger ready."),
+                "boot_safety_ledger",
+                "privacy",
+                {"read_only": True, "mutated": False, **data},
+            )
+        data = run_boot_safety_sentinel(sios_home=base_dir)
+        return _result(
+            str(data.get("summary") or "Boot & voice safety check complete."),
+            "boot_safety_sentinel",
+            "privacy",
+            {"read_only": True, "mutated": False, **data},
+        )
+    return None
+
+
 def _route_old_os_migration(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(
         r"\b(?:bring\s+my\s+(?:windows|mac|macos|linux)\s+files\s+over|skip\s+old\s+os\s+import|skip\s+(?:the\s+)?migration|old\s+os\s+migration)\b",
@@ -3018,6 +3055,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
+    _route_boot_safety_sentinel,
     _route_old_os_migration,
     _route_model_lifecycle_transfer,
     _route_app_goal_concierge,

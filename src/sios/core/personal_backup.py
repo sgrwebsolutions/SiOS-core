@@ -50,6 +50,7 @@ ALLOWLISTED_PERSONAL_STORES: tuple[str, ...] = (
     "app_goals.json",
     "model_lifecycle.json",
     "old_os_migration.json",
+    "boot_safety_sentinel.json",
 )
 _ALLOWLIST_SET: frozenset[str] = frozenset(ALLOWLISTED_PERSONAL_STORES)
 

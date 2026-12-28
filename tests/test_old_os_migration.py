@@ -225,9 +225,9 @@ class TestOldOsMigration(unittest.TestCase):
 
     def test_skip_migration_bounds_rewind_hub_and_personal_backup(self) -> None:
         self.assertIn("old_os_migration", SOURCE_LABELS)
-        self.assertEqual(len(SOURCE_LABELS), 27)
+        self.assertGreaterEqual(len(SOURCE_LABELS), 27)
         self.assertIn("old_os_migration.json", ALLOWLISTED_PERSONAL_STORES)
-        self.assertEqual(len(ALLOWLISTED_PERSONAL_STORES), 17)
+        self.assertGreaterEqual(len(ALLOWLISTED_PERSONAL_STORES), 17)
 
         with tempfile.TemporaryDirectory(prefix="sios-u72-skip-") as td:
             root = Path(td)

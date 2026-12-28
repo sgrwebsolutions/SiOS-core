@@ -76,6 +76,7 @@ SOURCE_LABELS: dict[str, str] = {
     "app_goal_concierge": "App & Game Goal Concierge",
     "model_lifecycle": "Local Model Lifecycle & Transfer",
     "old_os_migration": "Optional Old-OS Migration",
+    "boot_safety_sentinel": "Boot-Safety Sentinel & Ledger",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -849,6 +850,36 @@ def _collect_continuity_engine(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_boot_safety_sentinel(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "boot_safety_sentinel.json")
+    if not isinstance(raw, dict):
+        return []
+    history = raw.get("undo_history")
+    if not isinstance(history, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        summary = str(item.get("summary") or "Boot-Safety Sentinel ledger action")
+        ts = str(item.get("timestamp") or "")
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "boot_safety_sentinel",
+                "source_label": SOURCE_LABELS["boot_safety_sentinel"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not bool(item.get("undone")),
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def _collect_old_os_migration(base: Path) -> list[dict[str, Any]]:
     raw = _read_json_safe(base / "old_os_migration.json")
     if not isinstance(raw, dict):
@@ -979,6 +1010,7 @@ def list_rewind_timeline(
     cap = max(1, min(int(limit or 25), 200))
 
     collectors = (
+        _collect_boot_safety_sentinel,
         _collect_old_os_migration,
         _collect_model_lifecycle,
         _collect_app_goal_concierge,
@@ -1255,6 +1287,10 @@ def _dispatch_subsystem_undo(
         from sios.core.old_os_migration import undo_old_os_migration_action
 
         return undo_old_os_migration_action(bid or eid, sios_home=base)
+    if src == "boot_safety_sentinel":
+        from sios.core.boot_safety_sentinel import undo_sentinel_action
+
+        return undo_sentinel_action(bid or eid, sios_home=base)
     return None
 
 

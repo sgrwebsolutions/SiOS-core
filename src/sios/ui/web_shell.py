@@ -1397,6 +1397,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_rename_image_get(path)
             or self._handle_power_pdf_get(path)
             or self._handle_orchestrator_get(path)
+            or self._handle_boot_safety_sentinel_get(path)
             or self._handle_old_os_migration_get(path)
             or self._handle_model_lifecycle_get(path)
             or self._handle_app_concierge_get(path)
@@ -2042,6 +2043,30 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             status, payload = post_continuity_undo_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_boot_safety_sentinel_get(self, path: str) -> bool:
+        if path == "/api/sentinel/status":
+            from sios.core.boot_safety_sentinel import run_boot_safety_sentinel
+
+            res = run_boot_safety_sentinel(sios_home=self.bridge.base_dir)
+            self._send_json(200, res)
+            return True
+        if path == "/api/sentinel/ledger":
+            from sios.core.boot_safety_sentinel import get_improvement_ledger
+
+            res = get_improvement_ledger(limit=20, sios_home=self.bridge.base_dir)
+            self._send_json(200, res)
+            return True
+        return False
+
+    def _handle_boot_safety_sentinel_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/sentinel/verify-ledger":
+            from sios.core.boot_safety_sentinel import verify_improvement_ledger
+
+            res = verify_improvement_ledger(sios_home=self.bridge.base_dir)
+            self._send_json(200, res)
             return True
         return False
 
@@ -3436,6 +3461,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_rename_image_post(path, data)
             or self._handle_power_pdf_post(path, data)
             or self._handle_orchestrator_post(path, data)
+            or self._handle_boot_safety_sentinel_post(path, data)
             or self._handle_old_os_migration_post(path, data)
             or self._handle_model_lifecycle_post(path, data)
             or self._handle_app_concierge_post(path, data)

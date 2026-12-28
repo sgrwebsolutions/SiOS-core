@@ -52,6 +52,24 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios mode status",
     },
     {
+        "id": "boot_safety_sentinel",
+        "label": "Check boot & voice safety",
+        "category": "privacy",
+        "mode": "read_only",
+        "description": "Run the 5-pillar read-only Boot-Safety Sentinel and verify boot, protected core, and voice readiness.",
+        "example": "check boot safety",
+        "cli_hint": "sios sentinel status",
+    },
+    {
+        "id": "self_improvement_audit_log",
+        "label": "Self-improvement audit log",
+        "category": "privacy",
+        "mode": "read_only",
+        "description": "Inspect and SHA-256 verify the 6-stage self-improvement audit ledger.",
+        "example": "show self-improvement audit log",
+        "cli_hint": "sios sentinel ledger",
+    },
+    {
         "id": "old_os_migration",
         "label": "Import files from my old OS (optional)",
         "category": "backup",
@@ -412,6 +430,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "mode_bridge",
         re.compile(
             r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|switch\s+to\s+(?:talk|hybrid|manual)\s+mode|back\s+to\s+(?:talk\s+mode|breath)|leave\s+me\s+alone(?:\s+for\s+now)?|do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "boot_safety_sentinel",
+        re.compile(
+            r"\b(?:check\s+boot\s+safety|boot\s+safety\s+(?:check|sentinel)|am\s+i\s+safe\s+to\s+reboot|safe\s+to\s+reboot|self[- ]improvement\s+audit\s+(?:log|ledger)|verify\s+(?:the\s+)?(?:improvement|audit)\s+ledger)\b",
             re.IGNORECASE,
         ),
     ),
@@ -847,6 +872,26 @@ def _run_extended_readonly_capability(
 
         data = get_resume_brief(sios_home=base)
         summary = str(data.get("plain_summary") or data.get("summary") or "Session continuity brief ready.")
+        return summary, data
+
+    if cap_id in {"boot_safety_sentinel", "self_improvement_audit_log"}:
+        from sios.core.boot_safety_sentinel import (
+            get_improvement_ledger,
+            run_boot_safety_sentinel,
+            verify_improvement_ledger,
+        )
+
+        low_clause = clause.lower()
+        if "verify" in low_clause and ("ledger" in low_clause or "chain" in low_clause):
+            data = verify_improvement_ledger(sios_home=base)
+            summary = str(data.get("message") or "Self-improvement ledger verified.")
+            return summary, data
+        if "audit" in low_clause or "ledger" in low_clause:
+            data = get_improvement_ledger(limit=10, sios_home=base)
+            summary = str(data.get("summary") or "Self-improvement audit ledger ready.")
+            return summary, data
+        data = run_boot_safety_sentinel(sios_home=base)
+        summary = str(data.get("summary") or "Boot & voice safety check complete.")
         return summary, data
 
     if cap_id == "old_os_migration":

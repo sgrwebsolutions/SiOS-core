@@ -465,6 +465,26 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "boot_safety_sentinel",
+        "min_score": 2.2,
+        "strong_phrases": (
+            "check boot safety",
+            "boot safety check",
+            "boot safety sentinel",
+            "am i safe to reboot",
+            "safe to reboot",
+            "show self-improvement audit log",
+            "self-improvement audit log",
+            "self improvement audit log",
+            "verify improvement ledger",
+            "improvement audit ledger",
+        ),
+        "concept_groups": (
+            (1.4, frozenset({"boot", "reboot", "sentinel", "ledger", "audit"})),
+            (1.2, frozenset({"safety", "safe", "improvement", "verify", "chain", "log"})),
+        ),
+    },
+    {
         "id": "old_os_migration",
         "min_score": 2.2,
         "strong_phrases": (

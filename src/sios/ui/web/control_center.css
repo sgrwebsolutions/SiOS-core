@@ -987,3 +987,40 @@ body.reduced-motion *::after {
     max-width: calc(100vw - 24px);
   }
 }
+
+/* Boot-Safety Sentinel & Self-Improvement Ledger (ADR 0150) */
+.cc-sentinel-pillar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cc-sentinel-pillar-info {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.cc-sentinel-ledger-row {
+  padding: 8px 10px;
+  margin-top: 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cc-sentinel-ledger-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#cc-boot-safety-sentinel-card button:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
