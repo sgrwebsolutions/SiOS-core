@@ -70,6 +70,67 @@ class MockLLM:
 
     name = "mock"
 
+    def _file_task_rules(self, text: str) -> LLMResponse | None:
+        sum_match = re.match(r"^(?:please\s+)?(?:summarize|give\s+(?:me\s+)?a\s+summary\s+of)\s+(?:the\s+file\s+)?(.+)$", text, re.I)
+        if sum_match:
+            return LLMResponse(
+                text="I will read that file to summarize it.",
+                tool_calls=[ToolCall("read_file", {"path": sum_match.group(1).strip(" .?!\"'")})],
+                backend=self.name,
+            )
+
+        read_match = re.search(r"^(?:please\s+)?(?:read|show|cat)\s+(?:the\s+file\s+)?((?:~|/)\S+|\S+\.\w+)\s*[?.!]*$", text, re.I)
+        if not read_match:
+            read_match = re.search(r"(?:read|show|open) (?:the )?file (.+)$", text, re.I)
+        if read_match:
+            return LLMResponse(
+                text="I will read that file.",
+                tool_calls=[ToolCall("read_file", {"path": read_match.group(1).strip(" .?!\"'")})],
+                backend=self.name,
+            )
+
+        count_match = re.search(
+            r"count\s+(?:how\s+many\s+)?(?:\.?([a-z0-9]+?)s?\s+)?(?:files?\s+)?(?:are\s+)?in\s+(?:my\s+)?(.+?)[?.!]*$",
+            text,
+            re.I,
+        )
+        if count_match:
+            ext_raw = (count_match.group(1) or "").strip().lower()
+            folder_raw = count_match.group(2).strip(" .?!\"'")
+            if folder_raw.lower() in {"documents", "downloads", "desktop", "pictures", "music", "videos"}:
+                folder_raw = f"~/{folder_raw.capitalize()}"
+            args_c: dict[str, Any] = {"path": folder_raw}
+            if ext_raw and ext_raw not in {"all", "total", "any"}:
+                args_c["extension"] = ext_raw
+            return LLMResponse(
+                text="I will count those files.",
+                tool_calls=[ToolCall("count_files", args_c)],
+                backend=self.name,
+            )
+
+        ren_match = re.search(
+            r"rename\s+(?:all\s+)?(\.[a-z0-9]+)\s+files?\s+in\s+(.+?)\s+to\s+add\s+(\S+)",
+            text,
+            re.I,
+        )
+        if ren_match:
+            return LLMResponse(
+                text="Renaming files needs your confirmation.",
+                tool_calls=[
+                    ToolCall(
+                        "batch_rename",
+                        {
+                            "extension": ren_match.group(1).strip(),
+                            "path": ren_match.group(2).strip(" .?!\"'"),
+                            "suffix": ren_match.group(3).strip(" .?!\"'"),
+                        },
+                    )
+                ],
+                backend=self.name,
+            )
+
+        return None
+
     def complete(self, messages: list[dict[str, str]], tools: list[dict[str, Any]]) -> LLMResponse:
         user = ""
         for msg in reversed(messages):
@@ -78,7 +139,16 @@ class MockLLM:
                 break
         # If the last message is a tool result, summarize it.
         if messages and messages[-1].get("role") == "tool":
-            result = messages[-1].get("content") or ""
+            result = (messages[-1].get("content") or "").strip()
+            tool_name = str(messages[-1].get("name") or "")
+            if tool_name == "read_file" and user.lower().startswith(("summarize", "summary of")):
+                if result.lower().startswith(("i will not read", "refused:", "i cannot read")):
+                    return LLMResponse(text=result, backend=self.name)
+                lines = [ln.strip() for ln in result.splitlines() if ln.strip()]
+                snippet = " ".join(lines)[:280]
+                if len(" ".join(lines)) > 280:
+                    snippet = snippet.rstrip() + "..."
+                return LLMResponse(text=f"Summary: {snippet}" if snippet else "That file is empty.", backend=self.name)
             return LLMResponse(text=result, backend=self.name)
 
         text = user.strip()
@@ -100,13 +170,9 @@ class MockLLM:
                 backend=self.name,
             )
 
-        read_match = re.search(r"(?:read|show|open) (?:the )?file (.+)$", text, re.I)
-        if read_match:
-            return LLMResponse(
-                text="I will read that file.",
-                tool_calls=[ToolCall("read_file", {"path": read_match.group(1).strip()})],
-                backend=self.name,
-            )
+        file_rule = self._file_task_rules(text)
+        if file_rule is not None:
+            return file_rule
 
         if re.search(r"^(?:please\s+)?(?:run|execute|open|launch|start)\s+(?:this\s+|the\s+)?\S+\.(?:exe|msi|dmg|pkg|appimage|deb)\b", lower) \
                 or re.search(r"^(?:please\s+)?(?:open|launch)\s+(?:this|that|it)\b", lower) \
@@ -459,7 +525,7 @@ MODEL_PREFERENCES: dict[str, list[str]] = {
 
 AGENT_SYSTEM_PROMPT = """You are SiOS, a calm and friendly assistant that runs this Linux computer for the user.
 Rules:
-- Use a tool whenever the user wants information about the computer or wants something done. Never guess facts about the computer or files; call a tool.
+- You have working local tools (read_file, count_files, list_dir, find_files, disk_usage, batch_rename, personal_recipe, hardware_info, remember, recall, forget). Always call the matching tool instead of saying you cannot access files. Never guess facts about the computer or files; call a tool.
 - Use one tool at a time, then look at its result.
 - When the tool result answers the request, reply to the user in one or two short, plain sentences. No jargon.
 - If a tool says something failed or was refused, tell the user simply and suggest what to do next.
@@ -531,19 +597,129 @@ def _native_messages(messages: list[dict[str, Any]], system: str) -> list[dict[s
     return out
 
 
+
+@dataclass
+class HardwareLLMProfile:
+    """Bounded local LLM tuning profile sized to the machine's hardware tier."""
+
+    tier_label: str  # "weak" | "mid" | "strong"
+    num_ctx: int
+    num_thread: int
+    num_predict: int
+    timeout_s: float
+    keep_alive: str
+    use_mmap: bool
+    num_gpu: int
+    plain_summary: str
+
+    def ollama_options(self) -> dict[str, Any]:
+        return {
+            "temperature": 0.1,
+            "num_ctx": self.num_ctx,
+            "num_thread": self.num_thread,
+            "num_predict": self.num_predict,
+            "num_gpu": self.num_gpu,
+            "use_mmap": self.use_mmap,
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "tier_label": self.tier_label,
+            "num_ctx": self.num_ctx,
+            "num_thread": self.num_thread,
+            "num_predict": self.num_predict,
+            "timeout_s": self.timeout_s,
+            "keep_alive": self.keep_alive,
+            "use_mmap": self.use_mmap,
+            "num_gpu": self.num_gpu,
+            "plain_summary": self.plain_summary,
+        }
+
+
+def hardware_llm_profile(hw: Any = None, *, tier: str | None = None) -> HardwareLLMProfile:
+    """Compute a responsive, hardware-tiered Ollama profile for weak, mid, or strong PCs."""
+    if hw is None:
+        try:
+            from sios.hardware import detect_hardware
+
+            hw = detect_hardware()
+        except (ImportError, OSError, ValueError):
+            hw = None
+    ram_mb = int(getattr(hw, "ram_mb", 0) or (hw.get("ram_mb", 0) if isinstance(hw, dict) else 0) or 0)
+    cores = int(getattr(hw, "cpu_cores", 0) or (hw.get("cpu_cores", 0) if isinstance(hw, dict) else 0) or 2)
+    gpus = getattr(hw, "gpus", None) if hw is not None and not isinstance(hw, dict) else (hw.get("gpus") if isinstance(hw, dict) else None)
+    has_discrete_gpu = False
+    for g in gpus or []:
+        name = str(getattr(g, "name", "") if not isinstance(g, dict) else g.get("name", "")).lower()
+        vram = int(getattr(g, "vram_mb", 0) or getattr(g, "memory_mb", 0) or (g.get("vram_mb", 0) or g.get("memory_mb", 0) if isinstance(g, dict) else 0) or 0)
+        if vram >= 3500 or any(k in name for k in ("nvidia", "rtx", "gtx", "radeon rx")):
+            has_discrete_gpu = True
+            break
+
+    norm_tier = (tier or "").strip().lower()
+    if norm_tier in {"weak", "nano", "lite"} or (not norm_tier and ((ram_mb and ram_mb <= 4500) or cores <= 2)):
+        threads = max(1, min(2, cores - 1 if cores > 1 else 1))
+        return HardwareLLMProfile(
+            tier_label="weak",
+            num_ctx=2048,
+            num_thread=threads,
+            num_predict=256,
+            timeout_s=45.0,
+            keep_alive="2m",
+            use_mmap=True,
+            num_gpu=0,
+            plain_summary="Light mode for this PC: compact memory use so the desktop stays smooth.",
+        )
+    if norm_tier in {"strong", "performance", "workstation", "ultra"} or (
+        not norm_tier and (has_discrete_gpu or (ram_mb >= 12288 and cores >= 8))
+    ):
+        threads = max(4, min(12, cores - 2 if cores > 4 else cores))
+        return HardwareLLMProfile(
+            tier_label="strong",
+            num_ctx=8192,
+            num_thread=threads,
+            num_predict=1024,
+            timeout_s=150.0,
+            keep_alive="30m",
+            use_mmap=True,
+            num_gpu=99 if has_discrete_gpu else 0,
+            plain_summary="Full-speed mode for this PC: larger context and parallel processing.",
+        )
+    threads = max(2, min(6, cores - 2 if cores > 3 else max(1, cores - 1)))
+    return HardwareLLMProfile(
+        tier_label="mid",
+        num_ctx=4096,
+        num_thread=threads,
+        num_predict=512,
+        timeout_s=90.0,
+        keep_alive="10m",
+        use_mmap=True,
+        num_gpu=0,
+        plain_summary="Balanced mode for this PC: quick replies with room for longer tasks.",
+    )
+
+
 class OllamaLLM:
     """Local Ollama backend using native tool calling (/api/chat with tools)."""
 
     name = "ollama"
     supports_native_tools = True
 
-    def __init__(self, model: str, base: str = OLLAMA_BASE, timeout: float = 180.0, num_ctx: int = 8192):
+    def __init__(
+        self,
+        model: str,
+        base: str = OLLAMA_BASE,
+        timeout: float | None = None,
+        num_ctx: int | None = None,
+        hw_profile: HardwareLLMProfile | None = None,
+    ):
         self.model = model
         self.base = base.rstrip("/")
-        self.timeout = timeout
-        self.num_ctx = num_ctx
-        self.num_ctx_fixed = "SIOS_NUM_CTX" in os.environ
-        if self.num_ctx_fixed:
+        self.hw_profile = hw_profile or hardware_llm_profile()
+        self.timeout = float(timeout) if timeout is not None else self.hw_profile.timeout_s
+        self.num_ctx = int(num_ctx) if num_ctx is not None else self.hw_profile.num_ctx
+        self.num_ctx_fixed = "SIOS_NUM_CTX" in os.environ or num_ctx is not None
+        if "SIOS_NUM_CTX" in os.environ:
             try:
                 self.num_ctx = int(os.environ["SIOS_NUM_CTX"])
             except ValueError:
@@ -557,8 +733,9 @@ class OllamaLLM:
 
     def _plan(self) -> tuple[dict[str, Any], str]:
         """Comfort-budget options for this call: threads, context, GPU layers, mmap, keep_alive."""
-        options: dict[str, Any] = {"temperature": 0.1, "num_ctx": self.num_ctx}
-        keep_alive = "30m"
+        options: dict[str, Any] = self.hw_profile.ollama_options()
+        options["num_ctx"] = self.num_ctx
+        keep_alive = self.hw_profile.keep_alive
         try:
             from sios.comfort import enforce
 

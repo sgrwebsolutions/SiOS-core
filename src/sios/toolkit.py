@@ -209,8 +209,17 @@ def _dir_size(path: Path) -> int:
 
 
 def tool_disk_usage(args: dict[str, Any]) -> str:
+    from sios.security.guard import is_secret_path
+
     raw = args.get("path")
+    if raw:
+        blocked_raw, why_raw = is_secret_path(str(raw))
+        if blocked_raw:
+            return f"Refused: {why_raw}."
     root = resolve_path(raw, default=str(user_home()))
+    blocked_root, why_root = is_secret_path(root)
+    if blocked_root:
+        return f"Refused: {why_root}."
     if not root.exists():
         return f"{root} does not exist."
     usage = shutil.disk_usage(root if root.is_dir() else root.parent)
@@ -226,7 +235,7 @@ def tool_disk_usage(args: dict[str, Any]) -> str:
             children = []
         for child in children:
             try:
-                if str(child) in {"/proc", "/sys", "/dev", "/run"}:
+                if str(child) in {"/proc", "/sys", "/dev", "/run"} or is_secret_path(child)[0]:
                     continue
                 size = _dir_size(child) if child.is_dir() and not child.is_symlink() else child.lstat().st_size
             except OSError:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -52,6 +53,38 @@ class AgentTurn:
     tools_used: list[str] = field(default_factory=list)
 
 
+
+DEFAULT_MAX_TURN_SECONDS = 45.0
+
+_TOOL_TAG_RE = re.compile(r"<(?:tool_call|think|function_call)>.*?</(?:tool_call|think|function_call)>", re.S | re.I)
+_FENCED_JSON_RE = re.compile(r"\x60\x60\x60(?:json)?\s*\{[\s\S]*?\}\s*\x60\x60\x60", re.I)
+
+
+def _sanitize_agent_reply(text: str, tools_used: list[str] | None = None) -> str:
+    """Ensure the user always gets calm plain English — never raw tool tags or JSON blobs."""
+    cleaned = _TOOL_TAG_RE.sub("", text or "")
+    cleaned = _FENCED_JSON_RE.sub("", cleaned).strip()
+    if cleaned.startswith("{") and cleaned.endswith("}"):
+        try:
+            obj = json.loads(cleaned)
+            if isinstance(obj, dict):
+                if isinstance(obj.get("reply"), str) and obj["reply"].strip():
+                    cleaned = obj["reply"].strip()
+                elif isinstance(obj.get("message"), str) and obj["message"].strip():
+                    cleaned = obj["message"].strip()
+                elif "tool_calls" in obj or ("name" in obj and "arguments" in obj):
+                    cleaned = ""
+        except json.JSONDecodeError:
+            pass
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if cleaned:
+        return cleaned
+    if tools_used:
+        joined = ", ".join(tools_used[:3])
+        return f"I finished running {joined}, and nothing else was changed."
+    return "I am not sure how to help with that yet."
+
+
 class Agent:
     def __init__(
         self,
@@ -59,6 +92,8 @@ class Agent:
         confirm: ConfirmFn | None = None,
         auto_confirm: bool = False,
         use_memory: bool = True,
+        base_dir: Path | str | None = None,
+        max_turn_seconds: float = DEFAULT_MAX_TURN_SECONDS,
     ) -> None:
         run_first_boot()
         self.backend = backend or select_backend()
@@ -67,6 +102,8 @@ class Agent:
         else:
             self.confirm = confirm or default_confirm
         self.use_memory = use_memory
+        self.base_dir = Path(base_dir) if base_dir is not None else None
+        self.max_turn_seconds = max(1.0, float(max_turn_seconds))
         self.history: list[dict[str, Any]] = []
         self.broker = PermissionBroker(confirm=self.confirm)
         self.last_preview: ActionPreview | None = None
@@ -116,7 +153,7 @@ class Agent:
             return list(history)
         from sios.memory import memory_context
 
-        mem = memory_context()
+        mem = memory_context(base_dir=self.base_dir)
         return ([{"role": "memory", "content": mem}] if mem else []) + list(history)
 
     # ------------------------------------------------------------ main loop
@@ -236,8 +273,16 @@ class Agent:
         reply = ""
         seen: set[str] = set()
 
+        deadline = time.monotonic() + self.max_turn_seconds
         for _step in range(MAX_STEPS):
-            response = self.backend.complete(self._context(), tool_catalog())
+            if _step > 0 and time.monotonic() > deadline:
+                reply = tool_results[-1] if tool_results else "That took longer than expected, so I stopped safely without changing anything."
+                break
+            try:
+                response = self.backend.complete(self._context(), tool_catalog())
+            except Exception:
+                reply = tool_results[-1] if tool_results else "The local AI had a brief hiccup, so nothing was changed. Please try again."
+                break
             if not response.tool_calls:
                 reply = response.text
                 break
@@ -267,8 +312,9 @@ class Agent:
         else:
             reply = tool_results[-1] if tool_results else ""
 
-        if not reply:
-            reply = tool_results[-1] if tool_results else "I am not sure how to help with that yet."
+        reply = _sanitize_agent_reply(reply, tools_used)
+        if reply == "I am not sure how to help with that yet." and tool_results:
+            reply = _sanitize_agent_reply(tool_results[-1], tools_used)
         self.history.append({"role": "assistant", "content": reply})
         self._log(user_text, reply, tools_used)
         return AgentTurn(

@@ -43,6 +43,9 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
         "maintenance_helper_toggle",
         "maintenance_journal_undo",
         "open_anything_execute",
+        "app_forge_build",
+        "app_forge_open",
+        "personal_recipe_run",
     }
 )
 
@@ -383,6 +386,96 @@ def _execute_open_anything_proposal(
     }
 
 
+def _execute_ai_u83_proposal(proposal: PendingProposal, base: Path) -> dict[str, Any] | None:
+    """Execute Upgrade 83 conversational proposals: app_forge_build, app_forge_open, personal_recipe_run."""
+    action = proposal.action
+    if action == "app_forge_build":
+        from sios.apps.forge import AppForge
+
+        prompt = str(proposal.meta.get("prompt") or proposal.summary or "").strip()
+        title = str(proposal.meta.get("title") or "").strip() or None
+        kind = str(proposal.meta.get("kind") or "web").strip() or "web"
+        forge = AppForge(home=base)
+        res = forge.forge_app(prompt, kind=kind, title=title, use_llm=False)
+        if res.ok and res.app_dir:
+            entry_name = "index.html" if res.kind == "web" else "main.py"
+            entry_path = str(Path(res.app_dir) / entry_name)
+            set_pending_proposal(
+                base,
+                action="app_forge_open",
+                summary=f"open {res.title}",
+                target_id=res.app_id,
+                meta={"app_id": res.app_id, "title": res.title, "entry_path": entry_path},
+            )
+            return {
+                "ok": True,
+                "intent": "app_forge_ready",
+                "tab": "apps",
+                "reply": f"Your {res.title} is ready — want to open it now?",
+                "data": {
+                    "read_only": False,
+                    "mutated": True,
+                    "app_ready": True,
+                    "app_id": res.app_id,
+                    "title": res.title,
+                    "kind": res.kind,
+                    "install_dir": str(res.app_dir),
+                    "entry_path": entry_path,
+                    "sandbox_verified": bool(res.sandbox and res.sandbox.ok),
+                    "safety_ok": bool(res.safety and res.safety.ok),
+                    "rewind_id": res.rewind_snapshot_id,
+                },
+            }
+        err = res.error or "safety or sandbox verification failed"
+        return {
+            "ok": False,
+            "intent": "app_forge_failed",
+            "tab": "apps",
+            "reply": f"I couldn't build that app safely ({err}). Nothing was installed.",
+            "data": {"read_only": True, "mutated": False, "error": err},
+        }
+
+    if action == "app_forge_open":
+        from sios.apps.forge import AppForge
+
+        app_id = str(proposal.meta.get("app_id") or proposal.target_id or "").strip()
+        title = str(proposal.meta.get("title") or app_id or "your app")
+        forge = AppForge(home=base)
+        launch = forge.launch_app(app_id)
+        if launch.get("ok"):
+            return {
+                "ok": True,
+                "intent": "app_forge_opened",
+                "tab": "apps",
+                "reply": str(launch.get("message") or f"Opening {title} for you."),
+                "data": {"read_only": True, "mutated": False, **launch},
+            }
+        return {
+            "ok": False,
+            "intent": "app_forge_open_failed",
+            "tab": "apps",
+            "reply": f"I couldn't open {title}: {launch.get('error') or 'unknown error'}.",
+            "data": {"read_only": True, "mutated": False, **launch},
+        }
+
+    if action == "personal_recipe_run":
+        from sios.core.personal_recipes import run_recipe
+
+        recipe_id = str(proposal.meta.get("recipe_id") or proposal.target_id or "").strip()
+        token = str(proposal.meta.get("confirm_token") or "").strip()
+        res = run_recipe(recipe_id, confirm_token=token, sios_home=base)
+        reply = str(res.get("plain_summary") or res.get("message") or "Personal recipe finished.")
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "personal_recipe_run",
+            "tab": "memory",
+            "reply": reply,
+            "data": {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), **res},
+        }
+
+    return None
+
+
 def execute_pending_proposal(
     proposal: PendingProposal,
     base_dir: Path | str,
@@ -555,6 +648,11 @@ def execute_pending_proposal(
 
     if action == "open_anything_execute":
         return _execute_open_anything_proposal(proposal, confirm_fn=confirm_fn)
+
+    if action in {"app_forge_build", "app_forge_open", "personal_recipe_run"}:
+        ai_res = _execute_ai_u83_proposal(proposal, base)
+        if ai_res is not None:
+            return ai_res
 
     if action.startswith("maintenance_"):
         from sios.core.maintenance_actions import execute_maintenance_proposal

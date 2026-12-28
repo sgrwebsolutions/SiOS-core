@@ -108,7 +108,15 @@ def tool_hardware_info(_: dict[str, Any]) -> str:
         features=list(ad.get("features") or []),
         notes=list(ad.get("notes") or []),
     )
-    return format_hardware_report(profile, adaptive)
+    report = format_hardware_report(profile, adaptive)
+    try:
+        from sios.llm import hardware_llm_profile
+
+        llm_prof = hardware_llm_profile(profile, tier=adaptive.tier)
+        report = f"{report}\nLocal AI tuning: {llm_prof.plain_summary}"
+    except (ImportError, OSError, ValueError):
+        pass
+    return report
 
 
 def tool_list_dir(args: dict[str, Any]) -> str:
@@ -483,6 +491,167 @@ def tool_brain_control(args: dict[str, Any]) -> str:
     tier = (st.get("recommended_stack") or {}).get("tier") or st["hardware_class"]
     return f"Active brain: {st['active_model']} | STT: whisper-{stt} | TTS: {tts} (tier={tier}, {st['hardware_class']} / {st['hardware_bucket']}{pin}{prev})."
 
+
+
+def tool_count_files(args: dict[str, Any]) -> str:
+    """Count files in a user folder (optional extension filter), bounded and secret-safe."""
+    from sios.security.guard import check_user_file_access, is_secret_path
+    from sios.toolkit import resolve_path, user_home
+
+    raw_p = str(args.get("path") or str(user_home() / "Documents")).strip()
+    raw_clean = re.sub(r"^my\s+", "", raw_p, flags=re.I).strip()
+    if raw_clean.lower() in {"documents", "downloads", "desktop", "pictures", "music", "videos", "home"}:
+        raw_p = str(user_home()) if raw_clean.lower() == "home" else str(user_home() / raw_clean.capitalize())
+    ext = str(args.get("extension") or args.get("ext") or "").strip().lower()
+    if ext and not ext.startswith("."):
+        ext = "." + ext
+    blocked_raw, why_raw = is_secret_path(raw_p)
+    if blocked_raw:
+        return f"Refused: {why_raw}."
+    root = resolve_path(raw_p)
+    ok_res, _, why_res = check_user_file_access(root, operation="read", confirmed=bool(args.get("_confirmed")))
+    if not ok_res:
+        return f"Refused: {why_res}."
+    if not root.is_dir():
+        return f"{root} is not a folder."
+    count = 0
+    scanned = 0
+    samples: list[str] = []
+    root_depth = len(root.parts)
+    for dirpath, dirnames, filenames in os.walk(root):
+        cur = Path(dirpath)
+        if len(cur.parts) - root_depth >= 6:
+            dirnames[:] = []
+        else:
+            dirnames[:] = [
+                d for d in dirnames
+                if not d.startswith(".")
+                and d not in {"node_modules", "__pycache__"}
+                and not is_secret_path(cur / d)[0]
+            ]
+        for name in filenames:
+            scanned += 1
+            if scanned > 5000:
+                break
+            cand = cur / name
+            if is_secret_path(cand)[0]:
+                continue
+            if not ext or name.lower().endswith(ext):
+                count += 1
+                if len(samples) < 5:
+                    samples.append(name)
+        if scanned > 5000:
+            break
+    label = f"{ext} file" if ext else "file"
+    plural = label if count == 1 else f"{label}s"
+    if count == 0:
+        return f"There are 0 {plural} in {root}."
+    shown = ", ".join(samples)
+    more = f" (and {count - len(samples)} more)" if count > len(samples) else ""
+    return f"Found {count} {plural} in {root}: {shown}{more}."
+
+
+def tool_batch_rename(args: dict[str, Any]) -> str:
+    """Safely rename matching files in one folder (undoable, secret-safe, protected-core-safe)."""
+    from sios import journal
+    from sios.core.file_recovery import snapshot_before_change
+    from sios.security.guard import check_user_file_access, is_secret_path
+    from sios.toolkit import resolve_path
+
+    raw_p = str(args.get("path") or "").strip()
+    if not raw_p:
+        return "Which folder should I rename files in?"
+    blocked_raw, why_raw = is_secret_path(raw_p)
+    if blocked_raw:
+        return f"Refused: {why_raw}."
+    folder = resolve_path(raw_p)
+    ok_res, _, why_res = check_user_file_access(folder, operation="write", confirmed=True)
+    if not ok_res:
+        return f"Refused: {why_res}."
+    if not folder.is_dir():
+        return f"{folder} is not a folder."
+    ext = str(args.get("extension") or args.get("ext") or "").strip().lower()
+    if ext and not ext.startswith("."):
+        ext = "." + ext
+    suffix = str(args.get("suffix") or "").strip()
+    prefix = str(args.get("prefix") or "").strip()
+    if not suffix and not prefix:
+        return "Please specify a suffix or prefix to add when renaming."
+    if any(sep in suffix or sep in prefix for sep in ("/", "\\", "..")):
+        return "Refused: rename prefix/suffix cannot contain path separators."
+
+    renamed: list[dict[str, str]] = []
+    for entry in sorted(folder.iterdir()):
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        if is_secret_path(entry)[0]:
+            continue
+        if ext and entry.suffix.lower() != ext:
+            continue
+        new_name = f"{prefix}{entry.stem}{suffix}{entry.suffix}"
+        dest = folder / new_name
+        if dest == entry or dest.exists():
+            continue
+        ok_w1, _ = agent_may_write(entry)
+        ok_w2, _ = agent_may_write(dest)
+        if not ok_w1 or not ok_w2:
+            continue
+        try:
+            snapshot_before_change(entry, reason="batch_rename")
+        except (OSError, RuntimeError, ValueError):
+            pass
+        entry.rename(dest)
+        renamed.append({"from": str(entry), "to": str(dest)})
+        if len(renamed) >= 100:
+            break
+    if not renamed:
+        return f"No matching files were renamed in {folder}."
+    journal.record(
+        "batch_rename",
+        f"Renamed {len(renamed)} file(s) in {folder}",
+        {
+            "type": "restore_trash",
+            "items": [],
+            "created": [],
+            "message": f"Restored {len(renamed)} renamed file(s).",
+            "then_move_back": renamed,
+        },
+    )
+    return f"Renamed {len(renamed)} file(s) in {folder}. Say 'undo' anytime to put them back."
+
+
+def tool_personal_recipe(args: dict[str, Any]) -> str:
+    """List, save, preview, run, or delete personal plain-English recipes safely."""
+    from sios.core.personal_recipes import (
+        delete_recipe,
+        list_recipes,
+        preview_recipe,
+        run_recipe,
+        save_recipe,
+    )
+
+    action = str(args.get("action") or "list").strip().lower()
+    name = str(args.get("name") or args.get("recipe") or "").strip()
+    prompt = str(args.get("prompt") or "").strip()
+    if action == "list":
+        res = list_recipes()
+        names = [str(r.get("name") or "") for r in (res.get("recipes") or [])[:8]]
+        return "Personal recipes: " + (", ".join(names) if names else "none yet.")
+    if action == "save":
+        res = save_recipe(name, prompt)
+        return str(res.get("message") or "Recipe checked.")
+    if action == "delete":
+        res = delete_recipe(name)
+        return str(res.get("message") or "Recipe checked.")
+    if action == "preview":
+        res = preview_recipe(name)
+        return str(res.get("plain_summary") or res.get("message") or "Recipe previewed.")
+    if action == "run":
+        res = run_recipe(name, confirm_token=args.get("confirm_token"))
+        return str(res.get("plain_summary") or res.get("message") or "Recipe checked.")
+    return "Supported recipe actions are list, save, preview, run, and delete."
+
+
 TOOLS: dict[str, ToolSpec] = {
     spec.name: spec
     for spec in [
@@ -493,6 +662,12 @@ TOOLS: dict[str, ToolSpec] = {
                  _S("Folder to inspect.", path="folder, e.g. home or Downloads (default: home)")),
         ToolSpec("list_dir", "List files in a folder.", "safe", tool_list_dir,
                  _S("Folder.", path="folder path or name like Downloads")),
+        ToolSpec("count_files", "Count files in a folder (optionally filtered by file extension like .pdf).", "safe", tool_count_files,
+                 _S("Count files.", path="folder path (e.g. ~/Documents)", extension="optional file extension like .pdf")),
+        ToolSpec("batch_rename", "Rename matching files in a folder by adding a suffix or prefix (undoable, requires confirmation).", "confirm", tool_batch_rename,
+                 _S("Batch rename.", path="!folder path", extension="optional extension like .txt", suffix="suffix to add before extension", prefix="prefix to add")),
+        ToolSpec("personal_recipe", "List, save, preview, run, or delete personal multi-step recipes.", "safe", tool_personal_recipe,
+                 _S("Personal recipe.", action="list, save, preview, run, or delete", name="recipe name", prompt="plain-English steps when saving")),
         ToolSpec("find_files", "Find files or folders by name.", "safe", tk.tool_find_files,
                  _S("Search.", query="!part of the file name or a pattern like *.pdf", path="folder to search (default: home)")),
         ToolSpec("read_file", "Read a text file.", "safe", tool_read_file,
@@ -584,6 +759,8 @@ def describe_action(name: str, arguments: dict[str, Any]) -> str:
         return f"install {tk.normalize_package(str(a.get('package') or ''))}"
     if name == "remove_software":
         return f"remove {tk.normalize_package(str(a.get('package') or ''))}"
+    if name == "batch_rename":
+        return f"rename matching files in {a.get('path')} (undoable)"
     if name == "delete_file":
         return f"delete {a.get('path')} (it goes to the trash, so it can be restored)"
     if name == "improve_self":

@@ -428,7 +428,9 @@ def handle_native_chat(
         if agent is None:
             from sios.agent import Agent, never_confirm
 
-            agent = Agent(confirm=confirm_fn or never_confirm)
+            agent = Agent(confirm=confirm_fn or never_confirm, base_dir=base)
+        elif hasattr(agent, "base_dir") and getattr(agent, "base_dir", None) is None:
+            agent.base_dir = base
         turn = agent.handle(raw)
         tools_used = list(getattr(turn, "tools_used", []) or [])
         reply_text = str(getattr(turn, "reply", turn) or "").strip()

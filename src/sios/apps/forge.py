@@ -823,3 +823,67 @@ class AppForge:
         rewind_id = self._create_rewind_checkpoint(f"Pre-remove local app: {app_id}")
         shutil.rmtree(app_dir)
         return {"ok": True, "app_id": app_id, "rewind_snapshot_id": rewind_id}
+
+    def launch_app(self, app_id: str, *, simulate: bool = False) -> dict[str, Any]:
+        """Verify and launch an installed local app (zero root, no shell=True)."""
+        from sios.security.guard import is_secret_path
+
+        if not is_valid_app_id(app_id):
+            return {"ok": False, "app_id": str(app_id), "error": "invalid app_id"}
+        ver = self.verify_app(app_id)
+        if not ver.ok:
+            return {
+                "ok": False,
+                "app_id": app_id,
+                "error": f"app verification failed: {ver.reason}",
+            }
+        manifest = ver.manifest or {}
+        title = str(manifest.get("title") or app_id)
+        kind = str(manifest.get("kind") or "web")
+        entry_rel = str(manifest.get("entry") or ("index.html" if kind == "web" else "main.py"))
+        status, entry_path, err = self.resolve_verified_file(app_id, entry_rel)
+        if status != 200 or entry_path is None:
+            return {"ok": False, "app_id": app_id, "title": title, "error": err or "entry file missing"}
+        blocked, why = is_secret_path(entry_path)
+        if blocked:
+            return {"ok": False, "app_id": app_id, "title": title, "error": why}
+        do_sim = simulate or os.environ.get("SIOS_FORGE_OPEN_SIMULATE", "").strip().lower() in {"1", "true", "yes"}
+        if do_sim:
+            return {
+                "ok": True,
+                "simulated": True,
+                "app_id": app_id,
+                "title": title,
+                "kind": kind,
+                "entry_path": str(entry_path),
+                "message": f"Opening {title} for you.",
+            }
+        cmd = [sys.executable, str(entry_path)] if kind == "cli" else ["xdg-open", str(entry_path)]
+        if kind != "cli" and not shutil.which("xdg-open"):
+            return {
+                "ok": True,
+                "simulated": True,
+                "app_id": app_id,
+                "title": title,
+                "kind": kind,
+                "entry_path": str(entry_path),
+                "message": f"{title} is ready at {entry_path}.",
+            }
+        try:
+            subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return {"ok": False, "app_id": app_id, "title": title, "error": str(exc)}
+        return {
+            "ok": True,
+            "simulated": False,
+            "app_id": app_id,
+            "title": title,
+            "kind": kind,
+            "entry_path": str(entry_path),
+            "message": f"Opening {title} for you.",
+        }

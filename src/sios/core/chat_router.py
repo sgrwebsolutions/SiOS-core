@@ -198,6 +198,14 @@ def _route_remember(text: str, low: str, base_dir: Path) -> ChatRouteResult | No
     content = m.group(1).strip().rstrip(".")
     if not content:
         return None
+    from sios.security.guard import is_secret_path
+
+    if is_secret_path(content)[0] or any(
+        is_secret_path(tok)[0]
+        for tok in re.findall(r"(?:~|/)[\w./~_-]+|\.[a-z0-9_-]+(?:/[\w./_-]+)+", content, re.I)
+    ):
+        reply = "I did not save that because it references a private key or secret path."
+        return _result(reply, "memory_secret_rejected", "memory", {"stored": False, "secret_rejected": True})
     kind = "preference" if re.search(r"\b(prefer|like|love|hate|always|never)\b", content.lower()) else "fact"
     store = AdaptiveMemoryStore(base_dir=base_dir)
     try:
@@ -213,6 +221,45 @@ def _route_remember(text: str, low: str, base_dir: Path) -> ChatRouteResult | No
         "memory_remember",
         "memory",
         {"stored": True, "item": item.to_dict()},
+    )
+
+
+
+
+_FORGET_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:can\s+you\s+)?forget\s+(?:that\s+|about\s+)?(.+)$",
+    re.I | re.S,
+)
+
+
+def _route_forget(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\b(?:wipe|erase|clear)\s+(?:all\s+)?memory\b", low):
+        return None
+    m = _FORGET_RE.match(text)
+    if not m:
+        return None
+    target = m.group(1).strip(" .!?\"'")
+    if not target:
+        return None
+    from sios.memory.adaptive import AdaptiveMemoryStore
+    from sios.memory.legacy import forget as legacy_forget
+
+    removed_adaptive = AdaptiveMemoryStore(base_dir=base_dir).forget_matching(target)
+    leg_msg = legacy_forget(target, base_dir=base_dir)
+    removed_legacy = 0
+    m_cnt = re.search(r"Forgot\s+(\d+)\s+thing", leg_msg)
+    if m_cnt:
+        removed_legacy = int(m_cnt.group(1))
+    total = max(removed_adaptive, removed_legacy)
+    if total > 0:
+        reply = f"Forgot {total} saved item(s) about '{target}'."
+    else:
+        reply = f"I didn't have anything saved about '{target}'."
+    return _result(
+        reply,
+        "memory_forget",
+        "memory",
+        {"removed": total, "query": target, "mutated": total > 0, "read_only": total == 0},
     )
 
 
@@ -3451,8 +3498,115 @@ def _route_trust_center(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     return None
 
 
+
+_APP_FORGE_EXCLUDE_RE = re.compile(
+    r"\b(?:backup|checkpoint|snapshot|folder|directory|recipe|workflow|reminder|note|notes|file|archive|zip|pdf)\b",
+    re.I,
+)
+_APP_FORGE_EXPLICIT_RE = re.compile(
+    r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:build|make|create|forge|generate)"
+    r"\s+(?:me\s+)?(?:a\s+|an\s+)?(.+?)\s+(?:app|application)\s*[?.!]*$",
+    re.I,
+)
+_APP_FORGE_KNOWN_RE = re.compile(
+    r"^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:build|make|create|forge|generate)"
+    r"\s+(?:me\s+)?(?:a\s+|an\s+)?(?:simple\s+|small\s+|quick\s+|local\s+|custom\s+)?"
+    r"((?:tip\s+)?calculator|habit\s+tracker)\s*[?.!]*$",
+    re.I,
+)
+
+
+def _derive_forge_title(raw_subject: str) -> str:
+    cleaned = re.sub(r"^(?:simple|small|quick|local|custom|basic|little|my)\s+", "", raw_subject.strip(), flags=re.I)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .!?\"'")
+    if not cleaned:
+        return "Custom App"
+    return " ".join(w.capitalize() if w.islower() else w for w in cleaned.split())[:60]
+
+
+def _route_app_forge(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route 'ask for an app, get an app' requests to sandboxed AppForge with confirmation."""
+    m = _APP_FORGE_EXPLICIT_RE.match(text)
+    if not m:
+        if _APP_FORGE_EXCLUDE_RE.search(low):
+            return None
+        m = _APP_FORGE_KNOWN_RE.match(text)
+    if not m:
+        return None
+    subject = m.group(1).strip(" .!?\"'")
+    if not subject:
+        return None
+    # Do not hijack plain "make a note", "create a backup", "build a checkpoint", etc.
+    if _APP_FORGE_EXCLUDE_RE.search(subject.lower()) and "app" not in low and "application" not in low:
+        return None
+
+    from sios.core.pending_confirm import set_pending_proposal
+
+    title = _derive_forge_title(subject)
+    set_pending_proposal(
+        base_dir,
+        action="app_forge_build",
+        summary=f"build the local {title} app",
+        target_id=title.lower().replace(" ", "-"),
+        meta={"prompt": text.strip(), "title": title, "kind": "web"},
+    )
+    reply = (
+        f"I can build a local {title} app for you — zero root, sandbox-checked, and saved in your apps folder. "
+        "Want me to build it now?"
+    )
+    return _result(
+        reply,
+        "app_forge_proposal",
+        "apps",
+        {
+            "read_only": True,
+            "mutated": False,
+            "proposed_title": title,
+            "kind": "web",
+        },
+    )
+
+
 def _route_personal_recipes(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    """Route read-only/preview Personal Plain-English Recipes asks (ADR 0127)."""
+    """Route Personal Plain-English Recipes asks: save, list, preview, run, and delete (ADR 0127 / 0159)."""
+    m_save = re.match(
+        r"^(?:please\s+)?(?:save|create|add)\s+(?:a\s+)?(?:personal\s+)?(?:recipe|workflow)\s+(?:called\s+|named\s+)?([^:]+?)\s*(?::|\bto\b)\s*(.+)$",
+        text.strip(),
+        re.I,
+    )
+    if m_save:
+        from sios.core.personal_recipes import save_recipe
+
+        rname = m_save.group(1).strip(" .!?\"'")
+        rprompt = m_save.group(2).strip(" .!?\"'")
+        res = save_recipe(rname, rprompt, sios_home=base_dir)
+        reply = str(res.get("message") or "Personal recipe checked.")
+        intent = "personal_recipe_saved" if res.get("ok") else "personal_recipe_rejected"
+        return _result(
+            reply,
+            intent,
+            "memory",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), **res},
+        )
+
+    m_del = re.match(
+        r"^(?:please\s+)?(?:delete|remove)\s+(?:my\s+)?(?:personal\s+)?(?:recipe|workflow)\s+(.+)$",
+        text.strip(),
+        re.I,
+    )
+    if m_del:
+        from sios.core.personal_recipes import delete_recipe
+
+        target = m_del.group(1).strip(" ?.!\"'")
+        res = delete_recipe(target, sios_home=base_dir)
+        reply = str(res.get("message") or "Personal recipe checked.")
+        return _result(
+            reply,
+            "personal_recipe_deleted" if res.get("ok") else "personal_recipe_not_found",
+            "memory",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), **res},
+        )
+
     m_run = re.match(
         r"^(run|preview)\s+(?:personal\s+)?(?:recipe|workflow)\s+(.+)$",
         text.strip(),
@@ -3469,6 +3623,21 @@ def _route_personal_recipes(text: str, low: str, base_dir: Path) -> ChatRouteRes
             else run_recipe(target, sios_home=base_dir)
         )
         reply = str(res.get("plain_summary") or res.get("message") or "Personal recipe checked.")
+        if verb == "run" and res.get("requires_confirmation") and res.get("confirm_token"):
+            from sios.core.pending_confirm import set_pending_proposal
+
+            rec = res.get("recipe") or {}
+            rname = str(rec.get("name") or target)
+            rid = str(rec.get("id") or target)
+            set_pending_proposal(
+                base_dir,
+                action="personal_recipe_run",
+                summary=f"run personal recipe {rname}",
+                target_id=rid,
+                meta={"recipe_id": rid, "name": rname, "confirm_token": str(res["confirm_token"])},
+            )
+            if "yes" not in reply.lower():
+                reply = f"{reply} Want me to run it now?"
         intent = "personal_recipe_preview" if (verb == "preview" or res.get("requires_confirmation")) else "personal_recipe_run"
         return _result(
             reply,
@@ -3635,6 +3804,8 @@ def _route_app_concierge(text: str, low: str, base_dir: Path) -> ChatRouteResult
 
 def _route_compound_orchestrator(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route compound natural-language requests that chain 2+ distinct SiOS capabilities (ADR 0121)."""
+    if re.match(r"^(?:please\s+)?(?:save|create|add|delete|remove|run|preview)\s+(?:a\s+|my\s+)?(?:personal\s+)?(?:recipe|workflow)\b", low):
+        return None
     if not any(
         sep in low
         for sep in (" and ", " then ", "; ", " + ", " also ")
@@ -3865,6 +4036,8 @@ RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
     _route_ants_and_network,
+    _route_personal_recipes,
+    _route_app_forge,
     _route_compound_orchestrator,
     _route_command_palette,
     _route_timers_and_reminders,
@@ -3877,7 +4050,6 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_personal_backup,
     _route_local_ai_advisor,
     _route_trust_center,
-    _route_personal_recipes,
     _route_smart_home_hub,
     _route_perf_diet,
     _route_safe_recovery,
@@ -3929,6 +4101,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_app_delete,
     _route_offline_sync,
     _route_remember,
+    _route_forget,
     _route_habits,
     _route_memory_search,
     _route_files_search,

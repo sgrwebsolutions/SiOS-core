@@ -16,10 +16,15 @@ CORE = {"undo", "remember"}
 
 GROUPS: dict[str, tuple[set[str], str]] = {
     "files": (
-        {"list_dir", "find_files", "read_file", "file_info", "write_file", "make_folder", "move_file",
-         "copy_file", "delete_file", "organize_folder", "disk_usage", "recent_changes"},
-        r"\b(file|files|folder|folders|directory|fichier|dossier|файл|папк|document|read|list|find|search for|"
-        r"move|rename|copy|delete|remove|organize|sort|tidy|write|save|create|trash|disk|space|storage)\b",
+        {"list_dir", "find_files", "count_files", "read_file", "file_info", "write_file", "make_folder",
+         "move_file", "batch_rename", "copy_file", "delete_file", "organize_folder", "disk_usage", "recent_changes"},
+        r"(?:~/|\b(file|files|folder|folders|directory|fichier|dossier|файл|папк|document|documents|downloads|"
+        r"read|summarize|summary|count|pdfs?|txt|list|find|search for|largest|biggest|"
+        r"move|rename|copy|delete|remove|organize|sort|tidy|write|save|create|trash|disk|space|storage)\b)",
+    ),
+    "recipes": (
+        {"personal_recipe"},
+        r"\b(recipe|recipes|workflow|workflows)\b",
     ),
     "system": (
         {"hardware_info", "system_info", "disk_usage", "list_installed", "comfort_status", "hive_control"},

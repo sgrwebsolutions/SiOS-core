@@ -315,6 +315,57 @@ def list_recipes(sios_home: Path | str | None = None) -> dict[str, Any]:
     }
 
 
+
+_RECIPE_FORBIDDEN_RE = re.compile(
+    r"(?:"
+    r"\bsudo\b|\beval\s*\(|\bexec\s*\(|\brm\s+-[a-z]*r[a-z]*f|\bmkfs\b|\bdd\s+if="
+    r"|protected_manifest\.json|src/sios/|/etc/shadow|/etc/passwd|/boot/|/usr/|/sys/|/proc/"
+    r"|\$\(|\x60[^\x60]+\x60|\|\s*(?:sh|bash|zsh)\b"
+    r")",
+    re.I,
+)
+
+
+def validate_recipe_safety(name: str, prompt: str) -> tuple[bool, str]:
+    """Reject any personal recipe that targets protected core files, secret paths, or unsafe shell ops."""
+    combined = f"{name or ''} {prompt or ''}".strip()
+    if _RECIPE_FORBIDDEN_RE.search(combined):
+        return (
+            False,
+            "That recipe was blocked because personal recipes cannot touch protected core files, system paths, or privileged commands.",
+        )
+    try:
+        from sios.memory.adaptive import contains_secret
+
+        has_sec, reason = contains_secret(combined)
+        if has_sec:
+            return False, f"That recipe was blocked because it contains sensitive data ({reason})."
+    except ImportError:
+        pass
+    try:
+        from sios.security.guard import is_secret_path
+
+        if is_secret_path(prompt or "")[0]:
+            return False, "That recipe was blocked because personal recipes cannot access private key or secret paths."
+        for tok in re.findall(r"(?:~|/)[\w./~_-]+|\.[a-z0-9_-]+(?:/[\w./_-]+)+", combined, re.I):
+            blocked, _why = is_secret_path(tok)
+            if blocked:
+                return False, "That recipe was blocked because personal recipes cannot access private key or secret paths."
+            try:
+                from sios.protected import agent_may_write, is_system_protected
+
+                p = Path(tok).expanduser()
+                if is_system_protected(p):
+                    return False, "That recipe was blocked because it references a protected system path."
+                allowed, _why_w = agent_may_write(p)
+                if not allowed:
+                    return False, "That recipe was blocked because personal recipes cannot modify protected core files."
+            except ImportError:
+                pass
+    except ImportError:
+        pass
+    return True, "ok"
+
 def save_recipe(
     name: str,
     prompt: str,
@@ -330,6 +381,15 @@ def save_recipe(
         return {"ok": False, "error": "empty_name", "message": "Please provide a recipe name."}
     if not clean_prompt:
         return {"ok": False, "error": "empty_prompt", "message": "Please provide a plain-English prompt."}
+
+    safe_ok, safe_msg = validate_recipe_safety(clean_name, clean_prompt)
+    if not safe_ok:
+        return {
+            "ok": False,
+            "error": "unsafe_recipe",
+            "safety_rejected": True,
+            "message": safe_msg,
+        }
 
     rid = _slugify(clean_name)
     if rid in _BUILTIN_BY_ID or clean_name.lower() in _BUILTIN_NAMES_LOWER:
@@ -470,6 +530,17 @@ def preview_recipe(
             "ok": False,
             "error": "recipe_not_found",
             "message": f"Recipe '{_scrub_text(recipe_id_or_name, max_len=64)}' not found.",
+        }
+
+    safe_ok, safe_msg = validate_recipe_safety(str(recipe.get("name") or ""), str(recipe.get("prompt") or ""))
+    if not safe_ok:
+        return {
+            "ok": False,
+            "error": "unsafe_recipe",
+            "safety_rejected": True,
+            "executed": False,
+            "mutated": False,
+            "message": safe_msg,
         }
 
     plan = _plan_prompt(recipe["prompt"], sios_home=root, home_dir=home_dir)

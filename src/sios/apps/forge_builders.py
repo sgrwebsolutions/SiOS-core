@@ -119,7 +119,7 @@ def detect_app_archetype(prompt: str) -> str:
         return "pomodoro"
     if any(k in low for k in ("markdown", "note", "notes", "journal", "diary", "memo", "wiki")):
         return "notes"
-    if any(k in low for k in ("convert", "converter", "unit", "currency", "calc", "calculator", "celsius", "miles")):
+    if any(k in low for k in ("convert", "converter", "unit", "currency", "calc", "calculator", "tip", "bill", "split", "celsius", "miles")):
         return "calculator"
     if any(k in low for k in ("habit", "task", "todo", "to-do", "checklist", "tracker", "streak", "chore")):
         return "tracker"
@@ -340,7 +340,65 @@ def _build_notes(title: str, prompt: str) -> dict[str, str]:
     return {"index.html": _wrap_html(title, prompt or "Offline markdown notes with local search", body, js)}
 
 
+def _build_tip_calculator(title: str, prompt: str) -> dict[str, str]:
+    body = """
+    <div class="card">
+      <div class="row" style="gap:10px;flex-wrap:wrap;">
+        <label class="muted" for="billInput">Bill ($):</label>
+        <input id="billInput" type="number" step="0.01" min="0" value="48.00" style="width:120px;">
+        <label class="muted" for="tipPct">Tip (%):</label>
+        <input id="tipPct" type="number" step="1" min="0" max="100" value="18" style="width:80px;">
+        <label class="muted" for="splitCount">People:</label>
+        <input id="splitCount" type="number" step="1" min="1" max="50" value="2" style="width:70px;">
+      </div>
+      <div class="row" style="margin-top:12px;gap:8px;">
+        <button type="button" class="secondary tipPreset" data-pct="10">10%</button>
+        <button type="button" class="secondary tipPreset" data-pct="15">15%</button>
+        <button type="button" class="secondary tipPreset" data-pct="18">18%</button>
+        <button type="button" class="secondary tipPreset" data-pct="20">20%</button>
+        <button type="button" class="secondary tipPreset" data-pct="25">25%</button>
+      </div>
+      <div style="margin-top:16px;font-size:1.45rem;font-weight:700;" id="tipSummary">Tip: $8.64 | Total: $56.64</div>
+      <div class="muted" style="margin-top:6px;font-size:1rem;" id="perPerson">Per person: $28.32</div>
+    </div>
+    """
+    js = r"""
+    (function() {
+      const billEl = document.getElementById("billInput");
+      const tipEl = document.getElementById("tipPct");
+      const splitEl = document.getElementById("splitCount");
+      const sumEl = document.getElementById("tipSummary");
+      const ppEl = document.getElementById("perPerson");
+
+      function compute() {
+        const bill = Math.max(0, Number(billEl.value) || 0);
+        const pct = Math.max(0, Math.min(200, Number(tipEl.value) || 0));
+        const people = Math.max(1, Math.round(Number(splitEl.value) || 1));
+        const tip = bill * (pct / 100);
+        const total = bill + tip;
+        const each = total / people;
+        sumEl.textContent = "Tip: $" + tip.toFixed(2) + " | Total: $" + total.toFixed(2);
+        ppEl.textContent = people > 1 ? ("Per person (" + people + "): $" + each.toFixed(2)) : ("Total for 1 person: $" + total.toFixed(2));
+      }
+
+      document.querySelectorAll(".tipPreset").forEach(function(btn) {
+        btn.addEventListener("click", function() {
+          tipEl.value = btn.getAttribute("data-pct") || "18";
+          compute();
+        });
+      });
+      billEl.addEventListener("input", compute);
+      tipEl.addEventListener("input", compute);
+      splitEl.addEventListener("input", compute);
+      compute();
+    })();
+    """
+    return {"index.html": _wrap_html(title, prompt or "Offline tip and bill-split calculator", body, js)}
+
+
 def _build_calculator(title: str, prompt: str) -> dict[str, str]:
+    if any(k in (prompt or "").lower() for k in ("tip", "bill split", "gratuity")):
+        return _build_tip_calculator(title, prompt)
     body = """
     <div class="card">
       <div class="row">

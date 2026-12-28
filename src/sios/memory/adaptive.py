@@ -511,14 +511,61 @@ class AdaptiveMemoryStore:
             "db_bytes": int(db_bytes),
         }
 
+    @staticmethod
+    def _contains_secret_path(text: str) -> bool:
+        try:
+            from sios.security.guard import is_secret_path
+        except ImportError:
+            return False
+        if is_secret_path(text)[0]:
+            return True
+        for tok in re.findall(r"(?:~|/)[\w./~_-]+|\.[a-z0-9_-]+(?:/[\w./_-]+)+", text, re.I):
+            if is_secret_path(tok)[0]:
+                return True
+        return False
+
+    def forget_matching(self, query: str) -> int:
+        """Delete adaptive memory items matching a natural-language query."""
+        raw = (query or "").strip()
+        cleaned = re.sub(r"^(?:that|about|to)\s+", "", raw, flags=re.I).strip(" .!?\"'")
+        needle = cleaned.lower()
+        if not needle:
+            return 0
+        matched_ids: list[str] = []
+        seen: set[str] = set()
+        for item in self.list_items(limit=250):
+            hay = " ".join([item.title, item.content, item.key, " ".join(item.tags)]).lower()
+            if needle in hay or hay.strip() == needle:
+                if item.id not in seen:
+                    seen.add(item.id)
+                    matched_ids.append(item.id)
+        if not matched_ids:
+            for item in self.search(cleaned, limit=25):
+                if item.id not in seen:
+                    seen.add(item.id)
+                    matched_ids.append(item.id)
+        removed = 0
+        for mid in matched_ids:
+            if self.delete_item(mid):
+                removed += 1
+        return removed
+
     def context_summary(self, max_chars: int = 600) -> str:
-        """Compact read-only summary for Agent._context()."""
-        items = self.list_items(limit=12)
+        """Compact read-only summary for Agent._context() without secret-path leakage."""
+        items = [
+            i for i in self.list_items(limit=20)
+            if not contains_secret(i.content)[0]
+            and not self._contains_secret_path(i.content)
+            and not self._contains_secret_path(i.title)
+        ]
         habits = HabitLearner(self).detect(min_occurrences=3)[:3]
         parts: list[str] = []
-        prefs = [f"{i.key or i.title} = {i.content}" for i in items if i.kind == "preference"][:6]
+        prefs = [i.content for i in items if i.kind == "preference"][:6]
         if prefs:
             parts.append("Adaptive preferences: " + "; ".join(prefs))
+        facts = [i.content for i in items if i.kind == "fact"][:6]
+        if facts:
+            parts.append("Remembered facts: " + "; ".join(facts))
         wfs = [f"{i.title}: {i.content}" for i in items if i.kind in ("workflow", "shortcut")][:4]
         if wfs:
             parts.append("Learned workflows: " + "; ".join(wfs))
