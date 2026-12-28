@@ -797,6 +797,19 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-power-startup-box"><p class="cc-empty">Open Health &amp; Activity or click Check Now for a power and thermal summary.</p></div>
       </div>
 
+      <div class="cc-section" id="cc-hardware-preflight-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Real-Hardware &amp; Dual-Boot Pre-Flight</h3>
+          <div class="cc-actions-row">
+            <span class="badge" id="cc-hardware-preflight-verdict">Not checked</span>
+            <button type="button" id="cc-hardware-preflight-btn" class="mini-btn">Run hardware check</button>
+          </div>
+        </div>
+        <p class="cc-meta" id="cc-hardware-preflight-summary">100% read-only, zero-sudo check of CPU architecture, UEFI/Secure Boot, Windows/BitLocker dual-boot safety, battery, disk space, and Wi-Fi/GPU/audio/Bluetooth readiness.</p>
+        <div id="cc-hardware-preflight-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-hardware-preflight-list" class="cc-list"><p class="cc-empty">Click Run hardware check to see if this PC is ready for SiOS.</p></div>
+      </div>
+
       <div class="cc-section" id="cc-self-repair-card">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Self-Repair &amp; Recovery</h3>

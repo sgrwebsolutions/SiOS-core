@@ -1407,6 +1407,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_personal_backup_get(path)
             or self._handle_self_repair_get(path)
             or self._handle_voice_comfort_get(path)
+            or self._handle_hardware_preflight_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1678,6 +1679,15 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             status, payload = post_palette_pick_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_hardware_preflight_get(self, path: str) -> bool:
+        if path == "/api/hardware/preflight":
+            from sios.core.hardware_preflight import run_hardware_preflight
+
+            payload = run_hardware_preflight()
+            self._send_json(200, payload)
             return True
         return False
 

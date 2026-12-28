@@ -43,6 +43,15 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios comfort --brief",
     },
     {
+        "id": "hardware_preflight",
+        "label": "Real-Hardware & Dual-Boot Pre-Flight Check",
+        "category": "health",
+        "mode": "read_only",
+        "description": "Read-only, zero-sudo check of CPU architecture, UEFI/Secure Boot, Windows/BitLocker dual-boot safety, battery, disk space, and Wi-Fi/GPU/audio/Bluetooth readiness.",
+        "example": "will SiOS work on my laptop",
+        "cli_hint": "sios preflight",
+    },
+    {
         "id": "self_repair",
         "label": "Safe Local Self-Repair & Recovery Engine",
         "category": "health",
@@ -315,6 +324,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "voice_comfort",
         re.compile(
             r"\b(?:read\s+my\s+daily\s+brief|spoken\s+(?:daily\s+)?brief|voice\s+comfort|comfort\s+profile|accessibility\s+settings|make\s+text\s+bigger|reduced\s+motion|high\s+contrast)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "hardware_preflight",
+        re.compile(
+            r"\b(?:hardware\s+pre[\s-]?flight|sios\s+preflight|will\s+sios\s+work\s+on\s+my\s+(?:laptop|pc|computer|mac)|can\s+i\s+dual[\s-]?boot|dual[\s-]?boot\s+with\s+windows|check\s+my\s+hardware\s+before\s+installing|is\s+my\s+(?:pc|laptop|computer)\s+ready\s+for\s+sios|can\s+my\s+(?:laptop|pc|computer)\s+run\s+sios)\b",
             re.IGNORECASE,
         ),
     ),
@@ -750,6 +766,12 @@ def _run_readonly_capability(
 
     if cap_id == "voice_comfort":
         return _run_voice_comfort_step(clause, base)
+
+    if cap_id == "hardware_preflight":
+        from sios.core.hardware_preflight import run_hardware_preflight
+
+        data = run_hardware_preflight()
+        return str(data.get("plain_summary") or "Hardware pre-flight complete."), data
 
     if cap_id == "self_repair":
         from sios.core.self_repair import diagnose_self_repair, preview_safe_repairs

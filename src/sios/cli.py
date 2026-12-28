@@ -2275,6 +2275,21 @@ def cmd_undo(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_preflight(args: argparse.Namespace) -> int:
+    from sios.core.hardware_preflight import run_hardware_preflight
+
+    res = run_hardware_preflight()
+    if bool(getattr(args, "json", False)):
+        _print(json.dumps(res, indent=2))
+        return 0
+    _print(str(res.get("plain_summary") or ""))
+    _print(f"Verdict: {res.get('verdict')} | Recommended mode: {res.get('recommended_install_mode')}")
+    for chk in res.get("checks") or []:
+        tag = str(chk.get("status") or "ok").upper()
+        _print(f"  [{tag}] {chk.get('title')}: {chk.get('summary')}")
+    return 0
+
+
 def cmd_changes(args: argparse.Namespace) -> int:
     from sios.journal import format_recent
 
@@ -3319,6 +3334,13 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_undo.add_argument("--confirm", default="", help="Single-use confirmation token from sios undo preview")
     p_undo.add_argument("--json", action="store_true", help="Output structured JSON")
     p_undo.set_defaults(func=cmd_undo)
+
+    p_preflight = sub.add_parser(
+        "preflight",
+        help="Check if your PC or laptop is ready to try, dual-boot, or install SiOS (read-only, zero sudo)",
+    )
+    p_preflight.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_preflight.set_defaults(func=cmd_preflight)
 
     p_changes = sub.add_parser("changes", help="List recent changes SiOS made")
     p_changes.add_argument("--limit", type=int, default=10)

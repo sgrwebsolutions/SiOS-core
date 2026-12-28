@@ -2325,6 +2325,27 @@ def _route_voice_comfort(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return None
 
 
+def _route_hardware_preflight(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(
+        r"\b(?:hardware\s+pre[\s-]?flight|sios\s+preflight|will\s+sios\s+work\s+on\s+my\s+(?:laptop|pc|computer|mac)|can\s+i\s+dual[\s-]?boot|dual[\s-]?boot\s+with\s+windows|check\s+my\s+hardware\s+before\s+installing|is\s+my\s+(?:pc|laptop|computer)\s+ready\s+for\s+sios|can\s+my\s+(?:laptop|pc|computer)\s+run\s+sios)\b",
+        low,
+    ):
+        from sios.core.hardware_preflight import run_hardware_preflight
+
+        data = run_hardware_preflight()
+        return _result(
+            str(data.get("plain_summary") or "Hardware pre-flight complete."),
+            "hardware_preflight",
+            "health",
+            {
+                "read_only": True,
+                "mutated": False,
+                "preflight": data,
+            },
+        )
+    return None
+
+
 def _route_self_repair(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(r"\b(?:ants|hive)\b", low):
         return None
@@ -2718,6 +2739,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_compound_orchestrator,
     _route_command_palette,
     _route_voice_comfort,
+    _route_hardware_preflight,
     _route_self_repair,
     _route_personal_backup,
     _route_local_ai_advisor,
@@ -2856,6 +2878,7 @@ def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
         "live_explainer": "health",
         "power_startup": "health",
         "os_checkup": "health",
+        "hardware_preflight": "health",
         "self_repair": "health",
         "storage_cleanup": "files",
         "duplicate_scan": "files",

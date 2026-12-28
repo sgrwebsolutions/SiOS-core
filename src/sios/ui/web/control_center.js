@@ -10710,5 +10710,54 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // Lazy Real-Hardware & Dual-Boot Pre-Flight card (ADR 0138 — fetches ONLY on explicit click)
+  const renderHardwarePreflight = (data) => {
+    const verdictEl = $("cc-hardware-preflight-verdict");
+    const summaryEl = $("cc-hardware-preflight-summary");
+    const listEl = $("cc-hardware-preflight-list");
+    if (!data || !listEl) return;
+    const verdict = String(data.verdict || "ready");
+    const verdictLabel = verdict === "ready" ? "Ready" : verdict === "not_supported" ? "Not supported" : "Ready with notes";
+    if (verdictEl) {
+      verdictEl.textContent = verdictLabel;
+      verdictEl.className = "badge " + (verdict === "ready" ? "on" : "off");
+    }
+    if (summaryEl && data.plain_summary) {
+      summaryEl.textContent = String(data.plain_summary);
+    }
+    listEl.textContent = "";
+    const checks = Array.isArray(data.checks) ? data.checks : [];
+    for (const chk of checks) {
+      const row = el("div", "cc-list-card");
+      const head = el("div", "cc-section-head");
+      const title = el("strong", "", String(chk.title || chk.id || "Check"));
+      const st = String(chk.status || "ok");
+      const badge = el("span", "badge " + (st === "ok" ? "on" : "off"), st === "ok" ? "OK" : st === "unsupported" ? "Unsupported" : "Note");
+      head.appendChild(title);
+      head.appendChild(badge);
+      const msg = el("p", "cc-meta", String(chk.summary || ""));
+      row.appendChild(head);
+      row.appendChild(msg);
+      listEl.appendChild(row);
+    }
+  };
+
+  const runHardwarePreflightCheck = async () => {
+    if (!$("cc-hardware-preflight-card")) return;
+    showStatus("cc-hardware-preflight-status", "Checking hardware and dual-boot readiness...", false);
+    try {
+      const data = await fetchJson("/api/hardware/preflight");
+      renderHardwarePreflight(data);
+      showStatus("cc-hardware-preflight-status", String((data && data.plain_summary) || "Hardware check complete."), false);
+    } catch (err) {
+      showStatus("cc-hardware-preflight-status", "Hardware check failed: " + String((err && err.message) || err), true);
+    }
+  };
+
+  const hwPreflightBtn = $("cc-hardware-preflight-btn");
+  if (hwPreflightBtn) {
+    hwPreflightBtn.addEventListener("click", () => { runHardwarePreflightCheck(); });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();
