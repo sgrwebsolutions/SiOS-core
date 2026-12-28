@@ -47,6 +47,7 @@ MAX_UNDO_HISTORY = 50
 
 VALID_TEXT_SIZES: tuple[str, ...] = ("normal", "large", "extra_large")
 VALID_VOICE_SPEEDS: tuple[str, ...] = ("slower", "normal", "faster")
+VALID_VOICE_GENDERS: tuple[str, ...] = ("male", "female")
 
 LOCAL_DEFAULTS: dict[str, Any] = {
     "text_size": "normal",
@@ -56,6 +57,7 @@ LOCAL_DEFAULTS: dict[str, Any] = {
     "quiet_mode": False,
     "voice_muted": False,
     "voice_speed": "normal",
+    "voice_gender": "male",
 }
 
 ALL_SETTING_KEYS: tuple[str, ...] = (
@@ -66,6 +68,7 @@ ALL_SETTING_KEYS: tuple[str, ...] = (
     "quiet_mode",
     "voice_muted",
     "voice_speed",
+    "voice_gender",
     "interface_mode",
     "power_profile",
 )
@@ -82,6 +85,11 @@ VOICE_SPEED_LABELS: dict[str, str] = {
     "faster": "Faster",
 }
 
+VOICE_GENDER_LABELS: dict[str, str] = {
+    "male": "Calm Male",
+    "female": "Warm Female",
+}
+
 SETTING_DISPLAY_NAMES: dict[str, str] = {
     "text_size": "Text size",
     "high_contrast": "High contrast",
@@ -90,6 +98,7 @@ SETTING_DISPLAY_NAMES: dict[str, str] = {
     "quiet_mode": "Quiet mode",
     "voice_muted": "Voice replies",
     "voice_speed": "Voice speed",
+    "voice_gender": "Voice",
     "interface_mode": "Interface mode",
     "power_profile": "Power profile",
 }
@@ -137,6 +146,8 @@ def _read_local_settings(base_dir: Path | str | None = None) -> dict[str, Any]:
                     data["voice_muted"] = raw["voice_muted"]
                 if raw.get("voice_speed") in VALID_VOICE_SPEEDS:
                     data["voice_speed"] = str(raw["voice_speed"])
+                if raw.get("voice_gender") in VALID_VOICE_GENDERS:
+                    data["voice_gender"] = str(raw["voice_gender"])
         except (OSError, ValueError, TypeError):
             pass
     return data
@@ -214,6 +225,23 @@ def validate_setting(key: str, value: Any) -> tuple[str, Any]:
             raise ValueError("voice_speed must be one of: slower, normal, faster.")
         return norm_key, resolved
 
+    if norm_key == "voice_gender":
+        raw = str(value or "").strip().lower()
+        aliases = {
+            "male": "male",
+            "calm male": "male",
+            "calm_male": "male",
+            "man": "male",
+            "female": "female",
+            "warm female": "female",
+            "warm_female": "female",
+            "woman": "female",
+        }
+        resolved = aliases.get(raw)
+        if resolved not in VALID_VOICE_GENDERS:
+            raise ValueError("voice_gender must be one of: male, female.")
+        return norm_key, resolved
+
     if norm_key == "interface_mode":
         return norm_key, normalize_interface_mode(str(value or ""))
 
@@ -228,6 +256,8 @@ def _format_value_human(key: str, value: Any) -> str:
         return TEXT_SIZE_LABELS.get(str(value), str(value))
     if key == "voice_speed":
         return VOICE_SPEED_LABELS.get(str(value), str(value))
+    if key == "voice_gender":
+        return VOICE_GENDER_LABELS.get(str(value), str(value))
     if key == "voice_muted":
         return "muted" if value else "on"
     if key in ("high_contrast", "warm_screen", "dark_mode", "quiet_mode"):
@@ -254,6 +284,8 @@ def _describe_change(key: str, value: Any) -> str:
         return "Voice replies are now muted." if value else "Voice replies are now unmuted."
     if key == "voice_speed":
         return f"Voice speed is now {VOICE_SPEED_LABELS.get(str(value), str(value)).lower()}."
+    if key == "voice_gender":
+        return f"Switched to the {VOICE_GENDER_LABELS.get(str(value), str(value))} voice."
     if key == "interface_mode":
         return f"Interface mode is now {str(value).capitalize()}."
     if key == "power_profile":
@@ -273,6 +305,7 @@ def _snapshot_all(base_dir: Path | str | None = None) -> dict[str, Any]:
         "quiet_mode": local["quiet_mode"],
         "voice_muted": local["voice_muted"],
         "voice_speed": local["voice_speed"],
+        "voice_gender": local["voice_gender"],
         "interface_mode": str(mode_state.get("mode") or "talk"),
         "power_profile": str(tune_state.get("profile") or "balanced"),
     }
@@ -293,6 +326,7 @@ def get_human_settings(base_dir: Path | str | None = None) -> dict[str, Any]:
         "options": {
             "text_size": list(VALID_TEXT_SIZES),
             "voice_speed": list(VALID_VOICE_SPEEDS),
+            "voice_gender": list(VALID_VOICE_GENDERS),
             "interface_mode": list(VALID_INTERFACE_MODES),
             "power_profile": list(VALID_TUNING_PROFILES),
         },
@@ -374,17 +408,33 @@ def parse_human_setting_request(
         r"\bmute\s+(?:the\s+|your\s+|my\s+|sios\s+)?voice\b"
         r"|\bturn\s+(?:off\s+(?:your\s+)?voice|(?:your\s+)?voice\s+off)\b"
         r"|\bvoice\s+(?:replies\s+)?off\b"
-        r"|\bstop\s+(?:speaking|talking)\b",
+        r"|\bstop\s+(?:speaking|talking)\b"
+        r"|\bbe\s+quiet\b",
         low,
     ):
         return {"action": "apply", "key": "voice_muted", "value": True}
+
+    # Voice gender (Calm Male / Warm Female) — never hijack questions like "what voice is this?"
+    if not re.search(r"\b(?:what|which)\s+voice\b", low):
+        if re.search(
+            r"\b(?:use|switch\s+to|change\s+to|pick|select|set)\s+(?:the\s+)?(?:warm\s+)?female\s+voice\b"
+            r"|^(?:warm\s+)?female\s+voice$",
+            low,
+        ):
+            return {"action": "apply", "key": "voice_gender", "value": "female"}
+        if re.search(
+            r"\b(?:use|switch\s+to|change\s+to|pick|select|set)\s+(?:the\s+)?(?:calm\s+)?male\s+voice\b"
+            r"|^(?:calm\s+)?male\s+voice$",
+            low,
+        ):
+            return {"action": "apply", "key": "voice_gender", "value": "male"}
 
     # Voice speed
     if re.search(r"\bspeak\s+slower\b|\bslower\s+voice\b|\bvoice\s+(?:speed\s+)?slower\b|\btalk\s+slower\b", low):
         return {"action": "apply", "key": "voice_speed", "value": "slower"}
     if re.search(r"\bspeak\s+faster\b|\bfaster\s+voice\b|\bvoice\s+(?:speed\s+)?faster\b|\btalk\s+faster\b", low):
         return {"action": "apply", "key": "voice_speed", "value": "faster"}
-    if re.search(r"\bnormal\s+voice\s+speed\b|\bvoice\s+speed\s+(?:normal|default)\b", low):
+    if re.search(r"\b(?:normal|default|reset)\s+voice\s+speed\b|\bvoice\s+speed\s+(?:normal|default)\b|\b(?:speak|talk)\s+normally\b", low):
         return {"action": "apply", "key": "voice_speed", "value": "normal"}
 
     # Interface mode
@@ -431,7 +481,7 @@ def scale_to_text_size(scale: float) -> str:
 def _sync_unified_stores(changes: dict[str, Any], base_dir: Path | str | None) -> None:
     """Keep config.json (Quick Settings, VoiceSettings) and accessibility.json unified."""
     root = _resolve_root(base_dir)
-    cfg_needs_sync = any(k in changes for k in ("text_size", "quiet_mode", "voice_muted", "voice_speed"))
+    cfg_needs_sync = any(k in changes for k in ("text_size", "quiet_mode", "voice_muted", "voice_speed", "voice_gender"))
     if cfg_needs_sync:
         cfg_path = root / "config.json"
         cfg: dict[str, Any] = {}
@@ -449,12 +499,14 @@ def _sync_unified_stores(changes: dict[str, Any], base_dir: Path | str | None) -
             if "quiet_mode" in changes:
                 qs["dnd_enabled"] = bool(changes["quiet_mode"])
             cfg["quick_settings"] = qs
-        if "voice_muted" in changes or "voice_speed" in changes:
+        if "voice_muted" in changes or "voice_speed" in changes or "voice_gender" in changes:
             vc = dict(cfg.get("voice") or {}) if isinstance(cfg.get("voice"), dict) else {}
             if "voice_muted" in changes:
                 vc["enabled"] = not bool(changes["voice_muted"])
             if "voice_speed" in changes:
                 vc["speed"] = VOICE_SPEED_TO_MULTIPLIER.get(str(changes["voice_speed"]), 1.0)
+            if "voice_gender" in changes:
+                vc["gender"] = str(changes["voice_gender"])
             cfg["voice"] = vc
         root.mkdir(parents=True, exist_ok=True)
         write_atomic_json(cfg_path, cfg)

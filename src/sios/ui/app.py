@@ -663,9 +663,18 @@ class _BreathAppMixin:
         form = {"working": "working", "ready": "ready"}.get(key, "home")
 
         def _state() -> tuple[str, float]:
-            st = state_override or (
-                "listening" if self._ctrl.screen == UIScreen.LISTENING else self._ctrl.screen.value
-            )
+            if state_override:
+                return state_override, self._ctrl.progress
+            vstate = getattr(self, "_voice_visual_state", "idle")
+            if self._ctrl.screen in (UIScreen.HOME, UIScreen.LISTENING):
+                if vstate == "speaking":
+                    return "speaking", self._ctrl.progress
+                if vstate == "listening" or self._ctrl.screen == UIScreen.LISTENING:
+                    return "listening", self._ctrl.progress
+                if vstate == "thinking":
+                    return "working", self._ctrl.progress
+                return "home", self._ctrl.progress
+            st = self._ctrl.screen.value
             if st == "mini":
                 st = "home"
             return st, self._ctrl.progress
@@ -735,6 +744,7 @@ class _BreathAppMixin:
         entry.set_hexpand(True)
         entry.set_alignment(0.5)
         entry.connect("activate", self._on_prompt_activate)
+        entry.connect("changed", self._on_prompt_entry_changed)
         entry.update_property([self._Gtk.AccessibleProperty.LABEL], ["Ask SiOS"])
         self.entry = entry
         bar.append(entry)
@@ -762,11 +772,23 @@ class _BreathAppMixin:
             mic_available=mic_st.available,
             wake_enabled=self._voice_cfg.wake_word_enabled,
         )
+        self._voice_visual_state: str = "idle"
+        self._speak_ui_gen: int = 0
+        voice_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+        voice_row.set_halign(self._Gtk.Align.CENTER)
         v_ind = self._Gtk.Label(label=self._ctrl.voice_indicator_text)
         v_ind.add_css_class("sios-subtle-pill")
         v_ind.set_halign(self._Gtk.Align.CENTER)
         self.voice_indicator_lbl = v_ind
-        center.append(v_ind)
+        voice_row.append(v_ind)
+        stop_btn = self._Gtk.Button(label="Stop speaking")
+        stop_btn.add_css_class("sios-pill-btn-accent")
+        stop_btn.set_visible(False)
+        stop_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Stop speaking"])
+        stop_btn.connect("clicked", lambda _b: self._barge_in_stop_speaking())
+        self.stop_speaking_btn = stop_btn
+        voice_row.append(stop_btn)
+        center.append(voice_row)
 
         working_hint = self._Gtk.Label(label="")
         working_hint.add_css_class("sios-working-hint")
@@ -925,17 +947,26 @@ class _BreathAppMixin:
         return box
 
     def _build_first_boot_screen(self) -> Gtk.Widget:
-        box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=18)
+        box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=12)
         box.set_valign(self._Gtk.Align.CENTER)
         box.set_halign(self._Gtk.Align.CENTER)
-        box.set_margin_start(48)
-        box.set_margin_end(48)
+        box.set_margin_start(36)
+        box.set_margin_end(36)
+        box.set_margin_top(12)
+        box.set_margin_bottom(12)
 
-        box.append(self._make_lightform_area("first_boot", 460, 300, state_override="working"))
+        step_lbl = self._Gtk.Label(label="Welcome to SiOS")
+        step_lbl.add_css_class("sios-subtle-pill")
+        step_lbl.set_halign(self._Gtk.Align.CENTER)
+        self.fb_step_lbl = step_lbl
+        box.append(step_lbl)
+
+        box.append(self._make_lightform_area("first_boot", 340, 210, state_override="home"))
 
         title = self._Gtk.Label(label="Getting to know your PC…")
         title.add_css_class("sios-ready-title")
         title.set_wrap(True)
+        title.set_max_width_chars(46)
         title.set_justify(self._Gtk.Justification.CENTER)
         self.fb_title_lbl = title
         box.append(title)
@@ -943,17 +974,26 @@ class _BreathAppMixin:
         sub = self._Gtk.Label(label="")
         sub.add_css_class("sios-status-pill")
         sub.set_wrap(True)
-        sub.set_max_width_chars(68)
+        sub.set_max_width_chars(64)
         sub.set_justify(self._Gtk.Justification.CENTER)
         self.fb_sub_lbl = sub
         box.append(sub)
 
+        meta = self._Gtk.Label(label="")
+        meta.add_css_class("sios-subtle-pill")
+        meta.set_wrap(True)
+        meta.set_max_width_chars(62)
+        meta.set_justify(self._Gtk.Justification.CENTER)
+        meta.set_visible(False)
+        self.fb_meta_lbl = meta
+        box.append(meta)
+
         btn_row = self._Gtk.FlowBox()
         btn_row.set_selection_mode(self._Gtk.SelectionMode.NONE)
-        btn_row.set_max_children_per_line(4)
+        btn_row.set_max_children_per_line(3)
         btn_row.set_halign(self._Gtk.Align.CENTER)
-        btn_row.set_column_spacing(12)
-        btn_row.set_row_spacing(10)
+        btn_row.set_column_spacing(10)
+        btn_row.set_row_spacing(8)
         self.fb_btn_row = btn_row
         box.append(btn_row)
 
@@ -1120,8 +1160,10 @@ class _BreathAppMixin:
             PRIVACY_VERIFY_LINK,
             SUPPORTED_LANGUAGES,
             VOICE_OPTIONS,
+            mic_status_note,
             perf_tier_of,
             scan_sentence,
+            welcome_hardware_detail,
         )
 
         while True:
@@ -1156,12 +1198,30 @@ class _BreathAppMixin:
         tier = perf_tier_of(flow.scan)
         if tier == "weak":
             self.fb_title_lbl.add_css_class("sios-glass-lite")
+        step_badges = {
+            FirstBootStep.SCAN: "Welcome to SiOS · Hardware Check",
+            FirstBootStep.LANGUAGE: "Welcome to SiOS · Language",
+            FirstBootStep.VOICE: "Welcome to SiOS · Voice",
+            FirstBootStep.WIFI: "Welcome to SiOS · Wi-Fi (Optional)",
+            FirstBootStep.MODE: "Welcome to SiOS · Connection & Privacy",
+            FirstBootStep.ANTS: "Welcome to SiOS · Privacy & Ants",
+            FirstBootStep.IMPORT: "Welcome to SiOS · Optional File Import",
+            FirstBootStep.READY: "Welcome to SiOS · Ready",
+        }
+        if getattr(self, "fb_step_lbl", None) is not None:
+            self.fb_step_lbl.set_label(step_badges.get(step, "Welcome to SiOS"))
+        if getattr(self, "fb_meta_lbl", None) is not None:
+            self.fb_meta_lbl.set_visible(False)
+
         if step == FirstBootStep.SCAN:
             if flow.scan is None:
                 flow.perform_scan(run_autopilot=False)
             self.fb_title_lbl.set_label(scan_sentence(flow.scan) if flow.scan else flow.current_beat)
-            self.fb_sub_lbl.set_label("A quick look at this PC. You can skip any step.")
+            self.fb_sub_lbl.set_label(welcome_hardware_detail(flow.scan))
             self.fb_sub_lbl.set_visible(True)
+            if getattr(self, "fb_meta_lbl", None) is not None:
+                self.fb_meta_lbl.set_label(mic_status_note(flow.scan) + " You can skip any step.")
+                self.fb_meta_lbl.set_visible(True)
             def _continue_scan() -> None:
                 flow.finish_scan()
                 self._sync_ui()
@@ -1177,24 +1237,16 @@ class _BreathAppMixin:
             _add_btn("Skip", _skip)
         elif step == FirstBootStep.VOICE:
             self.fb_title_lbl.set_label("Pick a voice for SiOS")
-            self.fb_sub_lbl.set_label("Male M5 or the female blend. Preview either one. Skip keeps the male voice.")
+            self.fb_sub_lbl.set_label("Choose Calm Male, Warm Female, or Quiet mode. Preview either voice or change it anytime.")
             self.fb_sub_lbl.set_visible(True)
+            if getattr(self, "fb_meta_lbl", None) is not None:
+                self.fb_meta_lbl.set_label(mic_status_note(flow.scan))
+                self.fb_meta_lbl.set_visible(True)
             for opt in VOICE_OPTIONS:
                 vid = opt["id"]
-                label = "Male voice — M5" if vid == "male" else ("Female voice — blend" if vid == "female" else opt["label"])
-                _add_btn(label, lambda v=vid: (flow.choose_voice(v), self._sync_ui()), primary=(vid == "male"))
-            def _preview(voice: str) -> None:
-                from sios.first_boot import voice_preview_text
-                from sios.voice.config import VoiceSettings
-                from sios.voice.tts import VoiceSynthesizer
-                try:
-                    VoiceSynthesizer(VoiceSettings(enabled=True, gender=voice)).speak(
-                        voice_preview_text(voice, flow.choices.language), blocking=False
-                    )
-                except Exception:
-                    pass
-            _add_btn("Preview male", lambda: _preview("male"))
-            _add_btn("Preview female", lambda: _preview("female"))
+                _add_btn(opt["label"], lambda v=vid: (flow.choose_voice(v), self._sync_ui()), primary=(vid == "male"))
+            _add_btn("Preview Calm Male", lambda: self._preview_first_boot_voice("male", flow))
+            _add_btn("Preview Warm Female", lambda: self._preview_first_boot_voice("female", flow))
             _add_btn("Skip", _skip)
         elif step == FirstBootStep.WIFI:
             self.fb_title_lbl.set_label("Connect to Wi-Fi?")
@@ -1272,9 +1324,9 @@ class _BreathAppMixin:
                 est = ""
             self.fb_sub_lbl.set_label("Optional. Copy only — your old OS stays untouched. " + est)
             self.fb_sub_lbl.set_visible(True)
+            _add_btn("Import later", lambda: self._fb_finish("not_now"), primary=True)
             _add_btn("Yes, bring my files", lambda: self._fb_finish("yes"))
-            _add_btn("Not now", lambda: self._fb_finish("not_now"), primary=True)
-            _add_btn("Never", lambda: self._fb_finish("never"))
+            _add_btn("Don't ask again", lambda: self._fb_finish("never"))
         elif step == FirstBootStep.READY:
             ready = flow.ready_screen()
             self.fb_title_lbl.set_label(ready["prompt"])
@@ -1301,11 +1353,55 @@ class _BreathAppMixin:
         except Exception:
             pass
 
+    def _preview_first_boot_voice(self, voice: str, flow: Any) -> None:
+        """Preview a Welcome voice off the GTK main thread with honest feedback."""
+        from sios.first_boot import voice_preview_text
+        from sios.voice.config import VoiceSettings
+        from sios.voice.tts import VoiceSynthesizer
+
+        label = "Calm Male" if voice == "male" else "Warm Female"
+        audio_ok = bool(flow.scan.audio_available) if getattr(flow, "scan", None) is not None else True
+        if getattr(self, "fb_meta_lbl", None) is not None:
+            self.fb_meta_lbl.set_label(f"Previewing {label} voice…")
+            self.fb_meta_lbl.set_visible(True)
+
+        def _worker() -> None:
+            try:
+                if getattr(self, "_active_synth", None) is not None:
+                    self._active_synth.stop_speaking()
+                if not audio_ok:
+                    msg = "No audio device detected — preview unavailable, but you can still choose a voice."
+                else:
+                    synth = VoiceSynthesizer(VoiceSettings(enabled=True, gender=voice, language=flow.choices.language))
+                    res = synth.speak(voice_preview_text(voice, flow.choices.language), blocking=False)
+                    msg = (
+                        f"Playing {label} preview."
+                        if res.ok
+                        else "Voice preview unavailable on this device — you can still choose a voice."
+                    )
+            except Exception:
+                msg = "Voice preview unavailable on this device — you can still choose a voice."
+
+            def _show() -> bool:
+                if getattr(self, "fb_meta_lbl", None) is not None:
+                    self.fb_meta_lbl.set_label(msg)
+                    self.fb_meta_lbl.set_visible(True)
+                return False
+
+            self._GLib.idle_add(_show)
+
+        threading.Thread(target=_worker, name="sios-fb-voice-preview", daemon=True).start()
+
     def _fb_leave_ready(self) -> None:
         flow = self._ctrl.first_boot_flow
         if flow is not None and not flow.applied:
             flow.apply()
+        self._voice_cfg = load_voice_settings()
+        if getattr(self, "_active_synth", None) is not None and hasattr(self._active_synth, "settings"):
+            self._active_synth.settings = self._voice_cfg
+        self._apply_display_scale(force=True)
         self._ctrl.finish_first_boot()
+        self._set_voice_visual_state("idle")
         self._drop_onboarding()
         self._sync_ui()
 
@@ -1401,6 +1497,7 @@ class _BreathAppMixin:
             quiet_mode = bool(hs.get("quiet_mode", False))
             voice_muted = bool(hs.get("voice_muted", False))
             voice_speed = str(hs.get("voice_speed") or "normal")
+            voice_gender = str(hs.get("voice_gender") or "")
             speed_mult = float(VOICE_SPEED_TO_MULTIPLIER.get(voice_speed, 1.0))
         except Exception:
             return True
@@ -1411,9 +1508,20 @@ class _BreathAppMixin:
         if hasattr(self, "_voice_cfg") and self._voice_cfg is not None:
             self._voice_cfg.enabled = not voice_muted
             self._voice_cfg.speed = speed_mult
+            if voice_gender in ("male", "female"):
+                self._voice_cfg.gender = voice_gender
             if getattr(self, "_active_synth", None) is not None and hasattr(self._active_synth, "settings"):
                 self._active_synth.settings.enabled = self._voice_cfg.enabled
                 self._active_synth.settings.speed = self._voice_cfg.speed
+                if voice_gender in ("male", "female"):
+                    self._active_synth.settings.gender = self._voice_cfg.gender
+            if voice_muted and (
+                getattr(self, "_voice_visual_state", "idle") == "speaking"
+                or (getattr(self, "_active_synth", None) is not None and self._active_synth.is_speaking)
+            ):
+                self._barge_in_stop_speaking()
+            elif getattr(self, "_voice_visual_state", "idle") == "idle":
+                self._set_voice_visual_state("idle")
 
         sig = (round(scale, 3), dark_mode, warm_screen, high_contrast)
         if not force and getattr(self, "_applied_settings_sig", None) == sig:
@@ -1488,7 +1596,7 @@ class _BreathAppMixin:
 
         if getattr(self, "_voice_cfg", None) is not None and self._voice_cfg.enabled:
             spoken = f"{title}. {body}"
-            threading.Thread(target=lambda: self._active_synth.speak(spoken), daemon=True).start()
+            self._speak_reply_async(spoken)
 
     def _on_any_pointer_press(self, gesture: Any, _n: int, x: float, y: float) -> None:
         in_helper_mode = self._ctrl.screen == UIScreen.MANUAL or getattr(self, "_interface_mode", "talk") == "hybrid"
@@ -1563,6 +1671,11 @@ class _BreathAppMixin:
 
     def _on_key_pressed(self, _ctrl: Any, keyval: int, _keycode: int, state: Any) -> bool:
         if keyval == self._Gdk.KEY_Escape:
+            if getattr(self, "_voice_visual_state", "idle") == "speaking" or (
+                getattr(self, "_active_synth", None) is not None and self._active_synth.is_speaking
+            ):
+                self._barge_in_stop_speaking()
+                return True
             if self.quick_settings_box and self.quick_settings_box.get_visible():
                 self.quick_settings_box.set_visible(False)
                 return True
@@ -2715,7 +2828,12 @@ class _BreathAppMixin:
                 return
             bridge.cancel_all()
 
+        if getattr(self, "_voice_visual_state", "idle") == "speaking" or (
+            getattr(self, "_active_synth", None) is not None and self._active_synth.is_speaking
+        ):
+            self._barge_in_stop_speaking()
         self._ctrl.history.append({"role": "user", "text": cleaned})
+        self._set_voice_visual_state("thinking")
         self._set_working_hint("Working on that…")
         if getattr(self, "confirm_row", None) is not None:
             self.confirm_row.set_visible(False)
@@ -3018,13 +3136,82 @@ class _BreathAppMixin:
             if self._voice_cfg.enabled and reply:
                 spoken = prepare_speech_text(reply)
                 if spoken:
-                    threading.Thread(
-                        target=lambda: self._active_synth.speak(spoken),
-                        daemon=True,
-                    ).start()
+                    self._speak_reply_async(spoken)
+                else:
+                    self._set_voice_visual_state("idle")
+            else:
+                self._set_voice_visual_state("idle")
             return False
 
         self._GLib.idle_add(_done)
+
+    def _idle_voice_state(self) -> ListeningState:
+        if not getattr(self, "_voice_cfg", None) or not self._voice_cfg.enabled:
+            return ListeningState.OFF
+        if not getattr(self._ctrl, "voice_mic_available", True):
+            return ListeningState.NO_MIC_FALLBACK
+        return ListeningState.WAKE_ARMED if self._voice_cfg.wake_word_enabled else ListeningState.IDLE_PTT
+
+    def _set_voice_visual_state(self, state: str) -> None:
+        norm = state if state in ("idle", "listening", "thinking", "speaking") else "idle"
+        self._voice_visual_state = norm
+        if norm == "speaking":
+            self._update_voice_indicator(ListeningState.SPEAKING)
+        elif norm == "listening":
+            self._update_voice_indicator(ListeningState.LISTENING)
+        elif norm == "thinking":
+            self._ctrl.set_voice_indicator("processing", "Thinking…", wake_enabled=self._voice_cfg.wake_word_enabled)
+            lbl = getattr(self, "voice_indicator_lbl", None)
+            if lbl is not None:
+                lbl.set_label("Thinking…")
+        else:
+            self._update_voice_indicator(self._idle_voice_state())
+        stop_btn = getattr(self, "stop_speaking_btn", None)
+        if stop_btn is not None:
+            stop_btn.set_visible(norm == "speaking")
+        for da in getattr(self, "draw_areas", {}).values():
+            da.queue_draw()
+
+    def _barge_in_stop_speaking(self) -> bool:
+        """Immediately cancel active TTS playback without blocking GTK."""
+        self._speak_ui_gen = getattr(self, "_speak_ui_gen", 0) + 1
+        stopped = False
+        synth = getattr(self, "_active_synth", None)
+        if synth is not None:
+            try:
+                stopped = bool(synth.stop_speaking())
+            except Exception:
+                stopped = False
+        if getattr(self, "_voice_visual_state", "idle") == "speaking":
+            self._set_voice_visual_state("idle")
+        return stopped
+
+    def _on_prompt_entry_changed(self, entry: Any) -> None:
+        if entry.get_text():
+            if getattr(self, "_voice_visual_state", "idle") == "speaking" or (
+                getattr(self, "_active_synth", None) is not None and self._active_synth.is_speaking
+            ):
+                self._barge_in_stop_speaking()
+
+    def _speak_reply_async(self, spoken: str) -> None:
+        self._speak_ui_gen = getattr(self, "_speak_ui_gen", 0) + 1
+        gen = self._speak_ui_gen
+        self._set_voice_visual_state("speaking")
+
+        def _worker() -> None:
+            try:
+                self._active_synth.speak(spoken, blocking=True)
+            except Exception:
+                pass
+            finally:
+                def _finish() -> bool:
+                    if getattr(self, "_speak_ui_gen", 0) == gen and getattr(self, "_voice_visual_state", "idle") == "speaking":
+                        self._set_voice_visual_state("idle")
+                    return False
+
+                self._GLib.idle_add(_finish)
+
+        threading.Thread(target=_worker, name="sios-ui-speak", daemon=True).start()
 
     def _update_voice_indicator(self, vstate: ListeningState) -> None:
         self._ctrl.set_voice_indicator(vstate.value, vstate.indicator_label, wake_enabled=self._voice_cfg.wake_word_enabled)
@@ -3034,28 +3221,31 @@ class _BreathAppMixin:
 
     def _toggle_voice_input(self) -> None:
         # Barge-in: tapping mic/glass bar immediately interrupts active TTS playback
-        if self._voice_cfg.barge_in_enabled and self._active_synth.is_speaking:
-            self._active_synth.stop_speaking()
+        if self._voice_cfg.barge_in_enabled and (
+            self._active_synth.is_speaking or getattr(self, "_voice_visual_state", "idle") == "speaking"
+        ):
+            self._barge_in_stop_speaking()
         if self._recorder.recording:
             pcm = self._recorder.stop_pcm()
             self._ctrl.stop_listening()
-            self._update_voice_indicator(ListeningState.PROCESSING if pcm else ListeningState.IDLE_PTT)
+            self._set_voice_visual_state("thinking" if pcm else "idle")
             self._sync_ui()
             if pcm:
                 def _stt() -> None:
                     res = transcribe_pcm(pcm, settings=self._voice_cfg, comfort_mode=self._comfort_mode)
-                    idle_st = ListeningState.WAKE_ARMED if self._voice_cfg.wake_word_enabled else ListeningState.IDLE_PTT
-                    self._GLib.idle_add(self._update_voice_indicator, idle_st)
                     if res.ok and res.text:
                         self._GLib.idle_add(self._submit_voice_text, res.text)
+                    else:
+                        self._GLib.idle_add(lambda: (self._set_voice_visual_state("idle"), False)[1])
                 threading.Thread(target=_stt, daemon=True).start()
         else:
             if self._recorder.start():
                 self._ctrl.start_listening()
-                self._update_voice_indicator(ListeningState.LISTENING)
+                self._set_voice_visual_state("listening")
                 self._sync_ui()
             else:
-                self._update_voice_indicator(ListeningState.NO_MIC_FALLBACK)
+                self._ctrl.voice_mic_available = False
+                self._set_voice_visual_state("idle")
                 if self.entry is not None:
                     self.entry.grab_focus()
 
@@ -3345,6 +3535,15 @@ class _BreathAppMixin:
         if token == "home":
             self._ctrl.dismiss_helper()
             self._ctrl.go_home()
+            self._set_voice_visual_state("idle")
+        elif token == "voice-speaking":
+            self._ctrl.dismiss_helper()
+            self._ctrl.go_home()
+            self._set_reply_display(
+                "Switched to the Warm Female voice. You can type, press Escape, or click Stop speaking anytime to interrupt me.",
+                show_confirm=False,
+            )
+            self._set_voice_visual_state("speaking")
         elif token == "working":
             self._ctrl.dismiss_helper()
             self._ctrl.start_working("Setting up Cyberpunk 2077...", progress=0.58)

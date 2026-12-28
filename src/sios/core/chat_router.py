@@ -1465,10 +1465,12 @@ def _route_human_settings_and_explainer(text: str, low: str, base_dir: Path) -> 
             r"|^(?:dark|light)\s+mode$"
             r"|\bmake\s+(?:the\s+)?screen\s+(?:warmer|cooler)\b"
             r"|\bdo\s+not\s+disturb\b"
-            r"|\bspeak\s+(?:slower|faster)\b"
+            r"|\b(?:speak|talk)\s+(?:slower|faster|normally)\b"
+            r"|\b(?:normal|default|reset)\s+voice\s+speed\b"
+            r"|\b(?:use|switch\s+to|change\s+to|pick|select|set)\s+(?:the\s+)?(?:warm\s+|calm\s+)?(?:female|male)\s+voice\b"
             r"|\b(?:mute|unmute)\s+(?:the\s+|your\s+|my\s+|sios\s+)?voice\b"
             r"|\bturn\s+(?:off\s+(?:your\s+)?voice|(?:your\s+)?voice\s+(?:off|(?:back\s+)?on))\b"
-            r"|\b(?:stop\s+(?:speaking|talking)|speak\s+again)\b"
+            r"|\b(?:stop\s+(?:speaking|talking)|speak\s+again|be\s+quiet)\b"
             r"|\bundo\s+(?:that|the\s+last|my\s+last)\s+setting\b"
             r"|\breset\s+display\s+(?:settings|defaults)\b",
             low,

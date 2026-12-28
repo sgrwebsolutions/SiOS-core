@@ -19,7 +19,7 @@ from sios.importer.state import ImportOffer, get_first_boot_offer, record_offer_
 from sios.models import pick_model_for_hardware
 from sios.modes import set_mode
 from sios.voice.capture import list_input_devices
-from sios.voice.config import PRESETS as VOICE_PRESETS, load_voice_settings, save_voice_settings
+from sios.voice.config import load_voice_settings, save_voice_settings
 from sios.voice.stt import select_stt_plan
 
 DEFAULT_RECEIPT_PATH = Path("/etc/sios/install-receipt.json")
@@ -33,17 +33,17 @@ SUPPORTED_LANGUAGES: tuple[tuple[str, str], ...] = (
 VOICE_OPTIONS: tuple[dict[str, str], ...] = (
     {
         "id": "male",
-        "label": "Male voice 2 — Deep & reassuring",
-        "detail": VOICE_PRESETS["male"].label,
+        "label": "Calm Male",
+        "detail": "Deep, calm, and reassuring",
     },
     {
         "id": "female",
-        "label": "Female voice 3 — Warm & calm",
-        "detail": VOICE_PRESETS["female"].label,
+        "label": "Warm Female",
+        "detail": "Warm, natural, and clear",
     },
     {
         "id": "silent",
-        "label": "Text only (quiet)",
+        "label": "Quiet / Text only",
         "detail": "No spoken replies — you can turn voice on anytime.",
     },
 )
@@ -131,7 +131,7 @@ CONNECTION_EXPLAIN = (
     "Connected: SiOS can also download vetted updates. Nothing about you is uploaded by this choice."
 )
 
-PRIVACY_VERIFY_LINK = "How you can verify this: open the weekly privacy receipt (sios privacy receipt)."
+PRIVACY_VERIFY_LINK = "You can check your weekly privacy summary anytime in Settings — it lists every byte that ever left this PC."
 
 
 def detect_default_language(env: dict[str, str] | None = None) -> str:
@@ -357,6 +357,64 @@ def _friendly_tier_label(tier: str) -> str:
     }.get(tier.lower(), "Your PC")
 
 
+def _friendly_ai_tier_label(model_name: str, tier: str) -> str:
+    """Plain-English description of the selected local AI — never leaks raw model tags."""
+    low = (model_name or "").strip().lower()
+    if "0.5b" in low or tier in {"nano", "minimal"}:
+        return "lightweight local AI selected"
+    if "1.5b" in low or tier in {"lite", "light"}:
+        return "fast local AI selected"
+    if "3b" in low or tier == "standard":
+        return "balanced local AI selected"
+    if "7b" in low or "14b" in low or tier in {"performance", "full"}:
+        return "full-power local AI selected"
+    return "fast local AI selected"
+
+
+def _friendly_gpu_label(gpus: list[Any]) -> str:
+    if not gpus:
+        return "built-in graphics"
+    first = gpus[0]
+    vendor = str(first.get("vendor") if isinstance(first, dict) else getattr(first, "vendor", "") or "").strip()
+    if vendor and vendor.lower() not in {"unknown", "none"}:
+        return f"{vendor} graphics ready"
+    return "dedicated graphics ready"
+
+
+def _friendly_storage_label(hw: dict[str, Any]) -> str:
+    free_gb = float(hw.get("storage_free_gb") or 0.0)
+    total_gb = float(hw.get("storage_total_gb") or 0.0)
+    if free_gb >= 1.0:
+        return f"{free_gb:.0f} GB free space"
+    if total_gb >= 1.0:
+        return f"{total_gb:.0f} GB storage"
+    return ""
+
+
+def welcome_hardware_detail(scan: HardwareScanResult | None) -> str:
+    """Calm, jargon-free hardware & AI summary for the first-boot Welcome screen."""
+    if scan is None:
+        return "Getting to know your PC — you can skip any step."
+    hw = scan.hardware or {}
+    cores = int(hw.get("cpu_cores") or 1)
+    ram_gb = float(hw.get("ram_mb") or 0.0) / 1024.0
+    gpu_txt = _friendly_gpu_label(list(hw.get("gpus") or []))
+    storage_txt = _friendly_storage_label(hw)
+    ai_txt = _friendly_ai_tier_label(scan.ai_model, scan.comfort_tier)
+    parts = [f"{cores} cores", f"{ram_gb:.0f} GB memory", gpu_txt]
+    if storage_txt:
+        parts.append(storage_txt)
+    parts.append(ai_txt)
+    return "Your PC is ready — " + ", ".join(parts) + "."
+
+
+def mic_status_note(scan: HardwareScanResult | None) -> str:
+    """Plain-English microphone note for the Welcome voice picker."""
+    if scan is not None and not scan.mic_available:
+        return "No mic detected — you can type anytime."
+    return "Microphone ready — you can speak or type anytime."
+
+
 def run_hardware_scan(
     *,
     hw: HardwareProfile | None = None,
@@ -387,22 +445,30 @@ def run_hardware_scan(
             driver_gaps = [g.to_dict() for g in gaps]
             if gaps:
                 plan = build_driver_plan(gaps, snap)
-                driver_summary = f"Found {len(gaps)} driver improvement(s) ready via Hardware Autopilot ({len(plan.steps)} step(s))."
+                driver_summary = f"Found {len(gaps)} driver improvement(s) ready when you want ({len(plan.steps)} step(s))."
         except Exception:
             driver_summary = "Drivers checked."
 
-    # Short, warm, human-friendly summary — never a raw technical dump
+    # Short, warm, human-friendly summary — never a raw technical dump or model tag
     tier_word = _friendly_tier_label(adaptive.tier)
+    ai_word = _friendly_ai_tier_label(model_spec.name, adaptive.tier)
+    gpu_word = _friendly_gpu_label(profile.gpus)
+    storage_word = _friendly_storage_label(profile.to_dict())
     io_bits: list[str] = []
     if audio_ok and mic_ok:
         io_bits.append("Sound & mic ready")
     elif audio_ok:
         io_bits.append("Sound ready")
+    else:
+        io_bits.append("No mic detected — you can type anytime")
     if net_ok:
         io_bits.append("Online")
     else:
         io_bits.append("Offline-ready")
-    summary_parts = [tier_word, f"{profile.cpu_cores} cores", f"{ram_gb:.0f} GB RAM", model_spec.label, *io_bits]
+    summary_parts = [tier_word, f"{profile.cpu_cores} cores", f"{ram_gb:.0f} GB memory", gpu_word]
+    if storage_word:
+        summary_parts.append(storage_word)
+    summary_parts.extend([ai_word, *io_bits])
     friendly_summary = " · ".join(summary_parts)
 
     return HardwareScanResult(
@@ -494,11 +560,11 @@ class FirstBootFlow:
 
     def choose_voice(self, voice: str) -> FirstBootStep:
         norm = (voice or "male").strip().lower()
-        if norm in {"1", "m", "male", "male2", "male voice 2"}:
+        if norm in {"1", "m", "male", "male2", "male voice 2", "calm male"}:
             norm = "male"
-        elif norm in {"2", "f", "female", "female3", "female voice 3"}:
+        elif norm in {"2", "f", "female", "female3", "female voice 3", "warm female"}:
             norm = "female"
-        elif norm in {"3", "silent", "quiet", "off", "text"}:
+        elif norm in {"3", "silent", "quiet", "off", "text", "quiet / text only", "text only"}:
             norm = "silent"
         else:
             norm = "male"
@@ -653,7 +719,7 @@ class FirstBootFlow:
             first_boot_scan=self.scan.to_dict(),
         )
 
-        # 2. Voice & STT language
+        # 2. Voice & STT language + Human Settings sync
         vs = load_voice_settings()
         if self.choices.voice == "silent":
             vs.enabled = False
@@ -662,6 +728,14 @@ class FirstBootFlow:
             vs.gender = self.choices.voice
         vs.stt_language = self.choices.language
         save_voice_settings(vs)
+        try:
+            from sios.core.human_settings import sync_from_external
+
+            sync_from_external("voice_muted", not vs.enabled, source="first_boot")
+            if vs.gender in ("male", "female"):
+                sync_from_external("voice_gender", vs.gender, source="first_boot")
+        except Exception:
+            pass
 
         # 3. Ants network (off by default unless explicitly opted in)
         set_ants_level(self.choices.ants_level, confirm=True)
@@ -731,3 +805,4 @@ def run_first_boot_cli(
     result = flow.apply()
     output_fn("\nAll set! What do you want to do today?")
     return result
+

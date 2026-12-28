@@ -533,6 +533,7 @@ class AudioPlaybackHandle:
             except Exception:
                 try:
                     proc.kill()
+                    proc.wait(timeout=0.5)
                 except Exception:
                     pass
         if self._on_stop is not None:
@@ -601,12 +602,14 @@ class VoiceSynthesizer:
         self.comfort_mode = comfort_mode
         self._playback_lock = threading.Lock()
         self._active_handle: AudioPlaybackHandle | None = None
+        self._speak_gen: int = 0
+        self._speaking_inflight: bool = False
         self._barge_in_count: int = 0
 
     @property
     def is_speaking(self) -> bool:
         with self._playback_lock:
-            return self._active_handle is not None and self._active_handle.is_playing
+            return self._speaking_inflight or (self._active_handle is not None and self._active_handle.is_playing)
 
     @property
     def barge_in_count(self) -> int:
@@ -620,11 +623,15 @@ class VoiceSynthesizer:
             self._active_handle = handle
 
     def stop_speaking(self) -> bool:
-        """Interrupt active TTS playback immediately (barge-in)."""
+        """Interrupt active or in-flight TTS playback immediately (barge-in)."""
         with self._playback_lock:
+            self._speak_gen += 1
+            was_inflight = self._speaking_inflight
+            self._speaking_inflight = False
             handle = self._active_handle
             self._active_handle = None
-        if handle is not None and handle.stop():
+        stopped_handle = bool(handle is not None and handle.stop())
+        if stopped_handle or was_inflight:
             self._barge_in_count += 1
             return True
         return False
@@ -753,6 +760,10 @@ class VoiceSynthesizer:
         and played first, and the remainder is synthesized while it plays (ADR 0058).
         Returns when the first chunk is ready (latency_s = first-chunk time)."""
         self.stop_speaking()
+        with self._playback_lock:
+            self._speak_gen += 1
+            gen = self._speak_gen
+            self._speaking_inflight = True
         try:
             from sios.accessibility.settings import caption_for_reply
 
@@ -768,48 +779,80 @@ class VoiceSynthesizer:
         parts = split_first_clause(text) if os.environ.get("SIOS_TTS_STREAM", "1") != "0" else None
         if parts is None:
             tmp = Path(tempfile.gettempdir()) / f"sios-tts-{os.getpid()}.wav"
-            res = self.synthesize_to_wav(text, tmp)
-            if res.ok:
-                self._wait_playback_gate()
-                handle = play_wav_handle(tmp, blocking=False)
-                if handle is not None:
-                    self.attach_playback(handle)
-                    if blocking:
-                        handle.wait(timeout=60)
-            return res
+            try:
+                res = self.synthesize_to_wav(text, tmp)
+                with self._playback_lock:
+                    if self._speak_gen != gen:
+                        return TTSResult(
+                            ok=False,
+                            engine=res.engine,
+                            voice_label=res.voice_label,
+                            output_path=str(tmp),
+                            latency_s=res.latency_s,
+                            audio_duration_s=0.0,
+                            sample_rate=0,
+                            message="Interrupted by barge-in",
+                        )
+                if res.ok:
+                    self._wait_playback_gate()
+                    with self._playback_lock:
+                        if self._speak_gen != gen:
+                            return res
+                    handle = play_wav_handle(tmp, blocking=False)
+                    if handle is not None:
+                        self.attach_playback(handle)
+                        if blocking:
+                            handle.wait(timeout=60)
+                return res
+            finally:
+                with self._playback_lock:
+                    if self._speak_gen == gen:
+                        self._speaking_inflight = False
         first, rest = parts
         pid = os.getpid()
         p1 = Path(tempfile.gettempdir()) / f"sios-tts-{pid}-a.wav"
         res = self.synthesize_to_wav(first, p1)
         if not res.ok:
+            with self._playback_lock:
+                if self._speak_gen == gen:
+                    self._speaking_inflight = False
             return res
         self._wait_playback_gate()
+        with self._playback_lock:
+            if self._speak_gen != gen:
+                return res
         handle = play_wav_handle(p1, blocking=False)
         if handle is not None:
             self.attach_playback(handle)
         p2 = Path(tempfile.gettempdir()) / f"sios-tts-{pid}-b.wav"
 
         def _continue() -> None:
-            res2 = self.synthesize_to_wav(rest, p2)
-            if not res2.ok:
-                return
-            if handle is not None:
-                handle.wait(timeout=30)
-                if handle._stopped:
-                    return
-                h2 = play_wav_handle(p2, blocking=False)
-                if h2 is not None:
-                    self.attach_playback(h2)
-            full = Path(tempfile.gettempdir()) / f"sios-tts-{pid}.wav"
             try:
-                concat_wavs(p1, p2, full)
-            except Exception:
-                pass
+                res2 = self.synthesize_to_wav(rest, p2)
+                if not res2.ok:
+                    return
+                if handle is not None:
+                    handle.wait(timeout=30)
+                    with self._playback_lock:
+                        if self._speak_gen != gen or handle._stopped:
+                            return
+                    h2 = play_wav_handle(p2, blocking=False)
+                    if h2 is not None:
+                        self.attach_playback(h2)
+                        if blocking:
+                            h2.wait(timeout=60)
+                full = Path(tempfile.gettempdir()) / f"sios-tts-{pid}.wav"
+                try:
+                    concat_wavs(p1, p2, full)
+                except Exception:
+                    pass
+            finally:
+                with self._playback_lock:
+                    if self._speak_gen == gen:
+                        self._speaking_inflight = False
 
         if blocking:
             _continue()
-            if handle is not None:
-                handle.wait(timeout=60)
         else:
             threading.Thread(target=_continue, name="sios-tts-continue", daemon=True).start()
         res.message = "Streamed first clause; remainder follows"
