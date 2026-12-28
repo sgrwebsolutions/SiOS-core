@@ -494,6 +494,13 @@ class _BreathAppMixin:
         self.quick_settings_box: Gtk.Box | None = None
         self.notifications_box: Gtk.Box | None = None
         self.manual_search_entry: Gtk.Entry | None = None
+        self._cmd_overlay: Any = None
+        self._command_shortcut_ctrl: Any = None
+        self._command_shortcuts: list[Any] = []
+        self._focused_folder_path: Path | None = None
+        self._selected_files: list[Path] = []
+        self._last_summon_mtime: float = 0.0
+        self._last_chain_undo_available: bool = False
         self.manual_shell = ManualShellState(
             on_struggle_signal=self._on_manual_struggle_signal,
         )
@@ -503,8 +510,9 @@ class _BreathAppMixin:
         provider = self._Gtk.CssProvider()
         self._css_provider = provider
         self._applied_scale = 1.0
+        from sios.ui.command_overlay import COMMAND_OVERLAY_CSS
         from sios.ui.rewind_view import REWIND_CSS
-        provider.load_from_data((BREATH_CSS + "\n" + REWIND_CSS).encode("utf-8"))
+        provider.load_from_data((BREATH_CSS + "\n" + REWIND_CSS + "\n" + COMMAND_OVERLAY_CSS).encode("utf-8"))
         self._Gtk.StyleContext.add_provider_for_display(
             self._Gdk.Display.get_default(),
             provider,
@@ -607,10 +615,16 @@ class _BreathAppMixin:
         click_watch.connect("pressed", self._on_any_pointer_press)
         win.add_controller(click_watch)
 
+        # Omnipresent command overlay ("Ask SiOS…") + global Super+Space / Ctrl+Space shortcuts
+        self._setup_command_overlay(overlay, win)
+
         # Keyboard shortcuts for fast Manual <-> Chat & Window Switching
         key_ctrl = self._Gtk.EventControllerKey()
         key_ctrl.connect("key-pressed", self._on_key_pressed)
         win.add_controller(key_ctrl)
+
+        # Lightweight poll for labwc 'sios ui --summon' signal
+        self._GLib.timeout_add(300, self._poll_summon_signal)
 
         # Apply initial demo screen if requested, or auto-resume a post-reboot goal
         if self._demo_screen:
@@ -1213,6 +1227,12 @@ class _BreathAppMixin:
             hb.add_css_class("sios-subtle-pill")
             hb.connect("clicked", h_cb)
             dock.append(hb)
+        orb_btn = self._Gtk.Button(label="✦ Ask SiOS")
+        orb_btn.add_css_class("sios-cmd-orb-btn")
+        orb_btn.set_tooltip_text("Ask SiOS from anywhere (Ctrl+Space or Super+Space)")
+        orb_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Ask SiOS overlay"])
+        orb_btn.connect("clicked", lambda _b: self.open_command_overlay())
+        dock.append(orb_btn)
         panel.append(dock)
         return panel
 
@@ -1596,6 +1616,8 @@ class _BreathAppMixin:
                 ".sios-rewind-subtitle { color: #b8c2e0; }"
                 ".sios-rewind-time-badge { color: #9ab5ff; }"
             )
+            from sios.ui.command_overlay import COMMAND_OVERLAY_DARK_CSS
+            parts.append(COMMAND_OVERLAY_DARK_CSS)
         if warm_screen:
             if dark_mode:
                 parts.append(
@@ -1633,6 +1655,8 @@ class _BreathAppMixin:
                 ".sios-rewind-header, .sios-rewind-scrubber-card, .sios-rewind-preview-card, .sios-rewind-event-row, .sios-rewind-event-selected, .sios-rewind-confirm-box { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
                 ".sios-rewind-title, .sios-rewind-subtitle, .sios-rewind-time-badge { color: #ffffff; }"
             )
+            from sios.ui.command_overlay import COMMAND_OVERLAY_HC_CSS
+            parts.append(COMMAND_OVERLAY_HC_CSS)
         return "\n".join(parts)
 
     def _apply_display_scale(self, force: bool = False) -> bool:
@@ -1690,9 +1714,10 @@ class _BreathAppMixin:
         self._applied_settings_sig = sig
         self._applied_scale = scale
 
+        from sios.ui.command_overlay import COMMAND_OVERLAY_CSS
         from sios.ui.rewind_view import REWIND_CSS
 
-        base_css = BREATH_CSS + "\n" + REWIND_CSS
+        base_css = BREATH_CSS + "\n" + REWIND_CSS + "\n" + COMMAND_OVERLAY_CSS
         css = base_css if abs(scale - 1.0) < 0.001 else scale_css_px(base_css, scale)
         overlay_css = self._build_theme_css_overlays(
             dark_mode=dark_mode,
@@ -1830,8 +1855,179 @@ class _BreathAppMixin:
         if dec.should_offer and dec.offer:
             self._GLib.idle_add(self._show_helper_offer, dec.offer)
 
+    def _setup_command_overlay(self, overlay: Any, win: Any) -> None:
+        from sios.ui.command_overlay import build_command_overlay
+
+        orb = self._make_lightform_area("overlay", 44, 34)
+        self._cmd_overlay = build_command_overlay(
+            self._Gtk,
+            orb_widget=orb,
+            on_submit=lambda txt: self._submit_prompt_text(txt, input_style="text"),
+            on_mic=self._on_overlay_mic_clicked,
+            on_close=self.close_command_overlay,
+            on_confirm=self._on_confirm_button,
+            on_undo=self._on_overlay_undo_clicked,
+        )
+        overlay.add_overlay(self._cmd_overlay.backdrop)
+
+        sc_ctrl = self._Gtk.ShortcutController()
+        try:
+            sc_ctrl.set_scope(self._Gtk.ShortcutScope.GLOBAL)
+        except Exception:
+            pass
+        self._command_shortcuts = []
+        for accel in ("<Super>space", "<Control>space"):
+            try:
+                trig = self._Gtk.ShortcutTrigger.parse_string(accel)
+                act = self._Gtk.CallbackAction.new(lambda _w, _d: (self.toggle_command_overlay(), True)[1])
+                sc = self._Gtk.Shortcut.new(trig, act)
+                sc_ctrl.add_shortcut(sc)
+                self._command_shortcuts.append((accel, sc))
+            except Exception:
+                pass
+        win.add_controller(sc_ctrl)
+        self._command_shortcut_ctrl = sc_ctrl
+
+    def is_command_overlay_open(self) -> bool:
+        ov = getattr(self, "_cmd_overlay", None)
+        return bool(ov is not None and ov.backdrop.get_visible())
+
+    def get_assistant_context(self) -> Any:
+        from sios.core.assistant_context import AssistantContext, sanitize_context
+
+        visible_page = "home"
+        if getattr(self, "stack", None) is not None:
+            try:
+                visible_page = str(self.stack.get_visible_child_name() or "home")
+            except Exception:
+                visible_page = "home"
+        mode = str(getattr(self, "_interface_mode", "talk") or "talk")
+        view = visible_page
+        if visible_page == "home" and mode == "hybrid":
+            view = "hybrid"
+        elif visible_page == "manual" and getattr(self, "_focused_folder_path", None) is not None:
+            view = "files"
+        focused = str(self._focused_folder_path) if getattr(self, "_focused_folder_path", None) else None
+        selected = tuple(str(p) for p in getattr(self, "_selected_files", []) if p)
+        return sanitize_context(
+            AssistantContext(
+                mode=mode,
+                view=view,
+                focused_folder=focused,
+                selected_files=selected,
+            )
+        )
+
+    def set_selected_files(self, paths: list[Path | str]) -> None:
+        self._selected_files = [Path(p) for p in paths if p]
+        if self.is_command_overlay_open():
+            from sios.core.assistant_context import context_badge_text
+
+            self._cmd_overlay.ctx_badge.set_label(context_badge_text(self.get_assistant_context()))
+
+    def open_command_overlay(self) -> None:
+        ov = getattr(self, "_cmd_overlay", None)
+        if ov is None:
+            return
+        if not ov.backdrop.get_visible():
+            try:
+                ov.prior_focus = self.win.get_focus() if getattr(self, "win", None) is not None else None
+            except Exception:
+                ov.prior_focus = None
+        from sios.core.assistant_context import context_badge_text
+
+        ov.ctx_badge.set_label(context_badge_text(self.get_assistant_context()))
+        ov.backdrop.set_visible(True)
+        try:
+            ov.entry.grab_focus()
+        except Exception:
+            pass
+
+    def close_command_overlay(self) -> None:
+        ov = getattr(self, "_cmd_overlay", None)
+        if ov is None or not ov.backdrop.get_visible():
+            return
+        ov.backdrop.set_visible(False)
+        prior = ov.prior_focus
+        ov.prior_focus = None
+        if prior is not None and prior is not ov.entry:
+            try:
+                prior.grab_focus()
+            except Exception:
+                pass
+
+    def toggle_command_overlay(self) -> None:
+        if self.is_command_overlay_open():
+            self.close_command_overlay()
+        else:
+            self.open_command_overlay()
+
+    def _on_overlay_mic_clicked(self) -> None:
+        self._toggle_voice_input()
+        ov = getattr(self, "_cmd_overlay", None)
+        if ov is not None and not getattr(self._ctrl, "voice_mic_available", True):
+            ov.reply_lbl.set_label("No microphone detected — type your request above instead.")
+            ov.reply_scroll.set_visible(True)
+            try:
+                ov.entry.grab_focus()
+            except Exception:
+                pass
+
+    def _on_overlay_undo_clicked(self) -> None:
+        def _worker() -> None:
+            from sios import journal
+
+            try:
+                msg = journal.undo_last()
+            except Exception as exc:
+                msg = f"Could not undo: {exc}"
+
+            def _apply() -> bool:
+                self._last_chain_undo_available = False
+                self._set_reply_display(msg, show_confirm=False)
+                return False
+
+            self._GLib.idle_add(_apply)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_chain_progress(self, idx: int, total: int, step: dict[str, Any]) -> None:
+        title = str(step.get("title") or f"Step {idx}")
+        status = str(step.get("status") or "running")
+        prefix = "✓" if status == "done" else ("✗" if status == "failed" else "…")
+        msg = f"{prefix} Step {idx}/{total}: {title}"
+
+        def _apply() -> bool:
+            ov = getattr(self, "_cmd_overlay", None)
+            if ov is not None:
+                ov.progress_lbl.set_label(msg)
+                ov.progress_box.set_visible(True)
+            self._set_working_hint(msg)
+            return False
+
+        self._GLib.idle_add(_apply)
+
+    def _poll_summon_signal(self) -> bool:
+        from sios.ui.command_overlay import summon_signal_path
+
+        p = summon_signal_path()
+        try:
+            if p.is_file():
+                mtime = p.stat().st_mtime
+                if mtime > self._last_summon_mtime:
+                    self._last_summon_mtime = mtime
+                    if getattr(self, "win", None) is not None:
+                        self.win.present()
+                    self.open_command_overlay()
+        except OSError:
+            pass
+        return True
+
     def _on_key_pressed(self, _ctrl: Any, keyval: int, _keycode: int, state: Any) -> bool:
         if keyval == self._Gdk.KEY_Escape:
+            if self.is_command_overlay_open():
+                self.close_command_overlay()
+                return True
             if getattr(self, "_voice_visual_state", "idle") == "speaking" or (
                 getattr(self, "_active_synth", None) is not None and self._active_synth.is_speaking
             ):
@@ -1847,12 +2043,12 @@ class _BreathAppMixin:
                 self.settings_box.set_visible(False)
                 return True
         ctrl_mask = bool(state & self._Gdk.ModifierType.CONTROL_MASK)
+        super_mask = bool(state & getattr(self._Gdk.ModifierType, "SUPER_MASK", 0))
         alt_mask = bool(state & self._Gdk.ModifierType.ALT_MASK)
         shift_mask = bool(state & self._Gdk.ModifierType.SHIFT_MASK)
-        if ctrl_mask and keyval == self._Gdk.KEY_space and self._ctrl.screen == UIScreen.MANUAL:
-            if self.manual_search_entry is not None:
-                self.manual_search_entry.grab_focus()
-                return True
+        if (ctrl_mask or super_mask) and keyval == self._Gdk.KEY_space:
+            self.toggle_command_overlay()
+            return True
         if alt_mask and keyval == self._Gdk.KEY_Tab and self._ctrl.screen == UIScreen.MANUAL:
             self._show_manual_windows()
             return True
@@ -1952,6 +2148,7 @@ class _BreathAppMixin:
         search_entry = self._Gtk.Entry()
         search_entry.update_property([self._Gtk.AccessibleProperty.LABEL], ["Search apps, files, and settings"])
         search_entry.set_placeholder_text("Search...")
+        search_entry.set_width_chars(8)
         search_entry.set_hexpand(True)
         search_entry.add_css_class("sios-manual-search")
         search_entry.connect("activate", self._on_manual_search)
@@ -1976,6 +2173,13 @@ class _BreathAppMixin:
         cfg_btn.add_css_class("sios-subtle-pill")
         cfg_btn.connect("clicked", lambda _b: self._toggle_settings())
         bar.append(cfg_btn)
+
+        ask_orb_btn = self._Gtk.Button(label="✦ Ask")
+        ask_orb_btn.add_css_class("sios-cmd-orb-btn")
+        ask_orb_btn.set_tooltip_text("Ask SiOS from anywhere (Ctrl+Space or Super+Space)")
+        ask_orb_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Ask SiOS overlay"])
+        ask_orb_btn.connect("clicked", lambda _b: self.open_command_overlay())
+        bar.append(ask_orb_btn)
 
         bar.set_hexpand(True)
         top.append(bar)
@@ -2354,6 +2558,8 @@ class _BreathAppMixin:
     def _populate_manual_folders(self) -> None:
         if self.manual_body is None:
             return
+        self._focused_folder_path = None
+        self._selected_files = []
         self._clear_box(self.manual_body)
         grid = self._Gtk.Grid()
         grid.set_row_spacing(26)
@@ -2414,6 +2620,8 @@ class _BreathAppMixin:
         self.manual_body.append(feedback)
 
         folder_dir = folder_override if folder_override is not None else _resolve_folder_dir(label)
+        self._focused_folder_path = folder_dir
+        self._selected_files = []
         items: list[Path] = []
         if folder_dir.is_dir():
             items = sorted([p for p in folder_dir.iterdir() if not p.name.startswith(".")])[:12]
@@ -2471,6 +2679,7 @@ class _BreathAppMixin:
         if path.is_dir():
             self._open_folder(path.name, folder_override=path)
             return
+        self._selected_files = [path]
         now = time.monotonic()
         last_path, last_ts = getattr(self, "_last_manual_open", ("", 0.0))
         if str(path) == last_path and (now - last_ts) < 0.4:
@@ -3421,6 +3630,13 @@ class _BreathAppMixin:
             if getattr(self, "manual_reply_lbl", None) is not None:
                 self.manual_reply_lbl.set_label(text)
             self.manual_reply_box.set_visible(bool(text))
+        ov = getattr(self, "_cmd_overlay", None)
+        if ov is not None and ov.backdrop.get_visible():
+            ov.progress_box.set_visible(False)
+            ov.reply_lbl.set_label(text)
+            ov.reply_scroll.set_visible(bool(text))
+            ov.confirm_row.set_visible(bool(text) and bool(show_confirm))
+            ov.undo_btn.set_visible(bool(text) and not bool(show_confirm) and bool(getattr(self, "_last_chain_undo_available", False)))
 
     def _ensure_on_demand_web_shell(self) -> Any | None:
         ws = getattr(self, "_on_demand_web_shell", None)
@@ -3813,16 +4029,21 @@ class _BreathAppMixin:
             agent=self._get_native_agent(),
             confirm_fn=bridge.confirm,
             input_style=input_style,
+            context=self.get_assistant_context(),
+            on_progress=self._on_chain_progress,
         )
         reply = str(res.get("reply") or "")
         action = str(res.get("action") or "reply")
         iface_mode = str(res.get("interface_mode") or "")
         pending_prop = bool(res.get("pending_proposal"))
         suggested_tab = str(res.get("suggested_tab") or "")
+        res_data = res.get("data") if isinstance(res.get("data"), dict) else {}
+        undo_avail = bool(res_data.get("undo_available"))
 
         def _done() -> bool:
             self._set_working_hint("")
             self._pending_router_proposal = pending_prop
+            self._last_chain_undo_available = undo_avail
             if action == "switch_manual":
                 self._apply_interface_mode("manual", switch_screen=True)
             elif action == "switch_hybrid":
@@ -4339,6 +4560,44 @@ class _BreathAppMixin:
             self._ctrl.dismiss_helper()
             self._ctrl.enter_manual()
             self._show_manual_windows()
+        elif token == "overlay-manual":
+            self._ctrl.dismiss_helper()
+            self._interface_mode = "manual"
+            self._ctrl.enter_manual()
+            self._ensure_page("manual")
+            self._populate_manual_folders()
+            self._sync_ui()
+            self.open_command_overlay()
+            if self._cmd_overlay is not None:
+                self._cmd_overlay.entry.set_text("what's this file?")
+                self._cmd_overlay.ctx_badge.set_label("Manual · Documents · quarterly-report.pdf")
+                self._cmd_overlay.reply_lbl.set_label(
+                    "quarterly-report.pdf is a PDF file (420.0 KB, modified 2026-12-28 21:15). "
+                    "You can ask me to open it, rename it, or move it into a project folder."
+                )
+                self._cmd_overlay.reply_scroll.set_visible(True)
+        elif token == "overlay-chain":
+            self._ctrl.dismiss_helper()
+            self._interface_mode = "manual"
+            self._ctrl.enter_manual()
+            self._ensure_page("manual")
+            self._populate_manual_folders()
+            self._sync_ui()
+            self.open_command_overlay()
+            if self._cmd_overlay is not None:
+                self._cmd_overlay.entry.set_text(
+                    "make a folder ProjectAlpha in Documents, move my PDFs from Downloads there and remind me at 6pm"
+                )
+                self._cmd_overlay.ctx_badge.set_label("Manual · Documents")
+                self._cmd_overlay.reply_lbl.set_label(
+                    "Here's my plan (3 steps, nothing changed yet):\n"
+                    "1. Create folder ProjectAlpha in Documents\n"
+                    "2. Move PDFs from Downloads to Documents/ProjectAlpha\n"
+                    "3. Remind me at 6pm\n"
+                    "Say 'yes' to run all 3 steps, or 'no' to cancel."
+                )
+                self._cmd_overlay.reply_scroll.set_visible(True)
+                self._cmd_overlay.confirm_row.set_visible(True)
         elif token == "helper-plan":
             from sios.helper import HelperOffer
             self._ctrl.enter_manual()

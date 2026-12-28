@@ -354,6 +354,8 @@ def handle_native_chat(
     agent: Any = None,
     confirm_fn: Callable[[str], bool] | None = None,
     input_style: str = "text",
+    context: Any = None,
+    on_progress: Callable[[int, int, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Process one native GTK4 Breath desktop prompt through the shared backend."""
     raw = (text or "").strip()
@@ -385,6 +387,8 @@ def handle_native_chat(
             record_continuity=True,
             input_style=style,
             confirm_fn=confirm_fn,
+            context=context,
+            on_progress=on_progress,
         )
         if routed.handled:
             action = "reply"

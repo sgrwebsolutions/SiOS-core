@@ -398,6 +398,20 @@ chmod +x "$ROOTFS/usr/local/bin/sios"
 cp -a "$REPO_ROOT/scripts/sios-session" "$ROOTFS/usr/local/bin/sios-session"
 chmod +x "$ROOTFS/usr/local/bin/sios-session"
 
+# Default labwc keybind: Super+Space raises SiOS and opens the omnipresent command overlay
+mkdir -p "$ROOTFS/etc/xdg/labwc"
+cat > "$ROOTFS/etc/xdg/labwc/rc.xml" <<'EOF'
+<?xml version="1.0"?>
+<labwc_config>
+  <keyboard>
+    <default />
+    <keybind key="W-space">
+      <action name="Execute" command="sios ui --summon" />
+    </keybind>
+  </keyboard>
+</labwc_config>
+EOF
+
 # Bundle clean-licensed Piper fallback voices (CC0 + Public Domain) for instant offline voice on first boot
 PIPER_SRC="${SIOS_PIPER_SRC:-/workspace/sios-voice/models/piper}"
 for vf in en_US-joe-medium.onnx en_US-joe-medium.onnx.json en_US-kristin-medium.onnx en_US-kristin-medium.onnx.json; do

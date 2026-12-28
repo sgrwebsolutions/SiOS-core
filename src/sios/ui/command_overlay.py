@@ -1,0 +1,329 @@
+"""Compact frosted-glass omnipresent command overlay for Breath GTK4 (Upgrade 90 / ADR 0166).
+
+Opens over any view (Home, Hybrid, Manual, Files, Rewind) via Super+Space,
+Ctrl+Space, or the unobtrusive orb button in the Manual bar and Hybrid panel.
+Includes text entry, push-to-talk mic button, live multi-step progress,
+inline replies, natural Yes/No confirmation buttons, and Undo.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+COMMAND_OVERLAY_CSS = """
+.sios-cmd-backdrop {
+    background: rgba(15, 23, 42, 0.20);
+}
+.sios-cmd-card {
+    background: rgba(255, 255, 255, 0.92);
+    border: 1.5px solid rgba(110, 128, 200, 0.30);
+    border-radius: 24px;
+    padding: 18px 20px;
+    box-shadow: 0 22px 60px rgba(15, 23, 42, 0.22);
+}
+.sios-cmd-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #1f2438;
+}
+.sios-cmd-ctx-badge {
+    font-size: 12px;
+    font-weight: 600;
+    color: #495682;
+    background: rgba(110, 128, 200, 0.14);
+    border-radius: 999px;
+    padding: 3px 10px;
+}
+.sios-cmd-entry {
+    font-size: 15px;
+    padding: 9px 14px;
+    border-radius: 14px;
+    background: rgba(244, 246, 255, 0.92);
+    border: 1px solid rgba(110, 128, 200, 0.28);
+    color: #1c2233;
+}
+.sios-cmd-reply-scroll {
+    background: rgba(244, 246, 255, 0.72);
+    border: 1px solid rgba(110, 128, 200, 0.20);
+    border-radius: 14px;
+    padding: 10px 12px;
+}
+.sios-cmd-reply-text {
+    font-size: 14px;
+    color: #20273c;
+}
+.sios-cmd-progress-box {
+    background: rgba(235, 240, 255, 0.76);
+    border: 1px solid rgba(110, 128, 200, 0.24);
+    border-radius: 12px;
+    padding: 8px 12px;
+}
+.sios-cmd-progress-lbl {
+    font-size: 13px;
+    font-weight: 600;
+    color: #2e3d6b;
+}
+button.sios-cmd-orb-btn {
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    background: linear-gradient(135deg, rgba(255, 148, 122, 0.26), rgba(128, 148, 255, 0.26));
+    border: 1px solid rgba(120, 136, 210, 0.38);
+    color: #1f253a;
+}
+button.sios-cmd-orb-btn:hover {
+    background: linear-gradient(135deg, rgba(255, 148, 122, 0.40), rgba(128, 148, 255, 0.40));
+}
+button.sios-tile-selected {
+    border: 2px solid rgba(98, 120, 232, 0.85);
+    background: rgba(226, 233, 255, 0.88);
+}
+"""
+
+COMMAND_OVERLAY_DARK_CSS = """
+.sios-cmd-backdrop { background: rgba(6, 10, 20, 0.42); }
+.sios-cmd-card { background: rgba(24, 30, 46, 0.96); border-color: rgba(154, 174, 232, 0.34); color: #eef2ff; }
+.sios-cmd-title, .sios-cmd-reply-text { color: #eef2ff; }
+.sios-cmd-ctx-badge { background: rgba(140, 162, 232, 0.22); color: #d8e2ff; }
+.sios-cmd-entry { background: rgba(16, 20, 32, 0.94); color: #eef2ff; border-color: rgba(154, 174, 232, 0.34); }
+.sios-cmd-reply-scroll, .sios-cmd-progress-box { background: rgba(18, 24, 38, 0.86); border-color: rgba(154, 174, 232, 0.26); }
+.sios-cmd-progress-lbl { color: #d6e0ff; }
+button.sios-cmd-orb-btn { color: #eef2ff; border-color: rgba(160, 180, 235, 0.45); }
+"""
+
+COMMAND_OVERLAY_HC_CSS = """
+.sios-cmd-backdrop { background: rgba(0, 0, 0, 0.65); }
+.sios-cmd-card, .sios-cmd-entry, .sios-cmd-reply-scroll, .sios-cmd-progress-box {
+    background: #000000; color: #ffffff; border: 2px solid #ffffff;
+}
+.sios-cmd-title, .sios-cmd-reply-text, .sios-cmd-progress-lbl, .sios-cmd-ctx-badge { color: #ffffff; }
+button.sios-cmd-orb-btn { background: #000000; color: #ffffff; border: 2px solid #ffffff; }
+"""
+
+
+def summon_signal_path() -> Path:
+    """Return the user-private summon signal file path for labwc -> BreathApp IPC."""
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if runtime_dir and os.path.isdir(runtime_dir):
+        return Path(runtime_dir) / "sios-summon"
+    return Path(f"/tmp/sios-summon-{os.getuid()}")
+
+
+def write_summon_signal() -> Path:
+    """Signal a running BreathApp instance to raise its window and open the command overlay."""
+    p = summon_signal_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, f"{time.time():.6f}\n".encode("utf-8"))
+    finally:
+        os.close(fd)
+    os.replace(tmp, p)
+    return p
+
+
+def build_labwc_rc_xml() -> str:
+    """Return a clean minimal labwc rc.xml binding Super+Space to summon SiOS."""
+    return (
+        '<?xml version="1.0"?>\n'
+        '<labwc_config>\n'
+        '  <keyboard>\n'
+        '    <default />\n'
+        '    <keybind key="W-space">\n'
+        '      <action name="Execute" command="sios ui --summon" />\n'
+        '    </keybind>\n'
+        '  </keyboard>\n'
+        '</labwc_config>\n'
+    )
+
+
+@dataclass
+class CommandOverlayHandles:
+    """Widget references for the compact omnipresent command overlay."""
+
+    backdrop: Any
+    card: Any
+    entry: Any
+    mic_btn: Any
+    ctx_badge: Any
+    progress_box: Any
+    progress_lbl: Any
+    reply_scroll: Any
+    reply_lbl: Any
+    confirm_row: Any
+    yes_btn: Any
+    no_btn: Any
+    undo_btn: Any
+    close_btn: Any
+    prior_focus: Any = None
+
+
+def build_command_overlay(
+    Gtk: Any,
+    *,
+    orb_widget: Any,
+    on_submit: Callable[[str], None],
+    on_mic: Callable[[], None],
+    on_close: Callable[[], None],
+    on_confirm: Callable[[bool], None],
+    on_undo: Callable[[], None],
+) -> CommandOverlayHandles:
+    """Construct the frosted-glass command overlay widget tree."""
+    backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    backdrop.add_css_class("sios-cmd-backdrop")
+    backdrop.set_hexpand(True)
+    backdrop.set_vexpand(True)
+    backdrop.set_halign(Gtk.Align.FILL)
+    backdrop.set_valign(Gtk.Align.FILL)
+    backdrop.set_visible(False)
+
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    card.add_css_class("sios-cmd-card")
+    card.set_halign(Gtk.Align.CENTER)
+    card.set_valign(Gtk.Align.START)
+    card.set_margin_top(68)
+    card.set_size_request(560, -1)
+
+    # Dismiss when clicking on the backdrop outside the glass card
+    bg_click = Gtk.GestureClick()
+    bg_click.set_button(1)
+
+    def _on_backdrop_click(_g: Any, _n: int, x: float, y: float) -> None:
+        try:
+            picked = backdrop.pick(x, y, Gtk.PickFlags.DEFAULT)
+            cur = picked
+            while cur is not None:
+                if cur is card:
+                    return
+                cur = cur.get_parent()
+        except Exception:
+            pass
+        on_close()
+
+    bg_click.connect("pressed", _on_backdrop_click)
+    backdrop.add_controller(bg_click)
+
+    # Header row: orb + title + context badge + close button
+    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    hdr.set_valign(Gtk.Align.CENTER)
+    if orb_widget is not None:
+        hdr.append(orb_widget)
+    title_lbl = Gtk.Label(label="Ask SiOS")
+    title_lbl.add_css_class("sios-cmd-title")
+    hdr.append(title_lbl)
+
+    ctx_badge = Gtk.Label(label="Talk")
+    ctx_badge.add_css_class("sios-cmd-ctx-badge")
+    ctx_badge.set_hexpand(True)
+    ctx_badge.set_halign(Gtk.Align.START)
+    hdr.append(ctx_badge)
+
+    close_btn = Gtk.Button(label="Esc")
+    close_btn.add_css_class("sios-subtle-pill")
+    close_btn.set_tooltip_text("Dismiss overlay (Esc)")
+    close_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Close Ask SiOS overlay"])
+    close_btn.connect("clicked", lambda _b: on_close())
+    hdr.append(close_btn)
+    card.append(hdr)
+
+    # Input row: text entry + push-to-talk Mic button + Send button
+    input_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    entry = Gtk.Entry()
+    entry.add_css_class("sios-cmd-entry")
+    entry.set_hexpand(True)
+    entry.set_placeholder_text("Ask SiOS…")
+    entry.update_property([Gtk.AccessibleProperty.LABEL], ["Ask SiOS command input"])
+
+    def _activate(_e: Any) -> None:
+        txt = entry.get_text().strip()
+        if not txt:
+            return
+        entry.set_text("")
+        on_submit(txt)
+
+    entry.connect("activate", _activate)
+    input_row.append(entry)
+
+    mic_btn = Gtk.Button(label="Mic")
+    mic_btn.add_css_class("sios-pill-btn")
+    mic_btn.set_tooltip_text("Push to talk")
+    mic_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Push to talk microphone"])
+    mic_btn.connect("clicked", lambda _b: on_mic())
+    input_row.append(mic_btn)
+
+    ask_btn = Gtk.Button(label="Ask")
+    ask_btn.add_css_class("sios-pill-btn-accent")
+    ask_btn.connect("clicked", lambda _b: _activate(entry))
+    input_row.append(ask_btn)
+    card.append(input_row)
+
+    # Live multi-step progress row (hidden when idle)
+    progress_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    progress_box.add_css_class("sios-cmd-progress-box")
+    progress_box.set_visible(False)
+    progress_lbl = Gtk.Label(label="")
+    progress_lbl.add_css_class("sios-cmd-progress-lbl")
+    progress_lbl.set_wrap(True)
+    progress_lbl.set_xalign(0.0)
+    progress_box.append(progress_lbl)
+    card.append(progress_box)
+
+    # Inline scrollable reply area
+    reply_scroll = Gtk.ScrolledWindow()
+    reply_scroll.add_css_class("sios-cmd-reply-scroll")
+    reply_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    reply_scroll.set_propagate_natural_height(True)
+    reply_scroll.set_max_content_height(220)
+    reply_scroll.set_visible(False)
+    reply_lbl = Gtk.Label(label="")
+    reply_lbl.add_css_class("sios-cmd-reply-text")
+    reply_lbl.set_wrap(True)
+    reply_lbl.set_xalign(0.0)
+    reply_lbl.set_selectable(True)
+    reply_scroll.set_child(reply_lbl)
+    card.append(reply_scroll)
+
+    # Inline Yes / No confirmation row + Undo button
+    confirm_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    confirm_row.set_halign(Gtk.Align.END)
+    confirm_row.set_visible(False)
+    no_btn = Gtk.Button(label="No")
+    no_btn.add_css_class("sios-pill-btn")
+    no_btn.connect("clicked", lambda _b: on_confirm(False))
+    yes_btn = Gtk.Button(label="Yes, go ahead")
+    yes_btn.add_css_class("sios-pill-btn-accent")
+    yes_btn.connect("clicked", lambda _b: on_confirm(True))
+    confirm_row.append(no_btn)
+    confirm_row.append(yes_btn)
+    card.append(confirm_row)
+
+    undo_btn = Gtk.Button(label="Undo last chain")
+    undo_btn.add_css_class("sios-subtle-pill")
+    undo_btn.set_halign(Gtk.Align.END)
+    undo_btn.set_visible(False)
+    undo_btn.connect("clicked", lambda _b: on_undo())
+    card.append(undo_btn)
+
+    backdrop.append(card)
+    return CommandOverlayHandles(
+        backdrop=backdrop,
+        card=card,
+        entry=entry,
+        mic_btn=mic_btn,
+        ctx_badge=ctx_badge,
+        progress_box=progress_box,
+        progress_lbl=progress_lbl,
+        reply_scroll=reply_scroll,
+        reply_lbl=reply_lbl,
+        confirm_row=confirm_row,
+        yes_btn=yes_btn,
+        no_btn=no_btn,
+        undo_btn=undo_btn,
+        close_btn=close_btn,
+    )

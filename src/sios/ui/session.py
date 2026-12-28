@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 
@@ -47,6 +48,18 @@ def run_session_supervisor(
         sleep(0.5)
 
 
+def ensure_labwc_config(config_dir: Path | None = None) -> Path:
+    """Write a minimal labwc rc.xml binding Super+Space to 'sios ui --summon' if absent."""
+    from sios.ui.command_overlay import build_labwc_rc_xml
+
+    target_dir = config_dir if config_dir is not None else (Path.home() / ".config" / "labwc")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    rc_path = target_dir / "rc.xml"
+    if not rc_path.is_file():
+        rc_path.write_text(build_labwc_rc_xml(), encoding="utf-8")
+    return rc_path
+
+
 def default_ui_command() -> list[str]:
     """Build the labwc + sios ui launch command for a Wayland session."""
     if shutil.which("labwc"):
@@ -62,6 +75,10 @@ def run_live_session() -> int:
     # Software fallback safe defaults for GPU-less / weak PCs (overridden if DRM GPU exists)
     env.setdefault("GTK_A11Y", "none")
     env.setdefault("SIOS_UI_STATE_FILE", "/tmp/sios-ui-screen")
+    try:
+        ensure_labwc_config()
+    except OSError:
+        pass
     has_hw_gl = os.path.exists("/dev/dri/renderD128") and os.path.isdir("/usr/lib/x86_64-linux-gnu/dri")
     if not has_hw_gl:
         env.setdefault("WLR_RENDERER", "pixman")

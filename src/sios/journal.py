@@ -203,6 +203,26 @@ def _apply_undo(undo: dict[str, Any]) -> str:
         from sios.goals.system import undo_goal_step
 
         return undo_goal_step(undo)
+    if kind == "task_chain":
+        for item in reversed(undo.get("trash_items") or []):
+            _restore_from_trash(item["trash"], item["original"])
+        for mv in reversed(undo.get("moves") or []):
+            src, dst = Path(mv["to"]), Path(mv["from"])
+            if src.exists() and not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+        for folder in reversed(undo.get("created_dirs") or []):
+            p = Path(folder)
+            if p.is_dir() and not any(p.iterdir()):
+                p.rmdir()
+        rem_ids = list(undo.get("reminder_ids") or [])
+        if rem_ids:
+            from sios.core.timers_reminders import cancel_timer_or_reminder
+
+            bdir = Path(str(undo.get("base_dir"))) if undo.get("base_dir") else None
+            for rid in rem_ids:
+                cancel_timer_or_reminder(item_id=str(rid), base_dir=bdir)
+        return undo.get("message") or "Undid the completed task chain steps."
     raise ValueError("I do not know how to undo that.")
 
 

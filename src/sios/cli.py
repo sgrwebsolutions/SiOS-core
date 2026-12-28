@@ -3170,6 +3170,10 @@ def cmd_demo(_: argparse.Namespace) -> int:
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
+    if getattr(args, "summon", False):
+        from sios.ui.command_overlay import write_summon_signal
+        write_summon_signal()
+        return 0
     if getattr(args, "session", False):
         from sios.ui.session import run_live_session
         return run_live_session()
@@ -4073,6 +4077,7 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
 
     p_ui = sub.add_parser("ui", help="Launch the Breath evolved graphical shell")
     p_ui.add_argument("--session", action="store_true", help="Run with crash-safe supervisor + TTY chat fallback")
+    p_ui.add_argument("--summon", action="store_true", help="Raise SiOS and open the omnipresent command overlay")
     p_ui.add_argument("--windowed", action="store_true", help="Run in a window instead of fullscreen")
     p_ui.add_argument(
         "--demo-screen",
@@ -4102,6 +4107,8 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
             "power",
             "resume",
             "offline",
+            "overlay-manual",
+            "overlay-chain",
             "privacy",
             "me",
         ],

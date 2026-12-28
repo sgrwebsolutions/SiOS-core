@@ -4583,7 +4583,13 @@ def _record_chat_continuity_safe(
     return res
 
 
-def _handle_natural_confirmation(raw: str, base: Path, *, confirm_fn: Any = None) -> ChatRouteResult | None:
+def _handle_natural_confirmation(
+    raw: str,
+    base: Path,
+    *,
+    confirm_fn: Any = None,
+    on_progress: Any = None,
+) -> ChatRouteResult | None:
     """Resolve natural yes/no/ambiguous replies against the single pending proposal."""
     from sios.core.pending_confirm import (
         classify_confirmation_reply,
@@ -4635,13 +4641,30 @@ def _handle_natural_confirmation(raw: str, base: Path, *, confirm_fn: Any = None
                 {"read_only": True, "mutated": False, "expired": True},
             )
         return None
-    out = execute_pending_proposal(prop, base, confirm_fn=confirm_fn)
+    out = execute_pending_proposal(prop, base, confirm_fn=confirm_fn, on_progress=on_progress)
     return _result(
         str(out.get("reply") or "Done."),
         str(out.get("intent") or "pending_confirm_executed"),
         str(out.get("tab") or ""),
         dict(out.get("data") or {}),
     )
+
+
+def _is_existing_readonly_compound(raw: str, low: str, plan: Any) -> bool:
+    """Preserve the existing read-only compound orchestrator (ADR 0121)."""
+    if any(step.action != "chain_router_step" for step in plan.steps):
+        return False
+    if not any(sep in low for sep in (" and ", " then ", "; ", " + ", " also ")):
+        return False
+    from sios.core.human_orchestrator import _CAP_BY_ID, match_clause, split_compound_request
+
+    clauses = split_compound_request(raw)
+    if len(clauses) < 2:
+        return False
+    caps = [match_clause(clause) for clause in clauses]
+    if any(cap is None or _CAP_BY_ID.get(cap, {}).get("mode") != "read_only" for cap in caps):
+        return False
+    return len(set(caps)) >= 2
 
 
 def route_chat_message(
@@ -4653,6 +4676,9 @@ def route_chat_message(
     record_continuity: bool = False,
     input_style: str = "text",
     confirm_fn: Any = None,
+    context: Any = None,
+    home_dir: Path | str | None = None,
+    on_progress: Any = None,
 ) -> ChatRouteResult:
     """Route one glass-bar message to live local subsystem data.
 
@@ -4666,9 +4692,51 @@ def route_chat_message(
     base = Path(base_dir)
     try:
         style = "voice" if input_style == "voice" else "text"
-        pending_res = _handle_natural_confirmation(raw, base, confirm_fn=confirm_fn)
+        pending_res = _handle_natural_confirmation(raw, base, confirm_fn=confirm_fn, on_progress=on_progress)
         if pending_res is not None:
             return _record_chat_continuity_safe(raw, pending_res, base, force_record=record_continuity, input_style=style)
+        if context is not None:
+            from sios.core.assistant_context import resolve_context_request
+
+            ctx_res = resolve_context_request(raw, context, base_dir=base, confirm_fn=confirm_fn)
+            if ctx_res is not None:
+                res = _result(
+                    str(ctx_res.get("reply") or ""),
+                    str(ctx_res.get("intent") or "context_action"),
+                    str(ctx_res.get("tab") or "files"),
+                    dict(ctx_res.get("data") or {}),
+                )
+                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
+        from sios.core.task_chain import build_chain_plan, format_chain_plan_reply
+
+        chain_plan = build_chain_plan(raw, home_dir=home_dir, context=context)
+        if chain_plan is not None and _is_existing_readonly_compound(raw, low, chain_plan):
+            chain_plan = None
+        if chain_plan is not None:
+            from sios.core.pending_confirm import set_pending_proposal
+
+            set_pending_proposal(
+                base,
+                action="task_chain_execute",
+                target_id=chain_plan.chain_id,
+                summary=f"run all {len(chain_plan.steps)} steps in this plan",
+                meta={
+                    "plan": chain_plan.to_dict(),
+                    "home_dir": str(home_dir) if home_dir is not None else "",
+                },
+            )
+            res = _result(
+                format_chain_plan_reply(chain_plan),
+                "task_chain_plan",
+                "files",
+                {
+                    "read_only": True,
+                    "mutated": False,
+                    "pending_proposal": True,
+                    "plan": chain_plan.to_dict(),
+                },
+            )
+            return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
         phone = _route_phone(raw, low, base, lan_url)
         if phone is not None:
             return _record_chat_continuity_safe(raw, phone, base, force_record=record_continuity, input_style=style)

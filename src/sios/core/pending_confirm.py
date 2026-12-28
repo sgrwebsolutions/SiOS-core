@@ -52,6 +52,8 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
         "self_improve_run_execute",
         "ants_mode_enable",
         "borrow_power_enable",
+        "task_chain_execute",
+        "context_rename_execute",
     }
 )
 
@@ -840,6 +842,7 @@ def execute_pending_proposal(
     base_dir: Path | str,
     *,
     confirm_fn: Callable[[str], bool] | None = None,
+    on_progress: Callable[[int, int, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Execute one already-consumed low-risk proposal bound to its exact action and target."""
     base = Path(base_dir)
@@ -1012,6 +1015,32 @@ def execute_pending_proposal(
 
     if action == "borrow_power_enable":
         return _execute_borrow_power_enable_proposal(proposal, base, confirm_fn=confirm_fn)
+
+    if action == "task_chain_execute":
+        from sios.core.task_chain import execute_task_chain
+
+        plan_dict = proposal.meta.get("plan") if isinstance(proposal.meta.get("plan"), dict) else {}
+        home_raw = proposal.meta.get("home_dir")
+        return execute_task_chain(
+            plan_dict,
+            base_dir=base,
+            home_dir=Path(str(home_raw)) if home_raw else None,
+            confirm_fn=confirm_fn,
+            on_progress=on_progress,
+        )
+
+    if action == "context_rename_execute":
+        from sios.core.assistant_context import execute_context_rename
+
+        pairs = list(proposal.meta.get("pairs") or [])
+        res = execute_context_rename(pairs, base_dir=base)
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "context_rename_executed",
+            "tab": "files",
+            "reply": str(res.get("reply") or "Done."),
+            "data": {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), **res},
+        }
 
     if action in {"app_forge_build", "app_forge_open", "personal_recipe_run"}:
         ai_res = _execute_ai_u83_proposal(proposal, base)
