@@ -2435,6 +2435,14 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         return False
 
     def _handle_rewind_welcome_get(self, path: str) -> bool:
+        if path == "/api/rewind/undo-last":
+            from sios.ui.rewind_welcome_api import get_rewind_undo_last_api
+
+            status, payload = get_rewind_undo_last_api(
+                self.bridge.base_dir, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
         if path == "/api/welcome/status":
             from sios.ui.rewind_welcome_api import get_welcome_status_api
 
@@ -2444,6 +2452,14 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         return False
 
     def _handle_rewind_welcome_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/rewind/undo-last":
+            from sios.ui.rewind_welcome_api import post_rewind_undo_last_api
+
+            status, payload = post_rewind_undo_last_api(
+                self.bridge.base_dir, data, home_dir=self.bridge.user_root
+            )
+            self._send_json(status, payload)
+            return True
         if path == "/api/rewind/undo":
             from sios.ui.rewind_welcome_api import post_rewind_undo_api
 

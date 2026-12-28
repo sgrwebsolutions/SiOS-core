@@ -794,7 +794,30 @@ def search_palette(
     recents = list(store.get("recents") or [])
     boosts = _build_recent_boost_map(recents)
 
+    top_priority_items: list[dict[str, Any]] = [
+        {
+            "id": "quick:undo_last_change",
+            "kind": "action",
+            "title": "Undo last change",
+            "subtitle": "Preview and safely undo your most recent file or setting change",
+            "prompt": "undo my last change",
+            "tab": "rewind",
+            "priority": 22.0,
+            "keywords": [
+                "undo",
+                "undo last change",
+                "undo last",
+                "rewind",
+                "restore",
+                "get file back",
+                "recover file",
+                "accidentally deleted",
+                "oops",
+            ],
+        },
+    ]
     catalog: list[dict[str, Any]] = [
+        *top_priority_items,
         *_collect_capability_items(),
         *_collect_app_items(sios_home),
         *_collect_moment_items(sios_home),

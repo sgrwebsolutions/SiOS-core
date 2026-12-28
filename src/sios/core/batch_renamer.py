@@ -584,6 +584,17 @@ def execute_batch_rename(
             }
         )
 
+    from sios.core.file_recovery import snapshot_before_change
+
+    for snap_src, snap_dst in pairs:
+        snapshot_before_change(
+            snap_src,
+            reason="batch_rename",
+            moved_to=snap_dst,
+            home_dir=home_dir,
+            base_dir=sios_root,
+        )
+
     batch_id = f"rn-{secrets.token_hex(6)}"
     ok_rn, err_rn = _two_phase_rename(folder, pairs, batch_id)
     if not ok_rn:

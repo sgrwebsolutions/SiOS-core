@@ -85,6 +85,9 @@ def apply_folder_cleanup(folder: Path | str, *, base_dir: Path | None = None) ->
             continue
         dst.parent.mkdir(parents=True, exist_ok=True)
         final_dst = _unique_dest(dst)
+        from sios.core.file_recovery import snapshot_before_change
+
+        snapshot_before_change(src, reason="folder_cleanup", moved_to=final_dst, base_dir=home)
         shutil.move(str(src), str(final_dst))
         applied.append({"src": str(src), "dst": str(final_dst), "category": m["category"]})
 
@@ -202,6 +205,9 @@ def deduplicate_to_trash(
             if dup.is_symlink() or not dup.is_file() or not _safe_within(dup, root):
                 continue
             dst = _unique_dest(trash / dup.name)
+            from sios.core.file_recovery import snapshot_before_change
+
+            snapshot_before_change(dup, reason="deduplicate_trash", moved_to=dst, base_dir=home)
             shutil.move(str(dup), str(dst))
             moved.append({"src": str(dup), "trash": str(dst)})
     return {"ok": True, "dry_run": False, "moved": len(moved), "rewind_snapshot_id": snap.id, "moved_files": moved}
@@ -245,6 +251,9 @@ def apply_batch_rename_by_date(folder: Path | str, *, base_dir: Path | None = No
         src, dst = Path(entry["src"]), Path(entry["dst"])
         if src.is_symlink() or not src.is_file() or not _safe_within(src, root) or not _safe_within(dst, root):
             continue
+        from sios.core.file_recovery import snapshot_before_change
+
+        snapshot_before_change(src, reason="batch_rename_date", moved_to=dst, base_dir=home)
         src.rename(dst)
         done.append(entry)
     return {"ok": True, "renamed": len(done), "rewind_snapshot_id": snap.id, "renames": done}

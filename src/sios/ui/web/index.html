@@ -203,6 +203,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
       <button type="button" class="mode-pill-btn" data-interface-mode="manual" aria-pressed="false">Manual</button>
     </div>
     <button type="button" id="btn-mode-toggle" class="pill-btn">Use PC manually</button>
+    <button type="button" id="btn-undo-last" class="pill-btn" aria-expanded="false" aria-controls="undo-last-modal" title="Preview and undo your most recent file or OS change">Undo last change</button>
     <button type="button" id="btn-command-palette" class="pill-btn" aria-expanded="false" aria-controls="cc-palette-overlay" title="Ask Anything Command Palette (Ctrl+K / Cmd+K)">Ask · ⌘K</button>
     <button type="button" id="btn-control-center" class="pill-btn" aria-expanded="false" aria-controls="control-center-drawer" title="Control Center (Ctrl+K / Cmd+K)">Control Center</button>
   </nav>
@@ -1580,6 +1581,9 @@ body.reduced-motion .glass-orb-img { animation: none; }
           <h3 class="cc-section-title">Rewind Time-Machine</h3>
           <span class="badge" id="cc-rewind-count-badge">0</span>
         </div>
+        <div class="cc-btn-row" style="margin-bottom:8px;">
+          <button type="button" class="mini-btn" id="cc-rewind-undo-last-btn">Undo last change</button>
+        </div>
         <div id="cc-rewind-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-rewind-preview-box" hidden></div>
         <div id="cc-rewind-timeline"><p class="cc-empty">Open to load Rewind checkpoints.</p></div>
@@ -2325,6 +2329,24 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </div>
     <div id="cc-palette-status" class="cc-palette-status" aria-live="polite">Type to search all SiOS capabilities, apps, moments, and notes.</div>
     <div id="cc-palette-results" class="cc-palette-results" role="listbox" aria-label="Matching actions"></div>
+  </div>
+</div>
+
+<div id="undo-last-backdrop" class="cc-confirm-backdrop" hidden></div>
+<div id="undo-last-modal" class="cc-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="undo-last-title" aria-describedby="undo-last-summary" hidden>
+  <div class="cc-confirm-head">
+    <h3 id="undo-last-title" class="cc-confirm-title">Undo Last Change</h3>
+    <span id="undo-last-source-badge" class="badge off">preview</span>
+  </div>
+  <div class="cc-confirm-body">
+    <div id="undo-last-when" class="cc-meta"></div>
+    <p id="undo-last-summary" class="cc-confirm-summary"></p>
+    <div id="undo-last-what" class="cc-meta"></div>
+    <div id="undo-last-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+  </div>
+  <div class="cc-confirm-actions">
+    <button type="button" id="undo-last-cancel-btn" class="mini-btn">Close</button>
+    <button type="button" id="undo-last-confirm-btn" class="glass-bar-submit" hidden>Confirm Undo</button>
   </div>
 </div>
 

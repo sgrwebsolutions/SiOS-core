@@ -2229,10 +2229,49 @@ def cmd_status(_: argparse.Namespace) -> int:
 
 
 def cmd_undo(args: argparse.Namespace) -> int:
-    from sios.journal import undo_goal, undo_last
-
     goal_ref = getattr(args, "goal", None)
-    _print(undo_goal(goal_ref) if goal_ref else undo_last())
+    as_json = bool(getattr(args, "json", False))
+    preview_flag = bool(getattr(args, "preview", False))
+    apply_flag = bool(getattr(args, "apply", False))
+    confirm_token = str(getattr(args, "confirm", None) or "").strip()
+
+    if goal_ref:
+        from sios.journal import undo_goal
+
+        _print(undo_goal(goal_ref))
+        return 0
+
+    if confirm_token or apply_flag:
+        from sios.core.rewind_hub import apply_undo_last
+
+        res = apply_undo_last(confirm_token)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+        else:
+            _print(str(res.get("message") or res.get("error") or "Done."))
+        return 0 if res.get("ok") else 1
+
+    # Keep backwards compatibility for legacy bare `sios undo` when an un-undone journal entry exists
+    if not as_json and not preview_flag:
+        from sios.journal import read_entries, undo_last
+
+        has_journal_undo = any(
+            not e.get("undone") and e.get("undo") is not None
+            for e in read_entries()
+        )
+        if has_journal_undo:
+            _print(undo_last())
+            return 0
+
+    from sios.core.rewind_hub import preview_undo_last
+
+    prev = preview_undo_last()
+    if as_json:
+        _print(json.dumps(prev, indent=2))
+    else:
+        _print(str(prev.get("plain_english") or prev.get("message") or "Nothing to undo."))
+        if prev.get("has_undo") and prev.get("confirm_command"):
+            _print(f"To confirm and restore, run: {prev['confirm_command']}")
     return 0
 
 
@@ -3273,8 +3312,12 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_st = sub.add_parser("status", help="Show a short status summary")
     p_st.set_defaults(func=cmd_status)
 
-    p_undo = sub.add_parser("undo", help="Undo the last change SiOS made, or an entire goal")
+    p_undo = sub.add_parser("undo", help="Preview or undo the last file or OS change SiOS made")
     p_undo.add_argument("--goal", help="Roll back every step of a goal by run id or target name")
+    p_undo.add_argument("--preview", action="store_true", help="Preview the most recent reversible change in plain English")
+    p_undo.add_argument("--apply", action="store_true", help="Apply the undo using the --confirm token")
+    p_undo.add_argument("--confirm", default="", help="Single-use confirmation token from sios undo preview")
+    p_undo.add_argument("--json", action="store_true", help="Output structured JSON")
     p_undo.set_defaults(func=cmd_undo)
 
     p_changes = sub.add_parser("changes", help="List recent changes SiOS made")

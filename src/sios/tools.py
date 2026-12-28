@@ -189,6 +189,9 @@ def tool_write_file(args: dict[str, Any]) -> str:
     items = []
     created = []
     if path.exists():
+        from sios.core.file_recovery import snapshot_before_change
+
+        snapshot_before_change(path, reason="write_overwrite")
         items.append({"original": str(path), "trash": str(journal.move_to_trash(path, entry_id))})
     else:
         created.append(str(path))

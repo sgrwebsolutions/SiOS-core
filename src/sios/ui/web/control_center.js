@@ -9546,6 +9546,10 @@
       // Non-blocking recency update
     }
     closePalette();
+    if (String(item.id || "") === "quick:undo_last_change") {
+      openUndoLastPreview();
+      return;
+    }
     if (item.kind === "mode" && item.mode) {
       const modeBtn = document.querySelector('.mode-pill-btn[data-interface-mode="' + String(item.mode) + '"]');
       if (modeBtn) modeBtn.click();
@@ -10608,5 +10612,103 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // Lazy One-Click "Undo last change" preview + confirm modal (0 eager fetches on load)
+  let undoLastPendingToken = "";
+  const undoLastBackdrop = $("undo-last-backdrop");
+  const undoLastModal = $("undo-last-modal");
+  const undoLastBtn = $("btn-undo-last");
+  const rewindUndoLastBtn = $("cc-rewind-undo-last-btn");
+  const undoLastCancelBtn = $("undo-last-cancel-btn");
+  const undoLastConfirmBtn = $("undo-last-confirm-btn");
+
+  const closeUndoLastModal = () => {
+    undoLastPendingToken = "";
+    if (undoLastBackdrop) undoLastBackdrop.hidden = true;
+    if (undoLastModal) undoLastModal.hidden = true;
+    if (undoLastBtn) undoLastBtn.setAttribute("aria-expanded", "false");
+  };
+
+  const openUndoLastPreview = async () => {
+    undoLastPendingToken = "";
+    if (undoLastBackdrop) undoLastBackdrop.hidden = false;
+    if (undoLastModal) undoLastModal.hidden = false;
+    if (undoLastBtn) undoLastBtn.setAttribute("aria-expanded", "true");
+    const badgeEl = $("undo-last-source-badge");
+    const whenEl = $("undo-last-when");
+    const sumEl = $("undo-last-summary");
+    const whatEl = $("undo-last-what");
+    const statusEl = $("undo-last-status");
+    if (badgeEl) badgeEl.textContent = "checking";
+    if (whenEl) whenEl.textContent = "";
+    if (sumEl) sumEl.textContent = "Checking your most recent reversible change...";
+    if (whatEl) whatEl.textContent = "";
+    if (statusEl) {
+      statusEl.textContent = "";
+      statusEl.hidden = true;
+    }
+    if (undoLastConfirmBtn) undoLastConfirmBtn.hidden = true;
+
+    try {
+      const data = await fetchJson("/api/rewind/undo-last");
+      if (!data || !data.has_undo || !data.confirm_token) {
+        if (badgeEl) badgeEl.textContent = "up to date";
+        if (sumEl) sumEl.textContent = String((data && data.plain_english) || "Nothing to undo right now.");
+        if (whatEl) whatEl.textContent = "Any future file overwrite, move, rename, or OS setting change will appear here automatically.";
+        return;
+      }
+      undoLastPendingToken = String(data.confirm_token);
+      const entry = data.entry || {};
+      if (badgeEl) badgeEl.textContent = String(entry.source_label || entry.source || "ready");
+      if (whenEl) whenEl.textContent = data.when ? "Recorded: " + String(data.when) : "";
+      if (sumEl) sumEl.textContent = String(data.what_changed || data.plain_english || "Recent reversible change");
+      if (whatEl) whatEl.textContent = String(data.what_restore_will_do || "Restores your previous state safely.");
+      if (undoLastConfirmBtn) {
+        undoLastConfirmBtn.disabled = false;
+        undoLastConfirmBtn.hidden = false;
+      }
+    } catch (err) {
+      if (badgeEl) badgeEl.textContent = "error";
+      if (sumEl) sumEl.textContent = "Could not load the undo preview.";
+      if (statusEl) {
+        statusEl.textContent = String((err && err.message) || err);
+        statusEl.hidden = false;
+      }
+    }
+  };
+
+  if (undoLastBtn) undoLastBtn.addEventListener("click", () => { openUndoLastPreview(); });
+  if (rewindUndoLastBtn) rewindUndoLastBtn.addEventListener("click", () => { openUndoLastPreview(); });
+  if (undoLastCancelBtn) undoLastCancelBtn.addEventListener("click", closeUndoLastModal);
+  if (undoLastBackdrop) undoLastBackdrop.addEventListener("click", closeUndoLastModal);
+  if (undoLastConfirmBtn) {
+    undoLastConfirmBtn.addEventListener("click", async () => {
+      if (!undoLastPendingToken) return;
+      const tokenToUse = undoLastPendingToken;
+      undoLastConfirmBtn.disabled = true;
+      const statusEl = $("undo-last-status");
+      const badgeEl = $("undo-last-source-badge");
+      try {
+        const res = await fetchJson("/api/rewind/undo-last", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm_token: tokenToUse }),
+        });
+        undoLastPendingToken = "";
+        undoLastConfirmBtn.hidden = true;
+        if (badgeEl) badgeEl.textContent = res && res.ok ? "restored" : "failed";
+        if (statusEl) {
+          statusEl.textContent = String((res && res.message) || (res && res.error) || "Undo completed.");
+          statusEl.hidden = false;
+        }
+      } catch (err) {
+        undoLastConfirmBtn.disabled = false;
+        if (statusEl) {
+          statusEl.textContent = "Undo failed: " + String((err && err.message) || err);
+          statusEl.hidden = false;
+        }
+      }
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

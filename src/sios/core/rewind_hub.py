@@ -792,6 +792,7 @@ def list_rewind_timeline(
     cap = max(1, min(int(limit or 25), 200))
 
     collectors = (
+        _collect_file_snapshots,
         _collect_human_settings,
         _collect_smart_resume,
         _collect_folder_organizer,
@@ -812,7 +813,6 @@ def list_rewind_timeline(
         _collect_personal_backup,
         _collect_self_repair,
         _collect_voice_comfort,
-        _collect_file_snapshots,
     )
     items: list[dict[str, Any]] = []
     for collect_fn in collectors:
@@ -950,6 +950,8 @@ def _dispatch_subsystem_undo(
     bid: str,
     base: Path,
     home_dir: Path | str | None,
+    *,
+    eid: str = "",
 ) -> dict[str, Any] | None:
     """Lazy-import and invoke the audited local undo function for one rewind source."""
     if src == "human_settings":
@@ -1035,7 +1037,7 @@ def _dispatch_subsystem_undo(
     if src == "file_snapshots":
         from sios.core.file_recovery import restore_file_snapshot_by_id
 
-        return restore_file_snapshot_by_id(bid or entry_id, home_dir=home_dir, base_dir=base)
+        return restore_file_snapshot_by_id(bid or eid, home_dir=home_dir, base_dir=base)
     return None
 
 
@@ -1083,7 +1085,7 @@ def apply_rewind_undo(
     tokens.pop(token, None)
     _save_pending_tokens(base, tokens)
 
-    res = _dispatch_subsystem_undo(src, bid, base, home_dir)
+    res = _dispatch_subsystem_undo(src, bid, base, home_dir, eid=eid)
     if res is None:
         return {
             "ok": False,
@@ -1128,4 +1130,86 @@ def execute_rewind_entry(
         home_dir=home_dir,
         expected_source=expected_source,
         expected_entry_id=expected_entry_id,
+    )
+
+
+def preview_undo_last(
+    *,
+    base_dir: Path | str | None = None,
+    home_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Preview the single most recent reversible file snapshot or OS action in plain English.
+
+    Read-only with respect to user files and OS state; issues a single-use 15-minute
+    confirm_token inside SIOS_HOME for one-click confirmation.
+    """
+    _ = home_dir  # reserved for callers passing user_root consistently
+    base = _resolve_base(base_dir)
+    req = request_rewind_undo(base_dir=base)
+    if not req.get("ok"):
+        return {
+            "ok": True,
+            "has_undo": False,
+            "needs_confirm": False,
+            "confirm_token": "",
+            "entry": None,
+            "what_changed": "",
+            "when": "",
+            "what_restore_will_do": "",
+            "plain_english": (
+                "Nothing to undo right now — no recent reversible file or setting changes are waiting."
+            ),
+            "message": (
+                "Nothing to undo right now — no recent reversible file or setting changes are waiting."
+            ),
+            "confirm_command": "",
+            "expires_in_seconds": 0,
+        }
+
+    entry = dict(req.get("entry") or {})
+    token = str(req.get("confirm_token") or "")
+    src = str(entry.get("source") or "")
+    label = str(entry.get("source_label") or src or "SiOS action")
+    summary = str(entry.get("summary") or "Recent change")
+    when = str(entry.get("timestamp") or "")
+
+    if src == "file_snapshots":
+        what_restore = (
+            "Restores the saved pre-change copy of your file safely without clobbering any newer file."
+        )
+    else:
+        what_restore = f"Safely reverses this {label} change and restores your previous state."
+
+    when_clause = f" ({when})" if when else ""
+    plain = (
+        f"Last change{when_clause}: {label} — {summary}. "
+        f"{what_restore} Nothing has been changed yet."
+    )
+    return {
+        "ok": True,
+        "has_undo": True,
+        "needs_confirm": True,
+        "confirm_token": token,
+        "expires_in_seconds": int(req.get("expires_in_seconds") or TOKEN_TTL_SECONDS),
+        "entry": entry,
+        "what_changed": f"{label}: {summary}",
+        "when": when,
+        "what_restore_will_do": what_restore,
+        "plain_english": plain,
+        "message": plain,
+        "confirm_command": f"sios undo --apply --confirm {token}",
+    }
+
+
+def apply_undo_last(
+    confirm_token: str,
+    *,
+    base_dir: Path | str | None = None,
+    home_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Consume a single-use confirm_token from preview_undo_last() and restore cleanly."""
+    return apply_rewind_undo(
+        confirm_token,
+        base_dir=base_dir,
+        home_dir=home_dir,
     )

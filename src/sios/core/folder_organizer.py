@@ -550,6 +550,15 @@ def apply_organization(
 
         desired_dst = cat_dir / src.name
         final_dst = _collision_safe_path(desired_dst, set())
+        from sios.core.file_recovery import snapshot_before_change
+
+        snapshot_before_change(
+            src_real,
+            reason="folder_organize",
+            moved_to=final_dst,
+            home_dir=info["home_real"],
+            base_dir=base,
+        )
         shutil.move(str(src_real), str(final_dst))
         folders_used.add(category)
         executed_moves.append(

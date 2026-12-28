@@ -628,6 +628,15 @@ def execute_trash_duplicates(
         src = Path(str(item["path"]))
         dest_name = f"{idx:03d}_{src.name}"
         dest = trash_dir / dest_name
+        from sios.core.file_recovery import snapshot_before_change
+
+        snapshot_before_change(
+            src,
+            reason="duplicate_trash",
+            moved_to=dest,
+            home_dir=home_real,
+            base_dir=sios_real,
+        )
         shutil.move(str(src), str(dest))
         size_b = int(item["size_bytes"])
         reclaimed += size_b

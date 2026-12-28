@@ -12,7 +12,9 @@ from sios.core.guided_welcome import (
 )
 from sios.core.rewind_hub import (
     apply_rewind_undo,
+    apply_undo_last,
     list_rewind_timeline,
+    preview_undo_last,
     request_rewind_undo,
 )
 
@@ -70,6 +72,35 @@ def post_rewind_undo_api(
         expected_source=source,
         expected_entry_id=entry_id,
     )
+    return _status_for(res), res
+
+
+def get_rewind_undo_last_api(
+    base_dir: Path | str,
+    *,
+    home_dir: Path | str | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """GET /api/rewind/undo-last — read-only plain-English preview of the most recent reversible change."""
+    res = preview_undo_last(base_dir=base_dir, home_dir=home_dir)
+    return _status_for(res), res
+
+
+def post_rewind_undo_last_api(
+    base_dir: Path | str,
+    body: dict[str, Any] | None,
+    *,
+    home_dir: Path | str | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """POST /api/rewind/undo-last — requires single-use confirm_token from preview to restore."""
+    data = body if isinstance(body, dict) else {}
+    token = str(data.get("confirm_token") or "").strip()
+    if not token:
+        return 400, {
+            "ok": False,
+            "error": "missing_confirm_token",
+            "message": "Preview the last change first (GET /api/rewind/undo-last) and pass confirm_token.",
+        }
+    res = apply_undo_last(token, base_dir=base_dir, home_dir=home_dir)
     return _status_for(res), res
 
 

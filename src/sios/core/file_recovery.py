@@ -250,6 +250,39 @@ def snapshot_user_file(
     }
 
 
+def snapshot_before_change(
+    path: Path | str,
+    *,
+    reason: str = "pre_change",
+    moved_to: Path | str | None = None,
+    home_dir: Path | str | None = None,
+    base_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Fail-safe automatic pre-change snapshot helper for SiOS file tools.
+
+    - Strictly skips secret/credential paths via is_secret_path() (never snapshots passwords/keys).
+    - Silently skips missing paths (e.g. brand-new files being created for the first time).
+    - Respects the 10 MiB per-file and 64 MiB total lightweight caps.
+    - Never raises so the calling file operation is never broken by snapshot bookkeeping.
+    """
+    try:
+        raw = Path(path).expanduser()
+        if raw.is_symlink() or not raw.is_file():
+            return {"ok": False, "skipped": True, "error": "file_not_found"}
+        res = snapshot_user_file(
+            raw,
+            reason=reason,
+            moved_to=moved_to,
+            home_dir=home_dir,
+            base_dir=base_dir,
+        )
+        if not res.get("ok"):
+            res["skipped"] = True
+        return res
+    except Exception as exc:
+        return {"ok": False, "skipped": True, "error": "snapshot_failed", "summary": str(exc)}
+
+
 def list_file_snapshots(
     *,
     query: str = "",

@@ -610,6 +610,15 @@ def clean_items(
         safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", src_path.name).strip("._") or "file"
         staged_name = f"{idx:03d}_{safe_name}"
         staged_path = batch_dir / staged_name
+        from sios.core.file_recovery import snapshot_before_change
+
+        snapshot_before_change(
+            src_path,
+            reason="storage_clean",
+            moved_to=staged_path,
+            home_dir=home,
+            base_dir=base,
+        )
         try:
             shutil.move(str(src_path), str(staged_path))
         except OSError as exc:
