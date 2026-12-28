@@ -1,0 +1,319 @@
+"""Bounded, single-use natural chat confirmation store (Upgrade 76 / ADR 0152).
+
+Allows conversational replies ("yes", "go ahead", "no", "not now", "cancel") for
+low-risk actions already permitted in chat without exposing internal IDs.
+High-risk or privileged actions are explicitly excluded and continue to require
+the out-of-band native GTK4 approval dialog or password-authenticated helper.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+DEFAULT_PROPOSAL_TTL_S = 180.0
+MAX_PENDING_ENTRIES = 64
+
+ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
+    {
+        "continuity_resume",
+        "app_goal_install",
+        "app_goal_open",
+        "offline_catchup_execute",
+        "old_os_migration_execute",
+    }
+)
+
+_YES_PHRASES: frozenset[str] = frozenset(
+    {
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "go ahead",
+        "do it",
+        "sure",
+        "ok",
+        "okay",
+        "please do",
+        "yes please",
+        "open it",
+        "go for it",
+        "sounds good",
+        "yes go ahead",
+        "yeah do it",
+        "sure go ahead",
+        "yes open it",
+        "yes do it",
+    }
+)
+
+_NO_PHRASES: frozenset[str] = frozenset(
+    {
+        "no",
+        "nope",
+        "nah",
+        "not now",
+        "cancel",
+        "skip",
+        "never mind",
+        "nevermind",
+        "stop",
+        "no thanks",
+        "don't",
+        "dont",
+        "cancel it",
+        "skip it",
+        "no cancel",
+    }
+)
+
+_AMBIGUOUS_PHRASES: frozenset[str] = frozenset(
+    {
+        "maybe",
+        "hmm",
+        "hm",
+        "wait",
+        "not sure",
+        "i'm not sure",
+        "im not sure",
+        "i don't know",
+        "i dont know",
+        "idk",
+        "what",
+        "huh",
+        "later",
+        "depends",
+        "um",
+        "uh",
+        "well",
+        "perhaps",
+    }
+)
+
+_INTERNAL_ID_RE = re.compile(r"\b(?:ag|cnt|ct|cu)-[a-z0-9_-]+\b|\boc_[a-z0-9_-]+\b", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class PendingProposal:
+    """Single-use pending low-risk chat action bound to one target."""
+
+    action: str
+    target_id: str
+    summary: str
+    created_at: float
+    expires_at: float
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+_LOCK = threading.Lock()
+_PENDING: dict[str, PendingProposal] = {}
+
+
+def _key(base_dir: Path | str) -> str:
+    return str(Path(base_dir).resolve())
+
+
+def strip_internal_ids(text: str) -> str:
+    """Remove internal tracking IDs from user-facing chat copy."""
+    cleaned = _INTERNAL_ID_RE.sub("", text or "")
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    return cleaned.strip()
+
+
+def classify_confirmation_reply(text: str) -> str:
+    """Classify a user reply as 'yes', 'no', 'ambiguous', or 'other'."""
+    norm = re.sub(r"[.!?,:;]+$", "", (text or "").strip().lower()).strip()
+    norm = re.sub(r"\s+", " ", norm)
+    if not norm:
+        return "other"
+    if norm in _YES_PHRASES:
+        return "yes"
+    if norm in _NO_PHRASES:
+        return "no"
+    if norm in _AMBIGUOUS_PHRASES:
+        return "ambiguous"
+    return "other"
+
+
+def set_pending_proposal(
+    base_dir: Path | str,
+    *,
+    action: str,
+    target_id: str,
+    summary: str,
+    meta: dict[str, Any] | None = None,
+    ttl_s: float = DEFAULT_PROPOSAL_TTL_S,
+    now: float | None = None,
+) -> PendingProposal:
+    """Remember a single bounded low-risk proposal for natural yes/no confirmation."""
+    if action not in ALLOWED_CHAT_CONFIRM_ACTIONS:
+        raise ValueError(f"Action {action!r} is not allowed for conversational confirmation")
+    ts = time.time() if now is None else float(now)
+    bounded_ttl = max(1.0, min(float(ttl_s), 600.0))
+    prop = PendingProposal(
+        action=action,
+        target_id=str(target_id or ""),
+        summary=strip_internal_ids(summary)[:160],
+        created_at=ts,
+        expires_at=ts + bounded_ttl,
+        meta=dict(meta or {}),
+    )
+    k = _key(base_dir)
+    with _LOCK:
+        if len(_PENDING) >= MAX_PENDING_ENTRIES and k not in _PENDING:
+            oldest = min(_PENDING.items(), key=lambda item: item[1].created_at)[0]
+            _PENDING.pop(oldest, None)
+        _PENDING[k] = prop
+    return prop
+
+
+def get_pending_proposal(base_dir: Path | str, *, now: float | None = None) -> PendingProposal | None:
+    """Inspect the active pending proposal without consuming it."""
+    ts = time.time() if now is None else float(now)
+    k = _key(base_dir)
+    with _LOCK:
+        prop = _PENDING.get(k)
+        if prop is None:
+            return None
+        if ts > prop.expires_at:
+            _PENDING.pop(k, None)
+            return None
+        return prop
+
+
+def consume_pending_proposal(
+    base_dir: Path | str,
+    *,
+    now: float | None = None,
+) -> tuple[PendingProposal | None, bool]:
+    """Atomically pop the pending proposal (single-use). Returns (proposal, was_expired)."""
+    ts = time.time() if now is None else float(now)
+    k = _key(base_dir)
+    with _LOCK:
+        prop = _PENDING.pop(k, None)
+    if prop is None:
+        return None, False
+    if ts > prop.expires_at:
+        return None, True
+    return prop, False
+
+
+def clear_pending_proposal(base_dir: Path | str) -> None:
+    """Clear any pending proposal (e.g. when the user asks something unrelated)."""
+    k = _key(base_dir)
+    with _LOCK:
+        _PENDING.pop(k, None)
+
+
+def execute_pending_proposal(
+    proposal: PendingProposal,
+    base_dir: Path | str,
+) -> dict[str, Any]:
+    """Execute one already-consumed low-risk proposal bound to its exact action and target."""
+    base = Path(base_dir)
+    action = proposal.action
+    if action not in ALLOWED_CHAT_CONFIRM_ACTIONS:
+        return {
+            "ok": False,
+            "intent": "pending_confirm_blocked",
+            "tab": "",
+            "reply": "That action needs the dedicated approval dialog and cannot be confirmed in chat.",
+            "data": {"read_only": True, "mutated": False, "blocked": True},
+        }
+
+    if action == "continuity_resume":
+        from sios.core.continuity_engine import execute_resume_item
+
+        res = execute_resume_item(proposal.target_id, confirm=True, sios_home=base)
+        msg = strip_internal_ids(str(res.get("message") or "Opened where you left off."))
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "continuity_resume_execute",
+            "tab": "memory",
+            "reply": msg,
+            "data": {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        }
+
+    if action == "app_goal_install":
+        from sios.core.app_goal_concierge import execute_app_goal, plan_app_goal
+
+        gid = proposal.target_id
+        raw_text = str(proposal.meta.get("raw_text") or "")
+        if proposal.meta.get("save_on_confirm") and raw_text:
+            saved = plan_app_goal(raw_text, save=True, sios_home=base)
+            if saved.get("ok") and saved.get("goal_id"):
+                gid = str(saved["goal_id"])
+        heavy = bool(proposal.meta.get("heavy"))
+        res = execute_app_goal(gid, confirm=True, acknowledge_heavy=heavy, sios_home=base)
+        app_name = str(res.get("app_name") or proposal.meta.get("app_name") or "the app")
+        msg = strip_internal_ids(str(res.get("message") or res.get("handoff_prompt") or f"Prepared {app_name}."))
+        if res.get("executed") or res.get("ready_to_open") or res.get("status") == "ready":
+            set_pending_proposal(
+                base,
+                action="app_goal_open",
+                target_id=gid,
+                summary=f"open {app_name}",
+                meta={"app_name": app_name},
+            )
+            if "open" not in msg.lower() or "yes" not in msg.lower():
+                msg = f"{msg} Everything is ready — do you want to open {app_name} now? Just say yes or no."
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "app_goal_concierge_execute",
+            "tab": "apps",
+            "reply": msg,
+            "data": {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        }
+
+    if action == "app_goal_open":
+        from sios.core.app_goal_concierge import open_ready_app_goal
+
+        res = open_ready_app_goal(proposal.target_id, confirm=True, sios_home=base)
+        msg = strip_internal_ids(str(res.get("message") or "Opened your app."))
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "app_goal_concierge_open",
+            "tab": "apps",
+            "reply": msg,
+            "data": {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        }
+
+    if action == "offline_catchup_execute":
+        from sios.core.offline_catchup_receipt import execute_catchup_item
+
+        res = execute_catchup_item(proposal.target_id, confirm=True, sios_home=base)
+        msg = strip_internal_ids(str(res.get("message") or "Ran your queued catch-up item."))
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "offline_catchup_execute",
+            "tab": "backup",
+            "reply": msg,
+            "data": {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        }
+
+    if action == "old_os_migration_execute":
+        from sios.core.old_os_migration import execute_old_os_migration
+
+        res = execute_old_os_migration(proposal.target_id, confirm=True, sios_home=base)
+        msg = strip_internal_ids(str(res.get("message") or "Copied your safe files without touching your old drive."))
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "old_os_migration_execute",
+            "tab": "backup",
+            "reply": msg,
+            "data": {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        }
+
+    return {
+        "ok": False,
+        "intent": "pending_confirm_unknown",
+        "tab": "",
+        "reply": "Nothing was changed.",
+        "data": {"read_only": True, "mutated": False},
+    }

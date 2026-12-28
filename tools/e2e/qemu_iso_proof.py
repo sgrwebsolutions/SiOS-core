@@ -210,6 +210,20 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "mf = run_j(['model-fit', 'status', '--json'])\n"
         "mb = run_j(['model-fit', 'bundle', '--json'])\n"
         "mg = run_j(['migrate', 'status', '--json'])\n"
+        "sn = run_j(['sentinel', 'status', '--json'])\n"
+        "from sios.ui.native_chat import handle_native_chat\n"
+        "from sios.core.continuity_engine import record_activity_safe\n"
+        "with tempfile.TemporaryDirectory(prefix='sios-vm-nc-') as ncd:\n"
+        "    nc_home = Path(ncd)\n"
+        "    sample_f = nc_home / 'ProjectAlpha.txt'\n"
+        "    sample_f.write_text('hello', encoding='utf-8')\n"
+        "    record_activity_safe('file', str(sample_f), intent='open_file', sios_home=nc_home)\n"
+        "    nc_res1 = handle_native_chat('pick up where I left off', base_dir=nc_home)\n"
+        "    nc_res_no = handle_native_chat('not now', base_dir=nc_home)\n"
+        "    nc_app1 = handle_native_chat('I want to edit a PDF', base_dir=nc_home)\n"
+        "    nc_app_no = handle_native_chat('cancel', base_dir=nc_home)\n"
+        "    nc_man = handle_native_chat('I wanna use the pc manually', base_dir=nc_home)\n"
+        "    nc_talk = handle_native_chat('back to breath', base_dir=nc_home)\n"
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -286,6 +300,11 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'migrate_optional': bool((mg['data'] or {}).get('optional')),\n"
         "    'migrate_source_readonly': bool((mg['data'] or {}).get('source_readonly')),\n"
         "    'migrate_status_ok': mg['rc'] == 0 and isinstance(mg['data'], dict) and bool(mg['data'].get('ok')) and bool(mg['data'].get('optional')) and bool(mg['data'].get('skippable')) and bool(mg['data'].get('source_readonly')),\n"
+        "    'sentinel_verdict': str((sn['data'] or {}).get('verdict', '')),\n"
+        "    'sentinel_ok': sn['rc'] == 0 and isinstance(sn['data'], dict) and bool(sn['data'].get('ok')) and bool(sn['data'].get('can_talk_to_user')) and bool(sn['data'].get('safe_to_reboot')),\n"
+        "    'native_chat_resume_ok': bool(nc_res1.get('ok')) and nc_res1.get('intent') == 'continuity_resume' and ('cnt-' not in str(nc_res1.get('reply', ''))) and nc_res_no.get('intent') == 'pending_confirm_cancelled',\n"
+        "    'native_chat_app_goal_ok': bool(nc_app1.get('ok')) and nc_app1.get('intent') == 'app_goal_concierge' and ('ag-' not in str(nc_app1.get('reply', ''))) and nc_app_no.get('intent') == 'pending_confirm_cancelled',\n"
+        "    'native_chat_mode_ok': nc_man.get('action') == 'switch_manual' and nc_talk.get('action') == 'switch_breath',\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -414,12 +433,30 @@ def run_live_install_phase(
             qemu.kill()
 
 
+def _advance_past_welcome_to_home(sc: SerialClient, mon: Path, workdir: Path, home_screenshot: Path) -> tuple[str, int]:
+    """Complete first-boot onboarding on the installed VM, relaunch Breath UI, and capture main Home."""
+    cmd = (
+        "PYTHONPATH=/opt/sios/src python3 -c \"from sios.first_boot import FirstBootFlow; "
+        "f = FirstBootFlow(); f.apply()\" && "
+        "rm -f /home/sios/.sios/first_boot_progress.json && "
+        "pkill -f 'python3 -m sios ui' || true; "
+        "sleep 2; "
+        "nohup env PYTHONPATH=/opt/sios/src WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/$(id -u) "
+        "GSK_RENDERER=cairo SIOS_GLASS_RENDERER=frames python3 -m sios ui --fullscreen >/tmp/sios_home_ui.log 2>&1 & "
+        "sleep 6; echo '__HOME_UI''_READY__'\n"
+    )
+    sc.send(cmd)
+    sc.read_until(["__HOME_UI_READY__"], timeout=45)
+    return _capture_desktop_screenshot(mon, workdir, home_screenshot)
+
+
 def run_installed_boot_phase(
     *,
     disk: Path,
     workdir: Path,
     password: str,
     screenshot: Path | None,
+    home_screenshot: Path | None = None,
     memory_mb: int,
     cpus: int,
     boot_timeout: int,
@@ -478,6 +515,13 @@ def run_installed_boot_phase(
         if screenshot is not None:
             screenshot_saved, screenshot_bytes = _capture_desktop_screenshot(mon, workdir, screenshot)
 
+        home_screenshot_saved = ""
+        home_screenshot_bytes = 0
+        if home_screenshot is not None:
+            home_screenshot_saved, home_screenshot_bytes = _advance_past_welcome_to_home(
+                sc, mon, workdir, home_screenshot
+            )
+
         sc.close()
         mon_cmd(str(mon), "quit")
 
@@ -489,6 +533,8 @@ def run_installed_boot_phase(
             "desktop_started": desktop_started,
             "screenshot": screenshot_saved,
             "screenshot_bytes": screenshot_bytes,
+            "home_screenshot": home_screenshot_saved,
+            "home_screenshot_bytes": home_screenshot_bytes,
             "features": features,
         }
     finally:
@@ -506,6 +552,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--disk-size", default="50G", help="Virtual disk size, sparse qcow2 (default: 50G)")
     p.add_argument("--password", default="sios1234", help="Ephemeral VM password for the proof run")
     p.add_argument("--screenshot", type=Path, default=None, help="Optional output path for installed desktop PNG")
+    p.add_argument("--home-screenshot", type=Path, default=None, help="Optional output path for post-welcome Breath Home PNG")
     p.add_argument("--keep-disk", action="store_true", help="Keep the installed qcow2 disk after proof")
     p.add_argument("--memory", type=int, default=2048, help="QEMU RAM in MiB (default: 2048)")
     p.add_argument("--cpus", type=int, default=2, help="QEMU vCPU count (default: 2)")
@@ -545,6 +592,7 @@ def main(argv: list[str] | None = None) -> int:
             workdir=workdir,
             password=args.password,
             screenshot=args.screenshot,
+            home_screenshot=args.home_screenshot,
             memory_mb=args.memory,
             cpus=args.cpus,
             boot_timeout=args.boot_timeout,
@@ -587,6 +635,10 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("model_fit_ok")),
             bool(feat.get("model_bundle_ok")),
             bool(feat.get("migrate_status_ok")),
+            bool(feat.get("sentinel_ok")),
+            bool(feat.get("native_chat_resume_ok")),
+            bool(feat.get("native_chat_app_goal_ok")),
+            bool(feat.get("native_chat_mode_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)

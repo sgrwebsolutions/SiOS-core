@@ -1861,25 +1861,29 @@ class _BreathAppMixin:
         if not text:
             return
         entry.set_text("")
-        from sios.goals.intents import parse_goal_intent
-        from sios.goals.engine import GoalEngine
-
+        self._ctrl.clear_goal_overlays()
         low = text.lower()
-        if any(trig in low for trig in ("i wanna use the pc manually", "use the pc manually", "manual mode", "open desktop", "show files", "my files")):
-            self._ctrl.clear_goal_overlays()
+        if any(
+            trig in low
+            for trig in (
+                "i wanna use the pc manually",
+                "use the pc manually",
+                "manual mode",
+                "open desktop",
+                "show files",
+                "my files",
+            )
+        ) and "manual helper" not in low and "manual mode helper" not in low:
+            try:
+                from sios.core.mode_bridge import switch_mode
+
+                switch_mode("manual", reason="chat")
+            except Exception:
+                pass
+            if getattr(self, "_iface_mode_btn", None) is not None:
+                self._iface_mode_btn.set_label("Mode: Manual")
             self._ctrl.enter_manual()
             self._populate_manual_folders()
-            self._sync_ui()
-            return
-
-        goal_intent = parse_goal_intent(text)
-        if goal_intent is not None:
-            engine = GoalEngine()
-            plan = engine.resolve(goal_intent)
-            if plan.pending_question is not None:
-                self._ctrl.show_goal_question(plan.pending_question, prompt=text)
-            else:
-                self._ctrl.show_goal_plan(plan, prompt=text)
             self._sync_ui()
             return
 
@@ -2033,22 +2037,38 @@ class _BreathAppMixin:
         card.append(btns)
         self.goal_box.append(card)
 
+    def _get_native_agent(self) -> Any:
+        agent = getattr(self, "_native_agent", None)
+        if agent is None:
+            from sios.agent import Agent, never_confirm
+
+            agent = Agent(confirm=never_confirm)
+            self._native_agent = agent
+        return agent
+
     def _run_agent_prompt(self, text: str) -> None:
-        try:
-            from sios.agent import Agent
-            agent = Agent()
-            reply = agent.handle(text)
-        except Exception as exc:
-            reply = f"I ran into a hiccup: {exc}"
+        from sios.ui.native_chat import handle_native_chat
+
+        res = handle_native_chat(text, agent=self._get_native_agent())
+        reply = str(res.get("reply") or "")
+        action = str(res.get("action") or "reply")
+        iface_mode = str(res.get("interface_mode") or "")
 
         def _done() -> bool:
-            self._ctrl.go_home()
-            self._ctrl.reply_text = str(reply)
+            if iface_mode and getattr(self, "_iface_mode_btn", None) is not None:
+                labels = {"talk": "Talk", "hybrid": "Hybrid", "manual": "Manual"}
+                self._iface_mode_btn.set_label(f"Mode: {labels.get(iface_mode, iface_mode.title())}")
+            if action == "switch_manual":
+                self._ctrl.enter_manual()
+                self._populate_manual_folders()
+            else:
+                self._ctrl.go_home()
+            self._ctrl.reply_text = reply
             if self.reply_lbl is not None:
                 self.reply_lbl.set_label(self._ctrl.reply_text[:320])
-                self.reply_lbl.set_visible(True)
+                self.reply_lbl.set_visible(bool(self._ctrl.reply_text))
             self._sync_ui()
-            if self._voice_cfg.enabled:
+            if self._voice_cfg.enabled and self._ctrl.reply_text:
                 threading.Thread(
                     target=lambda: self._active_synth.speak(self._ctrl.reply_text[:240]),
                     daemon=True,

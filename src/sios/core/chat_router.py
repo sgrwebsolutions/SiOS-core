@@ -308,7 +308,7 @@ def _route_files_search(text: str, low: str, base_dir: Path) -> ChatRouteResult 
             f"Smart Files search for '{query}': no matches in the local index "
             f"({found.get('total_indexed', 0)} file(s) indexed)."
         )
-    return _result(reply, "files_search", "files", found)
+    return _result(reply, "files_search", "files", {"read_only": True, "mutated": False, **found})
 
 
 def _route_phone(text: str, low: str, base_dir: Path, lan_url: str) -> ChatRouteResult | None:
@@ -520,6 +520,12 @@ def _route_resume(text: str, low: str, base_dir: Path) -> ChatRouteResult | None
     latest = live.get("latest")
     data: dict[str, Any] = {"read_only": True, "mutated": False, "resume": live}
     if not latest:
+        if (base_dir / "continuity_state.json").is_file():
+            from sios.core.continuity_engine import get_resume_summary
+
+            cont = get_resume_summary(limit=3, sios_home=base_dir)
+            if cont.get("items"):
+                return None
         reply = (
             "Pick up where you left off: no saved sessions yet. "
             "Use 'Save current session' in the Rewind & Focus tab to record one. Nothing was changed."
@@ -2407,8 +2413,22 @@ def _route_old_os_migration(text: str, low: str, base_dir: Path) -> ChatRouteRes
                 {"read_only": False, "mutated": True, **data},
             )
         data = get_migration_status(sios_home=base_dir)
+        reply = str(data.get("summary") or "Optional old-OS migration ready.")
+        sources = data.get("sources") or []
+        if sources and isinstance(sources[0], dict) and sources[0].get("path"):
+            from sios.core.pending_confirm import set_pending_proposal
+
+            src_path = str(sources[0]["path"])
+            src_label = str(sources[0].get("label") or Path(src_path).name or "your old drive")
+            set_pending_proposal(
+                base_dir,
+                action="old_os_migration_execute",
+                target_id=src_path,
+                summary=f"copy safe files from {src_label} (your old drive stays untouched)",
+            )
+            reply = f"{reply} Want me to copy your safe files now? Just say yes or no."
         return _result(
-            str(data.get("summary") or "Optional old-OS migration ready."),
+            reply,
             "old_os_migration_status",
             "backup",
             {"read_only": True, "mutated": False, **data},
@@ -2505,9 +2525,29 @@ def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteR
                 "apps",
                 {"read_only": True, "mutated": False, **plan},
             )
-        reply = (
+        from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
+
+        is_heavy = str(plan.get("hardware_fit") or "") in {"heavy", "too_heavy"}
+        set_pending_proposal(
+            base_dir,
+            action="app_goal_install",
+            target_id=str(plan.get("goal_id") or ""),
+            summary=f"get {plan['app_name']} ready",
+            meta={
+                "save_on_confirm": True,
+                "raw_text": text,
+                "app_name": str(plan["app_name"]),
+                "heavy": is_heavy,
+            },
+        )
+        ask = (
+            "It may feel heavy on this PC — say yes to go ahead anyway, or no to skip."
+            if is_heavy
+            else f"Want me to get {plan['app_name']} ready? Just say yes or no."
+        )
+        reply = strip_internal_ids(
             f"{plan['app_name']} ({plan['hardware_fit'].replace('_', ' ')}): "
-            f"{plan['hardware_note']} {plan['handoff_prompt']}"
+            f"{plan['hardware_note']} {plan['handoff_prompt']} {ask}"
         )
         return _result(
             reply,
@@ -2559,8 +2599,22 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
         from sios.core.offline_catchup_receipt import get_catchup_plan
 
         plan = get_catchup_plan(sios_home=base_dir)
+        reply = str(plan.get("summary") or "Offline Catch-Up Plan ready (preview only).")
+        queued_items = plan.get("items") or []
+        if queued_items and isinstance(queued_items[0], dict) and queued_items[0].get("id"):
+            from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
+
+            first = queued_items[0]
+            title = str(first.get("title") or "your first queued item")
+            set_pending_proposal(
+                base_dir,
+                action="offline_catchup_execute",
+                target_id=str(first["id"]),
+                summary=f"run catch-up for {title}",
+            )
+            reply = strip_internal_ids(f"{reply} Want me to run {title} now? Just say yes or no.")
         return _result(
-            str(plan.get("summary") or "Offline Catch-Up Plan ready (preview only)."),
+            reply,
             "offline_catchup_plan",
             "backup",
             {"read_only": True, "mutated": False, **plan},
@@ -2607,8 +2661,22 @@ def _route_continuity_engine(text: str, low: str, base_dir: Path) -> ChatRouteRe
         return _result(reply, "continuity_adaptation", "memory", {"read_only": True, "mutated": False, **ad})
 
     summary = get_resume_summary(limit=3, sios_home=base_dir)
+    reply = str(summary.get("plain_english") or "Pick up where you left off.")
+    items = summary.get("items") or []
+    if items and isinstance(items[0], dict) and items[0].get("id"):
+        from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
+
+        top = items[0]
+        title = str(top.get("title") or "your last item")
+        set_pending_proposal(
+            base_dir,
+            action="continuity_resume",
+            target_id=str(top["id"]),
+            summary=f"resume {title}",
+        )
+        reply = strip_internal_ids(f"{reply} Want me to open {title} now? Just say yes or no.")
     return _result(
-        str(summary.get("plain_english") or "Pick up where you left off."),
+        reply,
         "continuity_resume",
         "memory",
         {"read_only": True, "mutated": False, **summary},
@@ -3184,6 +3252,67 @@ def _record_chat_continuity_safe(
     return res
 
 
+def _handle_natural_confirmation(raw: str, base: Path) -> ChatRouteResult | None:
+    """Resolve natural yes/no/ambiguous replies against the single pending proposal."""
+    from sios.core.pending_confirm import (
+        classify_confirmation_reply,
+        clear_pending_proposal,
+        consume_pending_proposal,
+        execute_pending_proposal,
+        get_pending_proposal,
+    )
+
+    kind = classify_confirmation_reply(raw)
+    if kind == "other":
+        clear_pending_proposal(base)
+        return None
+    if kind == "ambiguous":
+        prop = get_pending_proposal(base)
+        if prop is None:
+            return None
+        return _result(
+            f"Just to be sure — would you like me to {prop.summary}? Say yes to go ahead, or no to cancel.",
+            "pending_confirm_clarify",
+            "",
+            {"read_only": True, "mutated": False, "ambiguous": True, "action": prop.action},
+        )
+    if kind == "no":
+        prop, was_expired = consume_pending_proposal(base)
+        if prop is None and not was_expired:
+            return None
+        if was_expired:
+            return _result(
+                "That suggestion already expired, so nothing was changed.",
+                "pending_confirm_expired",
+                "",
+                {"read_only": True, "mutated": False, "expired": True},
+            )
+        return _result(
+            f"Okay, I won't {prop.summary}. Nothing was changed.",
+            "pending_confirm_cancelled",
+            "",
+            {"read_only": True, "mutated": False, "cancelled": True, "action": prop.action},
+        )
+    # kind == "yes"
+    prop, was_expired = consume_pending_proposal(base)
+    if prop is None:
+        if was_expired:
+            return _result(
+                "That suggestion expired, so nothing was changed. Ask me again whenever you're ready.",
+                "pending_confirm_expired",
+                "",
+                {"read_only": True, "mutated": False, "expired": True},
+            )
+        return None
+    out = execute_pending_proposal(prop, base)
+    return _result(
+        str(out.get("reply") or "Done."),
+        str(out.get("intent") or "pending_confirm_executed"),
+        str(out.get("tab") or ""),
+        dict(out.get("data") or {}),
+    )
+
+
 def route_chat_message(
     text: str,
     *,
@@ -3203,6 +3332,9 @@ def route_chat_message(
     low = raw.lower()
     base = Path(base_dir)
     try:
+        pending_res = _handle_natural_confirmation(raw, base)
+        if pending_res is not None:
+            return _record_chat_continuity_safe(raw, pending_res, base, force_record=record_continuity)
         phone = _route_phone(raw, low, base, lan_url)
         if phone is not None:
             return _record_chat_continuity_safe(raw, phone, base, force_record=record_continuity)
