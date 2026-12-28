@@ -848,6 +848,26 @@ body.reduced-motion *::after {
   }
 }
 
+/* Offline Catch-Up Plan & Weekly Privacy Receipt (ADR 0144) */
+.cc-digest-box {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  word-break: break-all;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  margin: 8px 0 10px;
+}
+
+.cc-catchup-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px 0 4px;
+  font-size: 0.85rem;
+}
+
 /* Living Continuity & 7-Day Rhythm bar (ADR 0143) */
 .cc-rhythm-bar-wrap {
   width: 100%;

@@ -2621,16 +2621,39 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_privacy_import_get(self, path: str) -> bool:
         if path == "/api/privacy/receipt":
+            from sios.core.offline_catchup_receipt import (
+                build_weekly_privacy_receipt,
+                verify_privacy_receipt,
+            )
             from sios.ui.privacy_import_api import get_privacy_receipt_api
 
             status, payload = get_privacy_receipt_api(
                 self.bridge.base_dir, home_dir=self.bridge.user_root
             )
+            if isinstance(payload, dict):
+                weekly = build_weekly_privacy_receipt(days=7, sios_home=self.bridge.base_dir)
+                payload["weekly_receipt"] = weekly
+                payload["weekly_verification"] = verify_privacy_receipt(weekly)
+                payload["digest_sha256"] = weekly["digest_sha256"]
             self._send_json(status, payload)
             return True
         return False
 
     def _handle_privacy_import_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/privacy/receipt/verify":
+            from sios.core.offline_catchup_receipt import (
+                build_weekly_privacy_receipt,
+                verify_privacy_receipt,
+            )
+
+            rec = (
+                data.get("receipt")
+                if isinstance(data.get("receipt"), dict)
+                else build_weekly_privacy_receipt(days=7, sios_home=self.bridge.base_dir)
+            )
+            ver = verify_privacy_receipt(rec)
+            self._send_json(200 if ver.get("ok") else 400, ver)
+            return True
         if path == "/api/privacy/receipt/export":
             from sios.ui.privacy_import_api import post_privacy_receipt_export_api
 
@@ -2678,6 +2701,12 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             status, payload = get_catchup_api(self.bridge.base_dir)
             self._send_json(status, payload)
             return True
+        if path == "/api/catchup/summary":
+            from sios.core.offline_catchup_receipt import get_catchup_plan
+
+            payload = get_catchup_plan(sios_home=self.bridge.base_dir)
+            self._send_json(200, payload)
+            return True
         return False
 
     def _handle_habits_catchup_post(self, path: str, data: dict[str, Any]) -> bool:
@@ -2708,10 +2737,31 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self._send_json(status, payload)
             return True
         if path == "/api/catchup/queue":
+            if "title" in data:
+                from sios.core.offline_catchup_receipt import queue_offline_item
+
+                res = queue_offline_item(
+                    str(data.get("kind") or "custom"),
+                    str(data.get("title") or ""),
+                    action_hint=str(data.get("action_hint") or ""),
+                    target=str(data.get("target") or ""),
+                    sios_home=self.bridge.base_dir,
+                )
+                st = 200 if res.get("ok") else (403 if res.get("blocked") else 400)
+                self._send_json(st, res)
+                return True
             from sios.ui.habits_catchup_api import post_catchup_queue_api
 
             status, payload = post_catchup_queue_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        if path == "/api/catchup/dismiss":
+            from sios.core.offline_catchup_receipt import dismiss_catchup_item
+
+            item_id = str(data.get("item_id") or data.get("id") or "").strip()
+            res = dismiss_catchup_item(item_id, sios_home=self.bridge.base_dir)
+            st = 200 if res.get("ok") else (404 if res.get("error") == "item_not_found" else 400)
+            self._send_json(st, res)
             return True
         if path == "/api/catchup/run":
             from sios.ui.habits_catchup_api import post_catchup_run_api
@@ -2722,9 +2772,21 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self._send_json(status, payload)
             return True
         if path == "/api/catchup/clear":
+            from sios.core.offline_catchup_receipt import clear_catchup_queue
+
+            if data.get("scope") == "plan" or data.get("all") is True:
+                res = clear_catchup_queue(sios_home=self.bridge.base_dir)
+                self._send_json(200, res)
+                return True
             from sios.ui.habits_catchup_api import post_catchup_clear_api
 
             status, payload = post_catchup_clear_api(self.bridge.base_dir)
+            if isinstance(payload, dict) and int(payload.get("cleared_count") or 0) == 0:
+                u68_res = clear_catchup_queue(sios_home=self.bridge.base_dir)
+                if int(u68_res.get("cleared_count") or 0) > 0:
+                    payload["cleared_count"] = u68_res["cleared_count"]
+                    payload["queue_count"] = 0
+                    payload["message"] = u68_res["message"]
             self._send_json(status, payload)
             return True
         return False

@@ -2354,6 +2354,45 @@ def _route_mode_bridge_assist(text: str, low: str, base_dir: Path) -> ChatRouteR
     return None
 
 
+def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\bweekly\s+privacy\s+receipt\b", low):
+        from sios.core.offline_catchup_receipt import (
+            build_weekly_privacy_receipt,
+            verify_privacy_receipt,
+        )
+
+        rec = build_weekly_privacy_receipt(days=7, sios_home=base_dir)
+        ver = verify_privacy_receipt(rec)
+        inv = rec["local_inventory"]
+        reply = (
+            f"Weekly Privacy Receipt (last {rec['period_days']} days, SHA-256 verified={ver['valid']}): "
+            f"Ants P2P {rec['ants_p2p']['status']}, {inv['offline_catchup_queued']} queued offline item(s), "
+            f"{inv['continuity_items']} continuity item(s), {inv['rewind_hub_sources']} Rewind Hub sources, "
+            f"{rec['guard_checks']} guard check(s). Digest: {rec['digest_sha256'][:16]}..."
+        )
+        return _result(
+            reply,
+            "weekly_privacy_receipt",
+            "privacy",
+            {"read_only": True, "mutated": False, "weekly_receipt": rec, "verification": ver},
+        )
+
+    if re.search(
+        r"\b(?:offline\s+catch[- ]?up(?:\s+plan|\s+queue)?|what\s+did\s+i\s+queue\s+offline|show\s+(?:my\s+)?offline\s+(?:catch[- ]?up|queue))\b",
+        low,
+    ) and not re.search(r"\bbriefing\b", low):
+        from sios.core.offline_catchup_receipt import get_catchup_plan
+
+        plan = get_catchup_plan(sios_home=base_dir)
+        return _result(
+            str(plan.get("summary") or "Offline Catch-Up Plan ready (preview only)."),
+            "offline_catchup_plan",
+            "backup",
+            {"read_only": True, "mutated": False, **plan},
+        )
+    return None
+
+
 def _route_continuity_engine(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     wants_adapt = bool(
         re.search(
@@ -2877,6 +2916,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
+    _route_offline_catchup_receipt,
     _route_habits_and_catchup,
     _route_storage_cleanup,
     _route_troubleshooter_and_companion,

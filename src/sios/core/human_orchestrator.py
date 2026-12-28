@@ -52,6 +52,24 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios mode status",
     },
     {
+        "id": "offline_catchup_plan",
+        "label": "Offline Catch-Up Plan",
+        "category": "backup",
+        "mode": "read_only",
+        "description": "Review deferred requests from weeks offline in preview-only mode with secret-path blocking.",
+        "example": "offline catch up",
+        "cli_hint": "sios catchup status",
+    },
+    {
+        "id": "weekly_privacy_receipt",
+        "label": "Verifiable Weekly Privacy Receipt",
+        "category": "privacy",
+        "mode": "read_only",
+        "description": "Build and SHA-256 verify a local-only weekly privacy receipt strictly from real on-disk state.",
+        "example": "weekly privacy receipt",
+        "cli_hint": "sios privacy-receipt --verify",
+    },
+    {
         "id": "continuity_resume",
         "label": "Living Continuity & 7-Day Local Adaptation",
         "category": "memory",
@@ -358,6 +376,20 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "mode_bridge",
         re.compile(
             r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|switch\s+to\s+(?:talk|hybrid|manual)\s+mode|back\s+to\s+(?:talk\s+mode|breath)|leave\s+me\s+alone(?:\s+for\s+now)?|do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "offline_catchup_plan",
+        re.compile(
+            r"\b(?:offline\s+catch[- ]?up(?:\s+plan|\s+queue)?|what\s+did\s+i\s+queue\s+offline|weeks\s+offline)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "weekly_privacy_receipt",
+        re.compile(
+            r"\b(?:weekly\s+privacy\s+receipt|verify\s+(?:my\s+)?privacy\s+receipt)\b",
             re.IGNORECASE,
         ),
     ),

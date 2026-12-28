@@ -223,6 +223,9 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
             "data leak",
             "nothing left my pc",
             "phone home",
+            "weekly privacy receipt",
+            "prove my privacy",
+            "verify my privacy receipt",
         ),
         "concept_groups": (
             (1.6, frozenset({"privacy", "private", "spy", "spying", "track", "tracking", "telemetry", "tracker", "trackers", "leak", "leaking", "security", "secure", "safe"})),
@@ -381,6 +384,24 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
         "concept_groups": (
             (1.6, frozenset({"voice", "speak", "spoken", "aloud", "brief", "briefing", "font", "contrast", "accessibility", "comfort", "vision", "eyes", "text"})),
             (0.9, frozenset({"read", "easier", "daily", "bigger", "larger", "small", "strain", "motion", "calm", "settings", "screen"})),
+        ),
+    },
+    {
+        "id": "offline_catchup",
+        "min_score": 2.2,
+        "strong_phrases": (
+            "offline catch up",
+            "offline catch-up",
+            "offline catch-up plan",
+            "what did i queue offline",
+            "weeks offline",
+            "catch-up queue",
+            "catch up queue",
+            "show my offline queue",
+        ),
+        "concept_groups": (
+            (1.6, frozenset({"catchup", "catch-up", "queue", "queued", "deferred"})),
+            (1.1, frozenset({"offline", "plan", "weeks", "reconnect", "online", "pending"})),
         ),
     },
     {

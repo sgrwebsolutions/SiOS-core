@@ -950,6 +950,20 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
         </div>
         <div id="cc-trust-result"><p class="cc-empty">Enter an artifact path and press Verify Artifact.</p></div>
       </div>
+      <div class="cc-section" id="cc-weekly-privacy-receipt-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Weekly Privacy Receipt (SHA-256 Verifiable)</h3>
+          <span class="badge cc-badge-ok" id="cc-weekly-pr-badge">UNVERIFIED</span>
+        </div>
+        <p class="cc-meta" id="cc-weekly-pr-summary">Open Privacy &amp; Kernel to build a verifiable weekly privacy receipt strictly from real local files (zero fabricated numbers).</p>
+        <div id="cc-weekly-pr-inventory"><p class="cc-empty">Open Privacy &amp; Kernel to inspect real local inventory counts.</p></div>
+        <div class="cc-digest-box" id="cc-weekly-pr-digest" aria-label="Weekly privacy receipt SHA-256 digest">SHA-256: —</div>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-weekly-pr-verify-btn" class="glass-bar-submit">Verify receipt</button>
+          <button type="button" id="cc-weekly-pr-refresh-btn" class="mini-btn">Refresh</button>
+        </div>
+        <div id="cc-weekly-pr-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+      </div>
       <div class="cc-section" id="cc-privacy-receipt-card">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Privacy Proof Receipt &amp; Optional Old-OS Import</h3>
@@ -1994,6 +2008,33 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
         </div>
         <div id="cc-phone-action-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         <div id="cc-phone-devices-list"><p class="cc-empty">No paired phones yet.</p></div>
+      </div>
+
+      <div class="cc-section" id="cc-offline-catchup-plan-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Offline Catch-Up Plan (Preview Only)</h3>
+          <span class="badge cc-badge-ok" id="cc-catchup-plan-badge">0 QUEUED</span>
+        </div>
+        <p class="cc-meta" id="cc-catchup-plan-summary">Open Backup &amp; Phone to review requests queued while offline. Preview only — nothing downloads or installs without your approval.</p>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <select id="cc-catchup-plan-kind" class="cc-input" aria-label="Offline catch-up item kind">
+              <option value="improvement_check">Safe Update &amp; Improvement Check</option>
+              <option value="app_install">App Install Request</option>
+              <option value="model_refresh">Local AI Model Refresh</option>
+              <option value="hive_sync">Ants / Hive Optional Sync</option>
+              <option value="custom">Custom Catch-Up Item</option>
+            </select>
+            <input id="cc-catchup-plan-title" class="cc-input" type="text" placeholder="Queue a safe request for when you reconnect..." aria-label="Offline catch-up item title" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-catchup-plan-add-btn" class="glass-bar-submit">Queue offline item</button>
+            <button type="button" id="cc-catchup-plan-clear-btn" class="mini-btn">Clear queue</button>
+            <button type="button" id="cc-catchup-plan-refresh-btn" class="mini-btn">Refresh</button>
+          </div>
+          <div id="cc-catchup-plan-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-catchup-plan-list"><p class="cc-empty">No deferred offline requests queued.</p></div>
       </div>
 
       <div class="cc-section">

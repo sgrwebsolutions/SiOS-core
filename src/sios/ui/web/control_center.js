@@ -3451,13 +3451,13 @@
   // Lazy loading: each tab fetches only its own live data, and only while the drawer is open.
   const TAB_LOADERS = {
     health: () => [loadTodayHubLive(), loadWatchdog(), loadActivity(), loadComfortLive(), loadPerfDietLive(), loadRecoveryLive(), loadCompanionStatusLive(), loadHumanSettingsLive(), loadExplainNowLive(), loadOsCheckupLive(), loadPowerStartupLive(), loadSelfRepairLive()],
-    privacy: () => [loadTrustCenterLive(), loadPrivacyLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
+    privacy: () => [loadTrustCenterLive(), loadPrivacyLive(), loadWeeklyPrivacyReceiptLive(), loadPrivacyReceiptLive(), loadMiniToolsLive()],
     apps: () => [loadApps(), loadRecipesLive(), loadAppConciergeLive()],
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
     rewind: () => [loadPersonalBackupsLive(), loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
     models: () => [loadVoiceComfortLive(), loadLocalAiAdvisorLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
-    backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
+    backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineCatchupPlanLive(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadLivingContinuityLive(), loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
     "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive(), loadCompatTunerLive(), loadDevicePhrasebookLive()],
@@ -11113,5 +11113,224 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // Offline Catch-Up Plan & Verifiable Weekly Privacy Receipt (ADR 0144, lazy + pure DOM)
+  let _lastWeeklyReceipt = null;
+
+  const setCatchupPlanStatus = (msg, isError) => {
+    const box = $("cc-catchup-plan-status-msg");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.hidden = !msg;
+    box.classList.toggle("err", Boolean(isError));
+  };
+
+  const renderOfflineCatchupPlan = (data) => {
+    const badge = $("cc-catchup-plan-badge");
+    const summaryEl = $("cc-catchup-plan-summary");
+    const listBox = $("cc-catchup-plan-list");
+    if (!listBox) return;
+    const count = Number((data && data.queue_count) || 0);
+    const daysOff = Number((data && data.days_offline) || 0);
+    if (badge) {
+      badge.textContent = daysOff > 0 ? (count + " QUEUED · " + daysOff + "d OFFLINE") : (count + " QUEUED");
+    }
+    if (summaryEl && data && data.summary) {
+      summaryEl.textContent = String(data.summary);
+    }
+    listBox.textContent = "";
+    const groups = (data && Array.isArray(data.groups)) ? data.groups : [];
+    if (!groups.length) {
+      listBox.appendChild(el("p", "cc-empty", "No deferred offline requests queued. Preview-only mode keeps you in full control."));
+      return;
+    }
+    groups.forEach((grp) => {
+      const gHead = el("div", "cc-catchup-group-head");
+      const gTitle = el("strong", "", String(grp.kind_label || grp.kind || "Catch-Up"));
+      const gCount = el("span", "badge", Number(grp.count || 0) + " item(s)");
+      gHead.appendChild(gTitle);
+      gHead.appendChild(gCount);
+      listBox.appendChild(gHead);
+      (Array.isArray(grp.items) ? grp.items : []).forEach((item) => {
+        const row = el("div", "cc-item");
+        const head = el("div", "cc-item-head");
+        head.appendChild(el("strong", "", String(item.title || "Queued item")));
+        const dBtn = el("button", "mini-btn", "Dismiss");
+        dBtn.type = "button";
+        dBtn.addEventListener("click", async () => {
+          try {
+            const res = await fetchJson("/api/catchup/dismiss", {
+              method: "POST",
+              body: JSON.stringify({ item_id: item.id }),
+            });
+            setCatchupPlanStatus(String((res && res.message) || "Dismissed."), false);
+            await loadOfflineCatchupPlanLive();
+          } catch (err) {
+            setCatchupPlanStatus("Could not dismiss item: " + String((err && err.message) || err), true);
+          }
+        });
+        head.appendChild(dBtn);
+        row.appendChild(head);
+        if (item.preview_step) {
+          row.appendChild(el("p", "cc-meta", String(item.preview_step)));
+        }
+        listBox.appendChild(row);
+      });
+    });
+  };
+
+  async function loadOfflineCatchupPlanLive() {
+    const listBox = $("cc-catchup-plan-list");
+    if (!listBox) return null;
+    try {
+      const data = await fetchJson("/api/catchup/summary");
+      renderOfflineCatchupPlan(data);
+      return data;
+    } catch (err) {
+      setCatchupPlanStatus("Could not load offline catch-up plan: " + String((err && err.message) || err), true);
+      return null;
+    }
+  }
+
+  const catchupPlanAddBtn = $("cc-catchup-plan-add-btn");
+  if (catchupPlanAddBtn) {
+    catchupPlanAddBtn.addEventListener("click", async () => {
+      const kindEl = $("cc-catchup-plan-kind");
+      const titleEl = $("cc-catchup-plan-title");
+      const title = titleEl ? String(titleEl.value || "").trim() : "";
+      const kind = kindEl ? String(kindEl.value || "custom") : "custom";
+      if (!title) {
+        setCatchupPlanStatus("Enter a short title first.", true);
+        return;
+      }
+      try {
+        const res = await fetchJson("/api/catchup/queue", {
+          method: "POST",
+          body: JSON.stringify({ kind, title }),
+        });
+        if (titleEl) titleEl.value = "";
+        setCatchupPlanStatus(String((res && res.message) || "Queued offline item."), !res || !res.ok);
+        await loadOfflineCatchupPlanLive();
+      } catch (err) {
+        setCatchupPlanStatus("Blocked or failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const catchupPlanClearBtn = $("cc-catchup-plan-clear-btn");
+  if (catchupPlanClearBtn) {
+    catchupPlanClearBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/catchup/clear", {
+          method: "POST",
+          body: JSON.stringify({ scope: "plan", all: true }),
+        });
+        setCatchupPlanStatus(String((res && res.message) || "Cleared catch-up queue."), false);
+        await loadOfflineCatchupPlanLive();
+      } catch (err) {
+        setCatchupPlanStatus("Could not clear queue: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const catchupPlanRefreshBtn = $("cc-catchup-plan-refresh-btn");
+  if (catchupPlanRefreshBtn) {
+    catchupPlanRefreshBtn.addEventListener("click", () => {
+      loadOfflineCatchupPlanLive();
+    });
+  }
+
+  const setWeeklyPrStatus = (msg, isError) => {
+    const box = $("cc-weekly-pr-status-msg");
+    if (!box) return;
+    box.textContent = String(msg || "");
+    box.hidden = !msg;
+    box.classList.toggle("err", Boolean(isError));
+  };
+
+  const renderWeeklyPrivacyReceipt = (weekly, verification) => {
+    const badge = $("cc-weekly-pr-badge");
+    const summaryEl = $("cc-weekly-pr-summary");
+    const invBox = $("cc-weekly-pr-inventory");
+    const digestEl = $("cc-weekly-pr-digest");
+    if (!invBox || !weekly) return;
+    _lastWeeklyReceipt = weekly;
+    const valid = Boolean(verification && verification.valid);
+    if (badge) {
+      badge.textContent = valid ? "SHA-256 VERIFIED" : "CHECK RECEIPT";
+    }
+    if (summaryEl) {
+      const ants = weekly.ants_p2p || {};
+      summaryEl.textContent = "Last " + Number(weekly.period_days || 7) + " days · Ants P2P: " + String(ants.status || "disabled") + " · Guard checks recorded: " + Number(weekly.guard_checks || 0) + " · Zero cloud telemetry.";
+    }
+    if (digestEl) {
+      digestEl.textContent = "SHA-256: " + String(weekly.digest_sha256 || "—");
+    }
+    invBox.textContent = "";
+    const inv = weekly.local_inventory || {};
+    const guar = weekly.guarantees || {};
+    const rows = [
+      ["Continuity items", String(Number(inv.continuity_items || 0))],
+      ["Learned traits", String(Number(inv.continuity_traits || 0))],
+      ["File snapshots", String(Number(inv.file_snapshots || 0))],
+      ["Rewind Hub sources", String(Number(inv.rewind_hub_sources || 0))],
+      ["Personal Backup stores", String(Number(inv.personal_backup_stores || 0))],
+      ["Offline catch-up queued", String(Number(inv.offline_catchup_queued || 0))],
+      ["Local state chmod 0600", guar.local_state_chmod_600 ? "PASS" : "WARN"],
+      ["Manual approval for catch-up", guar.manual_approval_required_for_network_catchup ? "PASS" : "WARN"],
+    ];
+    rows.forEach(([label, val]) => {
+      const row = el("div", "cc-item");
+      const head = el("div", "cc-item-head");
+      head.appendChild(el("span", "", label));
+      head.appendChild(el("strong", "", val));
+      row.appendChild(head);
+      invBox.appendChild(row);
+    });
+  };
+
+  async function loadWeeklyPrivacyReceiptLive() {
+    const invBox = $("cc-weekly-pr-inventory");
+    if (!invBox) return null;
+    try {
+      const data = await fetchJson("/api/privacy/receipt");
+      if (data && data.weekly_receipt) {
+        renderWeeklyPrivacyReceipt(data.weekly_receipt, data.weekly_verification);
+      }
+      return data;
+    } catch (err) {
+      setWeeklyPrStatus("Could not load weekly privacy receipt: " + String((err && err.message) || err), true);
+      return null;
+    }
+  }
+
+  const weeklyVerifyBtn = $("cc-weekly-pr-verify-btn");
+  if (weeklyVerifyBtn) {
+    weeklyVerifyBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/privacy/receipt/verify", {
+          method: "POST",
+          body: JSON.stringify(_lastWeeklyReceipt ? { receipt: _lastWeeklyReceipt } : {}),
+        });
+        const badge = $("cc-weekly-pr-badge");
+        if (badge) {
+          badge.textContent = (res && res.valid) ? "SHA-256 VERIFIED" : "TAMPER / MISMATCH";
+        }
+        setWeeklyPrStatus(
+          String((res && res.message) || "Verification complete.") + (res && res.actual_digest ? " (" + String(res.actual_digest).slice(0, 16) + "…)" : ""),
+          !(res && res.valid)
+        );
+      } catch (err) {
+        setWeeklyPrStatus("Could not verify receipt: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const weeklyRefreshBtn = $("cc-weekly-pr-refresh-btn");
+  if (weeklyRefreshBtn) {
+    weeklyRefreshBtn.addEventListener("click", () => {
+      loadWeeklyPrivacyReceiptLive();
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

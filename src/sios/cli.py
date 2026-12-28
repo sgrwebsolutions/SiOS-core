@@ -802,27 +802,51 @@ def cmd_habit(args: argparse.Namespace) -> int:
 
 
 def cmd_catchup(args: argparse.Namespace) -> int:
-    """'Weeks Offline, Then Catch Up' Queue & Briefing (ADR 0108, lazy-imported)."""
+    """'Weeks Offline, Then Catch Up' Queue & Briefing (ADR 0108 / ADR 0144, lazy-imported)."""
     from sios.core.offline_catchup import (
         clear_completed_catchup,
         get_catchup_status,
         queue_catchup_item,
         run_catchup_briefing,
     )
+    from sios.core.offline_catchup_receipt import (
+        clear_catchup_queue,
+        get_catchup_plan,
+        queue_offline_item,
+    )
 
     as_json = bool(getattr(args, "json", False))
     action = str(getattr(args, "catchup_action", None) or "status").strip().lower()
     rest = list(getattr(args, "catchup_args", None) or [])
+    kind_opt = getattr(args, "kind", None)
+    target_opt = str(getattr(args, "target", "") or "")
+    hint_opt = str(getattr(args, "hint", "") or "")
 
     if action == "status":
         res = get_catchup_status()
+        plan = get_catchup_plan()
+        res["catchup_plan"] = plan
+        res["preview_only"] = True
+        res["days_offline"] = plan["days_offline"]
+    elif action == "plan":
+        res = get_catchup_plan()
     elif action == "add":
         text = " ".join(str(x) for x in rest).strip()
-        res = queue_catchup_item(text)
+        if kind_opt or target_opt or hint_opt:
+            res = queue_offline_item(
+                str(kind_opt or "custom"),
+                text,
+                action_hint=hint_opt,
+                target=target_opt,
+            )
+        else:
+            res = queue_catchup_item(text)
     elif action == "run":
         res = run_catchup_briefing()
     elif action == "clear":
+        u68_clr = clear_catchup_queue()
         res = clear_completed_catchup()
+        res["plan_cleared_count"] = u68_clr.get("cleared_count", 0)
     else:
         text = " ".join([action] + [str(x) for x in rest]).strip()
         res = queue_catchup_item(text)
@@ -1848,14 +1872,32 @@ def cmd_welcome(args: argparse.Namespace) -> int:
 
 
 def cmd_privacy_receipt(args: argparse.Namespace) -> int:
-    """Verifiable 'Prove My Privacy' Receipt & Export (ADR 0109, lazy-imported)."""
+    """Verifiable 'Prove My Privacy' & Weekly Privacy Receipt (ADR 0109 / ADR 0144, lazy-imported)."""
+    as_json = bool(getattr(args, "json", False))
+    do_verify = bool(getattr(args, "verify", False))
+    days = int(getattr(args, "days", 7) or 7)
+    if do_verify:
+        from sios.core.offline_catchup_receipt import (
+            build_weekly_privacy_receipt,
+            verify_privacy_receipt,
+        )
+
+        receipt = build_weekly_privacy_receipt(days=days)
+        verification = verify_privacy_receipt(receipt)
+        payload = {"ok": bool(verification.get("valid")), "receipt": receipt, "verification": verification}
+        if as_json:
+            _print(json.dumps(payload, indent=2))
+            return 0 if payload["ok"] else 1
+        _print(receipt["plain_text"])
+        _print(f"Verification: {'VALID' if verification['valid'] else 'INVALID'} ({verification['actual_digest']})")
+        return 0 if verification["valid"] else 1
+
     from sios.core.privacy_receipt import (
         export_privacy_receipt,
         generate_privacy_receipt,
         request_export_receipt,
     )
 
-    as_json = bool(getattr(args, "json", False))
     do_export = bool(getattr(args, "export", False))
 
     if do_export:
@@ -3317,8 +3359,11 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_habit.set_defaults(func=cmd_habit)
 
     p_catch = sub.add_parser("catchup", help="Offline catch-up queue and welcome-back briefing")
-    p_catch.add_argument("catchup_action", nargs="?", default="status", help="status | add | run | clear")
+    p_catch.add_argument("catchup_action", nargs="?", default="status", help="status | plan | add | run | clear")
     p_catch.add_argument("catchup_args", nargs="*", help="Item text for 'add'")
+    p_catch.add_argument("--kind", default=None, help="Deferred item kind (app_install|model_refresh|improvement_check|hive_sync|custom)")
+    p_catch.add_argument("--target", default="", help="Optional safe target path or package")
+    p_catch.add_argument("--hint", default="", help="Optional plain-English action hint")
     p_catch.add_argument("--json", action="store_true", help="Output JSON")
     p_catch.set_defaults(func=cmd_catchup)
 
@@ -3341,7 +3386,9 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_wel.add_argument("--json", action="store_true", help="Output JSON")
     p_wel.set_defaults(func=cmd_welcome)
 
-    p_pr = sub.add_parser("privacy-receipt", help="Generate or export a verifiable Privacy Proof Receipt")
+    p_pr = sub.add_parser("privacy-receipt", help="Generate, verify, or export a verifiable Privacy Proof Receipt")
+    p_pr.add_argument("--verify", action="store_true", help="Build and SHA-256 verify the local Weekly Privacy Receipt")
+    p_pr.add_argument("--days", type=int, default=7, help="Receipt period in days (default: 7)")
     p_pr.add_argument("--export", action="store_true", help="Export receipt text file to ~/Documents/")
     p_pr.add_argument("--json", action="store_true", help="Output JSON")
     p_pr.set_defaults(func=cmd_privacy_receipt)
