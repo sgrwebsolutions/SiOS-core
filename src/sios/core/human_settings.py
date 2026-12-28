@@ -52,6 +52,7 @@ LOCAL_DEFAULTS: dict[str, Any] = {
     "text_size": "normal",
     "high_contrast": False,
     "warm_screen": False,
+    "dark_mode": False,
     "quiet_mode": False,
     "voice_muted": False,
     "voice_speed": "normal",
@@ -61,6 +62,7 @@ ALL_SETTING_KEYS: tuple[str, ...] = (
     "text_size",
     "high_contrast",
     "warm_screen",
+    "dark_mode",
     "quiet_mode",
     "voice_muted",
     "voice_speed",
@@ -84,6 +86,7 @@ SETTING_DISPLAY_NAMES: dict[str, str] = {
     "text_size": "Text size",
     "high_contrast": "High contrast",
     "warm_screen": "Warm screen",
+    "dark_mode": "Dark mode",
     "quiet_mode": "Quiet mode",
     "voice_muted": "Voice replies",
     "voice_speed": "Voice speed",
@@ -126,6 +129,8 @@ def _read_local_settings(base_dir: Path | str | None = None) -> dict[str, Any]:
                     data["high_contrast"] = raw["high_contrast"]
                 if isinstance(raw.get("warm_screen"), bool):
                     data["warm_screen"] = raw["warm_screen"]
+                if isinstance(raw.get("dark_mode"), bool):
+                    data["dark_mode"] = raw["dark_mode"]
                 if isinstance(raw.get("quiet_mode"), bool):
                     data["quiet_mode"] = raw["quiet_mode"]
                 if isinstance(raw.get("voice_muted"), bool):
@@ -189,7 +194,7 @@ def validate_setting(key: str, value: Any) -> tuple[str, Any]:
             raise ValueError("text_size must be one of: normal, large, extra_large.")
         return norm_key, resolved
 
-    if norm_key in ("high_contrast", "warm_screen", "quiet_mode", "voice_muted"):
+    if norm_key in ("high_contrast", "warm_screen", "dark_mode", "quiet_mode", "voice_muted"):
         return norm_key, _coerce_bool(value, norm_key)
 
     if norm_key == "voice_speed":
@@ -225,7 +230,7 @@ def _format_value_human(key: str, value: Any) -> str:
         return VOICE_SPEED_LABELS.get(str(value), str(value))
     if key == "voice_muted":
         return "muted" if value else "on"
-    if key in ("high_contrast", "warm_screen", "quiet_mode"):
+    if key in ("high_contrast", "warm_screen", "dark_mode", "quiet_mode"):
         return "on" if value else "off"
     if key == "interface_mode":
         return str(value).capitalize()
@@ -241,6 +246,8 @@ def _describe_change(key: str, value: Any) -> str:
         return "High contrast is now on." if value else "High contrast is now off."
     if key == "warm_screen":
         return "Warm screen (night comfort) is now on." if value else "Warm screen is now off."
+    if key == "dark_mode":
+        return "Dark mode is now on." if value else "Dark mode is now off."
     if key == "quiet_mode":
         return "Quiet mode (do not disturb) is now on." if value else "Quiet mode is now off."
     if key == "voice_muted":
@@ -262,6 +269,7 @@ def _snapshot_all(base_dir: Path | str | None = None) -> dict[str, Any]:
         "text_size": local["text_size"],
         "high_contrast": local["high_contrast"],
         "warm_screen": local["warm_screen"],
+        "dark_mode": local["dark_mode"],
         "quiet_mode": local["quiet_mode"],
         "voice_muted": local["voice_muted"],
         "voice_speed": local["voice_speed"],
@@ -333,6 +341,13 @@ def parse_human_setting_request(
     if re.search(r"\bhigh\s+contrast\b", low):
         turn_off = bool(re.search(r"\b(?:off|disable|stop|no|normal|remove)\b", low))
         return {"action": "apply", "key": "high_contrast", "value": not turn_off}
+
+    # Dark mode / light mode
+    if re.search(r"\bdark\s+(?:mode|theme)\b", low):
+        turn_off = bool(re.search(r"\b(?:off|disable|stop|light)\b", low))
+        return {"action": "apply", "key": "dark_mode", "value": not turn_off}
+    if re.search(r"\blight\s+(?:mode|theme)\b", low):
+        return {"action": "apply", "key": "dark_mode", "value": False}
 
     # Warm screen / night comfort
     if re.search(r"\bwarm\s+screen\b|\bscreen\s+warmer\b|\bmake\s+(?:the\s+)?screen\s+warmer\b|\bnight\s+(?:mode|comfort|light)\b|\bblue\s+light\b", low):

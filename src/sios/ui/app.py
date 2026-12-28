@@ -373,6 +373,9 @@ class _BreathAppMixin:
         self.reply_container: Gtk.Box | None = None
         self.reply_scroll: Gtk.ScrolledWindow | None = None
         self.confirm_row: Gtk.Box | None = None
+        self.open_tab_btn: Gtk.Button | None = None
+        self._suggested_tab: str = ""
+        self._last_backend_recheck: float = 0.0
         self.working_hint_lbl: Gtk.Label | None = None
         self.hybrid_dock: Gtk.Box | None = None
         self.manual_reply_box: Gtk.Box | None = None
@@ -724,6 +727,14 @@ class _BreathAppMixin:
         confirm_row.append(no_btn)
         self.confirm_row = confirm_row
         reply_box.append(confirm_row)
+
+        open_tab_btn = self._Gtk.Button(label="Open")
+        open_tab_btn.add_css_class("sios-subtle-pill")
+        open_tab_btn.set_halign(self._Gtk.Align.END)
+        open_tab_btn.set_visible(False)
+        open_tab_btn.connect("clicked", lambda _b: self._on_open_suggested_tab())
+        self.open_tab_btn = open_tab_btn
+        reply_box.append(open_tab_btn)
         center.append(reply_box)
 
         # Hybrid quick-launch strip: hidden in Talk mode so Talk mode stays uncluttered,
@@ -2031,8 +2042,32 @@ class _BreathAppMixin:
             lbl.set_label(text)
             lbl.set_visible(bool(text))
 
-    def _set_reply_display(self, text: str, *, show_confirm: bool = False) -> None:
+    _TAB_BUTTON_LABELS: dict[str, str] = {
+        "privacy": "Open Privacy",
+        "files": "Open Files",
+        "apps": "Open Apps",
+        "health": "Open System Health",
+        "backup": "Open Backup",
+        "rewind": "Open Rewind",
+        "models": "Open AI Models",
+        "ants": "Open Ants Network",
+        "games": "Open Games",
+        "games-devices": "Open Games & Devices",
+        "memory": "Open Memory",
+        "devices": "Open Devices",
+        "self-improve": "Open Updates",
+        "comfort": "Open Comfort",
+    }
+
+    def _set_reply_display(
+        self,
+        text: str,
+        *,
+        show_confirm: bool = False,
+        suggested_tab: str = "",
+    ) -> None:
         self._ctrl.reply_text = text
+        self._suggested_tab = str(suggested_tab or "").strip() if not show_confirm else ""
         if self.reply_lbl is not None:
             self.reply_lbl.set_label(text)
             self.reply_lbl.set_visible(bool(text))
@@ -2040,10 +2075,34 @@ class _BreathAppMixin:
             self.reply_container.set_visible(bool(text))
         if getattr(self, "confirm_row", None) is not None:
             self.confirm_row.set_visible(bool(text) and bool(show_confirm))
+        if getattr(self, "open_tab_btn", None) is not None:
+            tab_label = self._TAB_BUTTON_LABELS.get(self._suggested_tab, "")
+            show_tab = bool(text) and not bool(show_confirm) and bool(tab_label)
+            if show_tab:
+                self.open_tab_btn.set_label(tab_label)
+            self.open_tab_btn.set_visible(show_tab)
         if self._ctrl.screen == UIScreen.MANUAL and getattr(self, "manual_reply_box", None) is not None:
             if getattr(self, "manual_reply_lbl", None) is not None:
                 self.manual_reply_lbl.set_label(text)
             self.manual_reply_box.set_visible(bool(text))
+
+    def _on_open_suggested_tab(self) -> None:
+        tab = str(getattr(self, "_suggested_tab", "") or "").strip()
+        if not tab:
+            return
+        if tab == "files":
+            self._open_manual()
+            return
+        if tab == "apps":
+            self._open_manual()
+            self._show_manual_apps()
+            return
+        try:
+            import webbrowser
+
+            webbrowser.open(f"http://127.0.0.1:8787/#{tab}")
+        except Exception:
+            pass
 
     def _on_confirm_button(self, approved: bool) -> None:
         bridge = getattr(self, "_confirm_bridge", None)
@@ -2282,6 +2341,22 @@ class _BreathAppMixin:
 
             agent = Agent(confirm=self._get_confirm_bridge().confirm)
             self._native_agent = agent
+            self._last_backend_recheck = time.monotonic()
+            return agent
+        explicit = os.environ.get("SIOS_LLM", "").strip().lower()
+        cur_name = str(getattr(getattr(agent, "backend", None), "name", "") or "").lower()
+        if cur_name == "mock" and explicit != "mock":
+            now = time.monotonic()
+            if now - float(getattr(self, "_last_backend_recheck", 0.0)) >= 10.0:
+                self._last_backend_recheck = now
+                try:
+                    from sios.llm import select_backend
+
+                    candidate = select_backend()
+                    if str(getattr(candidate, "name", "") or "").lower() != "mock":
+                        agent.backend = candidate
+                except Exception:
+                    pass
         return agent
 
     def _run_agent_prompt(self, text: str, input_style: str = "text") -> None:
@@ -2298,6 +2373,7 @@ class _BreathAppMixin:
         action = str(res.get("action") or "reply")
         iface_mode = str(res.get("interface_mode") or "")
         pending_prop = bool(res.get("pending_proposal"))
+        suggested_tab = str(res.get("suggested_tab") or "")
 
         def _done() -> bool:
             self._set_working_hint("")
@@ -2311,7 +2387,11 @@ class _BreathAppMixin:
             elif iface_mode:
                 self._apply_interface_mode(iface_mode, switch_screen=False)
             # Preserve the user's current view (manual or hybrid) unless they asked to switch.
-            self._set_reply_display(reply, show_confirm=pending_prop or bridge.has_pending())
+            self._set_reply_display(
+                reply,
+                show_confirm=pending_prop or bridge.has_pending(),
+                suggested_tab=suggested_tab,
+            )
             self._sync_ui()
             if self._voice_cfg.enabled and reply:
                 spoken = prepare_speech_text(reply)

@@ -72,11 +72,13 @@ class TestRuntimeCohesionU75(unittest.TestCase):
 
     # 1. Continuity fills itself in automatically (and never breaks callers, respects opt-out)
     def test_01_continuity_auto_records_from_chat_and_orchestrator(self) -> None:
-        res = route_chat_message("show my hardware pre-flight check", base_dir=self.home, record_continuity=True)
+        res_ro = route_chat_message("show my hardware pre-flight check", base_dir=self.home, record_continuity=True)
+        self.assertTrue(res_ro.handled)
+        res = route_chat_message("take a note check ProjectAlpha hardware", base_dir=self.home, record_continuity=True)
         self.assertTrue(res.handled)
         summary = get_resume_summary(limit=10, sios_home=self.home)
         self.assertGreaterEqual(len(summary["items"]), 1)
-        self.assertTrue(any("hardware" in it["title"].lower() for it in summary["items"]))
+        self.assertTrue(any("projectalpha" in it["title"].lower() for it in summary["items"]))
 
         orch = run_orchestrated_request("check my pc health", execute_readonly=True, sios_home=self.home)
         self.assertTrue(orch["ok"])

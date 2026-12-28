@@ -92,6 +92,21 @@ class Agent:
         self.history.clear()
         self.broker.reset_turn()
 
+    def record_router_turn(self, user_text: str, assistant_reply: str) -> None:
+        """Record a short bounded summary of a router-handled turn without resetting taint."""
+        u = (user_text or "").strip()[:400]
+        a = (assistant_reply or "").strip()[:600]
+        if not u and not a:
+            return
+        if u:
+            self.history.append({"role": "user", "content": u})
+        if a:
+            self.history.append({"role": "assistant", "content": a})
+        max_keep = MAX_HISTORY * 4
+        if len(self.history) > max_keep:
+            self.history = self.history[-max_keep:]
+        self._sync_broker_taint_from_history()
+
     def _context(self) -> list[dict[str, Any]]:
         history = self.history[-MAX_HISTORY:]
         # Never start the window in the middle of a tool exchange.

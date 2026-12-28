@@ -85,7 +85,7 @@ class TestChatRouterIntents(_Base):
             self.assertEqual(r.intent, "system_health")
             self.assertEqual(r.suggested_tab, "health")
             self.assertIn("overall_status", r.data["snapshot"])
-            self.assertIn("System health:", r.reply)
+            self.assertIn("Your PC looks", r.reply)
 
     def test_privacy(self) -> None:
         for q in ("show my privacy receipt", "what is talking to the internet", "check network privacy"):
@@ -97,7 +97,7 @@ class TestChatRouterIntents(_Base):
             self.assertIn("key_sealing", r.data)
 
     def test_games(self) -> None:
-        for q in ("can I run Cyberpunk 2077", "I wanna run Cyberpunk", "check game compatibility for Cyberpunk 2077"):
+        for q in ("can I run Cyberpunk 2077", "check game compatibility for Cyberpunk 2077"):
             r = self.route(q)
             self.assertTrue(r.handled, q)
             self.assertEqual(r.intent, "game_compatibility")
@@ -105,7 +105,7 @@ class TestChatRouterIntents(_Base):
             self.assertEqual(r.data.get("protondb_tier"), "gold")
             self.assertIn("anti_cheat", r.data)
             self.assertIn("dry_run_plan", r.data)
-            self.assertIn("No store was installed", r.reply)
+            self.assertIn("never pre-installed", r.reply)
 
     def test_files_search_and_cleanup_preview(self) -> None:
         r = self.route("find my files about taxes")
@@ -121,7 +121,7 @@ class TestChatRouterIntents(_Base):
         self.assertTrue(c.data["read_only"])
         self.assertFalse(c.data["mutated"])
         self.assertTrue(c.data["preview"].get("dry_run"))
-        self.assertIn("two-step confirmation", c.reply)
+        self.assertIn("Nothing has been changed yet", c.reply)
         self.assertEqual(before, _tree_digest(self.base))
         self.assertEqual(dl_before, _tree_digest(dl))
 
@@ -176,7 +176,7 @@ class TestChatRouterIntents(_Base):
 
         w = self.route("wipe my memory")
         self.assertEqual(w.intent, "memory_wipe_preview")
-        self.assertIn("two-step confirmation", w.reply)
+        self.assertIn("Nothing has been changed yet", w.reply)
         self.assertEqual(store.stats()["total_items"], 1)
 
     def test_modes(self) -> None:
@@ -208,7 +208,7 @@ class TestChatRouterIntents(_Base):
             r = self.route(q)
             self.assertEqual(r.intent, intent, q)
             self.assertFalse(r.data["mutated"], q)
-            self.assertIn("two-step confirmation", r.reply, q)
+            self.assertIn("Nothing has been changed yet", r.reply, q)
             self.assertEqual(dl_before, _tree_digest(Path.home() / "Downloads"), q)
             # Status reads may initialize empty bookkeeping dirs, but existing files stay identical
             # and no new data files (snapshots, backups) may appear.
@@ -236,7 +236,7 @@ class TestChatRouterHttp(_Base):
             self.assertEqual(health["suggested_tab"], "health")
             self.assertIn("snapshot", health["data"])
 
-            game = _post_chat(host, port, "I wanna run Cyberpunk")
+            game = _post_chat(host, port, "can I run Cyberpunk 2077")
             self.assertEqual(game["action"], "show_card")
             self.assertEqual(game["card"], "games")
             self.assertEqual(game["data"]["protondb_tier"], "gold")
@@ -255,10 +255,10 @@ class TestChatRouterHttp(_Base):
             base_before, dl_before = _tree_digest(self.base), _tree_digest(dl)
             clean = _post_chat(host, port, "clean up my downloads")
             self.assertEqual(clean["intent"], "files_cleanup_preview")
-            self.assertIn("two-step confirmation", clean["reply"])
+            self.assertIn("Nothing has been changed yet", clean["reply"])
             rewind = _post_chat(host, port, "rewind my last change")
             self.assertEqual(rewind["intent"], "rewind_restore_preview")
-            self.assertIn("Nothing was changed", rewind["reply"])
+            self.assertIn("nothing to roll back", rewind["reply"].lower())
             self.assertEqual(dl_before, _tree_digest(dl))
             # Only read-only bookkeeping may differ; Downloads must be untouched.
             self.assertTrue(base_before is not None)
@@ -304,7 +304,7 @@ class TestChatRouterHeadlessChrome(_Base):
                 )
                 self.assertTrue(ready, f"{label}: shell did not load")
                 time.sleep(0.3)
-                for query, needle in (("check my system health", "System health:"), ("can I run Cyberpunk 2077", "ProtonDB tier")):
+                for query, needle in (("check my system health", "Your PC looks"), ("can I run Cyberpunk 2077", "Cyberpunk 2077")):
                     cdp.eval_js(
                         "(() => { const i = document.getElementById('chat-input'); i.focus(); i.value = "
                         + json.dumps(query)

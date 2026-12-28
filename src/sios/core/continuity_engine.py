@@ -471,6 +471,7 @@ def record_activity_safe(
     input_style: str = "",
     reply_style: str = "",
     day: str | None = None,
+    resumable: bool = True,
     sios_home: Path | str | None = None,
 ) -> dict[str, Any] | None:
     """Best-effort non-breaking wrapper around record_activity for runtime hooks."""
@@ -485,6 +486,7 @@ def record_activity_safe(
             input_style=input_style,
             reply_style=reply_style,
             day=day,
+            resumable=resumable,
             sios_home=sios_home,
         )
     except Exception:
@@ -502,6 +504,7 @@ def record_activity(
     input_style: str = "",
     reply_style: str = "",
     day: str | None = None,
+    resumable: bool = True,
     sios_home: Path | str | None = None,
 ) -> dict[str, Any]:
     """Record a safe local activity item and update honest 7-day adaptation counters.
@@ -610,8 +613,9 @@ def record_activity(
         "day": today,
         "visits": visits,
     }
-    state["items"].insert(0, item)
-    state["items"] = state["items"][:MAX_RECENT_ITEMS]
+    if resumable:
+        state["items"].insert(0, item)
+        state["items"] = state["items"][:MAX_RECENT_ITEMS]
 
     ad = state["adaptation"]
     if not ad.get("first_seen_day"):
@@ -682,6 +686,18 @@ def get_adaptation_summary(
     }
 
 
+def _friendly_item_title(title: str, kind: str, target: str) -> str:
+    """Turn raw file paths or verbose targets into calm, readable labels."""
+    clean = str(title or "").strip()
+    if kind == "file" or clean.startswith(("/", "~/")) or "/" in clean:
+        candidate = clean or str(target or "").strip()
+        if candidate.startswith(("/", "~/")) or re.match(r"^[A-Za-z]:\\", candidate):
+            name = Path(candidate).name
+            if name:
+                return name
+    return clean
+
+
 def get_resume_summary(
     limit: int = 3,
     *,
@@ -694,11 +710,14 @@ def get_resume_summary(
     raw_items = list(state.get("items") or [])
     items_out: list[dict[str, Any]] = []
     for it in raw_items[:cap]:
+        raw_t = str(it.get("title") or "")
+        friendly_t = _friendly_item_title(raw_t, str(it.get("kind") or "action"), str(it.get("target") or ""))
         items_out.append(
             {
                 "id": str(it.get("id") or ""),
                 "kind": str(it.get("kind") or "action"),
-                "title": str(it.get("title") or ""),
+                "title": friendly_t,
+                "raw_title": raw_t,
                 "target": str(it.get("target") or ""),
                 "summary": str(it.get("summary") or ""),
                 "timestamp": str(it.get("timestamp") or ""),
@@ -711,11 +730,11 @@ def get_resume_summary(
     adaptation = get_adaptation_summary(sios_home=sios_home, now_day=now_day)
     has_items = bool(items_out)
     if has_items:
-        titles = ", ".join(x["title"] for x in items_out[:2])
-        plain = (
-            f"Pick up where you left off ({last_active}): {titles}. "
-            "Every resume option is preview-only until you confirm."
-        )
+        top_titles = [x["title"] for x in items_out[:2] if x["title"]]
+        if len(top_titles) == 1:
+            plain = f"You were recently working on {top_titles[0]} ({last_active.lower()})."
+        else:
+            plain = f"You were recently working on {top_titles[0]} and {top_titles[1]} ({last_active.lower()})."
     else:
         plain = (
             "Nothing recorded yet. As you work locally, safe recent items appear here "

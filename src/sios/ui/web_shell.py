@@ -397,6 +397,10 @@ class BreathShellBridge:
         # Keep the legacy card contract used by existing Breath Evolved callers.
         if routed.intent == "game_compatibility":
             out.update({"action": "show_card", "card": "games"})
+        elif routed.intent == "app_goal_concierge" and (
+            routed.data.get("category") == "game" or routed.data.get("requires_game_store")
+        ):
+            out.update({"action": "show_card", "card": "games"})
         elif routed.intent == "self_improve_status":
             out.update({"action": "show_card", "card": "self_improve"})
         elif routed.intent == "interface_mode_switch":

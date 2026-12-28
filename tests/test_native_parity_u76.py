@@ -285,7 +285,11 @@ class TestNativeDesktopChatParityU76(unittest.TestCase):
         self.assertTrue(r_undo["ok"])
         self.assertEqual(r_undo["handled_by"], "chat_router")
 
-        # 7. Automatic continuity recording populated from normal native chat!
+        # 6b. Record a meaningful resumable action (status queries stay out of resume noise)
+        r_note = handle_native_chat("take a note review ProjectAlpha milestones", base_dir=self.home)
+        self.assertTrue(r_note["ok"])
+
+        # 7. Automatic continuity recording populated from meaningful native chat!
         summary = get_resume_summary(limit=10, sios_home=self.home)
         self.assertGreater(len(summary.get("items") or []), 0)
 

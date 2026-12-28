@@ -388,6 +388,11 @@ def handle_native_chat(
             if routed.intent == "interface_mode_switch":
                 action = str(routed.data.get("action") or "reply")
                 iface_mode = str(routed.data.get("mode") or "")
+            if agent is not None and hasattr(agent, "record_router_turn"):
+                try:
+                    agent.record_router_turn(raw, str(routed.reply))
+                except Exception:
+                    pass
             out: dict[str, Any] = {
                 "ok": True,
                 "action": action,
@@ -428,7 +433,7 @@ def handle_native_chat(
         try:
             from sios.core.continuity_engine import record_activity_safe
 
-            record_activity_safe("intent", raw[:100], intent="agent_chat", input_style=style, sios_home=base)
+            record_activity_safe("intent", raw[:100], intent="agent_chat", input_style=style, resumable=False, sios_home=base)
         except Exception:
             pass
         return {

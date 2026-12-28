@@ -189,7 +189,7 @@ _CATALOG: tuple[dict[str, Any], ...] = (
         "key": "spotify",
         "app_name": "Spotify",
         "category": "audio",
-        "aliases": ("spotify", "listen to music", "music streaming"),
+        "aliases": ("spotify", "listen to music", "play music", "music player", "music streaming"),
         "binaries": ("spotify",),
         "estimated_size_gb": 0.4,
         "min_tier": "Weak",
@@ -297,7 +297,7 @@ _CATALOG: tuple[dict[str, Any], ...] = (
         "key": "firefox",
         "app_name": "Firefox",
         "category": "browser",
-        "aliases": ("firefox", "web browser", "browse the web"),
+        "aliases": ("firefox", "web browser", "browser", "browse the web"),
         "binaries": ("firefox", "firefox-esr"),
         "estimated_size_gb": 0.35,
         "min_tier": "Weak",
@@ -513,12 +513,17 @@ def _match_catalog_entry(request_text: str) -> dict[str, Any]:
         return best
 
     # Dynamic fallback for unrecognized app/game/goal
-    cleaned_name = re.sub(
-        r"^(?:i\s+want\s+to\s+|i\s+want\s+|please\s+|can\s+you\s+|get\s+me\s+|ask\s+for\s+(?:an?\s+)?(?:app|game)\s*:?\s*|install\s+|open\s+|play\s+|run\s+)",
-        "",
-        request_text.strip(),
-        flags=re.IGNORECASE,
-    ).strip(" ?!.\"'")
+    cleaned_name = request_text.strip()
+    for _ in range(3):
+        next_name = re.sub(
+            r"^(?:i\s+(?:want\s+to|wanna|would\s+like\s+to)\s+|i\s+want\s+|please\s+|can\s+you\s+|get\s+me\s+|ask\s+for\s+(?:an?\s+)?(?:app|game)\s*:?\s*|install\s+|download\s+|get\s+|open\s+|launch\s+|start\s+|play\s+|run\s+)",
+            "",
+            cleaned_name,
+            flags=re.IGNORECASE,
+        ).strip(" ?!.\"'")
+        if next_name == cleaned_name:
+            break
+        cleaned_name = next_name
     app_name = cleaned_name[:60] if cleaned_name else "Requested App"
     is_game = bool(re.search(r"\b(?:play|game|gaming|steam|proton|lutris|heroic)\b", low))
     is_windows = bool(re.search(r"\b(?:\.exe|\.msi|windows|wine|proton)\b", low))

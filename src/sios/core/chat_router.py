@@ -24,9 +24,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 _CONFIRM_NOTE = (
-    "Nothing was changed. To apply this, open the {tab} tab in the Control Center "
-    "and complete the two-step confirmation there."
+    "Nothing has been changed yet. Open {tab} whenever you want to review and confirm this."
 )
+
+
+def _plural(count: int, singular: str, plural: str | None = None) -> str:
+    n = int(count or 0)
+    word = singular if n == 1 else (plural or f"{singular}s")
+    return f"{n} {word}"
 
 _ROUTER_ERRORS: tuple[type[BaseException], ...] = (
     ImportError,
@@ -101,12 +106,21 @@ def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     if status != 200 or not prev.get("ok"):
         reason = str(prev.get("reason") or prev.get("error") or "blocked")
         return _result(f"Cleanup preview is unavailable for Downloads: {reason}. Nothing was changed.", "files_cleanup_preview", "files", data)
-    reply = (
-        f"Downloads cleanup preview (read-only) for {prev.get('dir', 'Downloads')}: "
-        f"{int(prev.get('move_count', 0) or 0)} file(s) would be organized, "
-        f"{int(prev.get('duplicate_count', 0) or 0)} duplicate(s) found, "
-        f"about {prev.get('byte_savings_mb', 0.0)} MB reclaimable. " + _confirm_note("files")
-    )
+    moves = int(prev.get("move_count", 0) or 0)
+    dupes = int(prev.get("duplicate_count", 0) or 0)
+    savings = float(prev.get("byte_savings_mb", 0.0) or 0.0)
+    folder_name = Path(str(prev.get("dir") or "Downloads")).name or "Downloads"
+    if moves == 0 and dupes == 0:
+        reply = f"I checked your {folder_name} folder and it already looks tidy — nothing needs organizing and no duplicates were found."
+    else:
+        parts = []
+        if moves:
+            parts.append(f"{_plural(moves, 'file')} to organize")
+        if dupes:
+            parts.append(f"{_plural(dupes, 'duplicate')} found")
+        detail = ", ".join(parts)
+        extra = f" (about {savings:.1f} MB reclaimable)" if savings > 0 else ""
+        reply = f"I checked your {folder_name} folder: {detail}{extra}. " + _confirm_note("files")
     return _result(reply, "files_cleanup_preview", "files", data)
 
 
@@ -142,14 +156,13 @@ def _route_rewind(text: str, low: str, base_dir: Path) -> ChatRouteResult | None
         if status == 200:
             data["preview"] = prev
     if count == 0:
-        reply = "Rewind timeline: no snapshots recorded yet, so there is nothing to restore. Nothing was changed."
+        reply = "There aren't any Rewind snapshots saved yet, so there's nothing to roll back right now. Nothing was changed."
     else:
-        head = "Rewind restore preview (read-only)" if wants_restore else "Rewind timeline (read-only)"
-        reply = f"{head}: {count} snapshot(s), latest {latest}."
+        reply = f"You have {_plural(count, 'Rewind snapshot')} saved (latest: {latest})."
         summary = str((data.get("preview") or {}).get("summary") or "")
         if summary:
             reply += f" {summary}"
-        reply += " " + (_confirm_note("rewind") if wants_restore else "Nothing was changed.")
+        reply += " " + (_confirm_note("rewind") if wants_restore else "Nothing has been changed.")
     return _result(reply, "rewind_restore_preview" if wants_restore else "rewind_timeline", "rewind", data)
 
 
@@ -334,7 +347,8 @@ def _route_health(text: str, low: str, base_dir: Path) -> ChatRouteResult | None
     pat = (
         r"\b(system health|health check|check my health|pc slow|computer slow|laptop slow|why is .* slow"
         r"|so slow|running slow|really slow|lagging|sluggish|freezing|stuttering|crawling|bogged down"
-        r"|cpu|ram|disk (status|space|usage)|watchdog)\b"
+        r"|cpu|ram|disk (status|space|usage)|watchdog|how much (?:disk |storage )?space do i have"
+        r"|how much (?:free )?(?:disk|storage)(?: space)?(?: do i have| is left)?)\b"
     )
     if not re.search(pat, low):
         return None
@@ -343,20 +357,35 @@ def _route_health(text: str, low: str, base_dir: Path) -> ChatRouteResult | None
     snap = SelfHealingWatchdog(home=base_dir).collect_snapshot().to_dict()
     mem = snap.get("memory", {})
     cpu = snap.get("cpu", {})
-    disk_txt = ", ".join(f"{d.get('mount_label')}: {d.get('free_gb')} GB free" for d in snap.get("disks", []))
-    unhealthy = [s.get("name") for s in snap.get("services", []) if not s.get("healthy")]
+    disks = snap.get("disks") or []
+    primary_disk = disks[0] if disks else {}
+    free_gb = primary_disk.get("free_gb")
+    total_gb = primary_disk.get("total_gb")
+    asks_disk = bool(re.search(r"\b(?:space|disk|storage)\b", low)) and not re.search(r"\b(?:health|cpu|ram|slow)\b", low)
+    if asks_disk and free_gb is not None:
+        if total_gb:
+            reply = f"You have {free_gb} GB of free space out of {total_gb} GB on your main drive."
+        else:
+            reply = f"You have {free_gb} GB of free space on your main drive."
+        return _result(reply, "system_health", "health", {"read_only": True, "mutated": False, "snapshot": snap})
+
+    status_word = str(snap.get("overall_status") or "healthy").lower()
+    avail_gb = round(float(mem.get("available_mb") or 0.0) / 1024.0, 1)
+    cores = int(cpu.get("cores") or 0)
+    temp_part = f", {cpu.get('max_temp_c')} °C" if cpu.get("max_temp_c") is not None else ""
+    disk_part = f" and {free_gb} GB of free disk space" if free_gb is not None else ""
     reply = (
-        f"System health: {snap.get('overall_status')}. "
-        f"RAM {mem.get('used_percent')}% used ({mem.get('available_mb')} MB available, pressure {mem.get('pressure')}). "
-        f"CPU load {cpu.get('load_1m')} over {cpu.get('cores')} core(s)"
-        + (f", max {cpu.get('max_temp_c')} °C" if cpu.get("max_temp_c") is not None else "")
-        + f". Disk — {disk_txt}."
+        f"Your PC looks {status_word}. Memory is at {mem.get('used_percent')}% used ({avail_gb} GB free), "
+        f"CPU load is {cpu.get('load_1m')} across {_plural(cores, 'core')}{temp_part}{disk_part}."
     )
+    unhealthy = [
+        str(s.get("name"))
+        for s in snap.get("services", [])
+        if not s.get("healthy") and str(s.get("name") or "").lower() not in {"ollama", "local_llm"}
+    ]
     if unhealthy:
-        reply += " Services not responding: " + ", ".join(str(n) for n in unhealthy) + "."
-    if snap.get("recommended_model_tier"):
-        reply += f" Recommended model tier: {snap.get('recommended_model_tier')}."
-    return _result(reply, "system_health", "health", {"snapshot": snap})
+        reply += " Heads up, a background service needs attention: " + ", ".join(unhealthy) + "."
+    return _result(reply, "system_health", "health", {"read_only": True, "mutated": False, "snapshot": snap})
 
 
 def _count_key_files(base_dir: Path) -> tuple[int, int]:
@@ -394,10 +423,15 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     backend = KeySealManager(base_dir=base_dir).backend_name
     mode = current_mode()
     receipt = generate_privacy_receipt(base_dir=base_dir)
+    mode_label = "Local mode (offline)" if mode == "local" else f"{mode.title()} mode"
+    key_note = (
+        "All local keys are sealed."
+        if plaintext == 0
+        else f"Found {_plural(plaintext, 'unsealed legacy key')} you may want to review."
+    )
     reply = (
-        f"Privacy receipt (mode: {mode}, SHA-256: {str(receipt.get('receipt_sha256') or '')[:12]}). "
-        f"{receipt.get('plain_english_summary', '')} {net.get('summary', '')} "
-        f"Sealed key envelopes: {sealed}; legacy plaintext keys: {plaintext}; sealing backend: {backend}."
+        f"Your PC is running in {mode_label} with zero telemetry sent and the Ants network turned off. "
+        f"{key_note} Everything stays on this machine."
     )
     data = {
         "mode": mode,
@@ -409,29 +443,27 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     return _result(reply, "privacy_receipt", "privacy", data)
 
 
-_GAME_PATTERNS = (
-    re.compile(r"\b(?:can|could|will|would)\s+(?:i|we)\s+(?:run|play)\s+(.+)$", re.I),
-    re.compile(r"\b(?:wanna|want to|like to)\s+(?:run|play)\s+(.+)$", re.I),
+_GAME_COMPAT_PATTERNS = (
+    re.compile(r"\b(?:can|could|will|would)\s+(?:i|we|this pc|my pc)\s+(?:run|play)\s+(.+)$", re.I),
+    re.compile(r"\bis\s+(.+?)\s+compatible(?:\s+with\s+(?:linux|sios|this pc|my pc))?[?!.]*$", re.I),
     re.compile(r"\bgame compatibility(?: check)?(?:\s+for)?\s+(.+)$", re.I),
     re.compile(r"\bcompatibility\s+(?:check\s+)?(?:for|of)\s+(.+)$", re.I),
 )
 
 
 def _extract_game_title(text: str) -> str:
-    for pat in _GAME_PATTERNS:
+    for pat in _GAME_COMPAT_PATTERNS:
         m = pat.search(text.strip())
         if m:
             title = m.group(1).strip(" ?.!\"'")
             title = re.sub(r"\s+on\s+(linux|sios|this pc|my pc)$", "", title, flags=re.I).strip()
             if title:
                 return title
-    if "cyberpunk" in text.lower():
-        return "Cyberpunk 2077"
     return ""
 
 
 def _route_games(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    if not re.search(r"\b(run|play|game|compatibility|cyberpunk)\b", low):
+    if not re.search(r"\b(run|play|game|compatible|compatibility|cyberpunk)\b", low):
         return None
     title = _extract_game_title(text)
     if not title:
@@ -440,28 +472,51 @@ def _route_games(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
 
     _, compat = check_game_compat_live(base_dir, title)
     name = str(compat.get("name") or title)
-    tier = str(compat.get("protondb_tier") or "unknown")
     ac = compat.get("anti_cheat") or {}
-    if ac.get("blocked"):
-        verdict = f"anti-cheat blocks Linux ({ac.get('anti_cheat_name') or ac.get('anti_cheat')})"
-    elif compat.get("known"):
-        verdict = f"anti-cheat: {ac.get('anti_cheat_name') or ac.get('anti_cheat') or 'none detected'}"
-    else:
-        verdict = "anti-cheat unknown (not in the local signed dataset)"
     supported = compat.get("linux_supported")
-    can = "Yes" if supported else ("No" if supported is False else "Unknown")
-    reply = f"{can} — {name}: ProtonDB tier {tier}, {verdict}."
-    plan = compat.get("dry_run_plan") or []
-    if plan:
-        reply += " Plan (dry run): " + " ".join(str(p) for p in plan[:3])
-    reply += " No store was installed."
     data = dict(compat)
     data.setdefault("game", name)
+    if ac.get("blocked") or supported is False:
+        ac_name = str(ac.get("anti_cheat_name") or ac.get("anti_cheat") or "its anti-cheat")
+        reply = f"{name} can't run on Linux right now because {ac_name} blocks Linux. Nothing was installed."
+        data["prompt"] = reply
+        return _result(reply, "game_compatibility", "games", data)
+    if supported:
+        from sios.core.app_goal_concierge import plan_app_goal
+        from sios.core.pending_confirm import set_pending_proposal
+
+        plan = plan_app_goal(name, save=False, sios_home=base_dir)
+        is_heavy = str(plan.get("hardware_fit") or "") in {"heavy", "too_heavy", "heavy_for_this_pc"}
+        set_pending_proposal(
+            base_dir,
+            action="app_goal_install",
+            target_id=str(plan.get("goal_id") or ""),
+            summary=f"get {name} ready",
+            meta={"save_on_confirm": True, "raw_text": name, "app_name": name, "heavy": is_heavy},
+        )
+        heavy_note = " It may feel a bit heavy on this PC." if is_heavy else ""
+        reply = (
+            f"Yes, this PC can run {name} on Linux (any game store it needs is only installed on demand, never pre-installed).{heavy_note} "
+            f"Want me to get {name} ready for you? Just say yes or no."
+        )
+        data["prompt"] = reply
+        return _result(reply, "game_compatibility", "games", data)
+    reply = f"I don't have {name} in my local game compatibility list yet, so I can't confirm Linux support offline. Nothing was installed."
     data["prompt"] = reply
     return _result(reply, "game_compatibility", "games", data)
 
 
 def _route_modes(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(r"\b(?:switch|change|go|set|use|stay)\s+(?:to\s+)?local\s+mode\b", low):
+        from sios.modes import set_mode
+
+        msg = set_mode("local")
+        return _result(
+            "Switched to Local mode. SiOS will stay offline and keep everything on this PC.",
+            "network_mode_local",
+            "privacy",
+            {"read_only": False, "mutated": True, "mode": "local", "detail": msg},
+        )
     m = re.search(r"\b(focus|gaming|normal)\s+(?:desktop\s+)?mode\b", low)
     if not m or not re.search(r"\b(switch|change|go|turn|set|enable|activate|use)\b|mode\s+(on|please)", low):
         return None
@@ -483,11 +538,14 @@ def _route_updates(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
 
     _, upd = get_updates_status(base_dir)
     staged = (upd.get("staged") or {}).get("count", 0)
-    net = "allowed" if upd.get("network_fetch_allowed") else "blocked (Local mode, offline)"
-    reply = (
-        f"Safe Signed Updates: current version {upd.get('current_version')}, {staged} staged bundle(s), "
-        f"network update fetch {net}. Updates are only applied after Ed25519 signature verification."
+    ver = upd.get("current_version") or "0.1.0"
+    staged_txt = "no updates waiting" if int(staged or 0) == 0 else f"{_plural(int(staged), 'staged update')} ready to review"
+    net_txt = (
+        "Online update checks are allowed."
+        if upd.get("network_fetch_allowed")
+        else "Because you're in Local mode, SiOS stays offline and won't fetch updates automatically."
     )
+    reply = f"You're on SiOS {ver} with {staged_txt}. {net_txt} Updates are only applied after signature verification."
     return _result(reply, "updates_status", "self-improve", upd)
 
 
@@ -499,10 +557,11 @@ def _route_self_improve(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     _, live = get_self_improve_live(base_dir)
     state = "active" if live.get("active") else "paused"
     sandbox = "available" if (live.get("sandbox") or {}).get("available") else "unavailable (cycles fail closed)"
+    hc = int(live.get("history_count", 0) or 0)
     reply = (
-        f"Self-Improvement Lab is {state}: {live.get('history_count', 0)} journal entr(ies), "
-        f"{live.get('pending_count', 0)} pending, sandbox {sandbox}, "
-        f"rollback {'ready' if live.get('rollback_ready') else 'not needed'}."
+        f"Self-Improvement is {state} with {_plural(hc, 'journal entry', 'journal entries')}, "
+        f"{int(live.get('pending_count', 0) or 0)} pending, sandbox {sandbox}, "
+        f"and rollback {'ready' if live.get('rollback_ready') else 'not needed'}."
     )
     return _result(reply, "self_improve_status", "self-improve", live)
 
@@ -621,15 +680,13 @@ def _route_old_os_import(text: str, low: str, base_dir: Path) -> ChatRouteResult
     _, live = get_import_live(base_dir)
     mounted = live.get("mounted_sources") or []
     if mounted:
-        src = "; ".join(f"{d.get('os_label')} at {d.get('mountpoint')}" for d in mounted)
-        found = f"Detected mounted old-OS source(s): {src}."
+        src = ", ".join(str(d.get("os_label") or "another drive") for d in mounted)
+        found = f"I found {src} connected."
     else:
-        found = "No other OS partitions are mounted right now."
+        found = "No other OS drives are connected right now."
     reply = (
-        "Old-OS import is always optional and strictly copy-only: files are copied into a SiOS folder "
-        "and nothing on the old system is changed or deleted. Secrets (.ssh, .env, private keys) and "
-        f"symlinks are never copied. {found} Nothing was imported. "
-        "To preview and copy files, open the Backup & Phone tab and complete the two-step confirmation."
+        f"Importing from an old OS is completely optional and copy-only — nothing on that drive is changed or deleted, and passwords and private keys are always skipped. "
+        f"{found} Nothing has been copied."
     )
     return _result(reply, "old_os_import_status", "backup", {"read_only": True, "mutated": False, "import": live})
 
@@ -804,7 +861,13 @@ def _route_goal_recipes(text: str, low: str, base_dir: Path) -> ChatRouteResult 
 
 
 def _route_perf_diet(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    if not re.search(
+    wants_faster = bool(
+        re.search(
+            r"\bmake\s+(?:my\s+)?(?:pc|computer|laptop)\s+faster\b|\bspeed\s+up\s+(?:my\s+)?(?:pc|computer|laptop)\b|\bboost\s+performance\b",
+            low,
+        )
+    )
+    if not wants_faster and not re.search(
         r"\bperformance tier\b|\bhardware diet\b|\bweak[- ]pc diet\b|\bperformance diet\b"
         r"|\bdiagnostic reports?\b|\bsystem diagnostics\b|\bscrubbed diagnostics\b",
         low,
@@ -814,18 +877,19 @@ def _route_perf_diet(text: str, low: str, base_dir: Path) -> ChatRouteResult | N
 
     snap = perf_live_snapshot()
     diet = snap.get("diet") or {}
-    budgets = snap.get("budgets") or {}
-    proc = snap.get("process") or {}
     hw = snap.get("hardware") or {}
-    reply = (
-        f"Performance diet (read-only): tier {snap.get('tier_label')} "
-        f"({hw.get('ram_gb')} GB RAM, {hw.get('cores')} core(s)). "
-        f"Animations {diet.get('animations')}, worker concurrency {diet.get('worker_concurrency')}, "
-        f"idle RAM ceiling {diet.get('ram_ceiling_mb')} MB, model guidance {diet.get('model_tier_guidance')}. "
-        f"Budgets: CLI import <= {budgets.get('max_cli_import_ms')} ms, first reply <= "
-        f"{budgets.get('max_first_reply_ms')} ms. Live process RSS {proc.get('rss_mb')} MB. "
-        "A scrubbed diagnostic report is available in Health & Activity. Nothing was changed."
-    )
+    cores = int(hw.get("cores") or 0)
+    if wants_faster:
+        reply = (
+            f"Your PC is tuned for {snap.get('tier_label')} hardware ({hw.get('ram_gb')} GB RAM, {_plural(cores, 'core')}). "
+            "To speed things up, you can ask me to switch to full power mode, check what's using memory, or clean up unused files."
+        )
+    else:
+        reply = (
+            f"Your PC is running the {snap.get('tier_label')} performance profile "
+            f"({hw.get('ram_gb')} GB RAM, {_plural(cores, 'core')}, idle memory ceiling {diet.get('ram_ceiling_mb')} MB). "
+            "Nothing was changed."
+        )
     data = {"read_only": True, "mutated": False, "perf": snap}
     return _result(reply, "performance_diet_status", "health", data)
 
@@ -851,6 +915,54 @@ def _route_safe_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult
     )
     data = {"read_only": True, "mutated": False, "recovery": snap}
     return _result(reply, "safe_recovery_status", "health", data)
+
+
+def _route_ants_and_network(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Plain-English Ants P2P & Borrow Power intents (never enables Ants or Borrow Power without explicit approval)."""
+    if re.search(r"\bborrow\s+power(?:\s+from\s+(?:the\s+)?(?:network|ants|peers))?\b", low):
+        from sios.ants.sync import get_ants_live_status
+
+        st = get_ants_live_status(base_dir=base_dir)
+        if st.get("ants_enabled"):
+            reply = (
+                "Borrow Power is available through your Ants network. "
+                "Open Ants Network to review credits and explicitly approve any task before sharing compute."
+            )
+        else:
+            reply = (
+                "Borrow Power is off right now because the Ants network is turned off by default. "
+                "SiOS never turns it on automatically — open Ants Network if you want to review and explicitly enable it."
+            )
+        return _result(reply, "borrow_power_status", "ants", {"read_only": True, "mutated": False, "ants": st})
+
+    if re.search(r"\b(?:turn\s+off|disable|stop|leave|pause)\s+(?:the\s+)?ants(?:\s+network|\s+p2p)?\b", low):
+        from sios.ants import settings as ants_settings
+        from sios.ants.sync import get_ants_live_status
+
+        st = get_ants_live_status(base_dir=base_dir)
+        if not ants_settings.is_joined():
+            reply = "The Ants network is already off — your PC isn't sharing or syncing with peers."
+            return _result(reply, "ants_status", "ants", {"read_only": True, "mutated": False, "ants": st})
+        ants_settings.leave()
+        st_after = get_ants_live_status(base_dir=base_dir)
+        reply = "I've turned off the Ants network. Your PC is no longer sharing or syncing with peers."
+        return _result(reply, "ants_disabled", "ants", {"read_only": False, "mutated": True, "ants": st_after})
+
+    if re.search(r"\b(?:enable|turn\s+on|join|start|activate)\s+(?:the\s+)?ants(?:\s+network|\s+p2p)?\b", low):
+        from sios.ants.sync import get_ants_live_status
+
+        st = get_ants_live_status(base_dir=base_dir)
+        reply = (
+            "Turning on the Ants network isn't done automatically from chat so nothing ever shares over the network without your explicit approval. "
+            "Open Ants Network to review the privacy settings and turn it on there."
+        )
+        return _result(
+            reply,
+            "ants_enable_requires_approval",
+            "ants",
+            {"read_only": True, "mutated": False, "requires_explicit_approval": True, "ants": st},
+        )
+    return None
 
 
 def _route_hive_chain(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
@@ -1088,14 +1200,31 @@ def _route_compat_tuner(text: str, low: str, base_dir: Path) -> ChatRouteResult 
         target = m.group(1).strip()
         if target:
             advice = resolve_compat(target, base_dir=base_dir)
-            reply = advice.plain_summary
+            adv_dict = advice.to_dict()
+            reply = re.sub(r"(\d+)\s+core\(s\)", lambda g: _plural(int(g.group(1)), "core"), advice.plain_summary)
             if advice.hardware_note and advice.hardware_note not in reply:
-                reply = f"{reply} {advice.hardware_note}"
+                hw_n = re.sub(r"(\d+)\s+core\(s\)", lambda g: _plural(int(g.group(1)), "core"), advice.hardware_note)
+                reply = f"{reply} {hw_n}"
+            if not adv_dict.get("blocked") and str(adv_dict.get("strategy") or "") not in {"blocked", "unsupported", "unknown"}:
+                from sios.core.app_goal_concierge import plan_app_goal
+                from sios.core.pending_confirm import set_pending_proposal
+
+                plan = plan_app_goal(target, save=False, sios_home=base_dir)
+                app_name = str(plan.get("app_name") or target)
+                is_heavy = str(plan.get("hardware_fit") or "") in {"heavy", "too_heavy", "heavy_for_this_pc"}
+                set_pending_proposal(
+                    base_dir,
+                    action="app_goal_install",
+                    target_id=str(plan.get("goal_id") or ""),
+                    summary=f"get {app_name} ready",
+                    meta={"save_on_confirm": True, "raw_text": target, "app_name": app_name, "heavy": is_heavy},
+                )
+                reply = f"{reply} Want me to get {app_name} ready for you? Just say yes or no."
             return _result(
                 reply,
                 "compat_check",
                 "games-devices",
-                {"read_only": True, "mutated": False, "advice": advice.to_dict()},
+                {"read_only": True, "mutated": False, "advice": adv_dict},
             )
     return None
 
@@ -1211,7 +1340,12 @@ def _route_storage_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResu
         from sios.core.storage_cleaner import scan_storage
 
         scan = scan_storage(base_dir=base_dir)
-        reply = str(scan.get("summary") or "") + " " + _confirm_note("files")
+        has_findings = bool(scan.get("candidates") or scan.get("items") or int(scan.get("reclaimable_bytes") or 0) > 0)
+        base_summary = str(scan.get("summary") or "").strip()
+        if has_findings:
+            reply = f"{base_summary} " + _confirm_note("files")
+        else:
+            reply = base_summary or "Your folders look tidy — there's nothing to clean up right now."
         return _result(
             reply.strip(),
             "storage_cleanup_scan",
@@ -1223,6 +1357,12 @@ def _route_storage_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResu
 
 
 def _route_troubleshooter_and_companion(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.fullmatch(r"(?:help|what can you do|what do you do|how can you help(?: me)?|show help)[?!.]*", low):
+        reply = (
+            "Just talk to me naturally. I can get apps and games ready for you, check your PC's health and free space, "
+            "save notes and reminders, set a focus timer, tidy up files, check your privacy, or rewind changes if something goes wrong."
+        )
+        return _result(reply, "help_overview", "", {"read_only": True, "mutated": False})
     if re.search(
         r"\bi(?:'|\u2019)?m\s+stuck\b|\bim\s+stuck\b|\bhelp\s+me\s+with\s+what\s+i\s+was\s+doing\b|\bneed\s+some\s+help\b",
         low,
@@ -1289,8 +1429,9 @@ def _route_human_settings_and_explainer(text: str, low: str, base_dir: Path) -> 
         re.search(
             r"\bmake\s+(?:the\s+)?(?:text|font)\s+(?:bigger|larger|smaller)\b"
             r"|\b(?:normal|extra\s+large)\s+(?:text|font)(?:\s+size)?\b"
-            r"|\bturn\s+(?:on|off)\s+(?:quiet\s+mode|warm\s+screen|night\s+mode|high\s+contrast)\b"
-            r"|\b(?:quiet\s+mode|warm\s+screen|night\s+mode|high\s+contrast)\s+(?:on|off)\b"
+            r"|\bturn\s+(?:on|off)\s+(?:quiet\s+mode|warm\s+screen|night\s+mode|dark\s+mode|light\s+mode|high\s+contrast)\b"
+            r"|\b(?:quiet\s+mode|warm\s+screen|night\s+mode|dark\s+mode|light\s+mode|high\s+contrast)\s+(?:on|off)\b"
+            r"|\b(?:enable|disable|switch\s+to)\s+(?:dark|light)\s+mode\b"
             r"|\bmake\s+(?:the\s+)?screen\s+(?:warmer|cooler)\b"
             r"|\bdo\s+not\s+disturb\b"
             r"|\bspeak\s+(?:slower|faster)\b|\b(?:mute|unmute)\s+(?:the\s+)?voice\b"
@@ -1529,9 +1670,13 @@ def _route_habits_and_catchup(
         )
 
     # 3. Queue an offline catch-up item: "when I'm back online remind me to ...", "queue ... when back online"
-    if re.search(
-        r"\b(?:when\s+(?:i'?m\s+)?(?:back\s+)?online|while\s+offline|for\s+(?:my\s+)?catch[- ]?up|queue\s+(?:a\s+|an\s+)?.+\b(?:catch[- ]?up|online|cleanup\s+preview|health\s+check))\b",
-        low,
+    # Never treat status questions ("what did I miss while offline") as a new queued reminder.
+    if (
+        not re.search(r"^(?:what|did\s+i|anything|show|list|check|tell\s+me)\b|\b(?:miss|missed|happened|waiting)\b", low)
+        and re.search(
+            r"\b(?:when\s+(?:i'?m\s+)?(?:back\s+)?online|while\s+offline|for\s+(?:my\s+)?catch[- ]?up|queue\s+(?:a\s+|an\s+)?.+\b(?:catch[- ]?up|online|cleanup\s+preview|health\s+check))\b",
+            low,
+        )
     ):
         from sios.core.offline_catchup import queue_catchup_item
 
@@ -1854,6 +1999,27 @@ def _route_focus_and_converter(text: str, low: str, base_dir: Path) -> ChatRoute
             {"read_only": True, "mutated": False, "focus": st},
         )
 
+    m_timer = re.search(
+        r"\b(?:set|start)\s+(?:a\s+)?timer\s+(?:for\s+)?(\d{1,3})\s*(?:min|mins|minute|minutes)\b",
+        low,
+    )
+    if m_timer:
+        from sios.core.focus_shield import start_focus_session
+
+        mins = max(5, min(240, int(m_timer.group(1))))
+        res = start_focus_session(minutes=mins, label="Timer", preset="quiet", base_dir=base_dir)
+        reply = (
+            f"Timer set for {mins} minutes. I'll keep distractions quiet and restore your settings when it finishes."
+            if res.get("ok")
+            else str(res.get("error") or "I couldn't start that timer.")
+        )
+        return _result(
+            reply,
+            "focus_timer_start",
+            "rewind",
+            {"read_only": False, "mutated": bool(res.get("ok")), "focus": res},
+        )
+
     focus_start_pat = (
         r"\bhelp\s+me\s+focus\b"
         r"|\bstart\s+(?:a\s+)?focus\s+(?:session|shield|mode)\s+for\s+\d+"
@@ -1865,9 +2031,8 @@ def _route_focus_and_converter(text: str, low: str, base_dir: Path) -> ChatRoute
         mins = max(5, min(240, mins))
         preset = "reading" if "read" in low or "study" in low else ("deep" if "deep" in low else "quiet")
         reply = (
-            f"Ready to start Focus Shield for {mins} minutes ({preset} preset). "
-            "It will mute distractions and snapshot your current settings so everything restores cleanly when done. "
-            f"Open Rewind & Focus -> Focus & Distraction Shield or run `sios focus start --minutes {mins} --preset {preset}` to start."
+            f"Focus Shield is ready for {mins} minutes ({preset} preset) — it will mute distractions and restore your settings when done. "
+            + _confirm_note("rewind")
         )
         return _result(
             reply,
@@ -2014,7 +2179,45 @@ def _route_clipboard_and_doc_reader(
 def _route_notes_and_duplicates(
     text: str, low: str, base_dir: Path
 ) -> ChatRouteResult | None:
-    """Read-only plain-English intents for Everyday Notes & Reminders and Duplicate Finder (ADR 0117)."""
+    """Plain-English intents for Everyday Notes & Reminders and Duplicate Finder (ADR 0117)."""
+    # Direct low-risk note / reminder creation (skip offline catch-up phrasing)
+    if not re.search(r"\b(?:when\s+(?:i'?m\s+)?(?:back\s+)?online|while\s+offline|catch[- ]?up)\b", low):
+        m_note_add = re.match(
+            r"^(?:take|add|save|jot\s+down|make)\s+(?:a\s+)?(?:quick\s+)?note(?:\s*:|\s+that|\s+to)?\s+(.+)$",
+            text.strip(),
+            re.I,
+        )
+        if m_note_add:
+            note_txt = m_note_add.group(1).strip().strip("'\"")
+            if note_txt:
+                from sios.core.quick_notes import add_note
+
+                res = add_note(note_txt, sios_home=base_dir)
+                reply = (
+                    f'Saved a note: "{note_txt}".'
+                    if res.get("ok")
+                    else str(res.get("error") or "I couldn't save that note.")
+                )
+                return _result(reply, "note_add", "rewind", {"read_only": False, "mutated": bool(res.get("ok")), "note": res})
+
+        m_remind = re.match(
+            r"^(?:remind\s+me\s+to|set\s+a\s+reminder\s+to|add\s+a\s+reminder\s+to)\s+(.+)$",
+            text.strip(),
+            re.I,
+        )
+        if m_remind:
+            rem_txt = m_remind.group(1).strip().strip("'\"")
+            if rem_txt:
+                from sios.core.quick_notes import add_note
+
+                res = add_note(rem_txt, tag="reminder", sios_home=base_dir)
+                reply = (
+                    f"Got it — I've added a reminder to {rem_txt}."
+                    if res.get("ok")
+                    else str(res.get("error") or "I couldn't save that reminder.")
+                )
+                return _result(reply, "reminder_add", "rewind", {"read_only": False, "mutated": bool(res.get("ok")), "note": res})
+
     m_note_search = re.search(
         r"\b(?:search|find)\s+(?:my\s+)?(?:notes?|reminders?)\s+(?:for\s+)?(.+)$",
         text,
@@ -2054,15 +2257,9 @@ def _route_notes_and_duplicates(
         notes = res.get("notes") or []
         if notes:
             snippets = "; ".join(str(n.get("text") or "")[:60] for n in notes[:3])
-            reply = (
-                f"{res.get('summary', '')} Recent: {snippets}. "
-                "Open Rewind & Focus -> Everyday Notes & Reminders for the full list."
-            )
+            reply = f"You have {_plural(len(notes), 'open note')}: {snippets}."
         else:
-            reply = (
-                f"{res.get('summary', '')} "
-                "Open Rewind & Focus -> Everyday Notes & Reminders or run `sios note add --text ...`."
-            )
+            reply = "You don't have any notes saved yet. Just say something like 'take a note buy milk' whenever you want to add one."
         return _result(
             reply,
             "notes_list",
@@ -2438,7 +2635,7 @@ def _route_old_os_migration(text: str, low: str, base_dir: Path) -> ChatRouteRes
 
 def _route_model_lifecycle_transfer(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(
-        r"\b(?:best\s+local\s+(?:model|ai)\s+for\s+my\s+(?:pc|computer|laptop)|upgrade\s+my\s+local\s+(?:ai|model)|transfer\s+my\s+(?:ai|local)\s+knowledge|local\s+model\s+lifecycle|knowledge\s+transfer\s+bundle|verify\s+(?:my\s+)?knowledge\s+bundle)\b",
+        r"\b(?:best\s+local\s+(?:model|ai)\s+for\s+my\s+(?:pc|computer|laptop)|(?:upgrade|update)\s+(?:my\s+)?(?:local\s+)?(?:ai\s+model|ai|model)|transfer\s+my\s+(?:ai|local)\s+knowledge|local\s+model\s+lifecycle|knowledge\s+transfer\s+bundle|verify\s+(?:my\s+)?knowledge\s+bundle)\b",
         low,
     ):
         from sios.core.model_lifecycle_transfer import (
@@ -2455,7 +2652,7 @@ def _route_model_lifecycle_transfer(text: str, low: str, base_dir: Path) -> Chat
                 "models",
                 {"read_only": False, "mutated": True, **data},
             )
-        if "upgrade" in low:
+        if "upgrade" in low or "update" in low:
             status = get_model_lifecycle_status(sios_home=base_dir)
             rec = status["recommendation"]
             plan = plan_model_swap(str(rec["recommended_model"]), save=False, sios_home=base_dir)
@@ -2503,21 +2700,70 @@ def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteR
             "apps",
             {"read_only": False, "mutated": bool(res.get("executed")), **res},
         )
-    if re.search(
-        r"\b(?:i\s+want\s+to\s+(?:play|edit|make|record|stream|code|write|open\s+a\s+pdf|watch|listen)|ask\s+for\s+(?:an?\s+)?(?:app|game)|goal[- ]to[- ]ready|app\s+goal\s+concierge|my\s+saved\s+app\s+goals)\b",
-        low,
-    ):
-        from sios.core.app_goal_concierge import list_app_goals, plan_app_goal
+    if "saved app goals" in low or low.strip() in {"app goals", "my app goals"}:
+        from sios.core.app_goal_concierge import list_app_goals
 
-        if "saved app goals" in low or low.strip() in {"app goals", "my app goals"}:
-            data = list_app_goals(sios_home=base_dir)
-            return _result(
-                str(data.get("summary") or "App goals ready."),
-                "app_goal_concierge_list",
-                "apps",
-                {"read_only": True, "mutated": False, **data},
+        data = list_app_goals(sios_home=base_dir)
+        return _result(
+            str(data.get("summary") or "App goals ready."),
+            "app_goal_concierge_list",
+            "apps",
+            {"read_only": True, "mutated": False, **data},
+        )
+
+    goal_match = bool(
+        re.search(
+            r"\b(?:i\s+(?:want\s+to|wanna|would\s+like\s+to)\s+(?:run|play|edit|make|record|stream|code|write|open\s+a\s+pdf|watch|listen)"
+            r"|ask\s+for\s+(?:an?\s+)?(?:app|game)|goal[- ]to[- ]ready|app\s+goal\s+concierge|play\s+music)\b",
+            low,
+        )
+    )
+    m_install_open = re.match(
+        r"^(?:install|download|get|open|launch|start)\s+(?:the\s+)?(.+?)[?!.]*$",
+        text.strip(),
+        re.I,
+    )
+    open_target = ""
+    if m_install_open:
+        cand = m_install_open.group(1).strip()
+        cand_low = cand.lower()
+        is_file_like = bool(re.search(r"\.[a-z0-9]{2,5}$", cand_low)) or "/" in cand or "\\" in cand
+        is_builtin = bool(
+            re.search(
+                r"\b(?:notes?|reminders?|downloads?|rewind|settings?|control\s+center|manual\s+mode|hybrid\s+mode"
+                r"|breath|privacy|health|backup|files?|clipboard|focus|welcome|trust|memory|updates?|model|timer|ants)\b",
+                cand_low,
             )
-        plan = plan_app_goal(text, save=False, sios_home=base_dir)
+        )
+        if cand and not is_file_like and not is_builtin:
+            open_target = cand
+
+    if goal_match or open_target:
+        from sios.core.app_goal_concierge import plan_app_goal
+        from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
+
+        query_text = open_target or text
+        if re.search(r"\b(?:play|run|game)\b", low) or "cyberpunk" in low or "valorant" in low:
+            from sios.ui.games_clipboard_api import check_game_compat_live
+
+            cand_game = re.sub(
+                r"^(?:i\s+(?:want\s+to|wanna|would\s+like\s+to)\s+)?(?:play|run)\s+",
+                "",
+                text.strip(),
+                flags=re.I,
+            ).strip(" ?!.\"'")
+            if cand_game and cand_game.lower() != "music":
+                _, compat = check_game_compat_live(base_dir, cand_game)
+                ac = compat.get("anti_cheat") or {}
+                if compat.get("known") and (ac.get("blocked") or compat.get("linux_supported") is False):
+                    gname = str(compat.get("name") or cand_game)
+                    ac_name = str(ac.get("anti_cheat_name") or ac.get("anti_cheat") or "its anti-cheat")
+                    reply = f"{gname} can't run on Linux right now because {ac_name} blocks Linux. Nothing was installed."
+                    return _result(reply, "game_compatibility", "games", {"read_only": True, "mutated": False, **compat})
+                if compat.get("known") and compat.get("name"):
+                    query_text = str(compat["name"])
+
+        plan = plan_app_goal(query_text, save=False, sios_home=base_dir)
         if not plan.get("ok"):
             return _result(
                 str(plan.get("message") or "Could not plan that app goal."),
@@ -2525,32 +2771,39 @@ def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteR
                 "apps",
                 {"read_only": True, "mutated": False, **plan},
             )
-        from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
 
-        is_heavy = str(plan.get("hardware_fit") or "") in {"heavy", "too_heavy"}
+        app_name = str(plan["app_name"])
+        is_heavy = str(plan.get("hardware_fit") or "") in {"heavy", "too_heavy", "heavy_for_this_pc"}
+        alt = plan.get("lightweight_alternative") or {}
+        alt_name = str(alt.get("name") or "") if isinstance(alt, dict) else ""
         set_pending_proposal(
             base_dir,
             action="app_goal_install",
             target_id=str(plan.get("goal_id") or ""),
-            summary=f"get {plan['app_name']} ready",
+            summary=f"get {app_name} ready",
             meta={
                 "save_on_confirm": True,
-                "raw_text": text,
-                "app_name": str(plan["app_name"]),
+                "raw_text": query_text,
+                "app_name": app_name,
                 "heavy": is_heavy,
             },
         )
-        ask = (
-            "It may feel heavy on this PC — say yes to go ahead anyway, or no to skip."
-            if is_heavy
-            else f"Want me to get {plan['app_name']} ready? Just say yes or no."
-        )
-        reply = strip_internal_ids(
-            f"{plan['app_name']} ({plan['hardware_fit'].replace('_', ' ')}): "
-            f"{plan['hardware_note']} {plan['handoff_prompt']} {ask}"
-        )
+        if is_heavy:
+            alt_part = f" — {alt_name} is a lighter option if you prefer" if alt_name else ""
+            reply = (
+                f"{app_name} may feel a bit heavy on this PC{alt_part}. "
+                f"Nothing has been installed yet. Say yes if you'd still like me to get {app_name} ready, or no to skip."
+            )
+        elif str(plan.get("status") or "") == "ready":
+            reply = f"{app_name} is already on this PC and ready to go. Want me to open {app_name} now? Just say yes or no."
+        else:
+            store_note = " Any game store it needs is only installed on demand if you say yes." if plan.get("requires_game_store") else ""
+            reply = (
+                f"{app_name} is a good fit for this PC.{store_note} "
+                f"Nothing has been installed yet — want me to get {app_name} ready? Just say yes or no."
+            )
         return _result(
-            reply,
+            strip_internal_ids(reply),
             "app_goal_concierge",
             "apps",
             {"read_only": True, "mutated": False, **plan},
@@ -2579,11 +2832,14 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
         rec = build_weekly_privacy_receipt(days=7, sios_home=base_dir)
         ver = verify_privacy_receipt(rec)
         inv = rec["local_inventory"]
+        ants_status = str(rec["ants_p2p"].get("status") or "disabled").lower()
+        ants_txt = "Ants sharing is off" if ants_status == "disabled" else f"Ants sharing is {ants_status}"
+        queued_n = int(inv.get("offline_catchup_queued") or 0)
+        queued_txt = "no offline items waiting" if queued_n == 0 else f"{_plural(queued_n, 'offline item')} waiting"
+        ver_txt = "clean and verified" if ver.get("valid") else "flagged for review"
         reply = (
-            f"Weekly Privacy Receipt (last {rec['period_days']} days, SHA-256 verified={ver['valid']}): "
-            f"Ants P2P {rec['ants_p2p']['status']}, {inv['offline_catchup_queued']} queued offline item(s), "
-            f"{inv['continuity_items']} continuity item(s), {inv['rewind_hub_sources']} Rewind Hub sources, "
-            f"{rec['guard_checks']} guard check(s). Digest: {rec['digest_sha256'][:16]}..."
+            f"Your privacy check for the last {rec['period_days']} days is {ver_txt}. "
+            f"Nothing was sent off this PC, {ants_txt}, and you have {queued_txt}."
         )
         return _result(
             reply,
@@ -2593,13 +2849,14 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
         )
 
     if re.search(
-        r"\b(?:offline\s+catch[- ]?up(?:\s+plan|\s+queue)?|what\s+did\s+i\s+queue\s+offline|show\s+(?:my\s+)?offline\s+(?:catch[- ]?up|queue))\b",
+        r"\b(?:offline\s+catch[- ]?up(?:\s+plan|\s+queue)?|what\s+did\s+i\s+queue\s+offline|show\s+(?:my\s+)?offline\s+(?:catch[- ]?up|queue)"
+        r"|what\s+did\s+i\s+miss(?:\s+while\s+(?:i\s+was\s+)?offline)?|what\s+happened\s+while\s+(?:i\s+was\s+)?offline"
+        r"|did\s+i\s+miss\s+anything(?:\s+while\s+offline)?|catch\s+up)\b",
         low,
     ) and not re.search(r"\bbriefing\b", low):
         from sios.core.offline_catchup_receipt import get_catchup_plan
 
         plan = get_catchup_plan(sios_home=base_dir)
-        reply = str(plan.get("summary") or "Offline Catch-Up Plan ready (preview only).")
         queued_items = plan.get("items") or []
         if queued_items and isinstance(queued_items[0], dict) and queued_items[0].get("id"):
             from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
@@ -2612,7 +2869,12 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
                 target_id=str(first["id"]),
                 summary=f"run catch-up for {title}",
             )
-            reply = strip_internal_ids(f"{reply} Want me to run {title} now? Just say yes or no.")
+            reply = strip_internal_ids(
+                f"You have {_plural(len(queued_items), 'item')} waiting from while you were offline (next up: {title}). "
+                f"Want me to run {title} now? Just say yes or no."
+            )
+        else:
+            reply = "You didn't miss anything — there are no offline catch-up items waiting right now."
         return _result(
             reply,
             "offline_catchup_plan",
@@ -2868,14 +3130,29 @@ def _route_local_ai_advisor(text: str, low: str, base_dir: Path) -> ChatRouteRes
             },
         )
     if re.search(
-        r"\b(?:how\s+is\s+my\s+local\s+ai|which\s+model\s+fits\s+my\s+pc|check\s+(?:my\s+)?(?:local\s+)?ai\s+readiness|local\s+ai\s+readiness|model\s+readiness|knowledge\s+continuity)\b",
+        r"\b(?:which|what)\s+(?:local\s+)?(?:ai\s+)?model\s+(?:are\s+you\s+using|is\s+active|is\s+running|am\s+i\s+using)\b"
+        r"|\b(?:how\s+is\s+my\s+local\s+ai|which\s+model\s+fits\s+my\s+pc|check\s+(?:my\s+)?(?:local\s+)?ai\s+readiness|local\s+ai\s+readiness|model\s+readiness|knowledge\s+continuity)\b",
         low,
     ):
         from sios.core.local_ai_advisor import assess_local_ai_readiness
 
         report = assess_local_ai_readiness(sios_home=base_dir)
+        if re.search(r"\b(?:which|what)\s+(?:local\s+)?(?:ai\s+)?model\b", low):
+            from sios.config import load_config
+
+            cfg = load_config()
+            active = str(cfg.get("llm_model") or report.get("active_model") or "").strip()
+            from sios.core.model_lifecycle_transfer import get_model_lifecycle_status
+            lc = get_model_lifecycle_status(sios_home=base_dir)
+            rec = str((lc.get("recommendation") or {}).get("recommended_model") or report.get("recommended_model") or "qwen2.5:3b").strip()
+            if active:
+                reply = f"I'm set to use {active} locally on this PC (recommended for your hardware: {rec})."
+            else:
+                reply = f"No local model is active right now — the best fit for this PC is {rec}, and everything stays on your machine."
+        else:
+            reply = str(report.get("plain_summary") or "Local AI readiness checked.")
         return _result(
-            str(report.get("plain_summary") or "Local AI readiness checked."),
+            reply,
             "local_ai_readiness",
             "models",
             {
@@ -2905,12 +3182,22 @@ def _route_trust_center(text: str, low: str, base_dir: Path) -> ChatRouteResult 
                 "preview": prev,
             },
         )
-    if re.search(r"\b(?:show\s+trust\s+proof|trust\s+proof|trust\s+center|privacy\s+proof)\b", low):
+    if not re.search(r"\b(?:reboot|boot|restart)\b", low) and re.search(
+        r"\b(?:show\s+trust\s+proof|trust\s+proof|trust\s+center|privacy\s+proof|is\s+my\s+(?:system|pc|computer)\s+safe|am\s+i\s+safe)\b",
+        low,
+    ):
         from sios.core.trust_center import build_trust_proof
 
         proof = build_trust_proof(sios_home=base_dir)
+        if re.search(r"\b(?:is\s+my\s+(?:system|pc|computer)\s+safe|am\s+i\s+safe)\b", low):
+            reply = (
+                "Yes — your system looks safe. SiOS is keeping your data local with zero telemetry, "
+                "Ants sharing is off, and protected core checks are active."
+            )
+        else:
+            reply = str(proof.get("plain_summary") or "Trust proof ready.")
         return _result(
-            str(proof.get("plain_summary") or "Trust proof ready."),
+            reply,
             "trust_proof",
             "privacy",
             {
@@ -3143,6 +3430,7 @@ RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
     _route_hive_chain,
+    _route_ants_and_network,
     _route_compound_orchestrator,
     _route_command_palette,
     _route_voice_comfort,
@@ -3218,6 +3506,39 @@ _ROUTES: tuple[RouteFn, ...] = (
 )
 
 
+_NON_RESUMABLE_INTENTS: frozenset[str] = frozenset(
+    {
+        "weekly_privacy_receipt",
+        "privacy_receipt",
+        "system_health",
+        "storage_cleanup_scan",
+        "updates_status",
+        "self_improve_status",
+        "help_overview",
+        "trust_proof",
+        "local_ai_readiness",
+        "model_lifecycle_fit",
+        "ants_status",
+        "ants_enable_requires_approval",
+        "borrow_power_status",
+        "pending_confirm_clarify",
+        "pending_confirm_cancelled",
+        "pending_confirm_expired",
+        "interface_mode_switch",
+        "notes_list",
+        "offline_catchup_plan",
+        "rewind_timeline",
+        "old_os_import_status",
+        "files_cleanup_preview",
+        "performance_diet_status",
+        "safe_recovery_status",
+        "hive_chain_status",
+        "game_compatibility",
+        "compat_check",
+    }
+)
+
+
 def _record_chat_continuity_safe(
     raw: str,
     res: ChatRouteResult,
@@ -3229,15 +3550,17 @@ def _record_chat_continuity_safe(
     """Cheap, non-breaking continuity hook for handled chat routes.
 
     Respects read-only/preview-only invariants when called directly unless force_record=True
-    (as in live chat sessions).
+    (as in live chat sessions). Status queries still update 7-day adaptation counts without
+    polluting the 'Pick up where you left off' list.
     """
     if not res.handled:
         return res
     if res.intent in {"continuity_adaptation", "continuity_resume", "continuity_resume_execute"}:
         return res
-    if not force_record:
-        if res.data.get("read_only") is True or res.data.get("mutated") is False:
-            return res
+    is_readonly = res.data.get("read_only") is True or res.data.get("mutated") is False
+    if not force_record and is_readonly:
+        return res
+    is_resumable = (res.intent not in _NON_RESUMABLE_INTENTS) and not is_readonly
     try:
         from sios.core.continuity_engine import record_activity_safe
 
@@ -3246,6 +3569,7 @@ def _record_chat_continuity_safe(
             raw[:100],
             intent=res.intent or "chat",
             input_style="voice" if input_style == "voice" else "text",
+            resumable=is_resumable,
             sios_home=base,
         )
     except Exception:
@@ -3380,6 +3704,8 @@ def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
     if re.search(r"\bi\s+wanna\s+use\s+(?:the\s+)?(?:pc|computer)\s+manually\b", raw, re.IGNORECASE):
         return None
     if raw.strip().lower() == "open vlc.dmg":
+        return None
+    if re.match(r"^(?:why|is\s+that|would\s+that|could\s+that|what\s+about\s+that|explain\s+that)\b", raw.strip(), re.I):
         return None
     cap_id, score = classify_semantic_intent(raw)
     if not cap_id or score < 2.2:

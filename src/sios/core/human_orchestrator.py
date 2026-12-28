@@ -795,7 +795,8 @@ def _run_rewind_timeline_step(
                 "undo_preview": prev,
             }
             return str(prev.get("summary") or data.get("summary") or "Ready to undo your last change."), data
-    summary = str(data.get("summary") or f"{data.get('reversible_count', 0)} reversible action(s) in Rewind Hub.")
+    rc = int(data.get("reversible_count", 0) or 0)
+    summary = str(data.get("summary") or f"{rc} reversible {'action' if rc == 1 else 'actions'} in Rewind Hub.")
     return summary, data
 
 
@@ -944,7 +945,7 @@ def _run_extended_readonly_capability(
 
         data = get_catchup_status(base_dir=base)
         queued = int(data.get("queued_count") or 0)
-        summary = str(data.get("summary") or f"Offline Catch-Up queue has {queued} item(s) waiting.")
+        summary = str(data.get("summary") or f"Offline Catch-Up queue has {queued} {'item' if queued == 1 else 'items'} waiting.")
         return summary, data
 
     return None
@@ -1011,7 +1012,7 @@ def _run_readonly_capability(
         data = list_notes(sios_home=base)
         open_n = int(data.get("open_count") or 0)
         pin_n = int(data.get("pinned_count") or 0)
-        summary = str(data.get("summary") or f"You have {open_n} open note(s) ({pin_n} pinned).")
+        summary = str(data.get("summary") or f"You have {open_n} open {'note' if open_n == 1 else 'notes'} ({pin_n} pinned).")
         return summary, data
 
     if cap_id == "clipboard_vault":
@@ -1021,7 +1022,7 @@ def _run_readonly_capability(
         cnt = int(data.get("item_count") or len(data.get("items") or []))
         paused = bool(data.get("paused"))
         state_txt = "paused" if paused else "active"
-        summary = str(data.get("summary") or f"Clipboard history is {state_txt} with {cnt} item(s).")
+        summary = str(data.get("summary") or f"Clipboard history is {state_txt} with {cnt} {'item' if cnt == 1 else 'items'}.")
         return summary, data
 
     if cap_id == "focus_status":
@@ -1170,7 +1171,8 @@ def _run_readonly_capability(
             return summary, data
         data = list_recipes(sios_home=base)
         names = [str(r.get("name") or "") for r in (data.get("recipes") or [])[:5]]
-        summary = f"You have {data.get('count', 0)} personal recipe(s): " + ", ".join(names) + "."
+        rc_n = int(data.get("count", 0) or 0)
+        summary = f"You have {rc_n} personal {'recipe' if rc_n == 1 else 'recipes'}: " + ", ".join(names) + "."
         return summary, data
 
     ext = _run_extended_readonly_capability(cap_id, clause, base)
@@ -1184,7 +1186,7 @@ def _confirmation_preview(cap: dict[str, str], clause: str) -> dict[str, Any]:
     hint = cap["cli_hint"]
     summary = (
         f"{cap['label']} changes local state, so nothing was modified for '{clause}'. "
-        f"Review and confirm in Breath Control Center or run '{hint}'."
+        "You can review and confirm this in Breath whenever you are ready."
     )
     return {
         "clause": clause,

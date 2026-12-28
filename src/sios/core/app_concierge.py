@@ -463,6 +463,17 @@ def _recommend_profile_for_app(hw: dict[str, Any], *, heavy: bool) -> tuple[str,
     return ("full", "Full mode lets this PC run demanding apps and modern games comfortably.")
 
 
+def _is_installer_launcher(app: dict[str, Any]) -> bool:
+    name = str(app.get("name") or "").strip().lower()
+    binary = str(app.get("binary") or "").strip().lower()
+    desktop = str(app.get("desktop_file") or "").strip().lower()
+    if name.startswith(("install ", "setup ", "uninstall ")) or name.endswith((" installer", " setup")):
+        return True
+    if binary.endswith("-installer") or "installer" in Path(desktop).name:
+        return True
+    return False
+
+
 def _match_installed_app(
     target: str,
     installed: list[dict[str, Any]],
@@ -472,12 +483,14 @@ def _match_installed_app(
     low = target.strip().lower()
     if not low:
         return None
-    for app in installed:
+    wants_installer = low.startswith(("install ", "setup ")) or low.endswith((" installer", " setup"))
+    candidates = [a for a in installed if wants_installer or not _is_installer_launcher(a)]
+    for app in candidates:
         app_name = str(app.get("name") or "").strip().lower()
         app_bin = str(app.get("binary") or "").strip().lower()
         if low == app_name or low == app_bin:
             return app
-    for app in installed:
+    for app in candidates:
         app_name = str(app.get("name") or "").strip().lower()
         if low in app_name.split() or (len(low) >= 4 and low in app_name):
             return app
