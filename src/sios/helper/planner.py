@@ -183,134 +183,9 @@ def _try_llm_intent_guess(
     return None
 
 
-def guess_intent(
-    offer: HelperOffer,
-    *,
-    screen_context: Any | None = None,
-    recent_events: list[StruggleEvent] | None = None,
-    use_llm: bool = False,
-    llm_client: Any | None = None,
-    lang: str = "en",
-) -> tuple[IntentGuess, list[IntentGuess]]:
-    """Guess the user's primary intent plus 2 ranked alternatives from local signals + screen context."""
-    screen_bits = ""
-    if screen_context is not None:
-        screen_bits = f"{getattr(screen_context, 'title', '')} {getattr(screen_context, 'app_id', '')} {' '.join(getattr(screen_context, 'a11y_labels', []) or [])}"
-    hist_bits = " ".join(f"{e.kind} {e.target} {e.detail}" for e in (recent_events or [])[-6:])
-    blob = f"{offer.event_kind} {offer.target} {offer.detail} {screen_bits} {hist_bits}".lower()
-
+def _guess_advanced_intents(blob: str) -> list[IntentGuess]:
+    """Match privacy, offline, crash-recovery, and power-borrowing helper intents."""
     candidates: list[IntentGuess] = []
-
-    # 1. Display scaling
-    if any(k in blob for k in ("display", "scale", "scaling", "dpi", "hidpi", "resolution", "too small", "zoom", "écran", "масштаб",
-         "text bigger", "bigger text", "text larger", "larger text", "text size", "font size", "bigger font", "larger font",
-         "texte plus grand", "agrandir le texte", "police plus", "крупнее", "увеличить текст", "текст больше", "шрифт")):
-        scale_match = re.search(r"(125|150|175|200)\s*%", blob)
-        scale_val = float(scale_match.group(1)) / 100.0 if scale_match else 1.25
-        pct = int(round(scale_val * 100))
-        candidates.append(
-            IntentGuess(
-                intent_phrase=f"Change display scaling to {pct}%",
-                goal_prompt=f"change display scale to {pct}%",
-                action_kind="quick_setting",
-                target="display_scale",
-                steps=[
-                    f"Set display scaling to {pct}%",
-                    "Keep one-click undo if you prefer the previous size",
-                ],
-                confidence=0.95,
-                params={"setting": "display_scale", "value": scale_val},
-            )
-        )
-
-    # 2. Windows .exe / .msi or app launch failure
-    exe_m = re.search(r"([\w./-]+\.(?:exe|msi|appimage|dmg|apk|jar))", f"{offer.target} {offer.detail} {screen_bits}", re.I)
-    if exe_m or offer.event_kind == "app_launch_failed":
-        raw_target = exe_m.group(1) if exe_m else offer.target
-        fname = Path(raw_target).name or "this app"
-        candidates.append(
-            IntentGuess(
-                intent_phrase=f"Open {fname} automatically",
-                goal_prompt=f"open {raw_target}",
-                action_kind="open_anything",
-                target=raw_target,
-                steps=[
-                    f"Prepare an isolated compatibility environment for {fname}",
-                    f"Launch {fname} cleanly without manual Wine setup",
-                    "Save an undo entry in the journal",
-                ],
-                confidence=0.96,
-                params={"path": raw_target},
-            )
-        )
-
-    # 3. Bluetooth headphones / audio device
-    if any(k in blob for k in ("bluetooth", "headphone", "earbud", "airpod", "sony wh", "casque", "наушники")):
-        dev_name = "Bluetooth Headphones"
-        m_dev = re.search(r"(airpods|sony[\w\s-]*|bose[\w\s-]*|jbl[\w\s-]*|headphones?)", blob, re.I)
-        if m_dev:
-            dev_name = m_dev.group(1).strip().title()
-        candidates.append(
-            IntentGuess(
-                intent_phrase=f"Connect your {dev_name} via Bluetooth",
-                goal_prompt=f"connect bluetooth {dev_name}",
-                action_kind="quick_setting",
-                target="bluetooth",
-                steps=[
-                    "Turn on Bluetooth",
-                    f"Pair and connect {dev_name}",
-                    "Switch audio output with one-click undo",
-                ],
-                confidence=0.94,
-                params={"setting": "bluetooth", "enabled": True, "device": dev_name},
-            )
-        )
-
-    # 4. Change default browser
-    if any(k in blob for k in ("default browser", "web browser", "navigateur", "браузер", "firefox", "chrome", "chromium", "brave")):
-        browser = "firefox-esr"
-        for b in ("firefox", "chromium", "chrome", "brave"):
-            if b in blob:
-                browser = "firefox-esr" if b == "firefox" else b
-                break
-        candidates.append(
-            IntentGuess(
-                intent_phrase=f"Set {browser} as your default browser",
-                goal_prompt=f"set default browser to {browser}",
-                action_kind="quick_setting",
-                target="default_browser",
-                steps=[
-                    f"Configure {browser} as the default web browser",
-                    "Save an undo entry so you can switch back anytime",
-                ],
-                confidence=0.93,
-                params={"setting": "default_browser", "value": browser},
-            )
-        )
-
-    # 5. Find a downloaded file
-    if (
-        offer.event_kind == "failed_search"
-        or any(k in blob for k in ("download", "can't find", "where is", "invoice", "receipt", "téléchargement", "загрузки", "найти файл"))
-    ):
-        query = offer.target.strip()
-        # Strip leading help words for cleaner filename search
-        clean_q = re.sub(r"^(where is|can't find|find|my downloaded|downloaded|file)\s+", "", query, flags=re.I).strip() or query
-        candidates.append(
-            IntentGuess(
-                intent_phrase=f"Find your downloaded file '{clean_q}'",
-                goal_prompt=f"find downloaded file {clean_q}",
-                action_kind="find_file",
-                target=clean_q,
-                steps=[
-                    f"Search Downloads and user folders for '{clean_q}'",
-                    "Reveal the matching file and offer to open it",
-                ],
-                confidence=0.92,
-                params={"query": clean_q},
-            )
-        )
-
     # 6e. Privacy / suspicious network activity -> offer Weekly Privacy Receipt & Kill Switch
     if any(k in blob for k in ("privacy receipt", "what did my pc share", "unexplained traffic", "kill switch", "network leak", "telemetry")):
         candidates.append(
@@ -375,6 +250,160 @@ def guess_intent(
                 params={"mode": "borrow", "enable": True},
             )
         )
+    return candidates
+
+
+def _guess_bluetooth_and_browser(blob: str) -> list[IntentGuess]:
+    """Match Bluetooth audio and default browser helper intents."""
+    candidates: list[IntentGuess] = []
+    # 3. Bluetooth headphones / audio device
+    if any(k in blob for k in ("bluetooth", "headphone", "earbud", "airpod", "sony wh", "casque", "наушники")):
+        dev_name = "Bluetooth Headphones"
+        m_dev = re.search(r"(airpods|sony[\w\s-]*|bose[\w\s-]*|jbl[\w\s-]*|headphones?)", blob, re.I)
+        if m_dev:
+            dev_name = m_dev.group(1).strip().title()
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Connect your {dev_name} via Bluetooth",
+                goal_prompt=f"connect bluetooth {dev_name}",
+                action_kind="quick_setting",
+                target="bluetooth",
+                steps=[
+                    "Turn on Bluetooth",
+                    f"Pair and connect {dev_name}",
+                    "Switch audio output with one-click undo",
+                ],
+                confidence=0.94,
+                params={"setting": "bluetooth", "enabled": True, "device": dev_name},
+            )
+        )
+
+    # 4. Change default browser
+    if any(k in blob for k in ("default browser", "web browser", "navigateur", "браузер", "firefox", "chrome", "chromium", "brave")):
+        browser = "firefox-esr"
+        for b in ("firefox", "chromium", "chrome", "brave"):
+            if b in blob:
+                browser = "firefox-esr" if b == "firefox" else b
+                break
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Set {browser} as your default browser",
+                goal_prompt=f"set default browser to {browser}",
+                action_kind="quick_setting",
+                target="default_browser",
+                steps=[
+                    f"Configure {browser} as the default web browser",
+                    "Save an undo entry so you can switch back anytime",
+                ],
+                confidence=0.93,
+                params={"setting": "default_browser", "value": browser},
+            )
+        )
+
+    return candidates
+
+
+def guess_intent(
+    offer: HelperOffer,
+    *,
+    screen_context: Any | None = None,
+    recent_events: list[StruggleEvent] | None = None,
+    use_llm: bool = False,
+    llm_client: Any | None = None,
+    lang: str = "en",
+) -> tuple[IntentGuess, list[IntentGuess]]:
+    """Guess the user's primary intent plus 2 ranked alternatives from local signals + screen context."""
+    screen_bits = ""
+    if screen_context is not None:
+        screen_bits = f"{getattr(screen_context, 'title', '')} {getattr(screen_context, 'app_id', '')} {' '.join(getattr(screen_context, 'a11y_labels', []) or [])}"
+    hist_bits = " ".join(f"{e.kind} {e.target} {e.detail}" for e in (recent_events or [])[-6:])
+    blob = f"{offer.event_kind} {offer.target} {offer.detail} {screen_bits} {hist_bits}".lower()
+
+    candidates: list[IntentGuess] = []
+
+    # 1. Display scaling
+    if any(k in blob for k in ("display", "scale", "scaling", "dpi", "hidpi", "resolution", "too small", "zoom", "écran", "масштаб",
+         "text bigger", "bigger text", "text larger", "larger text", "text size", "font size", "bigger font", "larger font",
+         "texte plus grand", "agrandir le texte", "police plus", "крупнее", "увеличить текст", "текст больше", "шрифт")):
+        scale_match = re.search(r"(125|150|175|200)\s*%", blob)
+        scale_val = float(scale_match.group(1)) / 100.0 if scale_match else 1.25
+        pct = int(round(scale_val * 100))
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Change display scaling to {pct}%",
+                goal_prompt=f"change display scale to {pct}%",
+                action_kind="quick_setting",
+                target="display_scale",
+                steps=[
+                    f"Set display scaling to {pct}%",
+                    "Keep one-click undo if you prefer the previous size",
+                ],
+                confidence=0.95,
+                params={"setting": "display_scale", "value": scale_val},
+            )
+        )
+
+    # 2. Windows .exe / .msi / .dmg / .AppImage / .deb / .rpm / archives or app launch failure
+    exe_m = re.search(
+        r"([\w./-]+\.(?:exe|msi|appimage|dmg|apk|jar|deb|rpm|zip|7z|rar|tar\.gz|tgz))",
+        f"{offer.target} {offer.detail} {screen_bits}",
+        re.I,
+    )
+    if exe_m or offer.event_kind == "app_launch_failed":
+        raw_target = exe_m.group(1) if exe_m else offer.target
+        fname = Path(raw_target).name or "this app"
+        is_archive = fname.lower().endswith((".zip", ".7z", ".rar", ".tar.gz", ".tgz"))
+        phrase = f"Extract and open {fname}" if is_archive else f"Open {fname} automatically"
+        steps = (
+            [
+                f"Safely inspect {fname} for path-traversal safety",
+                f"Extract {fname} into a clean folder next to it",
+                "Save an undo entry in the journal",
+            ]
+            if is_archive
+            else [
+                f"Check the safest way to open {fname} on SiOS",
+                f"Ask for your approval before running {fname}",
+                "Save an undo entry in the journal",
+            ]
+        )
+        candidates.append(
+            IntentGuess(
+                intent_phrase=phrase,
+                goal_prompt=f"open {raw_target}",
+                action_kind="open_anything",
+                target=raw_target,
+                steps=steps,
+                confidence=0.96,
+                params={"path": raw_target},
+            )
+        )
+
+    candidates.extend(_guess_bluetooth_and_browser(blob))
+    # 5. Find a downloaded file
+    if (
+        offer.event_kind == "failed_search"
+        or any(k in blob for k in ("download", "can't find", "where is", "invoice", "receipt", "téléchargement", "загрузки", "найти файл"))
+    ):
+        query = offer.target.strip()
+        # Strip leading help words for cleaner filename search
+        clean_q = re.sub(r"^(where is|can't find|find|my downloaded|downloaded|file)\s+", "", query, flags=re.I).strip() or query
+        candidates.append(
+            IntentGuess(
+                intent_phrase=f"Find your downloaded file '{clean_q}'",
+                goal_prompt=f"find downloaded file {clean_q}",
+                action_kind="find_file",
+                target=clean_q,
+                steps=[
+                    f"Search Downloads and user folders for '{clean_q}'",
+                    "Reveal the matching file and offer to open it",
+                ],
+                confidence=0.92,
+                params={"query": clean_q},
+            )
+        )
+
+    candidates.extend(_guess_advanced_intents(blob))
     # 6. Sound / audio troubleshooting
     if any(k in blob for k in ("sound", "audio", "volume", "muted", "dummy output", "son", "звук")):
         candidates.append(

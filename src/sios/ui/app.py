@@ -223,12 +223,12 @@ button.sios-pill-btn-accent {
 }
 
 .sios-helper-card {
-  background: rgba(255, 255, 255, 0.90);
+  background: rgba(255, 255, 255, 0.92);
   border: 1.5px solid rgba(255, 255, 255, 0.98);
   border-radius: 24px;
   box-shadow: 0 18px 40px rgba(84, 92, 130, 0.16);
-  padding: 18px 24px;
-  min-width: 460px;
+  padding: 16px 22px;
+  min-width: 380px;
 }
 
 .sios-subtle-pill {
@@ -281,12 +281,76 @@ scrolledwindow.sios-reply-scroll {
   padding: 5px 16px;
 }
 
-.sios-hybrid-dock {
+.sios-mode-pill {
   background: rgba(255, 255, 255, 0.68);
   border: 1.2px solid rgba(255, 255, 255, 0.95);
   border-radius: 24px;
-  box-shadow: 0 8px 24px rgba(84, 92, 130, 0.09);
-  padding: 6px 12px;
+  box-shadow: 0 6px 18px rgba(84, 92, 130, 0.09);
+  padding: 3px;
+}
+
+button.sios-mode-seg {
+  background: transparent;
+  border: none;
+  border-radius: 20px;
+  color: #545973;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 5px 14px;
+  min-height: 28px;
+}
+
+button.sios-mode-seg:hover {
+  background: rgba(255, 255, 255, 0.55);
+  color: #2b2d38;
+}
+
+button.sios-mode-seg-active {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(190, 198, 232, 0.65);
+  border-radius: 20px;
+  color: #252838;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 5px 14px;
+  min-height: 28px;
+  box-shadow: 0 2px 8px rgba(84, 92, 130, 0.12);
+}
+
+.sios-hybrid-panel {
+  background: rgba(255, 255, 255, 0.64);
+  border: 1.2px solid rgba(255, 255, 255, 0.94);
+  border-radius: 28px;
+  box-shadow: 0 12px 30px rgba(84, 92, 130, 0.10);
+  padding: 12px 18px;
+}
+
+button.sios-hybrid-tile {
+  background: rgba(255, 255, 255, 0.78);
+  border: 1.2px solid rgba(255, 255, 255, 0.96);
+  border-radius: 20px;
+  box-shadow: 0 6px 16px rgba(84, 92, 130, 0.08);
+  padding: 8px 12px;
+  min-width: 92px;
+  min-height: 76px;
+}
+
+button.sios-hybrid-tile:hover {
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.sios-hybrid-tile-lbl {
+  font-size: 12px;
+  font-weight: 500;
+  color: #2f3242;
+}
+
+.sios-hybrid-dock {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1.2px solid rgba(255, 255, 255, 0.95);
+  border-radius: 24px;
+  box-shadow: 0 6px 18px rgba(84, 92, 130, 0.08);
+  padding: 5px 10px;
 }
 
 .sios-manual-reply {
@@ -311,8 +375,8 @@ scrolledwindow.sios-reply-scroll {
   background: rgba(255, 255, 255, 0.84);
   border: 1.2px solid rgba(196, 202, 232, 0.72);
   border-radius: 22px;
-  padding: 4px 14px;
-  min-width: 240px;
+  padding: 4px 12px;
+  min-width: 150px;
   font-size: 14px;
   color: #2b2d38;
 }
@@ -469,11 +533,12 @@ class _BreathAppMixin:
         self.notifications_box.set_visible(False)
         overlay.add_overlay(self.notifications_box)
 
-        # Floating non-modal "Need a hand?" container at bottom center (topmost overlay)
+        # Floating non-modal helper nudge card at bottom-right (never overlaps clock, dock, or file grid)
         self.helper_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
-        self.helper_box.set_halign(self._Gtk.Align.CENTER)
+        self.helper_box.set_halign(self._Gtk.Align.END)
         self.helper_box.set_valign(self._Gtk.Align.END)
-        self.helper_box.set_margin_bottom(26)
+        self.helper_box.set_margin_end(24)
+        self.helper_box.set_margin_bottom(20)
         self.helper_box.set_can_target(True)
         self.helper_box.set_visible(False)
         overlay.add_overlay(self.helper_box)
@@ -629,10 +694,20 @@ class _BreathAppMixin:
     def _build_home_screen(self) -> Gtk.Widget:
         root = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=0)
 
+        top_hdr = self._Gtk.CenterBox()
+        top_hdr.set_margin_top(18)
+        top_hdr.set_margin_start(28)
+        top_hdr.set_margin_end(28)
+
         self.clock_lbl = self._Gtk.Label(label=datetime.now().strftime("%H:%M"))
         self.clock_lbl.add_css_class("sios-clock")
+        self.clock_lbl.set_margin_top(0)
         self.clock_lbl.set_halign(self._Gtk.Align.CENTER)
-        root.append(self.clock_lbl)
+        top_hdr.set_center_widget(self.clock_lbl)
+
+        self._mode_seg_buttons: list[tuple[str, Any]] = []
+        top_hdr.set_end_widget(self._build_mode_pill())
+        root.append(top_hdr)
 
         center = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=12)
         center.set_vexpand(True)
@@ -750,24 +825,11 @@ class _BreathAppMixin:
         reply_box.append(open_tab_btn)
         center.append(reply_box)
 
-        # Hybrid quick-launch strip: hidden in Talk mode so Talk mode stays uncluttered,
-        # shown in Hybrid mode so Hybrid is visibly distinct from Talk mode.
-        hybrid_dock = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
-        hybrid_dock.add_css_class("sios-hybrid-dock")
-        hybrid_dock.set_halign(self._Gtk.Align.CENTER)
-        for h_lbl, h_cb in (
-            ("Files", lambda _b: self._open_manual()),
-            ("Apps", lambda _b: (self._open_manual(), self._show_manual_apps())),
-            ("Windows", lambda _b: (self._open_manual(), self._show_manual_windows())),
-            ("Terminal", lambda _b: self._launch_terminal()),
-            ("Settings", lambda _b: self._toggle_settings()),
-        ):
-            hb = self._Gtk.Button(label=h_lbl)
-            hb.add_css_class("sios-subtle-pill")
-            hb.connect("clicked", h_cb)
-            hybrid_dock.append(hb)
-        self.hybrid_dock = hybrid_dock
-        center.append(hybrid_dock)
+        # Cohesive Hybrid workspace: desktop quick folders + pinned/recent apps + dock.
+        # Hidden in Talk mode so Talk stays serene; shown in Hybrid mode alongside the Breath bar.
+        hybrid_panel = self._build_hybrid_workspace()
+        self.hybrid_dock = hybrid_panel
+        center.append(hybrid_panel)
 
         caption = self._Gtk.Label(label="")
         caption.add_css_class("sios-caption")
@@ -797,10 +859,7 @@ class _BreathAppMixin:
         self._interface_mode = str(iface_state.get("mode") or "talk")
         if self.hybrid_dock is not None:
             self.hybrid_dock.set_visible(self._interface_mode == "hybrid")
-        self._iface_mode_btn = self._Gtk.Button(label=f"Mode: {iface_state['label']}")
-        self._iface_mode_btn.add_css_class("sios-subtle-pill")
-        self._iface_mode_btn.connect("clicked", lambda _b: self._cycle_interface_mode())
-        footer.append(self._iface_mode_btn)
+        self._iface_mode_btn = None
 
         manual_btn = self._Gtk.Button(label="Manual mode")
         manual_btn.add_css_class("sios-subtle-pill")
@@ -903,17 +962,103 @@ class _BreathAppMixin:
             box.append(live_bar)
         return box
 
+    def _build_mode_pill(self) -> Gtk.Box:
+        pill = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=2)
+        pill.add_css_class("sios-mode-pill")
+        pill.set_valign(self._Gtk.Align.CENTER)
+        cur = getattr(self, "_interface_mode", "talk")
+        for key, lbl in (("talk", "Talk"), ("hybrid", "Hybrid"), ("manual", "Manual")):
+            b = self._Gtk.Button(label=lbl)
+            b.add_css_class("sios-mode-seg-active" if key == cur else "sios-mode-seg")
+            b.update_property([self._Gtk.AccessibleProperty.LABEL], [f"{lbl} mode"])
+            b.connect("clicked", lambda _b, m=key: self._select_interface_mode(m))
+            if not hasattr(self, "_mode_seg_buttons"):
+                self._mode_seg_buttons = []
+            self._mode_seg_buttons.append((key, b))
+            pill.append(b)
+        return pill
+
+    def _build_hybrid_workspace(self) -> Gtk.Box:
+        panel = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=10)
+        panel.add_css_class("sios-hybrid-panel")
+        panel.set_halign(self._Gtk.Align.CENTER)
+
+        tiles_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
+        tiles_row.set_halign(self._Gtk.Align.CENTER)
+        for folder_name in ("Documents", "Downloads", "Photos"):
+            tb = self._Gtk.Button()
+            tb.add_css_class("sios-hybrid-tile")
+            tb.update_property([self._Gtk.AccessibleProperty.LABEL], [f"Open {folder_name}"])
+            inn = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=4)
+            inn.set_halign(self._Gtk.Align.CENTER)
+            inn.set_valign(self._Gtk.Align.CENTER)
+            inn.append(self._make_svg_picture(folder_icon_path(folder_name), 32))
+            fl = self._Gtk.Label(label=folder_name)
+            fl.add_css_class("sios-hybrid-tile-lbl")
+            inn.append(fl)
+            tb.set_child(inn)
+            tb.connect("clicked", lambda _b, fn=folder_name: (self._open_manual(), self._open_folder(fn)))
+            tiles_row.append(tb)
+
+        pinned = [a for a in self.manual_shell.apps.search("") if a.exec_cmd not in ("internal:files", "internal:settings", "internal:home")][:3]
+        if not pinned:
+            pinned = [a for a in self.manual_shell.apps.search("") if a.exec_cmd == "internal:terminal"][:1]
+        for app_entry in pinned:
+            ab = self._Gtk.Button()
+            ab.add_css_class("sios-hybrid-tile")
+            ab.update_property([self._Gtk.AccessibleProperty.LABEL], [app_entry.name])
+            inn = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=4)
+            inn.set_halign(self._Gtk.Align.CENTER)
+            inn.set_valign(self._Gtk.Align.CENTER)
+            inn.append(self._make_svg_picture(system_icon_path(app_entry.icon_key), 30))
+            al = self._Gtk.Label(label=app_entry.name[:12])
+            al.add_css_class("sios-hybrid-tile-lbl")
+            inn.append(al)
+            ab.set_child(inn)
+            ab.connect("clicked", lambda _b, e=app_entry: self._launch_manual_app(e))
+            tiles_row.append(ab)
+        panel.append(tiles_row)
+
+        dock = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+        dock.add_css_class("sios-hybrid-dock")
+        dock.set_halign(self._Gtk.Align.CENTER)
+        for h_lbl, h_cb in (
+            ("Files", lambda _b: self._open_manual()),
+            ("Apps", lambda _b: (self._open_manual(), self._show_manual_apps())),
+            ("Windows", lambda _b: (self._open_manual(), self._show_manual_windows())),
+            ("Terminal", lambda _b: self._launch_terminal()),
+            ("Settings", lambda _b: self._toggle_settings()),
+        ):
+            hb = self._Gtk.Button(label=h_lbl)
+            hb.add_css_class("sios-subtle-pill")
+            hb.connect("clicked", h_cb)
+            dock.append(hb)
+        panel.append(dock)
+        return panel
+
+    def _select_interface_mode(self, mode: str) -> None:
+        from sios.core.workspace_mode import set_interface_mode
+
+        norm = mode if mode in ("talk", "hybrid", "manual") else "talk"
+        set_interface_mode(norm, source="gtk")
+        self._apply_interface_mode(norm, switch_screen=True)
+
     def _apply_interface_mode(self, mode: str, *, switch_screen: bool = True) -> None:
         norm = mode if mode in ("talk", "hybrid", "manual") else "talk"
         self._interface_mode = norm
         labels = {"talk": "Talk", "hybrid": "Hybrid", "manual": "Manual"}
         if getattr(self, "_iface_mode_btn", None) is not None:
             self._iface_mode_btn.set_label(f"Mode: {labels.get(norm, norm.title())}")
+        for seg_key, seg_btn in getattr(self, "_mode_seg_buttons", []):
+            seg_btn.remove_css_class("sios-mode-seg-active")
+            seg_btn.remove_css_class("sios-mode-seg")
+            seg_btn.add_css_class("sios-mode-seg-active" if seg_key == norm else "sios-mode-seg")
         if getattr(self, "hybrid_dock", None) is not None:
             self.hybrid_dock.set_visible(norm == "hybrid")
         if switch_screen:
             if norm == "manual":
                 self._ctrl.enter_manual()
+                self._ensure_page("manual")
                 self._populate_manual_folders()
             elif self._ctrl.screen == UIScreen.MANUAL:
                 self._ctrl.go_home()
@@ -1197,29 +1342,39 @@ class _BreathAppMixin:
         if dark_mode:
             parts.append(
                 ".sios-window { background: linear-gradient(155deg, #141824 0%, #1c2233 55%, #161b29 100%); color: #eef2ff; }"
-                ".sios-prompt-entry { background: rgba(30, 36, 54, 0.92); color: #f4f6ff; border-color: rgba(160, 180, 230, 0.35); }"
-                ".sios-reply-card, .sios-helper-card, .sios-quick-drawer { background: rgba(26, 32, 48, 0.94); color: #eef2ff; border-color: rgba(160, 180, 230, 0.30); }"
-                ".sios-reply-label, .sios-helper-title, .sios-greeting, .sios-caption, label { color: #eef2ff; }"
-                ".sios-pill-btn, .sios-subtle-pill { background: rgba(44, 52, 76, 0.88); color: #eef2ff; border-color: rgba(160, 180, 230, 0.32); }"
+                ".sios-clock { color: #dce3fb; }"
+                ".sios-glass-bar, .sios-status-pill, .sios-manual-topbar, .sios-mode-pill, .sios-hybrid-panel, .sios-hybrid-dock { background: rgba(28, 34, 52, 0.88); color: #eef2ff; border-color: rgba(160, 180, 230, 0.28); }"
+                "entry.sios-entry, .sios-prompt-entry, .sios-manual-search { background: rgba(30, 36, 54, 0.92); color: #f4f6ff; border-color: rgba(160, 180, 230, 0.35); }"
+                ".sios-reply-card, .sios-reply-box, .sios-manual-reply, .sios-helper-pill, .sios-helper-card, .sios-quick-drawer { background: rgba(26, 32, 48, 0.94); color: #eef2ff; border-color: rgba(160, 180, 230, 0.30); }"
+                "button.sios-tile, button.sios-hybrid-tile, button.sios-btn-secondary { background: rgba(34, 41, 62, 0.86); color: #eef2ff; border-color: rgba(160, 180, 230, 0.28); }"
+                "button.sios-tile:hover, button.sios-hybrid-tile:hover { background: rgba(46, 55, 82, 0.95); }"
+                "button.sios-mode-seg { color: #b8c2e0; }"
+                "button.sios-mode-seg-active { background: rgba(64, 76, 112, 0.95); color: #ffffff; border-color: rgba(160, 180, 230, 0.45); }"
+                ".sios-reply-label, .sios-reply-text, .sios-helper-title, .sios-tile-label, .sios-hybrid-tile-lbl, .sios-ready-title, .sios-greeting, .sios-caption, label { color: #eef2ff; }"
+                ".sios-pill-btn, .sios-subtle-pill, .sios-working-hint { background: rgba(44, 52, 76, 0.88); color: #eef2ff; border-color: rgba(160, 180, 230, 0.32); }"
             )
         if warm_screen:
             if dark_mode:
                 parts.append(
                     ".sios-window { background: linear-gradient(155deg, #1f1914 0%, #2b2118 55%, #231b14 100%); }"
-                    ".sios-reply-card, .sios-helper-card, .sios-quick-drawer { background: rgba(42, 32, 24, 0.95); border-color: rgba(245, 194, 128, 0.35); }"
+                    ".sios-glass-bar, .sios-manual-topbar, .sios-mode-pill, .sios-hybrid-panel, .sios-hybrid-dock, button.sios-tile, button.sios-hybrid-tile { background: rgba(44, 34, 26, 0.90); border-color: rgba(245, 194, 128, 0.32); }"
+                    ".sios-reply-card, .sios-reply-box, .sios-manual-reply, .sios-helper-pill, .sios-helper-card, .sios-quick-drawer { background: rgba(42, 32, 24, 0.95); border-color: rgba(245, 194, 128, 0.35); }"
                 )
             else:
                 parts.append(
                     ".sios-window { background: linear-gradient(155deg, #fdf5e6 0%, #f8ebd4 55%, #f5e5c8 100%); }"
-                    ".sios-reply-card, .sios-helper-card, .sios-quick-drawer { background: rgba(255, 248, 234, 0.95); border-color: rgba(206, 152, 82, 0.35); }"
+                    ".sios-glass-bar, .sios-manual-topbar, .sios-mode-pill, .sios-hybrid-panel, .sios-hybrid-dock, button.sios-tile, button.sios-hybrid-tile { background: rgba(255, 249, 238, 0.88); border-color: rgba(206, 152, 82, 0.30); }"
+                    ".sios-reply-card, .sios-reply-box, .sios-manual-reply, .sios-helper-pill, .sios-helper-card, .sios-quick-drawer { background: rgba(255, 248, 234, 0.95); border-color: rgba(206, 152, 82, 0.35); }"
                 )
         if high_contrast:
             parts.append(
                 ".sios-window { background: #000000; color: #ffffff; }"
-                ".sios-reply-card, .sios-helper-card, .sios-quick-drawer { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
-                ".sios-reply-label, .sios-helper-title, .sios-greeting, .sios-caption, label { color: #ffffff; }"
-                ".sios-pill-btn, .sios-subtle-pill, .sios-pill-btn-accent { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
-                ".sios-prompt-entry { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+                ".sios-clock { color: #ffffff; }"
+                ".sios-glass-bar, .sios-status-pill, .sios-manual-topbar, .sios-mode-pill, .sios-hybrid-panel, .sios-hybrid-dock, button.sios-tile, button.sios-hybrid-tile, button.sios-btn-secondary { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+                ".sios-reply-card, .sios-reply-box, .sios-manual-reply, .sios-helper-pill, .sios-helper-card, .sios-quick-drawer { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+                ".sios-reply-label, .sios-reply-text, .sios-helper-title, .sios-tile-label, .sios-hybrid-tile-lbl, .sios-ready-title, .sios-greeting, .sios-caption, label { color: #ffffff; }"
+                ".sios-pill-btn, .sios-subtle-pill, .sios-pill-btn-accent, .sios-working-hint, button.sios-mode-seg, button.sios-mode-seg-active { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+                "entry.sios-entry, .sios-prompt-entry, .sios-manual-search { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
             )
         return "\n".join(parts)
 
@@ -1336,7 +1491,8 @@ class _BreathAppMixin:
             threading.Thread(target=lambda: self._active_synth.speak(spoken), daemon=True).start()
 
     def _on_any_pointer_press(self, gesture: Any, _n: int, x: float, y: float) -> None:
-        if self._ctrl.screen != UIScreen.MANUAL or self.win is None:
+        in_helper_mode = self._ctrl.screen == UIScreen.MANUAL or getattr(self, "_interface_mode", "talk") == "hybrid"
+        if not in_helper_mode or self.win is None:
             return
         if self.helper_box is not None and self.helper_box.get_visible():
             return
@@ -1381,11 +1537,25 @@ class _BreathAppMixin:
             "Clicked something that did not respond" if not insensitive else "Clicked a disabled control",
         )
 
+    def _is_quiet_hours_active(self) -> bool:
+        if self.manual_shell.notifications.dnd_enabled:
+            return True
+        try:
+            from sios.core.human_settings import get_human_settings
+
+            hs = get_human_settings().get("settings") or {}
+            return bool(hs.get("quiet_mode", False))
+        except Exception:
+            return False
+
     def _on_manual_struggle_signal(self, kind: str, target: str, detail: str) -> None:
+        if not self._helper_cfg.enabled:
+            return
         ctx = SuppressionContext(
             game_running=self._ctrl.helper_game_running,
             call_active=self._ctrl.helper_call_active,
             dnd_enabled=self.manual_shell.notifications.dnd_enabled,
+            quiet_hours=self._is_quiet_hours_active(),
         )
         dec = self._detector.observe(StruggleEvent(kind, target, detail), context=ctx)
         if dec.should_offer and dec.offer:
@@ -1462,18 +1632,23 @@ class _BreathAppMixin:
 
         search_entry = self._Gtk.Entry()
         search_entry.update_property([self._Gtk.AccessibleProperty.LABEL], ["Search apps, files, and settings"])
-        search_entry.set_placeholder_text("Search apps, files, settings...")
+        search_entry.set_placeholder_text("Search...")
+        search_entry.set_hexpand(True)
         search_entry.add_css_class("sios-manual-search")
         search_entry.connect("activate", self._on_manual_search)
         self.manual_search_entry = search_entry
         bar.append(search_entry)
 
-        qs_btn = self._Gtk.Button(label="Quick Settings")
+        qs_btn = self._Gtk.Button(label="Quick")
+        qs_btn.set_tooltip_text("Quick Settings")
+        qs_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Quick Settings"])
         qs_btn.add_css_class("sios-subtle-pill")
         qs_btn.connect("clicked", lambda _b: self._toggle_quick_settings())
         bar.append(qs_btn)
 
-        notif_btn = self._Gtk.Button(label="Notifications")
+        notif_btn = self._Gtk.Button(label="Alerts")
+        notif_btn.set_tooltip_text("Notifications")
+        notif_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Notifications"])
         notif_btn.add_css_class("sios-subtle-pill")
         notif_btn.connect("clicked", lambda _b: self._toggle_notifications())
         bar.append(notif_btn)
@@ -1483,17 +1658,16 @@ class _BreathAppMixin:
         cfg_btn.connect("clicked", lambda _b: self._toggle_settings())
         bar.append(cfg_btn)
 
+        bar.set_hexpand(True)
         top.append(bar)
-
-        spacer = self._Gtk.Box()
-        spacer.set_hexpand(True)
-        top.append(spacer)
+        top.append(self._build_mode_pill())
 
         mini_btn = self._Gtk.Button()
         mini_btn.set_has_frame(False)
+        mini_btn.add_css_class("sios-pebble-btn")
         mini_btn.set_tooltip_text("Return to SiOS Chat")
-        mini_btn.set_child(self._make_lightform_area("mini", 136, 96, state_override="mini"))
-        mini_btn.connect("clicked", lambda _b: self._go_home())
+        mini_btn.set_child(self._make_lightform_area("mini", 88, 64, state_override="mini"))
+        mini_btn.connect("clicked", lambda _b: self._select_interface_mode("talk"))
         mini_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Return to SiOS Chat"])
         top.append(mini_btn)
 
@@ -1526,9 +1700,10 @@ class _BreathAppMixin:
 
         body = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=18)
         body.set_vexpand(True)
-        body.set_valign(self._Gtk.Align.CENTER)
+        body.set_valign(self._Gtk.Align.START)
         body.set_halign(self._Gtk.Align.CENTER)
-        body.set_margin_bottom(28)
+        body.set_margin_top(48)
+        body.set_margin_bottom(140)
         self.manual_body = body
         self._populate_manual_folders()
         root.append(body)
@@ -1824,6 +1999,13 @@ class _BreathAppMixin:
             empty = self._Gtk.Label(label="No matching apps, files, or settings found.")
             empty.add_css_class("sios-reply-box")
             self.manual_body.append(empty)
+            q_low = query.lower()
+            is_help_q = any(w in q_low for w in ("how do", "help", "can't", "cannot", "stuck", "where is", "won't open"))
+            self._on_manual_struggle_signal(
+                "help_query_in_search" if is_help_q else "failed_search",
+                query,
+                "Search returned no matching apps, files, or settings",
+            )
             return
         box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
         for a in res.apps[:4]:
@@ -1877,15 +2059,24 @@ class _BreathAppMixin:
 
         self.manual_body.append(grid)
 
-    def _open_folder(self, label: str) -> None:
+    def _record_folder_nav(self, label: str) -> None:
+        now = time.monotonic()
+        hist = [h for h in getattr(self, "_folder_nav_history", []) if now - h[0] <= 20.0]
+        hist.append((now, label))
+        self._folder_nav_history = hist
+        if len(hist) >= 4:
+            self._on_manual_struggle_signal("settings_wandering", label, "Switched between folders repeatedly")
+
+    def _open_folder(self, label: str, folder_override: Path | None = None) -> None:
         if self.manual_body is None:
             return
+        self._record_folder_nav(label)
         self._ctrl.active_folder = label
         self._clear_box(self.manual_body)
 
         hdr = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=14)
         hdr.set_halign(self._Gtk.Align.CENTER)
-        back_btn = self._Gtk.Button(label="<- Folders")
+        back_btn = self._Gtk.Button(label="← Folders")
         back_btn.add_css_class("sios-subtle-pill")
         back_btn.connect("clicked", lambda _b: self._populate_manual_folders())
         hdr.append(back_btn)
@@ -1903,7 +2094,7 @@ class _BreathAppMixin:
         self._manual_feedback_lbl = feedback
         self.manual_body.append(feedback)
 
-        folder_dir = _resolve_folder_dir(label)
+        folder_dir = folder_override if folder_override is not None else _resolve_folder_dir(label)
         items: list[Path] = []
         if folder_dir.is_dir():
             items = sorted([p for p in folder_dir.iterdir() if not p.name.startswith(".")])[:12]
@@ -1926,7 +2117,14 @@ class _BreathAppMixin:
             inner.set_halign(self._Gtk.Align.CENTER)
             inner.set_valign(self._Gtk.Align.CENTER)
             inner.append(self._make_svg_picture(file_icon_path(item), 58))
-            lbl = self._Gtk.Label(label=item.name[:18])
+            lbl = self._Gtk.Label(label=item.name)
+            lbl.set_max_width_chars(16)
+            try:
+                from gi.repository import Pango
+                lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            except Exception:
+                lbl.set_label(item.name[:18])
+            btn.set_tooltip_text(item.name)
             btn.update_property([self._Gtk.AccessibleProperty.LABEL], [item.name])
             lbl.add_css_class("sios-tile-label")
             inner.append(lbl)
@@ -1951,11 +2149,15 @@ class _BreathAppMixin:
         return False
 
     def _open_file_in_manual(self, path: Path) -> None:
+        if path.is_dir():
+            self._open_folder(path.name, folder_override=path)
+            return
         now = time.monotonic()
         last_path, last_ts = getattr(self, "_last_manual_open", ("", 0.0))
         if str(path) == last_path and (now - last_ts) < 0.4:
             return
         self._last_manual_open = (str(path), now)
+        self._folder_nav_history = []
         self._set_manual_feedback(f"Opening {path.name}...", ok=True)
 
         def _worker() -> None:
@@ -1964,15 +2166,14 @@ class _BreathAppMixin:
             bridge = self._get_confirm_bridge()
             res = open_anything(str(path), confirm=bridge.confirm)
             reply = str(res.reply or (f"Opened {path.name}." if res.ok else f"Could not open {path.name}."))
-            if not res.ok and "won't run" in reply.lower():
+            declined = not res.ok and "won't run" in (res.reply or "").lower()
+            if declined:
                 reply = f"Approval was declined or unavailable, so {path.name} was not run."
             self._GLib.idle_add(self._set_manual_feedback, reply, bool(res.ok))
-            if not res.ok and "won't run" not in (res.reply or "").lower():
-                dec = self._detector.observe(
-                    StruggleEvent("app_launch_failed", str(path), detail=reply, exit_code=1)
-                )
-                if dec.should_offer and dec.offer:
-                    self._GLib.idle_add(self._show_helper_offer, dec.offer)
+            if not res.ok and not declined:
+                self._on_manual_struggle_signal("app_launch_failed", str(path), reply)
+            elif not res.ok and declined:
+                self._on_manual_struggle_signal("repeated_action", str(path), reply)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2889,7 +3090,7 @@ class _BreathAppMixin:
         copy = helper_copy(self._help_flow.lang)
         self.helper_box.set_visible(True)
         if self._ctrl.helper_state == HelperUIState.PILL:
-            pill = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=14)
+            pill = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
             pill.add_css_class("sios-helper-pill")
             lbl = self._Gtk.Label(label=copy["offer"])
             lbl.add_css_class("sios-helper-title")
@@ -2900,10 +3101,15 @@ class _BreathAppMixin:
             yes_b.connect("clicked", lambda _b: self._on_helper_yes())
             pill.append(yes_b)
 
-            no_b = self._Gtk.Button(label=copy["no_btn"])
-            no_b.add_css_class("sios-pill-btn")
-            no_b.connect("clicked", lambda _b: self._on_helper_no(mute_task=False))
-            pill.append(no_b)
+            not_now_b = self._Gtk.Button(label=copy.get("not_now_btn", copy["no_btn"]))
+            not_now_b.add_css_class("sios-pill-btn")
+            not_now_b.connect("clicked", lambda _b: self._on_helper_no(mute_task=False))
+            pill.append(not_now_b)
+
+            snooze_b = self._Gtk.Button(label=copy.get("snooze_btn", "Don't ask for a while"))
+            snooze_b.add_css_class("sios-pill-btn")
+            snooze_b.connect("clicked", lambda _b: self._on_helper_no(mute_task=False, snooze_s=1800.0))
+            pill.append(snooze_b)
             self.helper_box.append(pill)
         elif self._ctrl.helper_state == HelperUIState.PLAN:
             card = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=10)
@@ -2965,6 +3171,12 @@ class _BreathAppMixin:
             say_entry.add_css_class("sios-manual-search")
             say_entry.connect("activate", self._on_helper_custom_text)
             card.append(say_entry)
+
+            cancel_b = self._Gtk.Button(label=copy.get("not_now_btn", "Not now"))
+            cancel_b.add_css_class("sios-pill-btn")
+            cancel_b.set_halign(self._Gtk.Align.END)
+            cancel_b.connect("clicked", lambda _b: self._on_helper_no(mute_task=False))
+            card.append(cancel_b)
             self.helper_box.append(card)
 
     def _on_helper_yes(self) -> None:
@@ -2988,39 +3200,86 @@ class _BreathAppMixin:
             self._help_flow.set_custom_goal(txt)
             self._on_helper_execute()
 
-    def _on_helper_no(self, *, mute_task: bool = False) -> None:
+    def _on_helper_no(self, *, mute_task: bool = False, snooze_s: float | None = None) -> None:
         if self._ctrl.helper_offer:
-            self._help_flow.decline_offer(mute_task=mute_task)
+            self._help_flow.decline_offer(mute_task=mute_task, snooze_s=snooze_s)
             if mute_task:
                 save_helper_settings(self._detector.settings)
         self._ctrl.dismiss_helper()
         self._render_helper_overlay()
 
+    def _on_helper_undo(self) -> None:
+        ok, msg = self._help_flow.undo_last()
+        self.manual_shell.notifications.push("SiOS Helper", msg)
+        if self.helper_box is not None:
+            self._clear_box(self.helper_box)
+            self.helper_box.set_visible(False)
+        self._set_reply_display(msg, show_confirm=False)
+        if self._ctrl.screen == UIScreen.MANUAL:
+            self._set_manual_feedback(msg, ok=ok)
+
+    def _show_helper_done_toast(self, summary: str, *, can_undo: bool) -> None:
+        if self.helper_box is None:
+            return
+        self._clear_box(self.helper_box)
+        pill = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
+        pill.add_css_class("sios-helper-pill")
+        lbl = self._Gtk.Label(label=summary)
+        lbl.add_css_class("sios-helper-title")
+        lbl.set_wrap(True)
+        lbl.set_max_width_chars(46)
+        pill.append(lbl)
+        if can_undo:
+            undo_b = self._Gtk.Button(label="Undo")
+            undo_b.add_css_class("sios-pill-btn")
+            undo_b.connect("clicked", lambda _b: self._on_helper_undo())
+            pill.append(undo_b)
+        done_b = self._Gtk.Button(label="Done")
+        done_b.add_css_class("sios-pill-btn-accent")
+        done_b.connect("clicked", lambda _b: (self._clear_box(self.helper_box), self.helper_box.set_visible(False)))
+        pill.append(done_b)
+        self.helper_box.append(pill)
+        self.helper_box.set_visible(True)
+
     def _on_helper_execute(self) -> None:
         guess = self._help_flow.selected_guess or self._help_flow.primary_guess
+        was_manual = self._ctrl.screen == UIScreen.MANUAL
         self._ctrl.dismiss_helper()
         self._render_helper_overlay()
         if guess is None:
             return
-        self._ctrl.start_working(f"{guess.intent_phrase}...", progress=0.35)
-        self._sync_ui()
+        if was_manual:
+            self._set_manual_feedback(f"{guess.intent_phrase}...", ok=True)
+        else:
+            self._ctrl.start_working(f"{guess.intent_phrase}...", progress=0.35)
+            self._sync_ui()
 
         def _run() -> None:
             def _prog(frac: float, label: str) -> None:
-                self._GLib.idle_add(self._update_goal_progress, frac, label)
+                if was_manual:
+                    self._GLib.idle_add(self._set_manual_feedback, label, True)
+                else:
+                    self._GLib.idle_add(self._update_goal_progress, frac, label)
 
+            bridge = self._get_confirm_bridge()
             turn = self._help_flow.execute_selected(
                 quick_settings=self.manual_shell.quick_settings,
                 file_browser=self.manual_shell.files,
                 progress_cb=_prog,
+                confirm=bridge.confirm,
             )
             summary = turn.result.summary if turn.result else turn.prompt
+            can_undo = self._help_flow._last_undo_fn is not None and bool(turn.result and turn.result.ok)
             self.manual_shell.notifications.push("SiOS Helper", summary)
 
             def _after() -> bool:
-                self._ctrl.go_home()
-                self._set_reply_display(summary, show_confirm=False)
+                if was_manual:
+                    self._set_manual_feedback(summary, ok=bool(turn.result and turn.result.ok))
+                else:
+                    self._ctrl.go_home()
+                    self._set_reply_display(summary, show_confirm=False)
                 self._sync_ui()
+                self._show_helper_done_toast(summary, can_undo=can_undo)
                 return False
 
             self._GLib.idle_add(_after)

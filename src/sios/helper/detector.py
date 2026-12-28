@@ -64,6 +64,7 @@ class SuppressionContext:
     call_active: bool = False
     typing_active: bool = False
     dnd_enabled: bool = False
+    quiet_hours: bool = False
     privacy_mode: bool = False
     family_private_boundary: bool = False
 
@@ -78,6 +79,8 @@ class SuppressionContext:
             return "suppressed:typing_active"
         if self.dnd_enabled:
             return "suppressed:dnd_enabled"
+        if self.quiet_hours:
+            return "suppressed:quiet_hours"
         if self.privacy_mode:
             return "suppressed:privacy_mode"
         if self.family_private_boundary:
@@ -388,6 +391,11 @@ class StruggleDetector:
         *,
         context: SuppressionContext | None = None,
     ) -> HelperDecision:
+        from sios.security.guard import is_secret_path
+
+        if event.target and is_secret_path(event.target)[0]:
+            return HelperDecision(False, "suppressed:secret_path")
+
         now = event.timestamp
         self._prune(now)
         self._events.append(event)
@@ -472,6 +480,14 @@ class StruggleDetector:
             "offer_id": offer.offer_id,
             "task_key": offer.task_key,
         })
+
+    def snooze(self, duration_s: float = 1800.0, *, now: float | None = None) -> float:
+        """Pause helper offers for duration_s seconds without muting any specific task."""
+        ts = now if now is not None else time.time()
+        wait = max(60.0, min(float(duration_s), self.settings.max_backoff_s))
+        self._backoff_until = max(self._backoff_until, ts + wait)
+        self._log({"action": "snooze", "duration_s": wait})
+        return wait
 
     def mute_task(self, task_key: str) -> None:
         if task_key not in self.settings.muted_tasks:

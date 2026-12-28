@@ -73,7 +73,10 @@ def system_icon_path(key: str) -> Path:
 
 
 def file_icon_path(path: Path | str) -> Path:
-    ext = Path(path).suffix.lower()
+    p = Path(path)
+    if p.is_dir():
+        return folder_icon_path(p.name)
+    ext = p.suffix.lower()
     if ext == ".pdf":
         return icon_path(FILE_ICONS["pdf"])
     if ext in IMAGE_EXTS:

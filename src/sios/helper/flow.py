@@ -39,8 +39,10 @@ _COPY: dict[str, dict[str, str]] = {
         "alternatives": "Not quite? Pick one of these, or just tell me what you wanted to do:",
         "yes_btn": "Yes",
         "no_btn": "No thanks",
+        "not_now_btn": "Not now",
+        "snooze_btn": "Don't ask for a while",
         "confirm_yes": "Yes, do it",
-        "confirm_no": "Not quite",
+        "confirm_no": "No, something else",
         "say_placeholder": "Or tell me what you wanted to do...",
         "undone": "Undone — restored the previous state.",
     },
@@ -50,8 +52,10 @@ _COPY: dict[str, dict[str, str]] = {
         "alternatives": "Pas tout à fait ? Choisis une option ou dis-moi ce que tu voulais faire :",
         "yes_btn": "Oui",
         "no_btn": "Non merci",
+        "not_now_btn": "Pas maintenant",
+        "snooze_btn": "Ne pas demander un moment",
         "confirm_yes": "Oui, fais-le",
-        "confirm_no": "Pas tout à fait",
+        "confirm_no": "Non, autre chose",
         "say_placeholder": "Ou dis-moi ce que tu voulais faire...",
         "undone": "Annulé — état précédent restauré.",
     },
@@ -61,8 +65,10 @@ _COPY: dict[str, dict[str, str]] = {
         "alternatives": "Не совсем? Выбери вариант или просто скажи, что ты хотел сделать:",
         "yes_btn": "Да",
         "no_btn": "Не надо",
+        "not_now_btn": "Не сейчас",
+        "snooze_btn": "Не спрашивать пока",
         "confirm_yes": "Да, сделай",
-        "confirm_no": "Не совсем",
+        "confirm_no": "Нет, другое",
         "say_placeholder": "Или скажи, что ты хотел сделать...",
         "undone": "Отменено — прежнее состояние восстановлено.",
     },
@@ -100,6 +106,7 @@ class HelpFlowSession:
         use_llm: bool = False,
         llm_client: Any | None = None,
         log_path: Path | None = None,
+        confirm_fn: Callable[..., bool] | None = None,
     ) -> None:
         self.detector = detector
         self.lang = (lang or "en").strip().lower()[:2]
@@ -108,6 +115,7 @@ class HelpFlowSession:
         self.use_llm = use_llm
         self.llm_client = llm_client
         self.log_path = log_path or detector.log_path
+        self.confirm_fn = confirm_fn
 
         self.state: HelpFlowState = HelpFlowState.IDLE
         self.offer: HelperOffer | None = None
@@ -162,10 +170,18 @@ class HelpFlowSession:
             lang=self.lang,
         )
 
-    def decline_offer(self, *, mute_task: bool = False, now: float | None = None) -> HelpFlowTurn:
-        """Dismiss the helper with exponential backoff & per-user learning."""
+    def decline_offer(
+        self,
+        *,
+        mute_task: bool = False,
+        snooze_s: float | None = None,
+        now: float | None = None,
+    ) -> HelpFlowTurn:
+        """Dismiss the helper with exponential backoff, optional snooze, & per-user learning."""
         if self.offer is not None:
             self.detector.record_no_thanks(self.offer, now=now, mute_task=mute_task)
+        if snooze_s is not None and snooze_s > 0:
+            self.detector.snooze(snooze_s, now=now)
         self.state = HelpFlowState.IDLE
         self.offer = None
         self.primary_guess = None
@@ -216,6 +232,7 @@ class HelpFlowSession:
         quick_settings: Any | None = None,
         file_browser: Any | None = None,
         progress_cb: Callable[[float, str], None] | None = None,
+        confirm: Callable[..., bool] | None = None,
         now: float | None = None,
     ) -> HelpFlowTurn:
         """Handle a text or voice utterance in the current HelpFlow state (EN/FR/RU)."""
@@ -232,6 +249,7 @@ class HelpFlowSession:
                 quick_settings=quick_settings,
                 file_browser=file_browser,
                 progress_cb=progress_cb,
+                confirm=confirm,
             )
 
         if self.state == HelpFlowState.CONFIRMING:
@@ -244,6 +262,7 @@ class HelpFlowSession:
                     quick_settings=quick_settings,
                     file_browser=file_browser,
                     progress_cb=progress_cb,
+                    confirm=confirm,
                 )
             if _NO_RE.match(raw):
                 return self.reject_guess()
@@ -254,6 +273,7 @@ class HelpFlowSession:
                 quick_settings=quick_settings,
                 file_browser=file_browser,
                 progress_cb=progress_cb,
+                confirm=confirm,
             )
 
         if self.state == HelpFlowState.ALTERNATIVES:
@@ -270,6 +290,7 @@ class HelpFlowSession:
                 quick_settings=quick_settings,
                 file_browser=file_browser,
                 progress_cb=progress_cb,
+                confirm=confirm,
             )
 
         return HelpFlowTurn(state=self.state, prompt="", lang=self.lang)
@@ -281,8 +302,10 @@ class HelpFlowSession:
         quick_settings: Any | None = None,
         file_browser: Any | None = None,
         progress_cb: Callable[[float, str], None] | None = None,
+        confirm: Callable[..., bool] | None = None,
     ) -> HelpFlowTurn:
-        """Execute the confirmed IntentGuess with progress reporting & undo."""
+        """Execute the confirmed IntentGuess with progress reporting, scoped confirmation & undo."""
+        effective_confirm = confirm if confirm is not None else getattr(self, "confirm_fn", None)
         guess = self.selected_guess or self.primary_guess
         if guess is None:
             self.state = HelpFlowState.IDLE
@@ -364,25 +387,32 @@ class HelpFlowSession:
 
         elif guess.action_kind == "open_anything":
             from sios.opener.resolve import open_anything
+            from sios.security.guard import is_secret_path
 
             target_path = Path(str(guess.params.get("path", guess.target)))
-            if progress_cb:
-                progress_cb(0.65, f"Opening {target_path.name}...")
-            rec = journal.record(
-                action="helper_open_anything",
-                description=f"Helper opened {target_path.name}",
-                undo={"type": "helper_open_anything", "path": str(target_path)},
-            )
-            jid = str(rec.get("id")) if isinstance(rec, dict) else None
-            if dry_run or not target_path.exists():
-                summary = f"Prepared automatic launch for {target_path.name} (no Wine setup needed)."
-                ok = True
-                details: dict[str, Any] = {"dry_run": dry_run, "path": str(target_path)}
+            if is_secret_path(target_path)[0]:
+                ok = False
+                summary = "For your safety, SiOS won't open private key or secret files automatically."
+                jid = None
+                details = {"blocked": "secret_path"}
             else:
-                outcome = open_anything(str(target_path))
-                ok = bool(outcome.ok)
-                summary = outcome.reply or f"Opened {target_path.name}"
-                details = {"strategy": getattr(outcome, "strategy", ""), "path": str(target_path)}
+                if progress_cb:
+                    progress_cb(0.65, f"Opening {target_path.name}...")
+                rec = journal.record(
+                    action="helper_open_anything",
+                    description=f"Helper opened {target_path.name}",
+                    undo={"type": "helper_open_anything", "path": str(target_path)},
+                )
+                jid = str(rec.get("id")) if isinstance(rec, dict) else None
+                if dry_run or not target_path.exists():
+                    summary = f"Prepared automatic launch for {target_path.name} (no Wine setup needed)."
+                    ok = True
+                    details = {"dry_run": dry_run, "path": str(target_path)}
+                else:
+                    outcome = open_anything(str(target_path), confirm=effective_confirm)
+                    ok = bool(outcome.ok)
+                    summary = outcome.reply or f"Opened {target_path.name}"
+                    details = {"strategy": getattr(outcome, "strategy", ""), "path": str(target_path)}
             self._last_undo_fn = lambda: True
             result = HelperExecutionResult(
                 ok=ok,
@@ -407,7 +437,7 @@ class HelpFlowSession:
 
                 scoped_cf = make_scoped_confirm(
                     guess.goal_prompt,
-                    fallback_confirm=getattr(self, "confirm_fn", None),
+                    fallback_confirm=effective_confirm,
                     allow_safe_install=False,
                 )
                 res = ge.execute(plan, confirm=scoped_cf)
