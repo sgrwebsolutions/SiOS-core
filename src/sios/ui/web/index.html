@@ -1947,6 +1947,32 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
         <div id="cc-hw-profile-content"><p class="cc-empty">Open to inspect live CPU, RAM, GPU and disk profile.</p></div>
       </div>
 
+      <div class="cc-section" id="cc-model-lifecycle-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Local Model Lifecycle &amp; Knowledge Transfer</h3>
+          <span class="badge" id="cc-ml-tier-badge">ready</span>
+        </div>
+        <p class="cc-meta">Picks the right local AI for your hardware with guaranteed RAM headroom and transfers learned non-secret knowledge via SHA-256 verified bundles.</p>
+        <div id="cc-ml-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-ml-fit-box"><p class="cc-empty">Open Models &amp; Voice to inspect recommended local AI and RAM headroom.</p></div>
+        <div class="cc-btn-row">
+          <button type="button" id="cc-ml-export-bundle-btn" class="mini-btn">Export verified knowledge bundle</button>
+          <span class="badge off" id="cc-ml-verified-badge" hidden>SHA-256 VERIFIED</span>
+        </div>
+        <div id="cc-ml-bundles-list"><p class="cc-empty">No knowledge transfer bundles exported yet.</p></div>
+        <div class="cc-app-row cc-ml-swap-row">
+          <select id="cc-ml-target-select" class="cc-input" aria-label="Target local model for preview-only swap plan">
+            <option value="qwen2.5:0.5b">qwen2.5:0.5b (Ultra-Light ~0.5 GB)</option>
+            <option value="qwen2.5:1.5b">qwen2.5:1.5b (Weak PC ~1.1 GB)</option>
+            <option value="qwen2.5:3b" selected>qwen2.5:3b (Standard ~2.2 GB)</option>
+            <option value="qwen2.5:7b">qwen2.5:7b (Strong ~4.7 GB)</option>
+            <option value="qwen2.5:14b">qwen2.5:14b (Workstation ~9.0 GB)</option>
+          </select>
+          <button type="button" id="cc-ml-plan-swap-btn" class="mini-btn">Preview swap plan</button>
+        </div>
+        <div id="cc-ml-swap-plan-box"></div>
+      </div>
+
       <div class="cc-section">
         <div class="cc-section-head">
           <h3 class="cc-section-title">Model Scout (Local Brain)</h3>

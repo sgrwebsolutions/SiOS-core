@@ -465,6 +465,24 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "model_lifecycle_transfer",
+        "min_score": 2.2,
+        "strong_phrases": (
+            "best local model for my pc",
+            "best local ai for my pc",
+            "upgrade my local ai",
+            "upgrade my local model",
+            "transfer my ai knowledge",
+            "transfer my local knowledge",
+            "knowledge transfer bundle",
+            "local model lifecycle",
+        ),
+        "concept_groups": (
+            (1.3, frozenset({"model", "ai", "brain", "qwen", "llm"})),
+            (1.2, frozenset({"upgrade", "transfer", "bundle", "headroom", "lifecycle", "swap"})),
+        ),
+    },
+    {
         "id": "app_concierge",
         "min_score": 2.2,
         "strong_phrases": (

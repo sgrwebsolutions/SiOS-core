@@ -74,6 +74,7 @@ SOURCE_LABELS: dict[str, str] = {
     "continuity_engine": "Continuity & Rhythm",
     "offline_catchup": "Offline Catch-Up Queue",
     "app_goal_concierge": "App & Game Goal Concierge",
+    "model_lifecycle": "Local Model Lifecycle & Transfer",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -847,6 +848,36 @@ def _collect_continuity_engine(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_model_lifecycle(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "model_lifecycle.json")
+    if not isinstance(raw, dict):
+        return []
+    history = raw.get("undo_history")
+    if not isinstance(history, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        summary = str(item.get("summary") or "Model lifecycle action")
+        ts = str(item.get("timestamp") or "")
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "model_lifecycle",
+                "source_label": SOURCE_LABELS["model_lifecycle"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not bool(item.get("undone")),
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def _collect_app_goal_concierge(base: Path) -> list[dict[str, Any]]:
     raw = _read_json_safe(base / "app_goals.json")
     if not isinstance(raw, dict):
@@ -917,6 +948,7 @@ def list_rewind_timeline(
     cap = max(1, min(int(limit or 25), 200))
 
     collectors = (
+        _collect_model_lifecycle,
         _collect_app_goal_concierge,
         _collect_offline_catchup,
         _collect_continuity_engine,
@@ -1183,6 +1215,10 @@ def _dispatch_subsystem_undo(
         from sios.core.app_goal_concierge import undo_app_goal_action
 
         return undo_app_goal_action(bid or eid, sios_home=base)
+    if src == "model_lifecycle":
+        from sios.core.model_lifecycle_transfer import undo_model_lifecycle_action
+
+        return undo_model_lifecycle_action(bid or eid, sios_home=base)
     return None
 
 

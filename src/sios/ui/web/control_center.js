@@ -3456,7 +3456,7 @@
     ants: () => [loadAntsLive(), loadPowerLive(), loadHiveChainLive()],
     files: () => [loadFilesIndexSummary(), loadStorageScanLive(), loadConvertFormatsLive(), loadRenameHistoryLive()],
     rewind: () => [loadPersonalBackupsLive(), loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
-    models: () => [loadVoiceComfortLive(), loadLocalAiAdvisorLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
+    models: () => [loadVoiceComfortLive(), loadLocalAiAdvisorLive(), loadModelLifecycleLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineCatchupPlanLive(), loadOfflineQueue(), loadImportLive()],
     memory: () => [loadLivingContinuityLive(), loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
@@ -11473,5 +11473,188 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, loadAppGoalConciergeLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // Local Model Lifecycle & Zero-Loss Knowledge Transfer (ADR 0147, pure DOM, lazy)
+  const renderModelLifecycleFit = (data) => {
+    const box = $("cc-ml-fit-box");
+    const tierBadge = $("cc-ml-tier-badge");
+    if (!box) return;
+    box.textContent = "";
+    const rec = data && data.recommendation ? data.recommendation : null;
+    if (!rec) {
+      box.appendChild(el("p", "cc-empty", "Model fit details unavailable."));
+      return;
+    }
+    if (tierBadge) {
+      tierBadge.textContent = String(rec.tier_label || rec.tier || "ready");
+    }
+    const card = el("div", "cc-item");
+    const head = el("div", "cc-item-head");
+    head.appendChild(el("strong", "", "Recommended: " + String(rec.recommended_model || "local")));
+    head.appendChild(
+      el(
+        "span",
+        "badge",
+        String(rec.reserved_for_user_gb != null ? rec.reserved_for_user_gb : "?") + " GB RAM reserved"
+      )
+    );
+    card.appendChild(head);
+    if (rec.why_it_fits) {
+      card.appendChild(el("p", "cc-meta", String(rec.why_it_fits)));
+    }
+    const hw = rec.hardware || {};
+    card.appendChild(
+      el(
+        "p",
+        "cc-meta",
+        "Host: " +
+          String(hw.ram_gb != null ? hw.ram_gb : "?") +
+          " GB RAM · " +
+          String(hw.cores != null ? hw.cores : "?") +
+          " cores · " +
+          String(hw.free_disk_gb != null ? hw.free_disk_gb : "?") +
+          " GB free disk · Glitch-free guarantee active"
+      )
+    );
+    box.appendChild(card);
+  };
+
+  const renderModelKnowledgeBundles = (bundles) => {
+    const listBox = $("cc-ml-bundles-list");
+    const vBadge = $("cc-ml-verified-badge");
+    if (!listBox) return;
+    listBox.textContent = "";
+    const items = Array.isArray(bundles) ? bundles : [];
+    if (!items.length) {
+      listBox.appendChild(el("p", "cc-empty", "No knowledge transfer bundles exported yet."));
+      if (vBadge) vBadge.hidden = true;
+      return;
+    }
+    if (vBadge) {
+      const topValid = Boolean(items[0] && items[0].valid);
+      vBadge.hidden = false;
+      vBadge.textContent = topValid ? "SHA-256 VERIFIED" : "VERIFY FAILED";
+      vBadge.className = topValid ? "badge ok" : "badge off";
+    }
+    items.slice(0, 5).forEach((b) => {
+      const row = el("div", "cc-item");
+      const head = el("div", "cc-item-head");
+      head.appendChild(el("strong", "", String(b.bundle_id || "bundle")));
+      head.appendChild(
+        el("span", b.valid ? "badge ok" : "badge off", b.valid ? "SHA-256 VERIFIED" : "TAMPERED")
+      );
+      row.appendChild(head);
+      const digestShort = String(b.digest_sha256 || "").slice(0, 16);
+      row.appendChild(
+        el(
+          "p",
+          "cc-meta",
+          String(b.item_count || 0) +
+            " safe item(s) · secrets excluded · sha256:" +
+            digestShort +
+            "..."
+        )
+      );
+      listBox.appendChild(row);
+    });
+  };
+
+  const renderModelSwapPlan = (plan) => {
+    const box = $("cc-ml-swap-plan-box");
+    if (!box) return;
+    box.textContent = "";
+    if (!plan || !plan.ok) {
+      box.appendChild(el("p", "cc-empty", String((plan && plan.message) || "Could not build swap plan.")));
+      return;
+    }
+    const card = el("div", "cc-item");
+    const head = el("div", "cc-item-head");
+    head.appendChild(el("strong", "", "Preview-only swap plan: " + String(plan.target_model || "")));
+    head.appendChild(
+      el("span", plan.fits_comfortably ? "badge ok" : "badge", plan.fits_comfortably ? "Fits comfortably" : "Tight fit")
+    );
+    card.appendChild(head);
+    if (plan.summary) {
+      card.appendChild(el("p", "cc-meta", String(plan.summary)));
+    }
+    const steps = Array.isArray(plan.steps) ? plan.steps : [];
+    if (steps.length) {
+      const list = el("div", "cc-ml-steps");
+      steps.forEach((step) => {
+        const row = el("div", "cc-ml-step");
+        row.appendChild(el("strong", "", String(step.step || "") + ". " + String(step.title || "") + " — "));
+        row.appendChild(el("span", "", String(step.detail || "")));
+        list.appendChild(row);
+      });
+      card.appendChild(list);
+    }
+    box.appendChild(card);
+  };
+
+  async function loadModelLifecycleLive() {
+    const box = $("cc-ml-fit-box");
+    if (!box) return null;
+    try {
+      const data = await fetchJson("/api/model/lifecycle");
+      renderModelLifecycleFit(data);
+      renderModelKnowledgeBundles(data && data.bundles);
+      return data;
+    } catch (err) {
+      showStatus("cc-ml-status", "Could not load model lifecycle status: " + String((err && err.message) || err), true);
+      return null;
+    }
+  }
+
+  const mlExportBtn = $("cc-ml-export-bundle-btn");
+  if (mlExportBtn) {
+    mlExportBtn.addEventListener("click", async () => {
+      mlExportBtn.disabled = true;
+      showStatus("cc-ml-status", "Exporting and SHA-256 verifying local knowledge bundle...", false);
+      try {
+        const res = await fetchJson("/api/model/knowledge-bundle", {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        const ver = await fetchJson("/api/model/knowledge-bundle/verify", {
+          method: "POST",
+          body: JSON.stringify({ bundle_id: String((res && res.bundle_id) || "") }),
+        });
+        const vBadge = $("cc-ml-verified-badge");
+        if (vBadge) {
+          vBadge.hidden = false;
+          vBadge.textContent = ver && ver.valid ? "SHA-256 VERIFIED" : "VERIFY FAILED";
+          vBadge.className = ver && ver.valid ? "badge ok" : "badge off";
+        }
+        showStatus("cc-ml-status", String((ver && ver.message) || (res && res.message) || "Knowledge bundle exported."), !(ver && ver.valid));
+        await loadModelLifecycleLive();
+      } catch (err) {
+        showStatus("cc-ml-status", "Could not export bundle: " + String((err && err.message) || err), true);
+      } finally {
+        mlExportBtn.disabled = false;
+      }
+    });
+  }
+
+  const mlPlanBtn = $("cc-ml-plan-swap-btn");
+  if (mlPlanBtn) {
+    mlPlanBtn.addEventListener("click", async () => {
+      const sel = $("cc-ml-target-select");
+      const target = sel ? String(sel.value || "").trim() : "qwen2.5:3b";
+      mlPlanBtn.disabled = true;
+      showStatus("cc-ml-status", "Building preview-only swap plan for " + target + "...", false);
+      try {
+        const plan = await fetchJson("/api/model/swap-plan", {
+          method: "POST",
+          body: JSON.stringify({ target_model: target, save: true }),
+        });
+        renderModelSwapPlan(plan);
+        showStatus("cc-ml-status", String((plan && plan.summary) || "Preview-only swap plan ready."), false);
+      } catch (err) {
+        showStatus("cc-ml-status", "Could not build swap plan: " + String((err && err.message) || err), true);
+      } finally {
+        mlPlanBtn.disabled = false;
+      }
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, loadAppGoalConciergeLive, loadModelLifecycleLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

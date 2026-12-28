@@ -1397,6 +1397,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_rename_image_get(path)
             or self._handle_power_pdf_get(path)
             or self._handle_orchestrator_get(path)
+            or self._handle_model_lifecycle_get(path)
             or self._handle_app_concierge_get(path)
             or self._handle_continuity_get(path)
             or self._handle_smart_home_get(path)
@@ -2040,6 +2041,50 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             status, payload = post_continuity_undo_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        return False
+
+    def _handle_model_lifecycle_get(self, path: str) -> bool:
+        if path == "/api/model/lifecycle":
+            from sios.core.model_lifecycle_transfer import get_model_lifecycle_status
+
+            res = get_model_lifecycle_status(sios_home=self.bridge.base_dir)
+            self._send_json(200, res)
+            return True
+        return False
+
+    def _handle_model_lifecycle_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/model/swap-plan":
+            from sios.core.model_lifecycle_transfer import plan_model_swap
+
+            target = str(data.get("target_model") or data.get("model") or "").strip()
+            save_flag = bool(data.get("save", True))
+            res = plan_model_swap(
+                target,
+                save=save_flag,
+                ram_gb_override=float(data["ram_gb_override"]) if data.get("ram_gb_override") is not None else None,
+                cores_override=int(data["cores_override"]) if data.get("cores_override") is not None else None,
+                vram_gb_override=float(data["vram_gb_override"]) if data.get("vram_gb_override") is not None else None,
+                free_disk_gb_override=float(data["free_disk_gb_override"]) if data.get("free_disk_gb_override") is not None else None,
+                sios_home=self.bridge.base_dir,
+            )
+            st = 200 if res.get("ok") else (403 if res.get("blocked") else 400)
+            self._send_json(st, res)
+            return True
+        if path == "/api/model/knowledge-bundle":
+            from sios.core.model_lifecycle_transfer import export_knowledge_bundle
+
+            extra = data.get("extra_items") if isinstance(data.get("extra_items"), list) else None
+            res = export_knowledge_bundle(extra_items=extra, sios_home=self.bridge.base_dir)
+            self._send_json(200, res)
+            return True
+        if path == "/api/model/knowledge-bundle/verify":
+            from sios.core.model_lifecycle_transfer import verify_knowledge_bundle
+
+            bid = data.get("bundle") if isinstance(data.get("bundle"), dict) else str(data.get("bundle_id") or "").strip()
+            res = verify_knowledge_bundle(bid, sios_home=self.bridge.base_dir)
+            st = 200 if res.get("valid") else (404 if res.get("error") == "bundle_not_found" else 400)
+            self._send_json(st, res)
             return True
         return False
 
@@ -3352,6 +3397,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_rename_image_post(path, data)
             or self._handle_power_pdf_post(path, data)
             or self._handle_orchestrator_post(path, data)
+            or self._handle_model_lifecycle_post(path, data)
             or self._handle_app_concierge_post(path, data)
             or self._handle_continuity_post(path, data)
             or self._handle_smart_home_post(path, data)

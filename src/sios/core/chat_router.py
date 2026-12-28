@@ -2354,6 +2354,47 @@ def _route_mode_bridge_assist(text: str, low: str, base_dir: Path) -> ChatRouteR
     return None
 
 
+def _route_model_lifecycle_transfer(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(
+        r"\b(?:best\s+local\s+(?:model|ai)\s+for\s+my\s+(?:pc|computer|laptop)|upgrade\s+my\s+local\s+(?:ai|model)|transfer\s+my\s+(?:ai|local)\s+knowledge|local\s+model\s+lifecycle|knowledge\s+transfer\s+bundle|verify\s+(?:my\s+)?knowledge\s+bundle)\b",
+        low,
+    ):
+        from sios.core.model_lifecycle_transfer import (
+            export_knowledge_bundle,
+            get_model_lifecycle_status,
+            plan_model_swap,
+        )
+
+        if "transfer" in low and "knowledge" in low:
+            data = export_knowledge_bundle(sios_home=base_dir)
+            return _result(
+                str(data.get("message") or "Knowledge bundle exported."),
+                "model_lifecycle_bundle",
+                "models",
+                {"read_only": False, "mutated": True, **data},
+            )
+        if "upgrade" in low:
+            status = get_model_lifecycle_status(sios_home=base_dir)
+            rec = status["recommendation"]
+            plan = plan_model_swap(str(rec["recommended_model"]), save=False, sios_home=base_dir)
+            return _result(
+                str(plan.get("summary") or "Model swap plan ready."),
+                "model_lifecycle_plan",
+                "models",
+                {"read_only": True, "mutated": False, **plan},
+            )
+        data = get_model_lifecycle_status(sios_home=base_dir)
+        rec = data["recommendation"]
+        reply = f"{rec['recommended_model']} ({rec['tier_label']}): {rec['why_it_fits']}"
+        return _result(
+            reply,
+            "model_lifecycle_fit",
+            "models",
+            {"read_only": True, "mutated": False, **data},
+        )
+    return None
+
+
 def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(
         r"\b(?:i\s+want\s+to\s+(?:play|edit|make|record|stream|code|write|open\s+a\s+pdf|watch|listen)|ask\s+for\s+(?:an?\s+)?(?:app|game)|goal[- ]to[- ]ready|app\s+goal\s+concierge|my\s+saved\s+app\s+goals)\b",
@@ -2952,6 +2993,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
     _route_rewind_hub_and_welcome,
+    _route_model_lifecycle_transfer,
     _route_app_goal_concierge,
     _route_offline_catchup_receipt,
     _route_habits_and_catchup,

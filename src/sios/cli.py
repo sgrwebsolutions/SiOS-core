@@ -801,6 +801,71 @@ def cmd_habit(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_model_fit(args: argparse.Namespace) -> int:
+    """Local Model Lifecycle & Zero-Loss Knowledge Transfer (ADR 0147, lazy-imported)."""
+    from sios.core.model_lifecycle_transfer import (
+        export_knowledge_bundle,
+        get_model_lifecycle_status,
+        plan_model_swap,
+        verify_knowledge_bundle,
+    )
+
+    as_json = bool(getattr(args, "json", False))
+    parts = [str(x) for x in (getattr(args, "model_fit_args", None) or []) if str(x).strip()]
+    action = parts[0].lower() if parts else "status"
+
+    if action == "status":
+        res = get_model_lifecycle_status()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        rec = res["recommendation"]
+        _print(f"Recommended local AI: {rec['recommended_model']} [{rec['tier_label']}]")
+        _print(f"RAM headroom reserved for your apps: {rec['reserved_for_user_gb']:.1f} GB")
+        _print(str(rec["why_it_fits"]))
+        _print(f"Verified knowledge bundles: {res['bundle_count']}")
+        return 0
+
+    if action == "plan":
+        if len(parts) < 2:
+            _print("Usage: sios model-fit plan <model> [--json]")
+            return 1
+        res = plan_model_swap(parts[1], save=True)
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0 if res.get("ok") else 1
+        if not res.get("ok"):
+            _print(str(res.get("message") or "Could not build swap plan."))
+            return 1
+        _print(str(res["summary"]))
+        for step in res.get("steps") or []:
+            _print(f"  {step['step']}. [{step['status']}] {step['title']} — {step['detail']}")
+        return 0
+
+    if action == "bundle":
+        res = export_knowledge_bundle()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        _print(str(res["message"]))
+        _print(f"SHA-256: {res['digest_sha256']}")
+        return 0
+
+    if action == "verify":
+        if len(parts) < 2:
+            _print("Usage: sios model-fit verify <bundle_id> [--json]")
+            return 1
+        res = verify_knowledge_bundle(parts[1])
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0 if res.get("valid") else 1
+        _print(str(res.get("message") or "Verification complete."))
+        return 0 if res.get("valid") else 1
+
+    _print("Usage: sios model-fit [status|plan <model>|bundle|verify <id>] [--json]")
+    return 1
+
+
 def cmd_want(args: argparse.Namespace) -> int:
     """Goal-to-Ready App & Game Concierge ('Ask for an app, get an app', ADR 0145, lazy-imported)."""
     from sios.core.app_goal_concierge import (
@@ -4052,6 +4117,20 @@ def cmd_self_repair(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def _register_model_lifecycle_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_mf = sub.add_parser(
+        "model-fit",
+        help="Hardware-aware local AI model recommendation, swap planner, and SHA-256 knowledge transfer bundles",
+    )
+    p_mf.add_argument(
+        "model_fit_args",
+        nargs="*",
+        help="status | plan <model> | bundle | verify <bundle_id>",
+    )
+    p_mf.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_mf.set_defaults(func=cmd_model_fit)
+
+
 def _register_self_repair_subparser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     p_sr = sub.add_parser(
         "self-repair",
@@ -4119,6 +4198,7 @@ def build_parser() -> argparse.ArgumentParser:
     _register_self_repair_subparser(sub)
     _register_runtime_subparsers(sub)
     _register_module_subparsers(sub)
+    _register_model_lifecycle_subparser(sub)
     return parser
 
 

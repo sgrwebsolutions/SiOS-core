@@ -916,6 +916,32 @@ body.reduced-motion *::after {
   outline-offset: 2px;
 }
 
+/* Local Model Lifecycle & Knowledge Transfer (ADR 0147) */
+.cc-ml-swap-row {
+  margin-top: 8px;
+}
+
+.cc-ml-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0;
+  font-size: 0.86rem;
+}
+
+.cc-ml-step {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+#cc-ml-export-bundle-btn:focus-visible,
+#cc-ml-plan-swap-btn:focus-visible,
+#cc-ml-target-select:focus-visible {
+  outline: 3px solid var(--accent, #5e6ad2);
+  outline-offset: 2px;
+}
+
 .mini-btn:focus-visible {
   outline: 3px solid var(--accent, #5e6ad2);
   outline-offset: 2px;

@@ -52,6 +52,24 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios mode status",
     },
     {
+        "id": "model_lifecycle_fit",
+        "label": "Best local AI for my PC",
+        "category": "models",
+        "mode": "read_only",
+        "description": "Pick the right local AI model for your PC with guaranteed RAM headroom so your PC never glitches.",
+        "example": "best local model for my pc",
+        "cli_hint": "sios model-fit status",
+    },
+    {
+        "id": "model_knowledge_transfer",
+        "label": "Transfer my AI knowledge",
+        "category": "models",
+        "mode": "read_only",
+        "description": "Export a SHA-256 verified, secret-free local knowledge bundle before upgrading your AI model.",
+        "example": "transfer my ai knowledge",
+        "cli_hint": "sios model-fit bundle",
+    },
+    {
         "id": "app_goal_concierge",
         "label": "Goal-to-Ready App & Game Concierge",
         "category": "apps",
@@ -385,6 +403,20 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "mode_bridge",
         re.compile(
             r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|switch\s+to\s+(?:talk|hybrid|manual)\s+mode|back\s+to\s+(?:talk\s+mode|breath)|leave\s+me\s+alone(?:\s+for\s+now)?|do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "model_knowledge_transfer",
+        re.compile(
+            r"\b(?:transfer\s+my\s+(?:ai|local)\s+knowledge|knowledge\s+transfer\s+bundle)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "model_lifecycle_fit",
+        re.compile(
+            r"\b(?:best\s+local\s+(?:model|ai)\s+for\s+my\s+(?:pc|computer|laptop)|upgrade\s+my\s+local\s+(?:ai|model)|local\s+model\s+lifecycle)\b",
             re.IGNORECASE,
         ),
     ),
@@ -758,6 +790,94 @@ def _run_voice_comfort_step(clause: str, base: Path | None) -> tuple[str, dict[s
     return str(data.get("plain_summary") or "Voice & comfort profile ready."), data
 
 
+def _run_extended_readonly_capability(
+    cap_id: str,
+    clause: str,
+    base: Path | None,
+) -> tuple[str, dict[str, Any]] | None:
+    if cap_id == "command_palette":
+        from sios.core.command_palette import search_palette
+
+        q = re.sub(
+            r"^.*?(?:find\s+(?:an?\s+)?(?:action|command)s?|search\s+(?:for\s+)?(?:action|command)s?|open\s+(?:the\s+)?command\s+palette|command\s+palette)\s*",
+            "",
+            clause,
+            flags=re.IGNORECASE,
+        ).strip(" ?.!\"")
+        data = search_palette(query=q, limit=8, sios_home=base)
+        top_titles = [str(it.get("title") or "") for it in (data.get("items") or [])[:4]]
+        summary = (
+            f"Found {data.get('count', 0)} matching SiOS actions: " + ", ".join(top_titles) + "."
+            if top_titles
+            else "No matching SiOS actions found for that query."
+        )
+        return summary, data
+
+    if cap_id == "smart_home_hub":
+        from sios.core.smart_home_hub import build_today_hub, suggest_hybrid_assist
+
+        low_clause = clause.lower()
+        if "hybrid assist" in low_clause:
+            hint = re.sub(r"^.*?hybrid\s+assist\s*", "", clause, flags=re.IGNORECASE).strip()
+            data = suggest_hybrid_assist(context_hint=hint, mode="hybrid", sios_home=base)
+            summary = str(data.get("question") or "Hybrid Assist suggestion ready.")
+            return summary, data
+        data = build_today_hub(sios_home=base)
+        summary = str(data.get("plain_brief") or data.get("greeting") or "Today Hub ready.")
+        return summary, data
+
+    if cap_id == "session_continuity":
+        from sios.core.session_continuity import get_resume_brief
+
+        data = get_resume_brief(sios_home=base)
+        summary = str(data.get("plain_summary") or data.get("summary") or "Session continuity brief ready.")
+        return summary, data
+
+    if cap_id in {"model_lifecycle_fit", "model_knowledge_transfer"}:
+        from sios.core.model_lifecycle_transfer import (
+            export_knowledge_bundle,
+            get_model_lifecycle_status,
+        )
+
+        low_clause = clause.lower()
+        if "transfer" in low_clause and "knowledge" in low_clause:
+            data = export_knowledge_bundle(sios_home=base)
+            summary = str(data.get("message") or "Knowledge bundle exported.")
+            return summary, data
+        data = get_model_lifecycle_status(sios_home=base)
+        summary = str(data.get("summary") or "Local model fit ready.")
+        return summary, data
+
+    if cap_id == "app_goal_concierge":
+        from sios.core.app_goal_concierge import plan_app_goal
+
+        data = plan_app_goal(clause, save=False, sios_home=base)
+        summary = str(data.get("handoff_prompt") or data.get("message") or "App goal plan ready.")
+        return summary, data
+
+    if cap_id == "app_concierge":
+        from sios.core.app_concierge import discover_installed_apps, plan_app_request
+
+        low_clause = clause.lower()
+        if any(k in low_clause for k in ("what apps are ready", "apps ready", "installed apps")):
+            data = discover_installed_apps()
+            summary = str(data.get("summary") or "Checked installed apps.")
+            return summary, data
+        data = plan_app_request(clause, sios_home=base)
+        summary = str(data.get("summary") or data.get("prompt") or "App plan ready.")
+        return summary, data
+
+    if cap_id == "offline_catchup":
+        from sios.core.offline_catchup import get_catchup_status
+
+        data = get_catchup_status(base_dir=base)
+        queued = int(data.get("queued_count") or 0)
+        summary = str(data.get("summary") or f"Offline Catch-Up queue has {queued} item(s) waiting.")
+        return summary, data
+
+    return None
+
+
 def _run_readonly_capability(
     cap_id: str,
     clause: str,
@@ -981,70 +1101,9 @@ def _run_readonly_capability(
         summary = f"You have {data.get('count', 0)} personal recipe(s): " + ", ".join(names) + "."
         return summary, data
 
-    if cap_id == "command_palette":
-        from sios.core.command_palette import search_palette
-
-        q = re.sub(
-            r"^.*?(?:find\s+(?:an?\s+)?(?:action|command)s?|search\s+(?:for\s+)?(?:action|command)s?|open\s+(?:the\s+)?command\s+palette|command\s+palette)\s*",
-            "",
-            clause,
-            flags=re.IGNORECASE,
-        ).strip(" ?.!\"")
-        data = search_palette(query=q, limit=8, sios_home=base)
-        top_titles = [str(it.get("title") or "") for it in (data.get("items") or [])[:4]]
-        summary = (
-            f"Found {data.get('count', 0)} matching SiOS actions: " + ", ".join(top_titles) + "."
-            if top_titles
-            else "No matching SiOS actions found for that query."
-        )
-        return summary, data
-
-    if cap_id == "smart_home_hub":
-        from sios.core.smart_home_hub import build_today_hub, suggest_hybrid_assist
-
-        low_clause = clause.lower()
-        if "hybrid assist" in low_clause:
-            hint = re.sub(r"^.*?hybrid\s+assist\s*", "", clause, flags=re.IGNORECASE).strip()
-            data = suggest_hybrid_assist(context_hint=hint, mode="hybrid", sios_home=base)
-            summary = str(data.get("question") or "Hybrid Assist suggestion ready.")
-            return summary, data
-        data = build_today_hub(sios_home=base)
-        summary = str(data.get("plain_brief") or data.get("greeting") or "Today Hub ready.")
-        return summary, data
-
-    if cap_id == "session_continuity":
-        from sios.core.session_continuity import get_resume_brief
-
-        data = get_resume_brief(sios_home=base)
-        summary = str(data.get("plain_summary") or data.get("summary") or "Session continuity brief ready.")
-        return summary, data
-
-    if cap_id == "app_goal_concierge":
-        from sios.core.app_goal_concierge import plan_app_goal
-
-        data = plan_app_goal(clause, save=False, sios_home=base)
-        summary = str(data.get("handoff_prompt") or data.get("message") or "App goal plan ready.")
-        return summary, data
-
-    if cap_id == "app_concierge":
-        from sios.core.app_concierge import discover_installed_apps, plan_app_request
-
-        low_clause = clause.lower()
-        if any(k in low_clause for k in ("what apps are ready", "apps ready", "installed apps")):
-            data = discover_installed_apps()
-            summary = str(data.get("summary") or "Checked installed apps.")
-            return summary, data
-        data = plan_app_request(clause, sios_home=base)
-        summary = str(data.get("summary") or data.get("prompt") or "App plan ready.")
-        return summary, data
-
-    if cap_id == "offline_catchup":
-        from sios.core.offline_catchup import get_catchup_status
-
-        data = get_catchup_status(base_dir=base)
-        queued = int(data.get("queued_count") or 0)
-        summary = str(data.get("summary") or f"Offline Catch-Up queue has {queued} item(s) waiting.")
-        return summary, data
+    ext = _run_extended_readonly_capability(cap_id, clause, base)
+    if ext is not None:
+        return ext
 
     return f"Unsupported capability '{cap_id}'.", {"ok": False, "error": "unsupported_capability"}
 
