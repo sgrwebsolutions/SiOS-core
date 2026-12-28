@@ -272,6 +272,15 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u88_h768 = u88_m._compute_settings_max_height()\n"
         "    _w600 = _W(); _w600.get_height = lambda: 600; u88_m.win = _w600\n"
         "    u88_h600 = u88_m._compute_settings_max_height()\n"
+        "    u90_rc_paths = [Path('/home/sios/.config/labwc/rc.xml'), Path('/etc/skel/.config/labwc/rc.xml')]\n"
+        "    u90_rc_txt = next((p.read_text(encoding='utf-8', errors='replace') for p in u90_rc_paths if p.is_file()), '')\n"
+        "    u90_labwc_bind_ok = ('W-space' in u90_rc_txt) and ('--summon' in u90_rc_txt)\n"
+        "    u90_chain = route_chat_message('make a folder ProjectAlpha in Documents and remind me at 6pm', base_dir=nc_home, home_dir=nc_home)\n"
+        "    u90_chain_ok = (u90_chain.intent == 'task_chain_plan') and (not bool((u90_chain.data or {}).get('mutated'))) and (len(((u90_chain.data or {}).get('plan') or {}).get('steps', [])) == 2) and (not (nc_home / 'Documents' / 'ProjectAlpha').exists())\n"
+        "    from sios.ui.app import compute_manual_bar_layout\n"
+        "    u91_b1024 = compute_manual_bar_layout(1024)\n"
+        "    u91_b800 = compute_manual_bar_layout(800)\n"
+        "    u91_bar_ok = (u91_b1024.get('tier') == 'compact') and bool(u91_b1024.get('show_more')) and (set(u91_b1024.get('always_visible', ())) == {'ask_orb', 'mode_switcher', 'back_to_chat'}) and (u91_b800.get('tier') == 'narrow') and bool(u91_b800.get('show_more'))\n"
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -362,6 +371,10 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u86_si_ants_borrow_ok': (u86_ants_lvl == 'off') and bool(u86_ants_proof.handled) and bool(u86_si_stat.handled) and (not bool(u86_bp.borrow_enabled)),\n"
         "    'u87_signature_features_ok': bool(u87_off.handled) and bool(u87_rec.handled) and bool(u87_exp.handled) and bool(u87_exp_ok),\n"
         "    'u88_settings_scroll_ok': (220 <= u88_h768 <= 480) and (220 <= u88_h600 <= 390) and (u88_h600 < u88_h768),\n"
+        "    'u90_labwc_bind_ok': bool(u90_labwc_bind_ok),\n"
+        "    'u90_chain_non_mutating_ok': bool(u90_chain_ok),\n"
+        "    'u91_manual_bar_layout_ok': bool(u91_bar_ok),\n"
+        "    'u90_u91_overlay_core_ok': bool(u90_labwc_bind_ok and u90_chain_ok and u91_bar_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -507,6 +520,24 @@ def _advance_past_welcome_to_home(sc: SerialClient, mon: Path, workdir: Path, ho
     return _capture_desktop_screenshot(mon, workdir, home_screenshot)
 
 
+def _summon_overlay_and_capture(
+    sc: SerialClient, mon: Path, workdir: Path, overlay_screenshot: Path | None
+) -> tuple[bool, str, int]:
+    """Invoke 'sios ui --summon' inside the running installed VM and capture the overlay screenshot."""
+    cmd = (
+        "PYTHONPATH=/opt/sios/src python3 -m sios ui --summon; "
+        "echo SUMMON_RC=$?; sleep 3; echo '__OVERLAY''_READY__'\n"
+    )
+    sc.send(cmd)
+    out = sc.read_until(["__OVERLAY_READY__"], timeout=30)
+    summon_ok = "SUMMON_RC=0" in out
+    saved = ""
+    nbytes = 0
+    if overlay_screenshot is not None:
+        saved, nbytes = _capture_desktop_screenshot(mon, workdir, overlay_screenshot)
+    return summon_ok, saved, nbytes
+
+
 def run_installed_boot_phase(
     *,
     disk: Path,
@@ -514,6 +545,7 @@ def run_installed_boot_phase(
     password: str,
     screenshot: Path | None,
     home_screenshot: Path | None = None,
+    overlay_screenshot: Path | None = None,
     memory_mb: int,
     cpus: int,
     boot_timeout: int,
@@ -579,6 +611,23 @@ def run_installed_boot_phase(
                 sc, mon, workdir, home_screenshot
             )
 
+        overlay_summon_ok = False
+        overlay_screenshot_saved = ""
+        overlay_screenshot_bytes = 0
+        if overlay_screenshot is not None or home_screenshot is not None:
+            overlay_summon_ok, overlay_screenshot_saved, overlay_screenshot_bytes = _summon_overlay_and_capture(
+                sc, mon, workdir, overlay_screenshot
+            )
+            features["u90_overlay_summon_ok"] = bool(overlay_summon_ok)
+            features["u90_overlay_screenshot_bytes"] = int(overlay_screenshot_bytes)
+            features["u90_u91_overlay_ok"] = bool(
+                features.get("u90_u91_overlay_core_ok")
+                and overlay_summon_ok
+                and (overlay_screenshot is None or overlay_screenshot_bytes > 8000)
+            )
+        else:
+            features["u90_u91_overlay_ok"] = bool(features.get("u90_u91_overlay_core_ok"))
+
         sc.close()
         mon_cmd(str(mon), "quit")
 
@@ -592,6 +641,8 @@ def run_installed_boot_phase(
             "screenshot_bytes": screenshot_bytes,
             "home_screenshot": home_screenshot_saved,
             "home_screenshot_bytes": home_screenshot_bytes,
+            "overlay_screenshot": overlay_screenshot_saved,
+            "overlay_screenshot_bytes": overlay_screenshot_bytes,
             "features": features,
         }
     finally:
@@ -610,6 +661,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--password", default="sios1234", help="Ephemeral VM password for the proof run")
     p.add_argument("--screenshot", type=Path, default=None, help="Optional output path for installed desktop PNG")
     p.add_argument("--home-screenshot", type=Path, default=None, help="Optional output path for post-welcome Breath Home PNG")
+    p.add_argument("--overlay-screenshot", type=Path, default=None, help="Optional output path for summoned Ask SiOS overlay PNG")
     p.add_argument("--keep-disk", action="store_true", help="Keep the installed qcow2 disk after proof")
     p.add_argument("--memory", type=int, default=2048, help="QEMU RAM in MiB (default: 2048)")
     p.add_argument("--cpus", type=int, default=2, help="QEMU vCPU count (default: 2)")
@@ -650,6 +702,7 @@ def main(argv: list[str] | None = None) -> int:
             password=args.password,
             screenshot=args.screenshot,
             home_screenshot=args.home_screenshot,
+            overlay_screenshot=args.overlay_screenshot,
             memory_mb=args.memory,
             cpus=args.cpus,
             boot_timeout=args.boot_timeout,
@@ -703,6 +756,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u86_si_ants_borrow_ok")),
             bool(feat.get("u87_signature_features_ok")),
             bool(feat.get("u88_settings_scroll_ok")),
+            bool(feat.get("u90_u91_overlay_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)
