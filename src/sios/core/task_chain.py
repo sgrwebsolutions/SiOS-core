@@ -18,9 +18,12 @@ Safety & execution invariants:
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import secrets
 import shutil
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -31,6 +34,19 @@ from sios.core.task_planner import PlanStep, _sanitize_project_name, _unique_des
 from sios.security.guard import is_secret_path
 
 MAX_CHAIN_STEPS = 8
+DEFAULT_AI_SPLIT_TIMEOUT_S = 2.5
+
+KNOWN_CHAIN_ACTIONS: frozenset[str] = frozenset(
+    {
+        "chain_create_folder",
+        "chain_move_files",
+        "chain_rename_files",
+        "chain_reminder",
+        "chain_delete_target",
+        "chain_open_target",
+        "chain_router_step",
+    }
+)
 
 _ACTION_VERBS: tuple[str, ...] = (
     "make",
@@ -149,15 +165,188 @@ def _split_on_separator(clauses: list[str], pattern: re.Pattern[str]) -> list[st
     return out
 
 
+_UNSURE_CONNECTOR_RE = re.compile(
+    r"\b(?:and|then|after|afterwards|also|plus|before|once)\b|[,;]",
+    re.IGNORECASE,
+)
+
+_AI_SPLIT_SYSTEM_PROMPT = (
+    "Split the user's request into 2 to 8 short, ordered action clauses ONLY if it clearly "
+    "asks for multiple distinct actions. Reply with strict JSON only: "
+    '{"steps": [{"action": "<one of: chain_create_folder, chain_move_files, chain_rename_files, '
+    'chain_reminder, chain_delete_target, chain_open_target, chain_router_step>", "clause": "<short action>"}]}. '
+    'If it is a single request or unclear, reply with {"steps": []}.'
+)
+
+
+def _is_deterministic_unsure(raw: str) -> bool:
+    """Return True when deterministic splitting found 1 clause but phrasing looks potentially compound."""
+    if not raw or _SINGLE_COMMAND_GUARD_RE.match(raw):
+        return False
+    return len(raw.split()) >= 7 and bool(_UNSURE_CONNECTOR_RE.search(raw))
+
+
+def _is_local_ai_backend(backend: Any) -> bool:
+    """Return True only for a real local model backend (never MockLLM, refusal, or remote API)."""
+    if backend is None:
+        return False
+    name = str(getattr(backend, "name", "") or "").strip().lower()
+    if name in {"mock", "local_only_refusal", "openai", "remote", ""}:
+        return False
+    if bool(getattr(backend, "is_local", False)):
+        return True
+    return name in {"ollama", "local", "llama.cpp", "llamacpp"}
+
+
+def _parse_ai_split_payload(raw_text: str) -> list[Any] | None:
+    text = (raw_text or "").strip()
+    if not text:
+        return None
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        parsed = json.loads(text)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+    if isinstance(parsed, dict) and isinstance(parsed.get("steps"), list):
+        return list(parsed["steps"])
+    if isinstance(parsed, list):
+        return list(parsed)
+    return None
+
+
+def _validate_ai_split_output(
+    proposed: Any,
+    *,
+    home: Path | None = None,
+    ctx: AssistantContext | None = None,
+) -> list[str] | None:
+    """Validate AI-proposed split clauses against KNOWN_CHAIN_ACTIONS.
+
+    Returns a list of 2..MAX_CHAIN_STEPS validated clauses, or None if ANY item
+    is malformed, contains an unknown action, or fails clause validation.
+    """
+    if isinstance(proposed, str):
+        proposed = _parse_ai_split_payload(proposed)
+    if not isinstance(proposed, list) or len(proposed) < 2:
+        return None
+
+    check_home = home if home is not None else Path.home()
+    check_ctx = ctx if ctx is not None else AssistantContext()
+    last_folder: Path | None = Path(check_ctx.focused_folder) if check_ctx.focused_folder else None
+    valid: list[str] = []
+
+    for idx, item in enumerate(proposed[:MAX_CHAIN_STEPS], start=1):
+        explicit_action: str | None = None
+        if isinstance(item, str):
+            clause = _strip_lead_in(item)
+        elif isinstance(item, dict):
+            raw_act = item.get("action")
+            if raw_act is not None:
+                explicit_action = str(raw_act).strip()
+                if explicit_action not in KNOWN_CHAIN_ACTIONS:
+                    return None
+            raw_clause = item.get("clause")
+            if not isinstance(raw_clause, str):
+                return None
+            clause = _strip_lead_in(raw_clause)
+        else:
+            return None
+
+        if not clause or len(clause) > 200 or not _looks_like_action_clause(clause):
+            return None
+        step, last_folder = _parse_single_step(
+            clause,
+            idx,
+            home=check_home,
+            ctx=check_ctx,
+            last_folder=last_folder,
+        )
+        if step.action not in KNOWN_CHAIN_ACTIONS:
+            return None
+        if explicit_action is not None and explicit_action != step.action and step.action != "chain_router_step":
+            return None
+        valid.append(clause)
+
+    return valid if len(valid) >= 2 else None
+
+
+def _run_with_timeout(fn: Callable[[], Any], timeout_s: float) -> tuple[bool, Any]:
+    """Run *fn* on a daemon thread and return (completed_in_time, result)."""
+    box: dict[str, Any] = {"done": False, "value": None}
+
+    def _target() -> None:
+        try:
+            box["value"] = fn()
+        except Exception:
+            box["value"] = None
+        finally:
+            box["done"] = True
+
+    t = threading.Thread(target=_target, daemon=True)
+    t.start()
+    t.join(max(0.05, float(timeout_s)))
+    if not box["done"]:
+        return False, None
+    return True, box["value"]
+
+
+def _invoke_local_ai_splitter(
+    raw: str,
+    *,
+    llm_splitter: Callable[[str], Any] | None = None,
+    ai_backend_factory: Callable[[], Any] | None = None,
+    timeout_s: float = DEFAULT_AI_SPLIT_TIMEOUT_S,
+) -> Any:
+    """Invoke either an injected splitter/backend stub or an available local model behind a timeout."""
+    if llm_splitter is not None:
+        ok, res = _run_with_timeout(lambda: llm_splitter(raw), timeout_s)
+        return res if ok else None
+
+    if os.environ.get("SIOS_CHAIN_AI_FALLBACK", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return None
+    if ai_backend_factory is None and os.environ.get("PYTEST_CURRENT_TEST"):
+        return None
+
+    def _call_backend() -> Any:
+        if ai_backend_factory is not None:
+            backend = ai_backend_factory()
+        else:
+            from sios.llm import select_backend
+
+            backend = select_backend()
+        if not _is_local_ai_backend(backend):
+            return None
+        resp = backend.complete(
+            [
+                {"role": "system", "content": _AI_SPLIT_SYSTEM_PROMPT},
+                {"role": "user", "content": raw},
+            ],
+            [],
+        )
+        return str(getattr(resp, "text", "") or "")
+
+    ok, res = _run_with_timeout(_call_backend, timeout_s)
+    return res if ok else None
+
+
 def split_chain_clauses(
     text: str,
     *,
-    llm_splitter: Callable[[str], list[str] | None] | None = None,
+    llm_splitter: Callable[[str], Any] | None = None,
+    ai_backend_factory: Callable[[], Any] | None = None,
+    enable_ai_fallback: bool = True,
+    ai_timeout_s: float = DEFAULT_AI_SPLIT_TIMEOUT_S,
+    home_dir: Path | str | None = None,
+    context: AssistantContext | dict[str, Any] | None = None,
 ) -> list[str]:
     """Deterministically split a multi-action sentence into ordered action clauses.
 
     Returns a list of length 1 when the input is a single command (never hijacks
-    single commands or splits 'and' inside names/titles).
+    single commands or splits 'and' inside names/titles). Only falls back to a
+    bounded local-AI split when deterministic parsing is unsure and a local model
+    is available, validating every step against KNOWN_CHAIN_ACTIONS.
     """
     raw = re.sub(r"\s+", " ", (text or "").strip())
     if not raw:
@@ -182,14 +371,18 @@ def split_chain_clauses(
     if len(cleaned) >= 2:
         return cleaned
 
-    if llm_splitter is not None and len(raw.split()) >= 8 and re.search(r"\b(?:and|then)\b|[,;]", raw, re.IGNORECASE):
-        try:
-            proposed = llm_splitter(raw) or []
-        except Exception:
-            proposed = []
-        valid = [_strip_lead_in(str(p)) for p in proposed if isinstance(p, str) and _looks_like_action_clause(str(p))]
-        if len(valid) >= 2:
-            return valid[:MAX_CHAIN_STEPS]
+    if enable_ai_fallback and _is_deterministic_unsure(raw):
+        proposed = _invoke_local_ai_splitter(
+            raw,
+            llm_splitter=llm_splitter,
+            ai_backend_factory=ai_backend_factory,
+            timeout_s=ai_timeout_s,
+        )
+        home = Path(home_dir).expanduser() if home_dir is not None else Path.home()
+        ctx = sanitize_context(context)
+        validated = _validate_ai_split_output(proposed, home=home, ctx=ctx)
+        if validated is not None:
+            return validated
 
     return [raw]
 
@@ -197,10 +390,24 @@ def split_chain_clauses(
 def is_multi_step_chain(
     text: str,
     *,
-    llm_splitter: Callable[[str], list[str] | None] | None = None,
+    llm_splitter: Callable[[str], Any] | None = None,
+    ai_backend_factory: Callable[[], Any] | None = None,
+    enable_ai_fallback: bool = True,
+    ai_timeout_s: float = DEFAULT_AI_SPLIT_TIMEOUT_S,
 ) -> bool:
     """Return True only when *text* cleanly parses into 2+ independent action steps."""
-    return len(split_chain_clauses(text, llm_splitter=llm_splitter)) >= 2
+    return (
+        len(
+            split_chain_clauses(
+                text,
+                llm_splitter=llm_splitter,
+                ai_backend_factory=ai_backend_factory,
+                enable_ai_fallback=enable_ai_fallback,
+                ai_timeout_s=ai_timeout_s,
+            )
+        )
+        >= 2
+    )
 
 
 @dataclass
@@ -486,10 +693,21 @@ def build_chain_plan(
     *,
     home_dir: Path | str | None = None,
     context: AssistantContext | dict[str, Any] | None = None,
-    llm_splitter: Callable[[str], list[str] | None] | None = None,
+    llm_splitter: Callable[[str], Any] | None = None,
+    ai_backend_factory: Callable[[], Any] | None = None,
+    enable_ai_fallback: bool = True,
+    ai_timeout_s: float = DEFAULT_AI_SPLIT_TIMEOUT_S,
 ) -> TaskChainPlan | None:
     """Build a strictly non-mutating TaskChainPlan if *text* has 2+ action steps."""
-    clauses = split_chain_clauses(text, llm_splitter=llm_splitter)
+    clauses = split_chain_clauses(
+        text,
+        llm_splitter=llm_splitter,
+        ai_backend_factory=ai_backend_factory,
+        enable_ai_fallback=enable_ai_fallback,
+        ai_timeout_s=ai_timeout_s,
+        home_dir=home_dir,
+        context=context,
+    )
     if len(clauses) < 2:
         return None
     home = Path(home_dir).expanduser() if home_dir is not None else Path.home()

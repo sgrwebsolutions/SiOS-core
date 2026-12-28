@@ -54,6 +54,7 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
         "borrow_power_enable",
         "task_chain_execute",
         "context_rename_execute",
+        "context_move_execute",
     }
 )
 
@@ -1037,6 +1038,24 @@ def execute_pending_proposal(
         return {
             "ok": bool(res.get("ok")),
             "intent": "context_rename_executed",
+            "tab": "files",
+            "reply": str(res.get("reply") or "Done."),
+            "data": {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), **res},
+        }
+
+    if action == "context_move_execute":
+        from sios.core.assistant_context import execute_context_move
+
+        pairs = list(proposal.meta.get("pairs") or [])
+        home_raw = proposal.meta.get("home_dir")
+        res = execute_context_move(
+            pairs,
+            base_dir=base,
+            home_dir=Path(str(home_raw)) if home_raw else None,
+        )
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "context_move_executed",
             "tab": "files",
             "reply": str(res.get("reply") or "Done."),
             "data": {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), **res},

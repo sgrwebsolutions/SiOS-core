@@ -4698,7 +4698,7 @@ def route_chat_message(
         if context is not None:
             from sios.core.assistant_context import resolve_context_request
 
-            ctx_res = resolve_context_request(raw, context, base_dir=base, confirm_fn=confirm_fn)
+            ctx_res = resolve_context_request(raw, context, base_dir=base, home_dir=home_dir, confirm_fn=confirm_fn)
             if ctx_res is not None:
                 res = _result(
                     str(ctx_res.get("reply") or ""),

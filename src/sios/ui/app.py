@@ -77,6 +77,57 @@ def scale_css_px(css: str, scale: float) -> str:
     return _re.sub(r"(-?\d+(?:\.\d+)?)px", _mul, css)
 
 
+def compute_manual_bar_layout(width: int) -> dict[str, Any]:
+    """Compute responsive layout for the Manual top bar (Upgrade 91 / ADR 0167).
+
+    Keeps the Talk|Hybrid|Manual switcher, back-to-chat button, and Ask SiOS orb
+    always visible; collapses lower-priority items into the More popover at
+    narrower widths so nothing overflows at 1280x800, 1024x768, or 800x600.
+    """
+    w = int(width or 1280)
+    if w >= 1160:
+        return {
+            "tier": "full",
+            "inline_items": ("files", "apps", "windows", "terminal", "search", "quick", "alerts", "settings"),
+            "overflow_items": (),
+            "show_more": False,
+            "margin_h": 24,
+            "top_spacing": 10,
+            "bar_spacing": 8,
+            "search_chars": 8,
+            "mini_width": 80,
+            "mini_height": 56,
+            "always_visible": ("ask_orb", "mode_switcher", "back_to_chat"),
+        }
+    if w >= 940:
+        return {
+            "tier": "compact",
+            "inline_items": ("files", "apps", "search"),
+            "overflow_items": ("windows", "terminal", "quick", "alerts", "settings"),
+            "show_more": True,
+            "margin_h": 12,
+            "top_spacing": 6,
+            "bar_spacing": 6,
+            "search_chars": 6,
+            "mini_width": 64,
+            "mini_height": 48,
+            "always_visible": ("ask_orb", "mode_switcher", "back_to_chat"),
+        }
+    return {
+        "tier": "narrow",
+        "inline_items": ("files",),
+        "overflow_items": ("search", "apps", "windows", "terminal", "quick", "alerts", "settings"),
+        "show_more": True,
+        "margin_h": 8,
+        "top_spacing": 4,
+        "bar_spacing": 4,
+        "search_chars": 0,
+        "mini_width": 56,
+        "mini_height": 44,
+        "always_visible": ("ask_orb", "mode_switcher", "back_to_chat"),
+    }
+
+
 BREATH_CSS = """
 window.sios-window {
   background: linear-gradient(135deg, #f7ece6 0%, #f1eef3 52%, #e6e9f4 100%);
@@ -179,6 +230,25 @@ button.sios-tile {
 
 button.sios-tile:hover {
   background: rgba(255, 255, 255, 0.90);
+}
+
+button.sios-tile-selected {
+  background: rgba(226, 236, 255, 0.92);
+  border: 2px solid rgba(98, 122, 224, 0.90);
+  box-shadow: 0 14px 32px rgba(84, 108, 210, 0.22);
+}
+
+.sios-selection-bar {
+  background: rgba(255, 255, 255, 0.84);
+  border: 1.5px solid rgba(154, 168, 232, 0.72);
+  border-radius: 22px;
+  padding: 6px 14px;
+  box-shadow: 0 8px 20px rgba(84, 92, 130, 0.12);
+}
+
+.sios-manual-more-popover {
+  padding: 8px;
+  min-width: 190px;
 }
 
 .sios-tile-label {
@@ -404,8 +474,8 @@ button.sios-hybrid-tile:hover {
   background: rgba(255, 255, 255, 0.84);
   border: 1.2px solid rgba(196, 202, 232, 0.72);
   border-radius: 22px;
-  padding: 4px 12px;
-  min-width: 150px;
+  padding: 4px 10px;
+  min-width: 84px;
   font-size: 14px;
   color: #2b2d38;
 }
@@ -526,6 +596,7 @@ class _BreathAppMixin:
         if self._fullscreen:
             win.fullscreen()
         win.connect("close-request", self._on_window_close)
+        win.connect("notify::default-width", lambda *_a: self.apply_manual_bar_layout())
         self.win = win
 
         overlay = self._Gtk.Overlay()
@@ -1615,6 +1686,8 @@ class _BreathAppMixin:
                 ".sios-rewind-title { color: #eef2ff; }"
                 ".sios-rewind-subtitle { color: #b8c2e0; }"
                 ".sios-rewind-time-badge { color: #9ab5ff; }"
+                "button.sios-tile-selected { background: rgba(54, 72, 118, 0.92); color: #ffffff; border: 2px solid rgba(138, 170, 255, 0.82); }"
+                ".sios-selection-bar, .sios-manual-more-popover { background: rgba(28, 34, 52, 0.95); color: #eef2ff; border-color: rgba(160, 180, 230, 0.35); }"
             )
             from sios.ui.command_overlay import COMMAND_OVERLAY_DARK_CSS
             parts.append(COMMAND_OVERLAY_DARK_CSS)
@@ -1629,6 +1702,8 @@ class _BreathAppMixin:
                     ".sios-rewind-event-row { background: rgba(50, 38, 28, 0.88); border-color: rgba(245, 194, 128, 0.26); }"
                     ".sios-rewind-event-selected, .sios-rewind-confirm-box { background: rgba(74, 54, 36, 0.92); border-color: rgba(245, 194, 128, 0.62); }"
                     ".sios-rewind-time-badge { color: #f6c98b; }"
+                    "button.sios-tile-selected { background: rgba(74, 54, 36, 0.94); border: 2px solid rgba(245, 194, 128, 0.80); }"
+                    ".sios-selection-bar, .sios-manual-more-popover { background: rgba(44, 34, 26, 0.95); border-color: rgba(245, 194, 128, 0.40); }"
                 )
             else:
                 parts.append(
@@ -1640,6 +1715,8 @@ class _BreathAppMixin:
                     ".sios-rewind-event-row { background: rgba(255, 250, 240, 0.86); border-color: rgba(206, 152, 82, 0.26); }"
                     ".sios-rewind-event-selected, .sios-rewind-confirm-box { background: rgba(252, 237, 210, 0.95); border-color: rgba(196, 136, 62, 0.65); }"
                     ".sios-rewind-time-badge { color: #9c5d1d; }"
+                    "button.sios-tile-selected { background: rgba(252, 234, 200, 0.96); border: 2px solid rgba(196, 136, 62, 0.82); }"
+                    ".sios-selection-bar, .sios-manual-more-popover { background: rgba(255, 248, 234, 0.96); border-color: rgba(206, 152, 82, 0.40); }"
                 )
         if high_contrast:
             parts.append(
@@ -1654,6 +1731,9 @@ class _BreathAppMixin:
                 "scrolledwindow.sios-settings-scroll scrollbar slider { background: #ffffff; }"
                 ".sios-rewind-header, .sios-rewind-scrubber-card, .sios-rewind-preview-card, .sios-rewind-event-row, .sios-rewind-event-selected, .sios-rewind-confirm-box { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
                 ".sios-rewind-title, .sios-rewind-subtitle, .sios-rewind-time-badge { color: #ffffff; }"
+                "button.sios-tile-selected { background: #ffffff; color: #000000; border: 3px solid #ffffff; }"
+                "button.sios-tile-selected label { color: #000000; }"
+                ".sios-selection-bar, .sios-manual-more-popover { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
             )
             from sios.ui.command_overlay import COMMAND_OVERLAY_HC_CSS
             parts.append(COMMAND_OVERLAY_HC_CSS)
@@ -1909,21 +1989,136 @@ class _BreathAppMixin:
             view = "files"
         focused = str(self._focused_folder_path) if getattr(self, "_focused_folder_path", None) else None
         selected = tuple(str(p) for p in getattr(self, "_selected_files", []) if p)
+        suppressed = int(getattr(self, "_suppressed_secret_selection_count", 0) or 0)
         return sanitize_context(
             AssistantContext(
                 mode=mode,
                 view=view,
                 focused_folder=focused,
                 selected_files=selected,
+                suppressed_secret_count=suppressed,
             )
         )
 
     def set_selected_files(self, paths: list[Path | str]) -> None:
-        self._selected_files = [Path(p) for p in paths if p]
+        from sios.core.assistant_context import MAX_SELECTED_FILES
+        from sios.security.guard import is_secret_path
+
+        safe: list[Path] = []
+        seen: set[str] = set()
+        suppressed = 0
+        for raw_p in paths:
+            if not raw_p:
+                continue
+            p = Path(raw_p)
+            key = str(p)
+            if key in seen:
+                continue
+            blocked, _ = is_secret_path(p)
+            if blocked:
+                suppressed += 1
+                continue
+            seen.add(key)
+            safe.append(p)
+            if len(safe) >= MAX_SELECTED_FILES:
+                break
+        self._selected_files = safe
+        self._suppressed_secret_selection_count = suppressed
+        self._sync_files_selection_ui()
         if self.is_command_overlay_open():
             from sios.core.assistant_context import context_badge_text
 
             self._cmd_overlay.ctx_badge.set_label(context_badge_text(self.get_assistant_context()))
+
+    def clear_selected_files(self) -> None:
+        self._file_select_anchor_idx = None
+        self.set_selected_files([])
+
+    def toggle_file_select_mode(self, enabled: bool | None = None) -> bool:
+        cur = bool(getattr(self, "_file_select_mode", False))
+        nxt = (not cur) if enabled is None else bool(enabled)
+        self._file_select_mode = nxt
+        if not nxt and not getattr(self, "_selected_files", []):
+            self._file_select_anchor_idx = None
+        self._sync_files_selection_ui()
+        return nxt
+
+    def handle_file_tile_click(
+        self,
+        idx: int,
+        path: Path,
+        *,
+        ctrl: bool = False,
+        shift: bool = False,
+        n_press: int = 1,
+    ) -> str:
+        from sios.security.guard import is_secret_path
+
+        if n_press >= 2:
+            self._open_file_in_manual(path)
+            return "open"
+        if shift:
+            items = list(getattr(self, "_current_folder_items", []))
+            anchor = getattr(self, "_file_select_anchor_idx", None)
+            if anchor is None or not (0 <= anchor < len(items)):
+                anchor = idx
+            lo, hi = (anchor, idx) if anchor <= idx else (idx, anchor)
+            selected_range = [p for p in items[lo : hi + 1] if not is_secret_path(p)[0]]
+            self._file_select_anchor_idx = anchor
+            self.set_selected_files(selected_range)
+            return "range_select"
+        if ctrl or bool(getattr(self, "_file_select_mode", False)):
+            if is_secret_path(path)[0]:
+                return "blocked_secret"
+            cur = [Path(p) for p in getattr(self, "_selected_files", [])]
+            key = str(path)
+            if any(str(p) == key for p in cur):
+                cur = [p for p in cur if str(p) != key]
+            else:
+                cur.append(path)
+            self._file_select_anchor_idx = idx
+            self.set_selected_files(cur)
+            return "toggle_select"
+        self._open_file_in_manual(path)
+        return "open"
+
+    def _sync_files_selection_ui(self) -> None:
+        sel_keys = {str(p) for p in getattr(self, "_selected_files", [])}
+        select_mode = bool(getattr(self, "_file_select_mode", False))
+        mode_btn = getattr(self, "_files_select_mode_btn", None)
+        if mode_btn is not None:
+            mode_btn.set_label("Done" if select_mode else "Select")
+            if select_mode:
+                mode_btn.add_css_class("sios-nav-active")
+            else:
+                mode_btn.remove_css_class("sios-nav-active")
+        bar = getattr(self, "_files_selection_bar", None)
+        lbl = getattr(self, "_files_selection_lbl", None)
+        clear_btn = getattr(self, "_files_selection_clear_btn", None)
+        ask_btn = getattr(self, "_files_selection_ask_btn", None)
+        count = len(sel_keys)
+        if bar is not None:
+            bar.set_visible(count > 0 or select_mode)
+        if lbl is not None:
+            lbl.set_label(f"{count} selected" if count > 0 else "Select files to ask SiOS")
+        if clear_btn is not None:
+            clear_btn.set_visible(count > 0)
+        if ask_btn is not None:
+            ask_btn.set_visible(count > 0)
+        self._syncing_file_checks = True
+        try:
+            for item_path, tile_btn, chk in getattr(self, "_file_tile_widgets", []):
+                is_sel = str(item_path) in sel_keys
+                if is_sel:
+                    tile_btn.add_css_class("sios-tile-selected")
+                else:
+                    tile_btn.remove_css_class("sios-tile-selected")
+                if chk is not None:
+                    chk.set_visible(select_mode or is_sel)
+                    if chk.get_active() != is_sel:
+                        chk.set_active(is_sel)
+        finally:
+            self._syncing_file_checks = False
 
     def open_command_overlay(self) -> None:
         ov = getattr(self, "_cmd_overlay", None)
@@ -2121,29 +2316,88 @@ class _BreathAppMixin:
         if self.stack is not None:
             self.stack.set_visible_child_name("rewind")
 
+    def apply_manual_bar_layout(self, width: int | None = None) -> dict[str, Any]:
+        """Apply responsive Manual top-bar layout for the current or given window width."""
+        w = int(width or 0)
+        if w <= 0:
+            win = getattr(self, "win", None)
+            if win is not None:
+                try:
+                    w = int(win.get_width() or 0)
+                except Exception:
+                    w = 0
+                if w <= 0 and hasattr(win, "get_default_size"):
+                    try:
+                        dw, _ = win.get_default_size()
+                        w = int(dw or 0)
+                    except Exception:
+                        w = 0
+        if w <= 0:
+            w = 1280
+        spec = compute_manual_bar_layout(w)
+        self._manual_bar_tier = spec["tier"]
+        top = getattr(self, "_manual_top_box", None)
+        bar = getattr(self, "_manual_bar", None)
+        inline_widgets = getattr(self, "_manual_bar_items", {})
+        more_btn = getattr(self, "_manual_more_btn", None)
+        more_entries = getattr(self, "_manual_more_entries", {})
+        mini_area = getattr(self, "_manual_mini_area", None)
+        if top is not None:
+            top.set_spacing(int(spec["top_spacing"]))
+            top.set_margin_start(int(spec["margin_h"]))
+            top.set_margin_end(int(spec["margin_h"]))
+        if bar is not None:
+            bar.set_spacing(int(spec["bar_spacing"]))
+        inline_set = set(spec["inline_items"])
+        overflow_set = set(spec["overflow_items"])
+        for key, widget in inline_widgets.items():
+            widget.set_visible(key in inline_set)
+            if key == "search" and key in inline_set and hasattr(widget, "set_width_chars"):
+                widget.set_width_chars(int(spec["search_chars"]))
+        if more_btn is not None:
+            more_btn.set_visible(bool(spec["show_more"]))
+        for key, widget in more_entries.items():
+            widget.set_visible(key in overflow_set)
+        if mini_area is not None and hasattr(mini_area, "set_content_width"):
+            mini_area.set_content_width(int(spec["mini_width"]))
+            mini_area.set_content_height(int(spec["mini_height"]))
+        for always_w in (
+            getattr(self, "_manual_ask_btn", None),
+            getattr(self, "_manual_mode_pill", None),
+            getattr(self, "_manual_mini_btn", None),
+        ):
+            if always_w is not None:
+                always_w.set_visible(True)
+        return spec
+
     def _build_manual_screen(self) -> Gtk.Widget:
         root = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=12)
 
-        # Breath evolved floating glass top bar + mini iridescent glass form to return to chat
+        # Breath evolved responsive floating glass top bar + mode switcher + back-to-chat orb
         top = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
         top.set_margin_top(14)
         top.set_margin_start(24)
         top.set_margin_end(24)
+        self._manual_top_box = top
 
         bar = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
         bar.add_css_class("sios-manual-topbar")
         bar.set_valign(self._Gtk.Align.CENTER)
+        self._manual_bar = bar
 
-        for lbl, cb in (
-            ("Files", lambda _b: self._populate_manual_folders()),
-            ("Apps", lambda _b: self._show_manual_apps()),
-            ("Windows", lambda _b: self._show_manual_windows()),
-            ("Terminal", lambda _b: self._launch_terminal()),
-        ):
+        nav_actions = (
+            ("files", "Files", lambda: self._populate_manual_folders()),
+            ("apps", "Apps", lambda: self._show_manual_apps()),
+            ("windows", "Windows", lambda: self._show_manual_windows()),
+            ("terminal", "Terminal", lambda: self._launch_terminal()),
+        )
+        inline_widgets: dict[str, Any] = {}
+        for key, lbl, cb in nav_actions:
             b = self._Gtk.Button(label=lbl)
             b.add_css_class("sios-subtle-pill")
-            b.connect("clicked", cb)
+            b.connect("clicked", lambda _b, fn=cb: fn())
             bar.append(b)
+            inline_widgets[key] = b
 
         search_entry = self._Gtk.Entry()
         search_entry.update_property([self._Gtk.AccessibleProperty.LABEL], ["Search apps, files, and settings"])
@@ -2154,25 +2408,63 @@ class _BreathAppMixin:
         search_entry.connect("activate", self._on_manual_search)
         self.manual_search_entry = search_entry
         bar.append(search_entry)
+        inline_widgets["search"] = search_entry
 
-        qs_btn = self._Gtk.Button(label="Quick")
-        qs_btn.set_tooltip_text("Quick Settings")
-        qs_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Quick Settings"])
-        qs_btn.add_css_class("sios-subtle-pill")
-        qs_btn.connect("clicked", lambda _b: self._toggle_quick_settings())
-        bar.append(qs_btn)
+        right_actions = (
+            ("quick", "Quick", "Quick Settings", lambda: self._toggle_quick_settings()),
+            ("alerts", "Alerts", "Notifications", lambda: self._toggle_notifications()),
+            ("settings", "Settings", "Settings", lambda: self._toggle_settings()),
+        )
+        for key, lbl, tip, cb in right_actions:
+            b = self._Gtk.Button(label=lbl)
+            b.set_tooltip_text(tip)
+            b.update_property([self._Gtk.AccessibleProperty.LABEL], [tip])
+            b.add_css_class("sios-subtle-pill")
+            b.connect("clicked", lambda _b, fn=cb: fn())
+            bar.append(b)
+            inline_widgets[key] = b
 
-        notif_btn = self._Gtk.Button(label="Alerts")
-        notif_btn.set_tooltip_text("Notifications")
-        notif_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Notifications"])
-        notif_btn.add_css_class("sios-subtle-pill")
-        notif_btn.connect("clicked", lambda _b: self._toggle_notifications())
-        bar.append(notif_btn)
+        # More popover for collapsed lower-priority items on narrower screens
+        more_popover = self._Gtk.Popover()
+        more_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=6)
+        more_box.add_css_class("sios-manual-more-popover")
+        more_entries: dict[str, Any] = {}
 
-        cfg_btn = self._Gtk.Button(label="Settings")
-        cfg_btn.add_css_class("sios-subtle-pill")
-        cfg_btn.connect("clicked", lambda _b: self._toggle_settings())
-        bar.append(cfg_btn)
+        pop_search = self._Gtk.Entry()
+        pop_search.set_placeholder_text("Search...")
+        pop_search.add_css_class("sios-manual-search")
+        pop_search.update_property([self._Gtk.AccessibleProperty.LABEL], ["Search apps, files, and settings"])
+
+        def _on_pop_search(entry: Any) -> None:
+            more_popover.popdown()
+            self._on_manual_search(entry)
+
+        pop_search.connect("activate", _on_pop_search)
+        more_box.append(pop_search)
+        more_entries["search"] = pop_search
+
+        for key, lbl, cb in (
+            ("apps", "Apps", lambda: self._show_manual_apps()),
+            ("windows", "Windows", lambda: self._show_manual_windows()),
+            ("terminal", "Terminal", lambda: self._launch_terminal()),
+            ("quick", "Quick Settings", lambda: self._toggle_quick_settings()),
+            ("alerts", "Alerts", lambda: self._toggle_notifications()),
+            ("settings", "Settings", lambda: self._toggle_settings()),
+        ):
+            mb = self._Gtk.Button(label=lbl)
+            mb.add_css_class("sios-subtle-pill")
+            mb.connect("clicked", lambda _b, fn=cb: (more_popover.popdown(), fn()))
+            more_box.append(mb)
+            more_entries[key] = mb
+
+        more_popover.set_child(more_box)
+        more_btn = self._Gtk.MenuButton(label="More")
+        more_btn.add_css_class("sios-subtle-pill")
+        more_btn.set_tooltip_text("More Manual tools")
+        more_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["More Manual tools"])
+        more_btn.set_popover(more_popover)
+        more_btn.set_visible(False)
+        bar.append(more_btn)
 
         ask_orb_btn = self._Gtk.Button(label="✦ Ask")
         ask_orb_btn.add_css_class("sios-cmd-orb-btn")
@@ -2183,16 +2475,29 @@ class _BreathAppMixin:
 
         bar.set_hexpand(True)
         top.append(bar)
-        top.append(self._build_mode_pill())
+        mode_pill = self._build_mode_pill()
+        top.append(mode_pill)
 
         mini_btn = self._Gtk.Button()
         mini_btn.set_has_frame(False)
         mini_btn.add_css_class("sios-pebble-btn")
         mini_btn.set_tooltip_text("Return to SiOS Chat")
-        mini_btn.set_child(self._make_lightform_area("mini", 88, 64, state_override="mini"))
+        mini_area = self._make_lightform_area("mini", 80, 56, state_override="mini")
+        mini_btn.set_child(mini_area)
         mini_btn.connect("clicked", lambda _b: self._select_interface_mode("talk"))
         mini_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Return to SiOS Chat"])
         top.append(mini_btn)
+
+        self._manual_bar_items = inline_widgets
+        self._manual_more_btn = more_btn
+        self._manual_more_popover = more_popover
+        self._manual_more_entries = more_entries
+        self._manual_ask_btn = ask_orb_btn
+        self._manual_mode_pill = mode_pill
+        self._manual_mini_btn = mini_btn
+        self._manual_mini_area = mini_area
+        bar.connect("map", lambda *_a: self.apply_manual_bar_layout())
+        self.apply_manual_bar_layout()
 
         root.append(top)
 
@@ -2608,7 +2913,37 @@ class _BreathAppMixin:
         title = self._Gtk.Label(label=label)
         title.add_css_class("sios-ready-title")
         hdr.append(title)
+        select_btn = self._Gtk.Button(label="Select")
+        select_btn.add_css_class("sios-subtle-pill")
+        select_btn.set_tooltip_text("Toggle multi-select mode (or Ctrl+click / Shift+click)")
+        select_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Toggle file selection mode"])
+        select_btn.connect("clicked", lambda _b: self.toggle_file_select_mode())
+        self._files_select_mode_btn = select_btn
+        hdr.append(select_btn)
         self.manual_body.append(hdr)
+
+        sel_bar = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
+        sel_bar.add_css_class("sios-selection-bar")
+        sel_bar.set_halign(self._Gtk.Align.CENTER)
+        sel_bar.set_visible(False)
+        sel_lbl = self._Gtk.Label(label="0 selected")
+        sel_lbl.add_css_class("sios-caption")
+        sel_bar.append(sel_lbl)
+        ask_sel_btn = self._Gtk.Button(label="✦ Ask SiOS")
+        ask_sel_btn.add_css_class("sios-subtle-pill")
+        ask_sel_btn.set_visible(False)
+        ask_sel_btn.connect("clicked", lambda _b: self.open_command_overlay())
+        sel_bar.append(ask_sel_btn)
+        clear_sel_btn = self._Gtk.Button(label="Clear")
+        clear_sel_btn.add_css_class("sios-subtle-pill")
+        clear_sel_btn.set_visible(False)
+        clear_sel_btn.connect("clicked", lambda _b: self.clear_selected_files())
+        sel_bar.append(clear_sel_btn)
+        self._files_selection_bar = sel_bar
+        self._files_selection_lbl = sel_lbl
+        self._files_selection_clear_btn = clear_sel_btn
+        self._files_selection_ask_btn = ask_sel_btn
+        self.manual_body.append(sel_bar)
 
         feedback = self._Gtk.Label(label="")
         feedback.add_css_class("sios-reply-box")
@@ -2619,12 +2954,21 @@ class _BreathAppMixin:
         self._manual_feedback_lbl = feedback
         self.manual_body.append(feedback)
 
+        from sios.security.guard import is_secret_path
+
         folder_dir = folder_override if folder_override is not None else _resolve_folder_dir(label)
         self._focused_folder_path = folder_dir
-        self._selected_files = []
+        self._file_select_mode = False
+        self._file_select_anchor_idx = None
+        self._file_tile_widgets = []
+        self._skip_next_file_click = False
         items: list[Path] = []
         if folder_dir.is_dir():
-            items = sorted([p for p in folder_dir.iterdir() if not p.name.startswith(".")])[:12]
+            items = sorted(
+                [p for p in folder_dir.iterdir() if not p.name.startswith(".") and not is_secret_path(p)[0]]
+            )[:12]
+        self._current_folder_items = list(items)
+        self.set_selected_files([])
 
         grid = self._Gtk.Grid()
         grid.set_row_spacing(20)
@@ -2640,9 +2984,32 @@ class _BreathAppMixin:
         for idx, item in enumerate(items):
             btn = self._Gtk.Button()
             btn.add_css_class("sios-tile")
-            inner = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
+            inner = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=6)
             inner.set_halign(self._Gtk.Align.CENTER)
             inner.set_valign(self._Gtk.Align.CENTER)
+
+            chk = self._Gtk.CheckButton()
+            chk.set_halign(self._Gtk.Align.END)
+            chk.set_visible(False)
+            chk.update_property([self._Gtk.AccessibleProperty.LABEL], [f"Select {item.name}"])
+
+            def _on_chk_toggled(cb: Any, i: int = idx, p: Path = item) -> None:
+                if getattr(self, "_syncing_file_checks", False):
+                    return
+                self._skip_next_file_click = True
+                cur = [Path(x) for x in getattr(self, "_selected_files", [])]
+                key = str(p)
+                if cb.get_active():
+                    if not any(str(x) == key for x in cur):
+                        cur.append(p)
+                else:
+                    cur = [x for x in cur if str(x) != key]
+                self._file_select_anchor_idx = i
+                self.set_selected_files(cur)
+
+            chk.connect("toggled", _on_chk_toggled)
+            inner.append(chk)
+
             inner.append(self._make_svg_picture(file_icon_path(item), 58))
             lbl = self._Gtk.Label(label=item.name)
             lbl.set_max_width_chars(16)
@@ -2656,13 +3023,37 @@ class _BreathAppMixin:
             lbl.add_css_class("sios-tile-label")
             inner.append(lbl)
             btn.set_child(inner)
-            btn.connect("clicked", lambda _b, p=item: self._open_file_in_manual(p))
+
+            def _on_tile_clicked(_b: Any, i: int = idx, p: Path = item) -> None:
+                if getattr(self, "_skip_next_file_click", False):
+                    self._skip_next_file_click = False
+                    return
+                self.handle_file_tile_click(i, p, n_press=1)
+
+            btn.connect("clicked", _on_tile_clicked)
             try:
-                dbl = self._Gtk.GestureClick.new()
-                dbl.connect("pressed", lambda _g, n_press, _x, _y, p=item: self._open_file_in_manual(p) if n_press == 2 else None)
-                btn.add_controller(dbl)
+                click_g = self._Gtk.GestureClick.new()
+
+                def _on_tile_pressed(g: Any, n_press: int, _x: float, _y: float, i: int = idx, p: Path = item) -> None:
+                    state = 0
+                    try:
+                        state = g.get_current_event_state()
+                    except Exception:
+                        state = 0
+                    ctrl_mod = bool(state & self._Gdk.ModifierType.CONTROL_MASK)
+                    shift_mod = bool(state & self._Gdk.ModifierType.SHIFT_MASK)
+                    if n_press == 2:
+                        self._skip_next_file_click = True
+                        self.handle_file_tile_click(i, p, n_press=2)
+                    elif ctrl_mod or shift_mod:
+                        self._skip_next_file_click = True
+                        self.handle_file_tile_click(i, p, ctrl=ctrl_mod, shift=shift_mod, n_press=1)
+
+                click_g.connect("pressed", _on_tile_pressed)
+                btn.add_controller(click_g)
             except Exception:
                 pass
+            self._file_tile_widgets.append((item, btn, chk))
             grid.attach(btn, idx % 3, idx // 3, 1, 1)
 
         self.manual_body.append(grid)
@@ -2679,7 +3070,7 @@ class _BreathAppMixin:
         if path.is_dir():
             self._open_folder(path.name, folder_override=path)
             return
-        self._selected_files = [path]
+        self.set_selected_files([path])
         now = time.monotonic()
         last_path, last_ts = getattr(self, "_last_manual_open", ("", 0.0))
         if str(path) == last_path and (now - last_ts) < 0.4:
@@ -3567,6 +3958,7 @@ class _BreathAppMixin:
         self._ctrl.enter_manual()
         self._populate_manual_folders()
         self._sync_ui()
+        self.apply_manual_bar_layout()
 
     def _on_window_close(self, _win: Any) -> bool:
         bridge = getattr(self, "_confirm_bridge", None)
@@ -4812,7 +5204,5 @@ def launch_breath_ui(
         def do_activate(self) -> None:
             self._do_activate()
 
-
     app = BreathApp()
     return int(app.run([]))
-

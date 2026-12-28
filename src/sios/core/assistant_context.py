@@ -40,8 +40,9 @@ _OPEN_THIS_RE = re.compile(
 _INSPECT_THIS_RE = re.compile(
     r"^(?:"
     r"what(?:'s|\s+is)\s+this(?:\s+file)?"
-    r"|(?:please\s+)?(?:inspect|describe|explain)\s+this(?:\s+file)?"
-    r"|(?:tell\s+me\s+about|info\s+(?:on|about))\s+this(?:\s+file)?"
+    r"|what\s+are\s+(?:these(?:\s+files)?|the\s+selected\s+files|them)"
+    r"|(?:please\s+)?(?:inspect|describe|explain)\s+(?:this(?:\s+file)?|these(?:\s+files)?|the\s+selected\s+files|them)"
+    r"|(?:tell\s+me\s+about|info\s+(?:on|about))\s+(?:this(?:\s+file)?|these(?:\s+files)?|the\s+selected\s+files|them)"
     r")[.!?]*$",
     re.IGNORECASE,
 )
@@ -49,6 +50,21 @@ _RENAME_THIS_RE = re.compile(
     r"^(?:please\s+)?rename\s+(?:these(?:\s+files)?|this(?:\s+file)?|selected(?:\s+files)?|them)\s+to\s+(.+?)[.!?]*$",
     re.IGNORECASE,
 )
+_MOVE_THIS_RE = re.compile(
+    r"^(?:please\s+)?move\s+(?:these(?:\s+files)?|this(?:\s+file)?|the\s+selected(?:\s+files)?|selected(?:\s+files)?|them)\s+(?:to|into)\s+(.+?)[.!?]*$",
+    re.IGNORECASE,
+)
+
+_MOVE_FOLDER_ALIASES: dict[str, str] = {
+    "documents": "Documents",
+    "docs": "Documents",
+    "downloads": "Downloads",
+    "desktop": "Desktop",
+    "pictures": "Pictures",
+    "photos": "Pictures",
+    "music": "Music",
+    "videos": "Videos",
+}
 
 
 @dataclass(frozen=True)
@@ -278,6 +294,176 @@ def execute_context_rename(
     }
 
 
+def _resolve_move_destination(
+    destination: str,
+    *,
+    home: Path,
+    focused_folder: str | None = None,
+) -> Path | None:
+    from sios.core.task_planner import _sanitize_project_name
+
+    raw = (destination or "").strip().strip("'\"").rstrip(".!?")
+    if not raw:
+        return None
+    low = raw.lower()
+    if low in _MOVE_FOLDER_ALIASES:
+        dst = home / _MOVE_FOLDER_ALIASES[low]
+    elif low.startswith(("~/", "/")):
+        dst = Path(raw).expanduser()
+    else:
+        parts = [p for p in raw.replace("\\", "/").split("/") if p]
+        if parts and parts[0].lower() in _MOVE_FOLDER_ALIASES:
+            dst = home / _MOVE_FOLDER_ALIASES[parts[0].lower()]
+            for sub in parts[1:]:
+                dst = dst / _sanitize_project_name(sub)
+        elif focused_folder and Path(focused_folder).is_dir():
+            dst = Path(focused_folder) / _sanitize_project_name(raw)
+        else:
+            dst = home / _sanitize_project_name(raw)
+    try:
+        dst.resolve().relative_to(home.resolve())
+    except ValueError:
+        return None
+    blocked, _ = is_secret_path(dst)
+    if blocked:
+        return None
+    return dst
+
+
+def plan_context_move(
+    selected_files: list[str] | tuple[str, ...],
+    destination: str,
+    *,
+    home_dir: Path | str | None = None,
+    focused_folder: str | None = None,
+) -> tuple[Path | None, list[dict[str, str]]]:
+    """Build a non-mutating move plan for selected files (secret paths dropped)."""
+    from sios.core.task_planner import _unique_destination
+
+    home = Path(home_dir).expanduser() if home_dir is not None else Path.home()
+    dst_dir = _resolve_move_destination(destination, home=home, focused_folder=focused_folder)
+    if dst_dir is None:
+        return None, []
+    pairs: list[dict[str, str]] = []
+    reserved: set[str] = set()
+    for raw_p in selected_files:
+        p = Path(raw_p)
+        blocked, _ = is_secret_path(p)
+        if blocked or not p.exists():
+            continue
+        target = _unique_destination(dst_dir, p.name)
+        n = 2
+        while str(target) in reserved:
+            target = dst_dir / f"{p.stem}-{n}{p.suffix}"
+            n += 1
+        b_dst, _ = is_secret_path(target)
+        if b_dst:
+            continue
+        reserved.add(str(target))
+        pairs.append({"from": str(p), "to": str(target)})
+    return dst_dir, pairs
+
+
+def execute_context_move(
+    pairs: list[dict[str, str]],
+    *,
+    base_dir: Path | str,
+    home_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Execute a confirmed batch move and record an undoable Action Journal entry."""
+    home = Path(home_dir).expanduser() if home_dir is not None else Path.home()
+    moves: list[dict[str, str]] = []
+    created_dirs: list[str] = []
+    try:
+        for pair in pairs:
+            src = Path(str(pair.get("from") or ""))
+            dst = Path(str(pair.get("to") or ""))
+            b1, w1 = is_secret_path(src)
+            b2, w2 = is_secret_path(dst)
+            if b1 or b2:
+                return {"ok": False, "reply": f"Refused: {w1 or w2}.", "moved": len(moves)}
+            try:
+                dst.resolve().relative_to(home.resolve())
+            except ValueError:
+                return {"ok": False, "reply": "Refused: destination is outside your home directory.", "moved": len(moves)}
+            if not src.exists():
+                return {"ok": False, "reply": f"Stopped: '{src.name}' no longer exists.", "moved": len(moves)}
+            if not dst.parent.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                created_dirs.append(str(dst.parent))
+            shutil.move(str(src), str(dst))
+            moves.append({"from": str(src), "to": str(dst)})
+    except OSError as exc:
+        for m in reversed(moves):
+            if Path(m["to"]).exists() and not Path(m["from"]).exists():
+                try:
+                    shutil.move(m["to"], m["from"])
+                except Exception:
+                    pass
+        return {"ok": False, "reply": f"Could not finish moving: {exc}", "moved": 0}
+
+    entry_id = ""
+    try:
+        from sios import journal
+
+        entry = journal.record(
+            "context_move",
+            f"Moved {len(moves)} file(s)",
+            {
+                "type": "move_back",
+                "moves": moves,
+                "created_dirs": created_dirs,
+                "message": f"Moved {len(moves)} file(s) back to their original location.",
+            },
+            request="context move",
+        )
+        entry_id = str(entry.get("id") or "")
+    except Exception:
+        pass
+
+    dest_name = Path(moves[0]["to"]).parent.name if moves else ""
+    return {
+        "ok": True,
+        "reply": f"Moved {len(moves)} item(s) to {dest_name}. Say 'undo' to move them back.",
+        "moved": len(moves),
+        "moves": moves,
+        "undo_available": True,
+        "journal_entry_id": entry_id,
+    }
+
+
+def _inspect_selected_files(paths: tuple[str, ...]) -> dict[str, Any]:
+    if len(paths) == 1:
+        return _inspect_file(paths[0])
+    summaries: list[str] = []
+    total_bytes = 0
+    for raw_p in paths[:8]:
+        p = Path(raw_p)
+        blocked, _ = is_secret_path(p)
+        if blocked:
+            continue
+        if not p.exists():
+            summaries.append(f"{p.name} (missing)")
+            continue
+        st = p.stat()
+        if p.is_dir():
+            summaries.append(f"{p.name} (folder)")
+        else:
+            total_bytes += st.st_size
+            kind = f"{p.suffix.lstrip('.').upper()} file" if p.suffix else "file"
+            summaries.append(f"{p.name} ({kind}, {_human_size(st.st_size)})")
+    if not summaries:
+        return {"ok": False, "reply": "None of the selected files could be inspected.", "intent": "context_inspect"}
+    extra = f", and {len(paths) - 8} more" if len(paths) > 8 else ""
+    reply = f"You have {len(paths)} selected items ({_human_size(total_bytes)} total): " + "; ".join(summaries) + extra + "."
+    return {
+        "ok": True,
+        "reply": reply,
+        "intent": "context_inspect",
+        "data": {"paths": list(paths), "count": len(paths), "total_bytes": total_bytes, "read_only": True},
+    }
+
+
 def _inspect_file(path_str: str) -> dict[str, Any]:
     p = Path(path_str)
     blocked, why = is_secret_path(p)
@@ -319,6 +505,7 @@ def resolve_context_request(
     context: AssistantContext | dict[str, Any] | None,
     *,
     base_dir: Path | str,
+    home_dir: Path | str | None = None,
     confirm_fn: Callable[[str], bool] | None = None,
 ) -> dict[str, Any] | None:
     """Resolve deictic file requests ('open this', 'what's this file?', 'rename these to ...').
@@ -385,7 +572,7 @@ def resolve_context_request(
                 "tab": "files",
                 "data": {"read_only": True, "mutated": False},
             }
-        out = _inspect_file(ctx.selected_files[0])
+        out = _inspect_selected_files(ctx.selected_files)
         out.setdefault("tab", "files")
         out.setdefault("data", {"read_only": True, "mutated": False})
         return out
@@ -437,6 +624,74 @@ def resolve_context_request(
             "ok": True,
             "reply": reply,
             "intent": "context_rename_preview",
+            "tab": "files",
+            "data": {"read_only": True, "mutated": False, "pairs": pairs, "pending_proposal": True},
+        }
+
+    m_mv = _MOVE_THIS_RE.match(cleaned)
+    if m_mv:
+        if not ctx.selected_files:
+            if ctx.suppressed_secret_count > 0:
+                return {
+                    "ok": False,
+                    "reply": "I can't move or access sensitive files from selection.",
+                    "intent": "context_move_blocked",
+                    "tab": "files",
+                    "data": {"read_only": True, "mutated": False, "blocked": True},
+                }
+            return {
+                "ok": False,
+                "reply": "No files are selected right now. Select one or more files in Files first.",
+                "intent": "context_move_empty",
+                "tab": "files",
+                "data": {"read_only": True, "mutated": False},
+            }
+        dest_tok = m_mv.group(1).strip()
+        dst_dir, pairs = plan_context_move(
+            ctx.selected_files,
+            dest_tok,
+            home_dir=home_dir,
+            focused_folder=ctx.focused_folder,
+        )
+        if dst_dir is None:
+            return {
+                "ok": False,
+                "reply": "Refused: destination must be a safe folder inside your home directory.",
+                "intent": "context_move_blocked",
+                "tab": "files",
+                "data": {"read_only": True, "mutated": False, "blocked": True},
+            }
+        if not pairs:
+            return {
+                "ok": False,
+                "reply": "None of the selected files are available to move.",
+                "intent": "context_move_empty",
+                "tab": "files",
+                "data": {"read_only": True, "mutated": False},
+            }
+        from sios.core.pending_confirm import set_pending_proposal
+
+        lines = [f"{i}. {Path(p['from']).name} -> {dst_dir.name}/{Path(p['to']).name}" for i, p in enumerate(pairs, start=1)]
+        set_pending_proposal(
+            base_dir,
+            action="context_move_execute",
+            target_id=f"move-{len(pairs)}",
+            summary=f"move {len(pairs)} selected file(s) to {dst_dir.name}",
+            meta={
+                "pairs": pairs,
+                "home_dir": str(home_dir) if home_dir is not None else "",
+            },
+        )
+        reply = (
+            f"Here's the move preview ({len(pairs)} item(s) to {dst_dir.name}, nothing changed yet):\n"
+            + "\n".join(lines[:8])
+            + ("\n…" if len(lines) > 8 else "")
+            + "\n\nSay 'yes' to move them, or 'no' to cancel."
+        )
+        return {
+            "ok": True,
+            "reply": reply,
+            "intent": "context_move_preview",
             "tab": "files",
             "data": {"read_only": True, "mutated": False, "pairs": pairs, "pending_proposal": True},
         }
