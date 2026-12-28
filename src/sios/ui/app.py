@@ -478,9 +478,24 @@ class _BreathAppMixin:
         self.helper_box.set_visible(False)
         overlay.add_overlay(self.helper_box)
 
-        # Real display scaling: enlarge the whole SiOS shell when the stored scale changes
+        # Floating top-right Timer / Reminder alert banner (never overlaps clock or glass form)
+        self.timer_alert_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=6)
+        self.timer_alert_box.add_css_class("sios-quick-drawer")
+        self.timer_alert_box.set_size_request(320, -1)
+        self.timer_alert_box.set_halign(self._Gtk.Align.END)
+        self.timer_alert_box.set_valign(self._Gtk.Align.START)
+        self.timer_alert_box.set_margin_top(24)
+        self.timer_alert_box.set_margin_end(28)
+        self.timer_alert_box.set_visible(False)
+        overlay.add_overlay(self.timer_alert_box)
+
+        # Unified human settings & display scaling (text size, dark mode, warm screen, high contrast, quiet mode, voice)
+        self._applied_settings_sig: tuple[Any, ...] | None = None
+        self._qs_status_msg: str = ""
+        self._on_demand_web_shell: Any = None
         self._apply_display_scale(force=True)
         self._GLib.timeout_add(1000, self._apply_display_scale)
+        self._GLib.timeout_add(1000, self._poll_timers_and_reminders)
 
         # Local struggle signal: repeated clicks that do nothing (insensitive or non-interactive spot)
         self._failed_clicks: list[tuple[float, float, float]] = []
@@ -1176,27 +1191,149 @@ class _BreathAppMixin:
         self._ctrl.finish_first_boot()
         self._sync_ui()
 
+    @staticmethod
+    def _build_theme_css_overlays(*, dark_mode: bool, warm_screen: bool, high_contrast: bool) -> str:
+        parts: list[str] = []
+        if dark_mode:
+            parts.append(
+                ".sios-window { background: linear-gradient(155deg, #141824 0%, #1c2233 55%, #161b29 100%); color: #eef2ff; }"
+                ".sios-prompt-entry { background: rgba(30, 36, 54, 0.92); color: #f4f6ff; border-color: rgba(160, 180, 230, 0.35); }"
+                ".sios-reply-card, .sios-helper-card, .sios-quick-drawer { background: rgba(26, 32, 48, 0.94); color: #eef2ff; border-color: rgba(160, 180, 230, 0.30); }"
+                ".sios-reply-label, .sios-helper-title, .sios-greeting, .sios-caption, label { color: #eef2ff; }"
+                ".sios-pill-btn, .sios-subtle-pill { background: rgba(44, 52, 76, 0.88); color: #eef2ff; border-color: rgba(160, 180, 230, 0.32); }"
+            )
+        if warm_screen:
+            if dark_mode:
+                parts.append(
+                    ".sios-window { background: linear-gradient(155deg, #1f1914 0%, #2b2118 55%, #231b14 100%); }"
+                    ".sios-reply-card, .sios-helper-card, .sios-quick-drawer { background: rgba(42, 32, 24, 0.95); border-color: rgba(245, 194, 128, 0.35); }"
+                )
+            else:
+                parts.append(
+                    ".sios-window { background: linear-gradient(155deg, #fdf5e6 0%, #f8ebd4 55%, #f5e5c8 100%); }"
+                    ".sios-reply-card, .sios-helper-card, .sios-quick-drawer { background: rgba(255, 248, 234, 0.95); border-color: rgba(206, 152, 82, 0.35); }"
+                )
+        if high_contrast:
+            parts.append(
+                ".sios-window { background: #000000; color: #ffffff; }"
+                ".sios-reply-card, .sios-helper-card, .sios-quick-drawer { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+                ".sios-reply-label, .sios-helper-title, .sios-greeting, .sios-caption, label { color: #ffffff; }"
+                ".sios-pill-btn, .sios-subtle-pill, .sios-pill-btn-accent { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+                ".sios-prompt-entry { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+            )
+        return "\n".join(parts)
+
     def _apply_display_scale(self, force: bool = False) -> bool:
-        """Scale the SiOS shell to the stored Quick Settings display scale (real, visible change)."""
+        """Apply unified human settings (text size/scale, dark mode, warm screen, high contrast, quiet mode, voice)."""
         try:
             from sios.config import load_config as _lc
+            from sios.core.human_settings import (
+                TEXT_SIZE_TO_SCALE,
+                VOICE_SPEED_TO_MULTIPLIER,
+                get_human_settings,
+            )
 
-            scale = float((_lc().get("quick_settings") or {}).get("display_scale", 1.0) or 1.0)
+            qs_scale = float((_lc().get("quick_settings") or {}).get("display_scale", 1.0) or 1.0)
+            hs = get_human_settings().get("settings") or {}
+            text_size = str(hs.get("text_size") or "normal")
+            hs_scale = float(TEXT_SIZE_TO_SCALE.get(text_size, 1.0))
+            scale = qs_scale if abs(qs_scale - 1.0) > 0.01 else hs_scale
+            if abs(hs_scale - 1.0) > 0.01 and abs(qs_scale - hs_scale) < 0.01:
+                scale = hs_scale
+            dark_mode = bool(hs.get("dark_mode", False))
+            warm_screen = bool(hs.get("warm_screen", False))
+            high_contrast = bool(hs.get("high_contrast", False))
+            quiet_mode = bool(hs.get("quiet_mode", False))
+            voice_muted = bool(hs.get("voice_muted", False))
+            voice_speed = str(hs.get("voice_speed") or "normal")
+            speed_mult = float(VOICE_SPEED_TO_MULTIPLIER.get(voice_speed, 1.0))
         except Exception:
             return True
-        if not force and abs(scale - self._applied_scale) < 0.001:
+
+        # Keep live non-visual runtime state synced immediately
+        if hasattr(self, "manual_shell") and self.manual_shell is not None:
+            self.manual_shell.notifications.dnd_enabled = quiet_mode
+        if hasattr(self, "_voice_cfg") and self._voice_cfg is not None:
+            self._voice_cfg.enabled = not voice_muted
+            self._voice_cfg.speed = speed_mult
+            if getattr(self, "_active_synth", None) is not None and hasattr(self._active_synth, "settings"):
+                self._active_synth.settings.enabled = self._voice_cfg.enabled
+                self._active_synth.settings.speed = self._voice_cfg.speed
+
+        sig = (round(scale, 3), dark_mode, warm_screen, high_contrast)
+        if not force and getattr(self, "_applied_settings_sig", None) == sig:
             return True
+        self._applied_settings_sig = sig
         self._applied_scale = scale
+
         from sios.ui.rewind_view import REWIND_CSS
+
         base_css = BREATH_CSS + "\n" + REWIND_CSS
         css = base_css if abs(scale - 1.0) < 0.001 else scale_css_px(base_css, scale)
+        overlay_css = self._build_theme_css_overlays(
+            dark_mode=dark_mode,
+            warm_screen=warm_screen,
+            high_contrast=high_contrast,
+        )
+        if overlay_css:
+            css = css + "\n" + overlay_css
         try:
             self._css_provider.load_from_data(css.encode("utf-8"))
             if os.environ.get("SIOS_UI_DEBUG"):
-                print(f"[sios-ui] display scale applied: {scale}", file=sys.stderr, flush=True)
+                print(f"[sios-ui] settings applied: scale={scale} dark={dark_mode} warm={warm_screen} hc={high_contrast}", file=sys.stderr, flush=True)
         except Exception as exc:
-            print(f"[sios-ui] display scale failed: {exc}", file=sys.stderr, flush=True)
+            print(f"[sios-ui] settings apply failed: {exc}", file=sys.stderr, flush=True)
         return True
+
+    def _poll_timers_and_reminders(self) -> bool:
+        """Check for due persisted timers/reminders and show visible (and spoken) alerts."""
+        try:
+            from sios.core.timers_reminders import check_due_items
+
+            due = check_due_items()
+        except Exception:
+            return True
+        if not due:
+            return True
+        for item in due:
+            self._show_timer_or_reminder_alert(item)
+        return True
+
+    def _show_timer_or_reminder_alert(self, item: dict[str, Any]) -> None:
+        kind = str(item.get("kind") or "timer")
+        label = str(item.get("label") or ("Timer" if kind == "timer" else "Reminder"))
+        if kind == "timer":
+            title = "Timer finished"
+            body = f'Your timer "{label}" is done.' if label.lower() != "timer" else "Your timer is done."
+        else:
+            title = "Reminder"
+            body = label
+
+        if hasattr(self, "manual_shell") and self.manual_shell is not None:
+            self.manual_shell.notifications.push(title, body, source="Timers & Reminders")
+            self._rebuild_notifications_drawer()
+
+        box = getattr(self, "timer_alert_box", None)
+        if box is not None:
+            self._clear_box(box)
+            hdr = self._Gtk.Label(label=title)
+            hdr.add_css_class("sios-helper-title")
+            hdr.set_halign(self._Gtk.Align.START)
+            box.append(hdr)
+            msg = self._Gtk.Label(label=body)
+            msg.set_halign(self._Gtk.Align.START)
+            msg.set_wrap(True)
+            box.append(msg)
+            dismiss_b = self._Gtk.Button(label="Dismiss")
+            dismiss_b.add_css_class("sios-pill-btn-accent")
+            dismiss_b.set_halign(self._Gtk.Align.END)
+            dismiss_b.connect("clicked", lambda _b: box.set_visible(False))
+            box.append(dismiss_b)
+            box.set_visible(True)
+
+        if getattr(self, "_voice_cfg", None) is not None and self._voice_cfg.enabled:
+            spoken = f"{title}. {body}"
+            threading.Thread(target=lambda: self._active_synth.speak(spoken), daemon=True).start()
 
     def _on_any_pointer_press(self, gesture: Any, _n: int, x: float, y: float) -> None:
         if self._ctrl.screen != UIScreen.MANUAL or self.win is None:
@@ -1435,15 +1572,22 @@ class _BreathAppMixin:
         hdr.set_halign(self._Gtk.Align.START)
         self.quick_settings_box.append(hdr)
 
+        def _run_qs(fn: Callable[[], dict[str, Any]], *, apply_scale: bool = False) -> None:
+            res = fn()
+            self._qs_status_msg = "" if res.get("ok") else str(res.get("message") or "That setting couldn't be changed.")
+            if apply_scale:
+                self._apply_display_scale(force=True)
+            self._rebuild_quick_settings_drawer()
+
         toggles = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
         wifi_b = self._Gtk.Button(label=f"Wi-Fi: {'On' if st.wifi_enabled else 'Off'}")
         wifi_b.add_css_class("sios-pill-btn")
-        wifi_b.connect("clicked", lambda _b: (qs.set_wifi(not st.wifi_enabled), self._rebuild_quick_settings_drawer()))
+        wifi_b.connect("clicked", lambda _b: _run_qs(lambda: qs.set_wifi(not st.wifi_enabled)))
         toggles.append(wifi_b)
 
         bt_b = self._Gtk.Button(label=f"Bluetooth: {'On' if st.bluetooth_enabled else 'Off'}")
         bt_b.add_css_class("sios-pill-btn")
-        bt_b.connect("clicked", lambda _b: (qs.set_bluetooth(not st.bluetooth_enabled), self._rebuild_quick_settings_drawer()))
+        bt_b.connect("clicked", lambda _b: _run_qs(lambda: qs.set_bluetooth(not st.bluetooth_enabled)))
         toggles.append(bt_b)
         self.quick_settings_box.append(toggles)
 
@@ -1452,11 +1596,11 @@ class _BreathAppMixin:
         for lbl, delta in (("-", -10), ("+", 10)):
             b = self._Gtk.Button(label=lbl)
             b.add_css_class("sios-pill-btn")
-            b.connect("clicked", lambda _b, d=delta: (qs.set_volume(st.volume_pct + d, muted=False), self._rebuild_quick_settings_drawer()))
+            b.connect("clicked", lambda _b, d=delta: _run_qs(lambda: qs.set_volume(st.volume_pct + d, muted=False)))
             sound_row.append(b)
         mute_b = self._Gtk.Button(label="Unmute" if st.muted else "Mute")
         mute_b.add_css_class("sios-pill-btn")
-        mute_b.connect("clicked", lambda _b: (qs.set_volume(st.volume_pct, muted=not st.muted), self._rebuild_quick_settings_drawer()))
+        mute_b.connect("clicked", lambda _b: _run_qs(lambda: qs.set_volume(st.volume_pct, muted=not st.muted)))
         sound_row.append(mute_b)
         self.quick_settings_box.append(sound_row)
 
@@ -1465,7 +1609,7 @@ class _BreathAppMixin:
         for lbl, delta in (("-", -10), ("+", 10)):
             b = self._Gtk.Button(label=lbl)
             b.add_css_class("sios-pill-btn")
-            b.connect("clicked", lambda _b, d=delta: (qs.set_brightness(st.brightness_pct + d), self._rebuild_quick_settings_drawer()))
+            b.connect("clicked", lambda _b, d=delta: _run_qs(lambda: qs.set_brightness(st.brightness_pct + d)))
             bright_row.append(b)
         self.quick_settings_box.append(bright_row)
 
@@ -1474,7 +1618,7 @@ class _BreathAppMixin:
         for sc in SUPPORTED_DISPLAY_SCALES:
             b = self._Gtk.Button(label=f"{int(round(sc * 100))}%")
             b.add_css_class("sios-nav-active" if abs(st.display_scale - sc) < 0.01 else "sios-pill-btn")
-            b.connect("clicked", lambda _b, val=sc: (qs.set_display_scale(val), self._rebuild_quick_settings_drawer()))
+            b.connect("clicked", lambda _b, val=sc: _run_qs(lambda: qs.set_display_scale(val), apply_scale=True))
             scale_row.append(b)
         self.quick_settings_box.append(scale_row)
 
@@ -1483,9 +1627,17 @@ class _BreathAppMixin:
         for lay in SUPPORTED_KEYBOARD_LAYOUTS:
             b = self._Gtk.Button(label=lay.upper())
             b.add_css_class("sios-nav-active" if st.keyboard_layout == lay else "sios-pill-btn")
-            b.connect("clicked", lambda _b, code=lay: (qs.set_keyboard_layout(code), self._rebuild_quick_settings_drawer()))
+            b.connect("clicked", lambda _b, code=lay: _run_qs(lambda: qs.set_keyboard_layout(code)))
             kbd_row.append(b)
         self.quick_settings_box.append(kbd_row)
+
+        status_msg = str(getattr(self, "_qs_status_msg", "") or "").strip()
+        if status_msg:
+            st_lbl = self._Gtk.Label(label=status_msg)
+            st_lbl.add_css_class("sios-badge-hint")
+            st_lbl.set_halign(self._Gtk.Align.START)
+            st_lbl.set_wrap(True)
+            self.quick_settings_box.append(st_lbl)
 
     def _build_notifications_drawer(self) -> Gtk.Box:
         box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=10)
@@ -1504,9 +1656,9 @@ class _BreathAppMixin:
         lbl = self._Gtk.Label(label="Notifications")
         lbl.add_css_class("sios-helper-title")
         top.append(lbl)
-        dnd_b = self._Gtk.Button(label=f"DND: {'On' if nc.dnd_enabled else 'Off'}")
+        dnd_b = self._Gtk.Button(label=f"Quiet mode: {'On' if nc.dnd_enabled else 'Off'}")
         dnd_b.add_css_class("sios-pill-btn")
-        dnd_b.connect("clicked", lambda _b: (setattr(nc, "dnd_enabled", not nc.dnd_enabled), self._rebuild_notifications_drawer()))
+        dnd_b.connect("clicked", lambda _b: (nc.set_dnd(not nc.dnd_enabled), self._apply_display_scale(force=True), self._rebuild_notifications_drawer()))
         top.append(dnd_b)
         clr_b = self._Gtk.Button(label="Clear")
         clr_b.add_css_class("sios-pill-btn")
@@ -1788,7 +1940,7 @@ class _BreathAppMixin:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _build_settings_drawer(self) -> Gtk.Box:
-        card = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=10)
+        card = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
         card.add_css_class("sios-helper-card")
 
         hdr = self._Gtk.Label(label="SiOS Settings")
@@ -1796,17 +1948,18 @@ class _BreathAppMixin:
         hdr.set_halign(self._Gtk.Align.START)
         card.append(hdr)
 
-        # Voice gender toggle
+        # Voice style toggle (plain human labels)
         row1 = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
         row1.append(self._Gtk.Label(label="Voice:"))
-        male_b = self._Gtk.Button(label="Male (M5)")
-        male_b.add_css_class("sios-pill-btn")
-        female_b = self._Gtk.Button(label="Female (F3/F5)")
-        female_b.add_css_class("sios-pill-btn")
+        male_b = self._Gtk.Button(label="Calm Male")
+        male_b.add_css_class("sios-nav-active" if self._voice_cfg.gender == "male" else "sios-pill-btn")
+        female_b = self._Gtk.Button(label="Warm Female")
+        female_b.add_css_class("sios-nav-active" if self._voice_cfg.gender == "female" else "sios-pill-btn")
 
         def _set_gender(g: str) -> None:
             self._voice_cfg.gender = g
             self._voice_cfg = save_voice_settings(self._voice_cfg)
+            self._rebuild_settings_drawer()
 
         male_b.connect("clicked", lambda _b: _set_gender("male"))
         female_b.connect("clicked", lambda _b: _set_gender("female"))
@@ -1814,15 +1967,25 @@ class _BreathAppMixin:
         row1.append(female_b)
         card.append(row1)
 
+        # Comfort settings (unified with human_settings & Quick Settings)
+        self._append_comfort_settings_rows(card)
+
         # Voice on/off + Helper on/off
         row2 = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
-        v_btn = self._Gtk.Button(label=f"Voice: {'On' if self._voice_cfg.enabled else 'Off'}")
+        v_btn = self._Gtk.Button(label=f"Voice replies: {'On' if self._voice_cfg.enabled else 'Off'}")
         v_btn.add_css_class("sios-pill-btn")
 
         def _toggle_voice(_b: Gtk.Button) -> None:
             self._voice_cfg.enabled = not self._voice_cfg.enabled
             self._voice_cfg = save_voice_settings(self._voice_cfg)
-            v_btn.set_label(f"Voice: {'On' if self._voice_cfg.enabled else 'Off'}")
+            try:
+                from sios.core.human_settings import sync_from_external
+
+                sync_from_external("voice_muted", not self._voice_cfg.enabled, source="settings_drawer")
+            except Exception:
+                pass
+            self._apply_display_scale(force=True)
+            v_btn.set_label(f"Voice replies: {'On' if self._voice_cfg.enabled else 'Off'}")
 
         v_btn.connect("clicked", _toggle_voice)
         row2.append(v_btn)
@@ -1880,22 +2043,22 @@ class _BreathAppMixin:
             card.append(prow)
         card.append(row2)
 
-        # Local AI Brain (Model Scout: active model, pin toggle, rollback)
+        # Local AI assistant (plain human labels)
         try:
             from sios.brain.manager import brain_status, pin_model, rollback_model, unpin_model
 
             bst = brain_status()
             brow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
-            blbl = self._Gtk.Label(label=f"Brain: {bst['active_model']}")
+            blbl = self._Gtk.Label(label=f"AI assistant: {bst['active_model']}")
             brow.append(blbl)
-            pin_btn = self._Gtk.Button(label="Unpin" if bst.get("pinned_model") else "Pin")
+            pin_btn = self._Gtk.Button(label="Unpin" if bst.get("pinned_model") else "Keep this AI")
             pin_btn.add_css_class("sios-pill-btn")
 
             def _toggle_pin(_b: Gtk.Button) -> None:
                 cur = brain_status()
                 if cur.get("pinned_model"):
                     unpin_model()
-                    pin_btn.set_label("Pin")
+                    pin_btn.set_label("Keep this AI")
                 else:
                     pin_model(cur["active_model"])
                     pin_btn.set_label("Unpin")
@@ -1903,12 +2066,12 @@ class _BreathAppMixin:
             pin_btn.connect("clicked", _toggle_pin)
             brow.append(pin_btn)
             if bst.get("previous_model"):
-                rb_btn = self._Gtk.Button(label="Rollback brain")
+                rb_btn = self._Gtk.Button(label="Switch back to previous AI")
                 rb_btn.add_css_class("sios-pill-btn")
 
                 def _do_rb(_b: Gtk.Button) -> None:
                     res = rollback_model()
-                    blbl.set_label(f"Brain: {res.get('active_model', bst['active_model'])}")
+                    blbl.set_label(f"AI assistant: {res.get('active_model', bst['active_model'])}")
 
                 rb_btn.connect("clicked", _do_rb)
                 brow.append(rb_btn)
@@ -1916,39 +2079,8 @@ class _BreathAppMixin:
         except Exception:
             pass
 
-        # Ants P2P network toggle (Off / Receive / Full) + 'What Ants sent' privacy ledger
-        try:
-            from sios.ants.ledger import PrivacyLedger
-            from sios.ants import settings as ants_settings
-
-            arow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
-            cur_lvl = ants_settings.get_level()
-            ants_btn = self._Gtk.Button(label=f"Ants: {cur_lvl.title()}")
-            ants_btn.add_css_class("sios-pill-btn")
-
-            def _cycle_ants(_b: Gtk.Button) -> None:
-                order = ["off", "receive", "full"]
-                cur = ants_settings.get_level()
-                nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "off"
-                ants_settings.set_level(nxt, confirm=True)
-                ants_btn.set_label(f"Ants: {nxt.title()}")
-
-            ants_btn.connect("clicked", _cycle_ants)
-            arow.append(ants_btn)
-
-            sent_btn = self._Gtk.Button(label="What Ants sent")
-            sent_btn.add_css_class("sios-pill-btn")
-
-            def _show_ants_sent(_b: Gtk.Button) -> None:
-                report = PrivacyLedger().format_human(limit=15)
-                self._ctrl.reply_text = report
-                self._sync_ui()
-
-            sent_btn.connect("clicked", _show_ants_sent)
-            arow.append(sent_btn)
-            card.append(arow)
-        except Exception:
-            pass
+        # Ants community sharing (explicit informed confirmation before enabling; Off is 1 click)
+        self._append_ants_settings_section(card)
 
         # Self-Improvement Loop controls (Pause/Resume, Ask first, Journal, Undo last)
         try:
@@ -2009,9 +2141,144 @@ class _BreathAppMixin:
 
         return card
 
+    def _append_comfort_settings_rows(self, card: Gtk.Box) -> None:
+        try:
+            from sios.core.human_settings import apply_human_setting, get_human_settings
+
+            hs = get_human_settings().get("settings") or {}
+        except Exception:
+            return
+
+        def _set_hs(k: str, v: Any) -> None:
+            apply_human_setting(key=k, value=v, source="settings_drawer")
+            self._apply_display_scale(force=True)
+            self._rebuild_settings_drawer()
+
+        size_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+        size_row.append(self._Gtk.Label(label="Text size:"))
+        cur_sz = str(hs.get("text_size") or "normal")
+        for val, lbl in (("normal", "Normal"), ("large", "Large"), ("extra_large", "Extra large")):
+            b = self._Gtk.Button(label=lbl)
+            b.add_css_class("sios-nav-active" if cur_sz == val else "sios-pill-btn")
+            b.connect("clicked", lambda _b, v=val: _set_hs("text_size", v))
+            size_row.append(b)
+        card.append(size_row)
+
+        vis_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+        for key, lbl in (
+            ("dark_mode", "Dark mode"),
+            ("warm_screen", "Warm screen"),
+            ("high_contrast", "High contrast"),
+            ("quiet_mode", "Quiet mode"),
+        ):
+            cur_v = bool(hs.get(key, False))
+            b = self._Gtk.Button(label=f"{lbl}: {'On' if cur_v else 'Off'}")
+            b.add_css_class("sios-nav-active" if cur_v else "sios-pill-btn")
+            b.connect("clicked", lambda _b, k=key, nv=not cur_v: _set_hs(k, nv))
+            vis_row.append(b)
+        card.append(vis_row)
+
+    def _append_ants_settings_section(self, card: Gtk.Box) -> None:
+        try:
+            from sios.ants import settings as ants_settings
+            from sios.ants.ledger import PrivacyLedger
+        except Exception:
+            return
+
+        cur_lvl = ants_settings.get_level()
+        arow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+        arow.append(self._Gtk.Label(label="Community fixes (Ants):"))
+
+        confirm_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=6)
+        confirm_box.set_visible(False)
+
+        mode_explanations = {
+            "receive": (
+                "Receive only downloads anonymous, verified fixes from the SiOS community. "
+                "Your PC does not upload or share anything."
+            ),
+            "full": (
+                "Full mode downloads verified fixes and shares scrubbed, anonymous fix recipes "
+                "(never your personal files, passwords, or identity)."
+            ),
+        }
+
+        def _prompt_ants_enable(target_lvl: str) -> None:
+            self._clear_box(confirm_box)
+            info = self._Gtk.Label(label=mode_explanations[target_lvl])
+            info.set_wrap(True)
+            info.set_halign(self._Gtk.Align.START)
+            confirm_box.append(info)
+            btn_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+            ok_b = self._Gtk.Button(label=f"Confirm & enable {target_lvl.title()}")
+            ok_b.add_css_class("sios-pill-btn-accent")
+
+            def _do_enable(_b: Gtk.Button, lvl: str = target_lvl) -> None:
+                ants_settings.set_level(lvl, confirm=True)
+                confirm_box.set_visible(False)
+                self._rebuild_settings_drawer()
+
+            ok_b.connect("clicked", _do_enable)
+            cancel_b = self._Gtk.Button(label="Cancel")
+            cancel_b.add_css_class("sios-pill-btn")
+            cancel_b.connect("clicked", lambda _b: confirm_box.set_visible(False))
+            btn_row.append(ok_b)
+            btn_row.append(cancel_b)
+            confirm_box.append(btn_row)
+            confirm_box.set_visible(True)
+
+        off_b = self._Gtk.Button(label="Off")
+        off_b.add_css_class("sios-nav-active" if cur_lvl == "off" else "sios-pill-btn")
+        off_b.connect("clicked", lambda _b: (ants_settings.set_level("off", confirm=True), self._rebuild_settings_drawer()))
+        arow.append(off_b)
+
+        for lvl, lbl in (("receive", "Receive only"), ("full", "Full sharing")):
+            b = self._Gtk.Button(label=lbl)
+            b.add_css_class("sios-nav-active" if cur_lvl == lvl else "sios-pill-btn")
+            b.connect("clicked", lambda _b, target=lvl: _prompt_ants_enable(target) if ants_settings.get_level() != target else None)
+            arow.append(b)
+
+        sent_btn = self._Gtk.Button(label="What Ants sent")
+        sent_btn.add_css_class("sios-pill-btn")
+
+        def _show_ants_sent(_b: Gtk.Button) -> None:
+            report = PrivacyLedger().format_human(limit=15)
+            self._set_reply_display(report, show_confirm=False)
+            self._sync_ui()
+
+        sent_btn.connect("clicked", _show_ants_sent)
+        arow.append(sent_btn)
+        card.append(arow)
+        card.append(confirm_box)
+
+    def _rebuild_settings_drawer(self) -> None:
+        box = getattr(self, "settings_box", None)
+        if box is None:
+            return
+        was_visible = box.get_visible()
+        parent = box.get_parent()
+        new_box = self._build_settings_drawer()
+        new_box.set_halign(self._Gtk.Align.END)
+        new_box.set_valign(self._Gtk.Align.END)
+        new_box.set_margin_end(28)
+        new_box.set_margin_bottom(78)
+        new_box.set_visible(was_visible)
+        if parent is not None and hasattr(parent, "remove_overlay") and hasattr(parent, "add_overlay"):
+            parent.remove_overlay(box)
+            parent.add_overlay(new_box)
+        self.settings_box = new_box
+
+    def _open_settings_drawer(self) -> None:
+        if self.settings_box is not None:
+            self._rebuild_settings_drawer()
+            self.settings_box.set_visible(True)
+
     def _toggle_settings(self) -> None:
         if self.settings_box is not None:
-            self.settings_box.set_visible(not self.settings_box.get_visible())
+            will_show = not self.settings_box.get_visible()
+            if will_show:
+                self._rebuild_settings_drawer()
+            self.settings_box.set_visible(will_show)
 
     def _launch_terminal(self) -> None:
         for term in ("foot", "x-terminal-emulator", "xterm"):
@@ -2032,6 +2299,13 @@ class _BreathAppMixin:
         bridge = getattr(self, "_confirm_bridge", None)
         if bridge is not None:
             bridge.cancel_all()
+        ws = getattr(self, "_on_demand_web_shell", None)
+        if ws is not None:
+            try:
+                ws.stop()
+            except Exception:
+                pass
+            self._on_demand_web_shell = None
         return False
 
     def _set_working_hint(self, text: str) -> None:
@@ -2084,6 +2358,21 @@ class _BreathAppMixin:
                 self.manual_reply_lbl.set_label(text)
             self.manual_reply_box.set_visible(bool(text))
 
+    def _ensure_on_demand_web_shell(self) -> Any | None:
+        ws = getattr(self, "_on_demand_web_shell", None)
+        if ws is not None and getattr(ws, "_server", None) is not None and getattr(ws, "port", 0):
+            return ws
+        try:
+            from sios.paths import sios_home as _sh
+            from sios.ui.web_shell import BreathWebShell
+
+            ws = BreathWebShell(host="127.0.0.1", port=0, base_dir=_sh())
+            ws.start()
+            self._on_demand_web_shell = ws
+            return ws
+        except Exception:
+            return None
+
     def _on_open_suggested_tab(self) -> None:
         tab = str(getattr(self, "_suggested_tab", "") or "").strip()
         if not tab:
@@ -2095,12 +2384,33 @@ class _BreathAppMixin:
             self._open_manual()
             self._show_manual_apps()
             return
+        if tab in ("comfort", "settings"):
+            self._open_settings_drawer()
+            return
+        if tab == "rewind":
+            self._open_rewind_screen()
+            return
+        ws = self._ensure_on_demand_web_shell()
+        if ws is None:
+            self._set_reply_display(
+                "I couldn't start the local Control Center right now — you can still ask me about it right here.",
+                show_confirm=False,
+            )
+            return
+        url = f"{ws.launch_url()}#{tab}"
+        opened = False
         try:
             import webbrowser
 
-            webbrowser.open(f"http://127.0.0.1:8787/#{tab}")
+            opened = bool(webbrowser.open(url))
         except Exception:
-            pass
+            opened = False
+        if not opened:
+            label = self._TAB_BUTTON_LABELS.get(tab, tab).replace("Open ", "")
+            self._set_reply_display(
+                f"I couldn't open a web browser for {label} right now. You can still ask me about {label} right here.",
+                show_confirm=False,
+            )
 
     def _on_confirm_button(self, approved: bool) -> None:
         bridge = getattr(self, "_confirm_bridge", None)
@@ -2446,6 +2756,8 @@ class _BreathAppMixin:
                 self._apply_interface_mode("talk", switch_screen=True)
             elif iface_mode:
                 self._apply_interface_mode(iface_mode, switch_screen=False)
+            # Apply any human settings changed by chat right away (before TTS so 'mute your voice' silences immediately)
+            self._apply_display_scale(force=True)
             # Preserve the user's current view (manual or hybrid) unless they asked to switch.
             self._set_reply_display(
                 reply,

@@ -104,10 +104,21 @@ class QuickSettingsState:
 class QuickSettingsBackend:
     """Manages quick settings with real Linux CLI hooks, config persistence & undo."""
 
-    def __init__(self, *, dry_run: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        dry_run: bool = False,
+        runner: Callable[[list[str]], tuple[int, str]] | None = None,
+    ) -> None:
         self.dry_run = dry_run
+        self._runner = runner
         cfg = load_config()
         self.state = QuickSettingsState.from_dict(cfg.get("quick_settings"))
+
+    def _exec(self, cmd: list[str]) -> tuple[int, str]:
+        if self._runner is not None:
+            return self._runner(cmd)
+        return _run_cmd(cmd)
 
     def _persist(self, action: str, description: str, undo_data: dict[str, Any]) -> str | None:
         update_config(quick_settings=self.state.to_dict())
@@ -138,31 +149,63 @@ class QuickSettingsBackend:
 
     def set_wifi(self, enabled: bool) -> dict[str, Any]:
         prev = self.state.wifi_enabled
-        self.state.wifi_enabled = bool(enabled)
-        if not enabled:
-            self.state.wifi_ssid = "Wi-Fi off"
+        target = bool(enabled)
         if not self.dry_run:
-            _run_cmd(["nmcli", "radio", "wifi", "on" if enabled else "off"])
+            rc, out = self._exec(["nmcli", "radio", "wifi", "on" if target else "off"])
+            if rc != 0:
+                msg = (
+                    "Wi-Fi couldn't be changed because NetworkManager (nmcli) isn't available."
+                    if rc == 127
+                    else f"Wi-Fi couldn't be turned {'on' if target else 'off'} ({out or 'no Wi-Fi radio responded'})."
+                )
+                return {
+                    "ok": False,
+                    "wifi_enabled": self.state.wifi_enabled,
+                    "error": out or "wifi_failed",
+                    "message": msg,
+                }
+        self.state.wifi_enabled = target
+        if not target:
+            self.state.wifi_ssid = "Wi-Fi off"
         jid = self._persist(
             "quick_setting_wifi",
-            f"Wi-Fi {'on' if enabled else 'off'}",
+            f"Wi-Fi {'on' if target else 'off'}",
             {"type": "quick_setting", "key": "wifi_enabled", "previous": prev},
         )
-        return {"ok": True, "wifi_enabled": self.state.wifi_enabled, "journal_id": jid}
+        return {
+            "ok": True,
+            "wifi_enabled": self.state.wifi_enabled,
+            "journal_id": jid,
+            "message": f"Wi-Fi is now {'on' if target else 'off'}.",
+        }
 
     def set_bluetooth(self, enabled: bool, device: str | None = None) -> dict[str, Any]:
         prev_en = self.state.bluetooth_enabled
         prev_dev = self.state.bluetooth_device
-        self.state.bluetooth_enabled = bool(enabled)
+        target = bool(enabled)
+        if not self.dry_run:
+            rc, out = self._exec(["bluetoothctl", "power", "on" if target else "off"])
+            if rc != 0:
+                msg = (
+                    "Bluetooth couldn't be changed because bluetoothctl isn't available."
+                    if rc == 127
+                    else f"Bluetooth couldn't be turned {'on' if target else 'off'} ({out or 'no Bluetooth adapter responded'})."
+                )
+                return {
+                    "ok": False,
+                    "bluetooth_enabled": self.state.bluetooth_enabled,
+                    "bluetooth_device": self.state.bluetooth_device,
+                    "error": out or "bluetooth_failed",
+                    "message": msg,
+                }
+        self.state.bluetooth_enabled = target
         if device is not None:
             self.state.bluetooth_device = device.strip()
-        elif not enabled:
+        elif not target:
             self.state.bluetooth_device = ""
-        if not self.dry_run:
-            _run_cmd(["bluetoothctl", "power", "on" if enabled else "off"])
         jid = self._persist(
             "quick_setting_bluetooth",
-            f"Bluetooth {'on' if enabled else 'off'}" + (f" ({self.state.bluetooth_device})" if self.state.bluetooth_device else ""),
+            f"Bluetooth {'on' if target else 'off'}" + (f" ({self.state.bluetooth_device})" if self.state.bluetooth_device else ""),
             {"type": "quick_setting", "key": "bluetooth_enabled", "previous": prev_en, "previous_device": prev_dev},
         )
         return {
@@ -170,65 +213,137 @@ class QuickSettingsBackend:
             "bluetooth_enabled": self.state.bluetooth_enabled,
             "bluetooth_device": self.state.bluetooth_device,
             "journal_id": jid,
+            "message": f"Bluetooth is now {'on' if target else 'off'}.",
         }
 
     def set_volume(self, pct: int, *, muted: bool | None = None) -> dict[str, Any]:
         prev_vol = self.state.volume_pct
         prev_muted = self.state.muted
-        self.state.volume_pct = max(0, min(100, int(pct)))
-        if muted is not None:
-            self.state.muted = bool(muted)
+        target_vol = max(0, min(100, int(pct)))
+        target_muted = prev_muted if muted is None else bool(muted)
         if not self.dry_run:
-            _run_cmd(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{self.state.volume_pct}%"])
-            if muted is not None:
-                _run_cmd(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if self.state.muted else "0"])
+            rc, out = self._exec(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{target_vol}%"])
+            use_pactl = False
+            if rc != 0:
+                rc, out = self._exec(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{target_vol}%"])
+                use_pactl = rc == 0
+            if rc == 0 and muted is not None:
+                if use_pactl:
+                    rc, out = self._exec(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if target_muted else "0"])
+                else:
+                    rc, out = self._exec(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if target_muted else "0"])
+            if rc != 0:
+                return {
+                    "ok": False,
+                    "volume_pct": self.state.volume_pct,
+                    "muted": self.state.muted,
+                    "error": out or "audio_failed",
+                    "message": "Sound couldn't be changed — no working audio control (wpctl or pactl) responded.",
+                }
+        self.state.volume_pct = target_vol
+        self.state.muted = target_muted
         jid = self._persist(
             "quick_setting_volume",
             f"Volume {self.state.volume_pct}%" + (" (muted)" if self.state.muted else ""),
             {"type": "quick_setting", "key": "volume_pct", "previous": prev_vol, "previous_muted": prev_muted},
         )
-        return {"ok": True, "volume_pct": self.state.volume_pct, "muted": self.state.muted, "journal_id": jid}
+        return {
+            "ok": True,
+            "volume_pct": self.state.volume_pct,
+            "muted": self.state.muted,
+            "journal_id": jid,
+            "message": "Sound muted." if self.state.muted else f"Volume set to {self.state.volume_pct}%.",
+        }
 
     def set_brightness(self, pct: int) -> dict[str, Any]:
         prev = self.state.brightness_pct
-        self.state.brightness_pct = max(10, min(100, int(pct)))
+        target = max(10, min(100, int(pct)))
         if not self.dry_run:
-            _run_cmd(["brightnessctl", "set", f"{self.state.brightness_pct}%"])
+            rc, out = self._exec(["brightnessctl", "set", f"{target}%"])
+            if rc != 0:
+                msg = (
+                    "Brightness couldn't be changed because brightnessctl isn't installed."
+                    if rc == 127
+                    else "Brightness couldn't be changed — no controllable screen backlight was found."
+                )
+                return {
+                    "ok": False,
+                    "brightness_pct": self.state.brightness_pct,
+                    "error": out or "brightness_failed",
+                    "message": msg,
+                }
+        self.state.brightness_pct = target
         jid = self._persist(
             "quick_setting_brightness",
             f"Brightness {self.state.brightness_pct}%",
             {"type": "quick_setting", "key": "brightness_pct", "previous": prev},
         )
-        return {"ok": True, "brightness_pct": self.state.brightness_pct, "journal_id": jid}
+        return {
+            "ok": True,
+            "brightness_pct": self.state.brightness_pct,
+            "journal_id": jid,
+            "message": f"Brightness set to {self.state.brightness_pct}%.",
+        }
 
     def set_display_scale(self, scale: float) -> dict[str, Any]:
         prev = self.state.display_scale
         # Snap to nearest supported scale
         snapped = min(SUPPORTED_DISPLAY_SCALES, key=lambda s: abs(s - float(scale)))
         self.state.display_scale = snapped
+        compositor_applied = False
         if not self.dry_run:
-            _run_cmd(["wlr-randr", "--output", "eDP-1", "--scale", str(snapped)])
+            rc, _ = self._exec(["wlr-randr", "--output", "eDP-1", "--scale", str(snapped)])
+            compositor_applied = rc == 0
         jid = self._persist(
             "quick_setting_display_scale",
             f"Display scale {int(round(snapped * 100))}%",
             {"type": "quick_setting", "key": "display_scale", "previous": prev},
         )
-        return {"ok": True, "display_scale": snapped, "journal_id": jid}
+        try:
+            from sios.core.human_settings import scale_to_text_size, sync_from_external
+
+            sync_from_external("text_size", scale_to_text_size(snapped), source="quick_settings")
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "display_scale": snapped,
+            "compositor_applied": compositor_applied,
+            "journal_id": jid,
+            "message": f"Display scale set to {int(round(snapped * 100))}%.",
+        }
 
     def set_keyboard_layout(self, layout: str) -> dict[str, Any]:
         code = (layout or "us").strip().lower()
         if code not in SUPPORTED_KEYBOARD_LAYOUTS:
             code = "us"
         prev = self.state.keyboard_layout
-        self.state.keyboard_layout = code
         if not self.dry_run:
-            _run_cmd(["setxkbmap", code])
+            rc, out = self._exec(["setxkbmap", code])
+            if rc != 0:
+                msg = (
+                    "Keyboard layout couldn't be changed because setxkbmap isn't available."
+                    if rc == 127
+                    else f"Keyboard layout couldn't be changed to {code.upper()} ({out or 'display server rejected it'})."
+                )
+                return {
+                    "ok": False,
+                    "keyboard_layout": self.state.keyboard_layout,
+                    "error": out or "keyboard_failed",
+                    "message": msg,
+                }
+        self.state.keyboard_layout = code
         jid = self._persist(
             "quick_setting_keyboard",
             f"Keyboard layout {code.upper()}",
             {"type": "quick_setting", "key": "keyboard_layout", "previous": prev},
         )
-        return {"ok": True, "keyboard_layout": code, "journal_id": jid}
+        return {
+            "ok": True,
+            "keyboard_layout": code,
+            "journal_id": jid,
+            "message": f"Keyboard layout set to {code.upper()}.",
+        }
 
     def set_default_browser(self, browser: str) -> dict[str, Any]:
         prev = self.state.default_browser
@@ -669,13 +784,29 @@ class NotificationItem:
 
 
 class NotificationCenter:
-    """In-memory notification history + Do-Not-Disturb toggle."""
+    """In-memory notification history + Do-Not-Disturb toggle synced with quiet_mode."""
 
     def __init__(self, *, max_items: int = 50) -> None:
         self.max_items = max_items
         self.dnd_enabled: bool = False
+        try:
+            from sios.core.human_settings import get_human_settings
+
+            self.dnd_enabled = bool(get_human_settings().get("settings", {}).get("quiet_mode", False))
+        except Exception:
+            self.dnd_enabled = False
         self._items: list[NotificationItem] = []
         self._seq: int = 0
+
+    def set_dnd(self, enabled: bool) -> bool:
+        self.dnd_enabled = bool(enabled)
+        try:
+            from sios.core.human_settings import sync_from_external
+
+            sync_from_external("quiet_mode", self.dnd_enabled, source="notifications")
+        except Exception:
+            pass
+        return self.dnd_enabled
 
     def push(self, title: str, body: str, *, source: str = "SiOS") -> NotificationItem:
         self._seq += 1

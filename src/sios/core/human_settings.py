@@ -362,9 +362,21 @@ def parse_human_setting_request(
         return {"action": "apply", "key": "quiet_mode", "value": not turn_off}
 
     # Voice muted
-    if re.search(r"\bunmute\s+(?:the\s+)?voice\b|\bturn\s+voice\s+on\b|\bvoice\s+(?:replies\s+)?on\b", low):
+    if re.search(
+        r"\bunmute\s+(?:the\s+|your\s+|my\s+|sios\s+)?voice\b"
+        r"|\bturn\s+(?:your\s+)?voice\s+(?:back\s+)?on\b"
+        r"|\bvoice\s+(?:replies\s+)?on\b"
+        r"|\bspeak\s+again\b",
+        low,
+    ):
         return {"action": "apply", "key": "voice_muted", "value": False}
-    if re.search(r"\bmute\s+(?:the\s+)?voice\b|\bturn\s+voice\s+off\b|\bvoice\s+(?:replies\s+)?off\b|\bstop\s+speaking\b", low):
+    if re.search(
+        r"\bmute\s+(?:the\s+|your\s+|my\s+|sios\s+)?voice\b"
+        r"|\bturn\s+(?:off\s+(?:your\s+)?voice|(?:your\s+)?voice\s+off)\b"
+        r"|\bvoice\s+(?:replies\s+)?off\b"
+        r"|\bstop\s+(?:speaking|talking)\b",
+        low,
+    ):
         return {"action": "apply", "key": "voice_muted", "value": True}
 
     # Voice speed
@@ -394,6 +406,73 @@ def parse_human_setting_request(
     return None
 
 
+TEXT_SIZE_TO_SCALE: dict[str, float] = {
+    "normal": 1.0,
+    "large": 1.25,
+    "extra_large": 1.5,
+}
+
+VOICE_SPEED_TO_MULTIPLIER: dict[str, float] = {
+    "slower": 0.85,
+    "normal": 1.0,
+    "faster": 1.2,
+}
+
+
+def scale_to_text_size(scale: float) -> str:
+    val = float(scale or 1.0)
+    if val >= 1.4:
+        return "extra_large"
+    if val >= 1.15:
+        return "large"
+    return "normal"
+
+
+def _sync_unified_stores(changes: dict[str, Any], base_dir: Path | str | None) -> None:
+    """Keep config.json (Quick Settings, VoiceSettings) and accessibility.json unified."""
+    root = _resolve_root(base_dir)
+    cfg_needs_sync = any(k in changes for k in ("text_size", "quiet_mode", "voice_muted", "voice_speed"))
+    if cfg_needs_sync:
+        cfg_path = root / "config.json"
+        cfg: dict[str, Any] = {}
+        if cfg_path.is_file():
+            try:
+                loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    cfg = loaded
+            except (OSError, ValueError, TypeError):
+                cfg = {}
+        if "text_size" in changes or "quiet_mode" in changes:
+            qs = dict(cfg.get("quick_settings") or {}) if isinstance(cfg.get("quick_settings"), dict) else {}
+            if "text_size" in changes:
+                qs["display_scale"] = TEXT_SIZE_TO_SCALE.get(str(changes["text_size"]), 1.0)
+            if "quiet_mode" in changes:
+                qs["dnd_enabled"] = bool(changes["quiet_mode"])
+            cfg["quick_settings"] = qs
+        if "voice_muted" in changes or "voice_speed" in changes:
+            vc = dict(cfg.get("voice") or {}) if isinstance(cfg.get("voice"), dict) else {}
+            if "voice_muted" in changes:
+                vc["enabled"] = not bool(changes["voice_muted"])
+            if "voice_speed" in changes:
+                vc["speed"] = VOICE_SPEED_TO_MULTIPLIER.get(str(changes["voice_speed"]), 1.0)
+            cfg["voice"] = vc
+        root.mkdir(parents=True, exist_ok=True)
+        write_atomic_json(cfg_path, cfg)
+
+    if "text_size" in changes or "high_contrast" in changes:
+        try:
+            from sios.accessibility.settings import load_settings as _load_acc, save_settings as _save_acc
+
+            acc = _load_acc(base_dir=root)
+            if "text_size" in changes:
+                acc["large_text"] = str(changes["text_size"]) != "normal"
+            if "high_contrast" in changes:
+                acc["high_contrast"] = bool(changes["high_contrast"])
+            _save_acc(acc, base_dir=root)
+        except Exception:
+            pass
+
+
 def _persist_change(
     changes: dict[str, Any],
     base_dir: Path | str | None,
@@ -407,10 +486,32 @@ def _persist_change(
         local["updated_at"] = datetime.now(timezone.utc).isoformat()
         local["source"] = source
         _write_private_json(_settings_path(base_dir), local)
+        _sync_unified_stores(local_keys, base_dir)
     if "interface_mode" in changes:
         set_interface_mode(str(changes["interface_mode"]), base_dir=base_dir, source=source)
     if "power_profile" in changes:
         set_tuning_profile(str(changes["power_profile"]), base_dir=base_dir, source=source)
+
+
+def sync_from_external(
+    key: str,
+    value: Any,
+    *,
+    base_dir: Path | str | None = None,
+    source: str = "ui",
+) -> dict[str, Any]:
+    """Update human_settings.json when Quick Settings / Settings drawer changes a unified value."""
+    norm_key, norm_val = validate_setting(key, value)
+    with HOME_LOCK:
+        if norm_key in LOCAL_DEFAULTS:
+            local = _read_local_settings(base_dir)
+            if local.get(norm_key) != norm_val:
+                local[norm_key] = norm_val
+                local["updated_at"] = datetime.now(timezone.utc).isoformat()
+                local["source"] = source
+                _write_private_json(_settings_path(base_dir), local)
+                _sync_unified_stores({norm_key: norm_val}, base_dir)
+        return _snapshot_all(base_dir)
 
 
 def apply_human_setting(

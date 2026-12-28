@@ -25,6 +25,8 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
         "app_goal_open",
         "offline_catchup_execute",
         "old_os_migration_execute",
+        "everyday_control_confirm",
+        "model_lifecycle_swap",
     }
 )
 
@@ -396,6 +398,41 @@ def execute_pending_proposal(
             "tab": "backup",
             "reply": msg,
             "data": {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        }
+
+    if action == "everyday_control_confirm":
+        from sios.core.everyday_controls import execute_confirmed_everyday_control
+
+        res = execute_confirmed_everyday_control(proposal.target_id, base_dir=base)
+        msg = strip_internal_ids(str(res.get("message") or "Done."))
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": f"everyday_control_{proposal.target_id}",
+            "tab": "",
+            "reply": msg,
+            "data": {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+        }
+
+    if action == "model_lifecycle_swap":
+        import os
+        from sios.core.model_lifecycle_transfer import execute_model_swap
+
+        prev_env = os.environ.get("SIOS_HOME")
+        os.environ["SIOS_HOME"] = str(base)
+        try:
+            res = execute_model_swap(proposal.target_id, confirm=True, sios_home=base)
+        finally:
+            if prev_env is None:
+                os.environ.pop("SIOS_HOME", None)
+            else:
+                os.environ["SIOS_HOME"] = prev_env
+        msg = strip_internal_ids(str(res.get("message") or "Model swap finished."))
+        return {
+            "ok": bool(res.get("ok")),
+            "intent": "model_lifecycle_swap_executed",
+            "tab": "models",
+            "reply": msg,
+            "data": {"read_only": not bool(res.get("executed")), "mutated": bool(res.get("executed")), **res},
         }
 
     return {

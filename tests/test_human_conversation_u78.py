@@ -197,8 +197,10 @@ class TestHumanConversationU78(unittest.TestCase):
 
         r_timer = route_chat_message("set a timer for 10 minutes", base_dir=self.home)
         self.assertTrue(r_timer.handled)
-        self.assertEqual(r_timer.intent, "focus_timer_start")
-        self.assertTrue(get_focus_status(base_dir=self.home).get("active"))
+        self.assertEqual(r_timer.intent, "timer_start")
+        from sios.core.timers_reminders import list_timers_and_reminders
+
+        self.assertEqual(list_timers_and_reminders(kind="timer", base_dir=self.home)["count"], 1)
 
         r_dark = route_chat_message("turn on dark mode", base_dir=self.home)
         self.assertTrue(r_dark.handled)

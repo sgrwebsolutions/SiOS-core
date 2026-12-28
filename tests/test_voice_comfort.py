@@ -342,8 +342,8 @@ class TestVoiceComfortStudio(unittest.TestCase):
 
             r2 = route_chat_message("make text bigger", base_dir=base)
             self.assertIsNotNone(r2)
-            self.assertEqual(r2.intent, "voice_comfort_preview")
-            self.assertFalse(r2.data["mutated"])
+            self.assertEqual(r2.intent, "human_setting_apply")
+            self.assertTrue(r2.data["mutated"])
 
             r3 = route_chat_message("enable reduced motion", base_dir=base)
             self.assertIsNotNone(r3)

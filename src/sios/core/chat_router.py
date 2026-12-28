@@ -1458,14 +1458,19 @@ def _route_human_settings_and_explainer(text: str, low: str, base_dir: Path) -> 
     # which is tested by _route_profiles_access, and avoid interface/workspace mode phrases)
     wants_setting = bool(
         re.search(
-            r"\bmake\s+(?:the\s+)?(?:text|font)\s+(?:bigger|larger|smaller)\b"
-            r"|\b(?:normal|extra\s+large)\s+(?:text|font)(?:\s+size)?\b"
-            r"|\bturn\s+(?:on|off)\s+(?:quiet\s+mode|warm\s+screen|night\s+mode|dark\s+mode|light\s+mode|high\s+contrast)\b"
-            r"|\b(?:quiet\s+mode|warm\s+screen|night\s+mode|dark\s+mode|light\s+mode|high\s+contrast)\s+(?:on|off)\b"
-            r"|\b(?:enable|disable|switch\s+to)\s+(?:dark|light)\s+mode\b"
+            r"\bmake\s+(?:the\s+)?(?:text|font|words|letters)\s+(?:bigger|larger|smaller)\b"
+            r"|\b(?:bigger|larger|smaller|normal|extra\s+large)\s+(?:text|font)(?:\s+size)?\b"
+            r"|\breset\s+(?:text|font)\s+size\b"
+            r"|\bturn\s+(?:on|off)\s+(?:quiet\s+mode|warm\s+screen|night\s+(?:mode|light|comfort)|dark\s+mode|light\s+mode|high\s+contrast)\b"
+            r"|\b(?:quiet\s+mode|warm\s+screen|night\s+(?:mode|light|comfort)|dark\s+mode|light\s+mode|high\s+contrast)\s+(?:on|off)\b"
+            r"|\b(?:enable|disable|switch\s+to)\s+(?:dark|light|quiet)\s+mode\b"
+            r"|^(?:dark|light)\s+mode$"
             r"|\bmake\s+(?:the\s+)?screen\s+(?:warmer|cooler)\b"
             r"|\bdo\s+not\s+disturb\b"
-            r"|\bspeak\s+(?:slower|faster)\b|\b(?:mute|unmute)\s+(?:the\s+)?voice\b"
+            r"|\bspeak\s+(?:slower|faster)\b"
+            r"|\b(?:mute|unmute)\s+(?:the\s+|your\s+|my\s+|sios\s+)?voice\b"
+            r"|\bturn\s+(?:off\s+(?:your\s+)?voice|(?:your\s+)?voice\s+(?:off|(?:back\s+)?on))\b"
+            r"|\b(?:stop\s+(?:speaking|talking)|speak\s+again)\b"
             r"|\bundo\s+(?:that|the\s+last|my\s+last)\s+setting\b"
             r"|\breset\s+display\s+(?:settings|defaults)\b",
             low,
@@ -1482,7 +1487,7 @@ def _route_human_settings_and_explainer(text: str, low: str, base_dir: Path) -> 
             return _result(
                 reply,
                 intent,
-                "health",
+                "comfort",
                 {
                     "read_only": False,
                     "mutated": bool(res.get("changed") or res.get("undone")),
@@ -2030,27 +2035,6 @@ def _route_focus_and_converter(text: str, low: str, base_dir: Path) -> ChatRoute
             {"read_only": True, "mutated": False, "focus": st},
         )
 
-    m_timer = re.search(
-        r"\b(?:set|start)\s+(?:a\s+)?timer\s+(?:for\s+)?(\d{1,3})\s*(?:min|mins|minute|minutes)\b",
-        low,
-    )
-    if m_timer:
-        from sios.core.focus_shield import start_focus_session
-
-        mins = max(5, min(240, int(m_timer.group(1))))
-        res = start_focus_session(minutes=mins, label="Timer", preset="quiet", base_dir=base_dir)
-        reply = (
-            f"Timer set for {mins} minutes. I'll keep distractions quiet and restore your settings when it finishes."
-            if res.get("ok")
-            else str(res.get("error") or "I couldn't start that timer.")
-        )
-        return _result(
-            reply,
-            "focus_timer_start",
-            "rewind",
-            {"read_only": False, "mutated": bool(res.get("ok")), "focus": res},
-        )
-
     focus_start_pat = (
         r"\bhelp\s+me\s+focus\b"
         r"|\bstart\s+(?:a\s+)?focus\s+(?:session|shield|mode)\s+for\s+\d+"
@@ -2527,20 +2511,6 @@ def _route_voice_comfort(text: str, low: str, base_dir: Path) -> ChatRouteResult
                 "brief": brief,
             },
         )
-    if re.search(r"\b(?:make\s+text\s+bigger|larger\s+text)\b", low):
-        from sios.core.voice_comfort import preview_comfort_update
-
-        prev = preview_comfort_update(changes={"text_scale": "large"}, sios_home=base_dir)
-        return _result(
-            str(prev.get("plain_summary") or "Preview ready to make text larger."),
-            "voice_comfort_preview",
-            "comfort",
-            {
-                "read_only": True,
-                "mutated": False,
-                "preview": prev,
-            },
-        )
     if re.search(r"\b(?:(?:enable|preview|turn\s+on)\s+reduced\s+motion|turn\s+off\s+animations)\b", low):
         from sios.core.voice_comfort import preview_comfort_update
 
@@ -2700,14 +2670,79 @@ def _route_model_lifecycle_transfer(text: str, low: str, base_dir: Path) -> Chat
                 {"read_only": False, "mutated": True, **data},
             )
         if "upgrade" in low or "update" in low:
+            import json as _json
+            from sios.core.pending_confirm import set_pending_proposal
+
             status = get_model_lifecycle_status(sios_home=base_dir)
             rec = status["recommendation"]
-            plan = plan_model_swap(str(rec["recommended_model"]), save=False, sios_home=base_dir)
+            target = str(rec["recommended_model"])
+            plan = plan_model_swap(target, save=False, sios_home=base_dir)
+
+            # Inspect current active model, pinned status, and offline/installed status for base_dir
+            active_model = ""
+            pinned_model = ""
+            installed_models: set[str] = set()
+            brain_path = base_dir / "brain_state.json"
+            if brain_path.is_file():
+                try:
+                    bst = _json.loads(brain_path.read_text(encoding="utf-8"))
+                    if isinstance(bst, dict):
+                        active_model = str(bst.get("active_model") or "")
+                        pinned_model = str(bst.get("pinned_model") or "")
+                        installed_models = set((bst.get("installed_models") or {}).keys())
+                except Exception:
+                    pass
+            mode = "connected"
+            cfg_path = base_dir / "config.json"
+            if cfg_path.is_file():
+                try:
+                    cfg = _json.loads(cfg_path.read_text(encoding="utf-8"))
+                    if isinstance(cfg, dict) and cfg.get("mode"):
+                        mode = str(cfg["mode"])
+                except Exception:
+                    pass
+
+            if active_model and active_model == target:
+                return _result(
+                    f"You're already running {active_model}, which is the best local AI fit for your PC right now. Nothing to update.",
+                    "model_lifecycle_plan",
+                    "models",
+                    {"read_only": True, "mutated": False, "already_best": True, **plan},
+                )
+            if pinned_model:
+                return _result(
+                    f"Your local AI is currently pinned to {pinned_model}. Unpin it in Settings if you'd like to switch to {target}.",
+                    "model_lifecycle_plan",
+                    "models",
+                    {"read_only": True, "mutated": False, "blocked_pinned": True, **plan},
+                )
+            if mode == "local" and target not in installed_models:
+                cur_note = f" Your current model ({active_model}) stays untouched." if active_model else ""
+                return _result(
+                    f"The best fit for your PC is {target} ({rec['tier_label']}), but your PC is offline and that model isn't downloaded locally yet. Connect to the internet and ask again.{cur_note}",
+                    "model_lifecycle_plan",
+                    "models",
+                    {"read_only": True, "mutated": False, "offline": True, **plan},
+                )
+
+            set_pending_proposal(
+                base_dir,
+                action="model_lifecycle_swap",
+                target_id=target,
+                summary=f"update local AI to {target}",
+                meta={"current_model": active_model, "target_model": target},
+            )
+            from_part = f" from {active_model}" if active_model else ""
+            reply = (
+                f"I can update your local AI{from_part} to {target} ({rec['tier_label']}). "
+                "Your personal knowledge and settings will be backed up, SHA-256 verified, and carried over automatically. "
+                "Would you like me to switch now? Say or click Yes or No."
+            )
             return _result(
-                str(plan.get("summary") or "Model swap plan ready."),
+                reply,
                 "model_lifecycle_plan",
                 "models",
-                {"read_only": True, "mutated": False, **plan},
+                {"read_only": True, "mutated": False, "proposed": True, **plan},
             )
         data = get_model_lifecycle_status(sios_home=base_dir)
         rec = data["recommendation"]
@@ -3510,6 +3545,198 @@ def _route_compound_orchestrator(text: str, low: str, base_dir: Path) -> ChatRou
     )
 
 
+
+def _route_timers_and_reminders(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route real persistent timers and reminders (Upgrade 80, ADR 0156)."""
+    from sios.core.timers_reminders import (
+        cancel_timer_or_reminder,
+        create_reminder,
+        create_timer,
+        list_timers_and_reminders,
+        parse_timer_or_reminder_request,
+    )
+
+    parsed = parse_timer_or_reminder_request(text)
+    if parsed is None:
+        return None
+
+    act = parsed["action"]
+    if act == "timer_create":
+        res = create_timer(
+            int(parsed["duration_seconds"]),
+            label=str(parsed.get("label") or "Timer"),
+            base_dir=base_dir,
+        )
+        return _result(
+            str(res.get("message") or "Timer set."),
+            "timer_start",
+            "",
+            {"read_only": False, "mutated": bool(res.get("ok")), "timer": res},
+        )
+
+    if act == "reminder_create":
+        res = create_reminder(
+            str(parsed["text"]),
+            float(parsed["fire_at"]),
+            base_dir=base_dir,
+        )
+        return _result(
+            str(res.get("message") or "Reminder set."),
+            "reminder_set",
+            "",
+            {"read_only": False, "mutated": bool(res.get("ok")), "reminder": res},
+        )
+
+    if act == "reminder_untimed":
+        from sios.core.quick_notes import add_note
+
+        task = str(parsed["text"])
+        res = add_note(task, tag="reminder", sios_home=base_dir)
+        reply = (
+            f'I saved "{task}" as a note since there wasn\'t a time. '
+            f'If you want an alert, say something like "remind me in 30 minutes to {task}" or "remind me at 5pm to {task}".'
+            if res.get("ok")
+            else str(res.get("error") or "I couldn't save that reminder.")
+        )
+        return _result(
+            reply,
+            "reminder_add",
+            "rewind",
+            {"read_only": False, "mutated": bool(res.get("ok")), "note": res, "untimed": True},
+        )
+
+    if act == "list":
+        kind = str(parsed.get("kind") or "")
+        res = list_timers_and_reminders(kind=kind or None, base_dir=base_dir)
+        items = res.get("items") or []
+        if items:
+            parts = []
+            for it in items[:6]:
+                if it.get("kind") == "timer":
+                    lbl = str(it.get("label") or "Timer")
+                    prefix = f"{lbl}: " if lbl.lower() != "timer" else ""
+                    parts.append(f"{prefix}{it['remaining_human']} left (at {it['fire_time_human']})")
+                else:
+                    parts.append(f'"{it["label"]}" at {it["fire_time_human"]}')
+            noun = "timer" if kind == "timer" else "reminder"
+            reply = f"You have {_plural(len(items), f'active {noun}')}: " + "; ".join(parts) + "."
+        else:
+            if kind == "reminder":
+                from sios.core.quick_notes import list_notes
+
+                notes = [n for n in (list_notes(sios_home=base_dir).get("notes") or []) if n.get("tag") == "reminder"]
+                if notes:
+                    snippets = "; ".join(str(n.get("text") or "")[:60] for n in notes[:3])
+                    reply = f"You have no timed reminders right now, and {_plural(len(notes), 'saved reminder note')}: {snippets}."
+                else:
+                    reply = "You don't have any active reminders right now."
+            else:
+                reply = "You don't have any active timers right now."
+        return _result(
+            reply,
+            f"{kind or 'timer'}_list",
+            "",
+            {"read_only": True, "mutated": False, "items": items},
+        )
+
+    if act == "cancel":
+        res = cancel_timer_or_reminder(
+            query=str(parsed.get("query") or ""),
+            kind=str(parsed.get("kind") or ""),
+            cancel_all=bool(parsed.get("cancel_all")),
+            base_dir=base_dir,
+        )
+        return _result(
+            str(res.get("message") or "Nothing to cancel."),
+            f"{parsed.get('kind') or 'timer'}_cancel",
+            "",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "cancel": res},
+        )
+
+    return None
+
+
+def _route_everyday_controls(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Route everyday PC controls (volume, brightness, Wi-Fi, screenshot, lock, sleep, restart, shutdown)."""
+    from sios.core.everyday_controls import (
+        adjust_brightness,
+        adjust_volume,
+        lock_screen,
+        parse_everyday_control_request,
+        set_wifi_state,
+        take_screenshot,
+    )
+    from sios.core.pending_confirm import set_pending_proposal
+
+    parsed = parse_everyday_control_request(text)
+    if parsed is None:
+        return None
+
+    kind = str(parsed["kind"])
+    if parsed.get("disruptive"):
+        tid = str(parsed["target_id"])
+        set_pending_proposal(
+            base_dir,
+            action="everyday_control_confirm",
+            target_id=tid,
+            summary=str(parsed["summary"]),
+            meta={"kind": kind},
+        )
+        return _result(
+            str(parsed["prompt"]),
+            f"everyday_control_{tid}_proposal",
+            "",
+            {"read_only": True, "mutated": False, "proposed": True, "target_id": tid},
+        )
+
+    if kind == "volume":
+        res = adjust_volume(action=str(parsed["action"]), pct=parsed.get("pct"), base_dir=base_dir)
+        return _result(
+            str(res.get("message") or "Volume updated."),
+            "everyday_control_volume",
+            "",
+            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+        )
+
+    if kind == "brightness":
+        res = adjust_brightness(action=str(parsed["action"]), pct=parsed.get("pct"), base_dir=base_dir)
+        return _result(
+            str(res.get("message") or "Brightness updated."),
+            "everyday_control_brightness",
+            "",
+            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+        )
+
+    if kind == "wifi":
+        res = set_wifi_state(bool(parsed["enabled"]), base_dir=base_dir)
+        return _result(
+            str(res.get("message") or "Wi-Fi updated."),
+            "everyday_control_wifi",
+            "",
+            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+        )
+
+    if kind == "screenshot":
+        res = take_screenshot(base_dir=base_dir)
+        return _result(
+            str(res.get("message") or "Screenshot taken."),
+            "everyday_control_screenshot",
+            "files" if res.get("ok") else "",
+            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+        )
+
+    if kind == "lock":
+        res = lock_screen()
+        return _result(
+            str(res.get("message") or "Screen locked."),
+            "everyday_control_lock",
+            "",
+            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+        )
+
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -3517,6 +3744,8 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_ants_and_network,
     _route_compound_orchestrator,
     _route_command_palette,
+    _route_timers_and_reminders,
+    _route_everyday_controls,
     _route_voice_comfort,
     _route_mode_bridge_assist,
     _route_open_anything,

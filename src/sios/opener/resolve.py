@@ -493,12 +493,56 @@ class Opener:
             return False
         return bool(self.confirm(question))
 
+    _APP_DISPLAY_NAMES: dict[str, str] = {
+        "steam": "Steam",
+        "gimp": "GIMP",
+        "vlc": "VLC",
+        "obs": "OBS Studio",
+        "obs-studio": "OBS Studio",
+        "vscode": "VS Code",
+        "code": "VS Code",
+        "firefox": "Firefox",
+        "firefox-esr": "Firefox",
+        "chromium": "Chromium",
+        "chrome": "Chrome",
+        "libreoffice": "LibreOffice",
+        "blender": "Blender",
+        "discord": "Discord",
+        "spotify": "Spotify",
+        "kdenlive": "Kdenlive",
+        "audacity": "Audacity",
+        "inkscape": "Inkscape",
+        "krita": "Krita",
+        "lutris": "Lutris",
+        "heroic": "Heroic",
+        "telegram": "Telegram",
+        "signal": "Signal",
+        "thunderbird": "Thunderbird",
+        "minecraft": "Minecraft",
+        "zoom": "Zoom",
+        "slack": "Slack",
+        "notion": "Notion",
+    }
+
+    @classmethod
+    def _display_app_name(cls, app: str) -> str:
+        raw = str(app or "").strip()
+        if not raw:
+            return "App"
+        low = raw.lower()
+        if low in cls._APP_DISPLAY_NAMES:
+            return cls._APP_DISPLAY_NAMES[low]
+        if raw.islower():
+            return raw.title()
+        return raw
+
     # ------------------------------------------------------------ replies
     def _success(self, t: Target, strategy: str, o: Outcome, tried: list[str], recipe_source: str = "", *, launch: bool = True) -> Result:
         name = t.name
+        app_display = self._display_app_name(t.app)
         undo = " Undo anytime." if o.packages or strategy == "wine" else ""
         if t.kind == "app" and strategy == "equivalent":
-            reply = f"{t.app.title()} isn't available for Linux, so I set up {o.how} instead.{undo}"
+            reply = f"{app_display} isn't available for Linux, so I set up {o.how} instead.{undo}"
         elif t.kind in {"windows_exe", "windows_msi"} and strategy == "equivalent":
             reply = f"{name} has a Linux version, so I used {o.how}.{undo}"
         elif strategy == "wine":
@@ -506,21 +550,21 @@ class Opener:
             reply = f"{verb} {name} using Windows compatibility (Wine).{undo}"
         elif strategy == "native_package" and o.packages:
             if not launch and t.kind == "app":
-                reply = f"Installed {t.app} ({o.how or o.packages[0]}).{undo}"
+                reply = f"Installed {app_display} ({o.how or o.packages[0]}).{undo}"
             else:
                 reply = f"Opened {name} with {o.how or o.packages[0]}, which I installed for you.{undo}"
         elif strategy == "flatpak":
             if not launch and t.kind == "app":
-                reply = f"Installed {t.app} via Flatpak ({o.how}).{undo}"
+                reply = f"Installed {app_display} via Flatpak ({o.how}).{undo}"
             else:
-                reply = f"Opened {t.app} via Flatpak ({o.how}).{undo}"
+                reply = f"Opened {app_display} via Flatpak ({o.how}).{undo}"
         elif o.how == "headless check":
             reply = f"Checked {name}: it opens fine ({o.reason}). There is no screen here to show it."
         elif t.kind == "app":
             if not launch:
-                reply = f"{t.app} is already installed and ready."
+                reply = f"{app_display} is already installed and ready."
             else:
-                reply = f"Opened {t.app}."
+                reply = f"Opened {app_display}."
         else:
             reply = f"Opened {name} with {o.how or 'the usual app'}."
         if recipe_source == "hive":
