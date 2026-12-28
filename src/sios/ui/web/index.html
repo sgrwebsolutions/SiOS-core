@@ -1080,6 +1080,22 @@ body.reduced-motion .glass-orb-img { animation: none; }
         <div id="cc-app-concierge-plan-box" hidden></div>
         <div id="cc-app-concierge-pins-box"></div>
       </div>
+
+      <div class="cc-section" id="cc-open-anything-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Open Anything Concierge (.exe, .dmg, .AppImage)</h3>
+          <span class="badge" id="cc-open-anything-tier">Ready</span>
+        </div>
+        <p class="cc-meta">Type any filename or path. SiOS checks the native Linux way first, plans Wine/Proton or safe extraction second, and always keeps a manual option.</p>
+        <form id="cc-open-anything-form" class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-open-anything-input" class="cc-input" type="text" placeholder="e.g. setup.exe, spotify.dmg, app.AppImage, report.pdf" aria-label="File or installer to plan" autocomplete="off">
+            <button type="submit" id="cc-open-anything-btn" class="glass-bar-submit">Plan how to open</button>
+          </div>
+        </form>
+        <div id="cc-open-anything-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        <div id="cc-open-anything-result" class="cc-list"><p class="cc-empty">Enter a filename or path and click Plan how to open.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="ants" aria-label="Ants and Power" hidden>

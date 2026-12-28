@@ -1409,6 +1409,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_voice_comfort_get(path)
             or self._handle_hardware_preflight_get(path)
             or self._handle_mode_bridge_get(path)
+            or self._handle_open_anything_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1730,6 +1731,30 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 )
             except ValueError as exc:
                 self._send_json(400, {"ok": False, "error": "invalid_hint_code", "message": str(exc)})
+                return True
+            self._send_json(200, res)
+            return True
+        return False
+
+    def _handle_open_anything_get(self, path: str) -> bool:
+        if path == "/api/open-anything/supported":
+            from sios.core.open_anything_concierge import list_supported_formats
+
+            self._send_json(200, list_supported_formats())
+            return True
+        return False
+
+    def _handle_open_anything_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/open-anything/plan":
+            from sios.core.open_anything_concierge import plan_open_anything
+
+            target = str(data.get("target") or "").strip()
+            res = plan_open_anything(target)
+            if res.get("blocked"):
+                self._send_json(403, res)
+                return True
+            if not res.get("ok"):
+                self._send_json(400, res)
                 return True
             self._send_json(200, res)
             return True
@@ -3172,6 +3197,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_perf_recovery_post(path, data)
             or self._handle_hive_explorer_post(path, data)
             or self._handle_mode_bridge_post(path, data)
+            or self._handle_open_anything_post(path, data)
             or self._handle_live_setup_post(path, data)
             or self._handle_task_planner_post(path, data)
             or self._handle_compat_post(path, data)

@@ -384,6 +384,29 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "open_anything",
+        "min_score": 2.2,
+        "strong_phrases": (
+            "open anything",
+            "open setup.exe",
+            "run setup.exe",
+            "how do i run this dmg",
+            "how do i open a dmg",
+            "how do i open this dmg",
+            "open my appimage",
+            "run my appimage",
+            "open this exe",
+            "open this dmg",
+            "open this msi",
+            "open this deb",
+            "plan how to open",
+        ),
+        "concept_groups": (
+            (1.6, frozenset({"dmg", "pkg", "msi", "appimage", "deb", "rpm", "flatpakref", "setup.exe"})),
+            (1.1, frozenset({"open", "run", "install", "launch", "extract", "file", "installer", "anything", "exe"})),
+        ),
+    },
+    {
         "id": "app_concierge",
         "min_score": 2.2,
         "strong_phrases": (

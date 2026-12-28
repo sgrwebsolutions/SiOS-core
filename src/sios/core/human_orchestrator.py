@@ -52,6 +52,15 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios mode status",
     },
     {
+        "id": "open_anything",
+        "label": "Universal Open Anything File & Installer Concierge",
+        "category": "apps",
+        "mode": "read_only",
+        "description": "Plans how to open .exe, .msi, .dmg, .AppImage, .deb, archives, documents, and media — native Linux first, compatibility layer second, manual option always.",
+        "example": "open setup.exe",
+        "cli_hint": "sios open-any setup.exe",
+    },
+    {
         "id": "hardware_preflight",
         "label": "Real-Hardware & Dual-Boot Pre-Flight Check",
         "category": "health",
@@ -340,6 +349,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "mode_bridge",
         re.compile(
             r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|switch\s+to\s+(?:talk|hybrid|manual)\s+mode|back\s+to\s+(?:talk\s+mode|breath)|leave\s+me\s+alone(?:\s+for\s+now)?|do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "open_anything",
+        re.compile(
+            r"(?:\b(?:open\s+anything|how\s+do\s+i\s+(?:run|open)\s+(?:this\s+|a\s+)?(?:dmg|exe|msi|appimage|deb|pkg)|open\s+(?:my\s+|this\s+)?(?:appimage|dmg|exe|msi|deb)|plan\s+how\s+to\s+open)\b|\b(?:open|run|launch|install|extract)\s+\S+\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|flatpakref)\b)",
             re.IGNORECASE,
         ),
     ),
@@ -801,6 +817,26 @@ def _run_readonly_capability(
             "summary": f"Current mode: {st['label']} ({st['mode']}) — {st['description']}",
             "data": st,
         }
+
+    if cap_id == "open_anything":
+        from sios.core.open_anything_concierge import list_supported_formats, plan_open_anything
+
+        m_file = re.search(
+            r"([A-Za-z0-9_./~-]+\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|flatpakref|zip|7z|tar\.gz|tgz|rar|pdf|docx|xlsx|pptx|mp4|mkv|iso))\b",
+            clause,
+            re.IGNORECASE,
+        )
+        if m_file:
+            data = plan_open_anything(m_file.group(1))
+        elif "dmg" in clause.lower():
+            data = plan_open_anything("file.dmg")
+        elif "appimage" in clause.lower():
+            data = plan_open_anything("app.AppImage")
+        elif "exe" in clause.lower():
+            data = plan_open_anything("setup.exe")
+        else:
+            data = list_supported_formats()
+        return str(data.get("plain_summary") or "Open Anything plan ready."), data
 
     if cap_id == "hardware_preflight":
         from sios.core.hardware_preflight import run_hardware_preflight

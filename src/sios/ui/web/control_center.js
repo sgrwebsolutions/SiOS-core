@@ -10778,5 +10778,86 @@
     return res;
   };
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // Lazy Universal Open Anything Concierge card (ADR 0140 — fetches ONLY on explicit submit)
+  const renderOpenAnythingPlan = (data) => {
+    const tierEl = $("cc-open-anything-tier");
+    const box = $("cc-open-anything-result");
+    if (!box || !data) return;
+    box.textContent = "";
+    const tier = String(data.recommended_tier || (data.blocked ? "blocked" : "manual"));
+    if (tierEl) {
+      const label = tier === "native" ? "Native Linux" : tier === "compatibility" ? "Compatibility" : tier === "extract_or_native" ? "Honest macOS" : tier === "blocked" ? "Blocked" : "Manual";
+      tierEl.textContent = label;
+      tierEl.className = "badge " + (tier === "native" ? "on" : "off");
+    }
+    const summaryCard = el("div", "cc-list-card");
+    const sHead = el("div", "cc-section-head");
+    sHead.appendChild(el("strong", "", String(data.format_label || data.filename || "File plan")));
+    if (data.detection_method) {
+      sHead.appendChild(el("span", "badge", String(data.detection_method)));
+    }
+    summaryCard.appendChild(sHead);
+    summaryCard.appendChild(el("p", "cc-meta", String(data.plain_summary || "")));
+    box.appendChild(summaryCard);
+
+    if (data.native_route && data.native_route.summary) {
+      const row = el("div", "cc-list-card");
+      const h = el("div", "cc-section-head");
+      h.appendChild(el("strong", "", "1. Native Linux route"));
+      h.appendChild(el("span", "badge " + (data.native_route.available ? "on" : "off"), data.native_route.available ? "Available" : "No direct match"));
+      row.appendChild(h);
+      row.appendChild(el("p", "cc-meta", String(data.native_route.summary)));
+      box.appendChild(row);
+    }
+    if (data.compat_route && data.compat_route.applicable && data.compat_route.summary) {
+      const row = el("div", "cc-list-card");
+      const h = el("div", "cc-section-head");
+      h.appendChild(el("strong", "", "2. Compatibility / extraction route"));
+      h.appendChild(el("span", "badge " + (data.compat_route.installed ? "on" : "off"), String(data.compat_route.layer || "On-demand")));
+      row.appendChild(h);
+      row.appendChild(el("p", "cc-meta", String(data.compat_route.summary)));
+      if (data.compat_route.honest_note) {
+        row.appendChild(el("p", "cc-meta", String(data.compat_route.honest_note)));
+      }
+      box.appendChild(row);
+    }
+    if (data.manual_option) {
+      const row = el("div", "cc-list-card");
+      row.appendChild(el("strong", "", "3. Manual option"));
+      row.appendChild(el("p", "cc-meta", String(data.manual_option)));
+      box.appendChild(row);
+    }
+  };
+
+  const planOpenAnythingTarget = async (target) => {
+    const inp = $("cc-open-anything-input");
+    const clean = String(target !== undefined ? target : (inp ? inp.value : "")).trim();
+    if (!clean) {
+      showStatus("cc-open-anything-status", "Enter a filename or path first (for example setup.exe or spotify.dmg).", true);
+      return null;
+    }
+    showStatus("cc-open-anything-status", "Planning the safest way to open " + clean + "...", false);
+    try {
+      const data = await fetchJson("/api/open-anything/plan", {
+        method: "POST",
+        body: JSON.stringify({ target: clean }),
+      });
+      renderOpenAnythingPlan(data);
+      showStatus("cc-open-anything-status", String((data && data.plain_summary) || "Plan ready."), false);
+      return data;
+    } catch (err) {
+      showStatus("cc-open-anything-status", "Could not plan file: " + String((err && err.message) || err), true);
+      return null;
+    }
+  };
+
+  const openAnyForm = $("cc-open-anything-form");
+  if (openAnyForm) {
+    openAnyForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      planOpenAnythingTarget();
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

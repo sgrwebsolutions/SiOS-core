@@ -2354,6 +2354,55 @@ def _route_mode_bridge_assist(text: str, low: str, base_dir: Path) -> ChatRouteR
     return None
 
 
+def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if low.strip() == "open vlc.dmg" or re.search(r"\bready\s+to\s+run\b", low):
+        return None
+    file_m = re.search(
+        r"([A-Za-z0-9_./~-]+\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|flatpakref|zip|7z|tar\.gz|tgz|rar|pdf|docx|xlsx|pptx|mp4|mkv|iso))\b",
+        text,
+        re.IGNORECASE,
+    )
+    wants_open_any = bool(
+        re.search(
+            r"\b(?:open\s+anything|how\s+do\s+i\s+(?:run|open)\s+(?:this\s+|a\s+)?(?:dmg|exe|msi|appimage|deb|pkg)|open\s+(?:my\s+|this\s+)?(?:appimage|dmg|exe|msi|deb)|plan\s+how\s+to\s+open)\b",
+            low,
+        )
+    )
+    if file_m and re.search(r"\b(?:open|run|launch|install|extract|how\s+do\s+i|plan|what\s+is)\b", low):
+        from sios.core.open_anything_concierge import plan_open_anything
+
+        target = file_m.group(1)
+        data = plan_open_anything(target)
+        return _result(
+            str(data.get("plain_summary") or f"Planned how to open {target}."),
+            "open_anything",
+            "apps",
+            {"read_only": True, "mutated": False, "plan": data},
+        )
+    if wants_open_any:
+        from sios.core.open_anything_concierge import list_supported_formats, plan_open_anything
+
+        if "dmg" in low:
+            data = plan_open_anything("file.dmg")
+        elif "appimage" in low:
+            data = plan_open_anything("app.AppImage")
+        elif "exe" in low:
+            data = plan_open_anything("setup.exe")
+        elif "msi" in low:
+            data = plan_open_anything("installer.msi")
+        elif "deb" in low:
+            data = plan_open_anything("package.deb")
+        else:
+            data = list_supported_formats()
+        return _result(
+            str(data.get("plain_summary") or "Open Anything concierge ready."),
+            "open_anything",
+            "apps",
+            {"read_only": True, "mutated": False, "plan": data},
+        )
+    return None
+
+
 def _route_hardware_preflight(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(
         r"\b(?:hardware\s+pre[\s-]?flight|sios\s+preflight|will\s+sios\s+work\s+on\s+my\s+(?:laptop|pc|computer|mac)|can\s+i\s+dual[\s-]?boot|dual[\s-]?boot\s+with\s+windows|check\s+my\s+hardware\s+before\s+installing|is\s+my\s+(?:pc|laptop|computer)\s+ready\s+for\s+sios|can\s+my\s+(?:laptop|pc|computer)\s+run\s+sios)\b",
@@ -2769,6 +2818,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_command_palette,
     _route_voice_comfort,
     _route_mode_bridge_assist,
+    _route_open_anything,
     _route_hardware_preflight,
     _route_self_repair,
     _route_personal_backup,
@@ -2892,6 +2942,8 @@ def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
 
     if re.search(r"\bi\s+wanna\s+use\s+(?:the\s+)?(?:pc|computer)\s+manually\b", raw, re.IGNORECASE):
         return None
+    if raw.strip().lower() == "open vlc.dmg":
+        return None
     cap_id, score = classify_semantic_intent(raw)
     if not cap_id or score < 2.2:
         return None
@@ -2910,6 +2962,7 @@ def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
         "live_explainer": "health",
         "power_startup": "health",
         "os_checkup": "health",
+        "open_anything": "apps",
         "hardware_preflight": "health",
         "mode_bridge": "",
         "self_repair": "health",

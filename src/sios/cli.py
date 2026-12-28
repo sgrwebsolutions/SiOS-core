@@ -2316,6 +2316,41 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_open_any(args: argparse.Namespace) -> int:
+    from sios.core.open_anything_concierge import list_supported_formats, plan_open_anything
+
+    target = str(getattr(args, "target", "") or "").strip()
+    as_json = bool(getattr(args, "json", False))
+    if not target or bool(getattr(args, "supported", False)):
+        res = list_supported_formats()
+        if as_json:
+            _print(json.dumps(res, indent=2))
+            return 0
+        _print(str(res.get("plain_summary") or ""))
+        for cat in res.get("categories") or []:
+            exts = ", ".join(cat.get("extensions") or [])
+            _print(f"  - {cat.get('label')} ({exts}): {cat.get('strategy')}")
+        return 0
+
+    res = plan_open_anything(target)
+    if as_json:
+        _print(json.dumps(res, indent=2))
+        return 1 if res.get("blocked") else 0
+    _print(str(res.get("plain_summary") or ""))
+    if res.get("blocked"):
+        return 1
+    _print(f"Format: {res.get('format_label')} | Recommended: {res.get('recommended_tier')}")
+    nat = res.get("native_route") or {}
+    if nat.get("summary"):
+        _print(f"  [Native] {nat['summary']}")
+    comp = res.get("compat_route") or {}
+    if comp.get("applicable") and comp.get("summary"):
+        _print(f"  [Compatibility] {comp['summary']}")
+    if res.get("manual_option"):
+        _print(f"  [Manual] {res['manual_option']}")
+    return 0
+
+
 def cmd_changes(args: argparse.Namespace) -> int:
     from sios.journal import format_recent
 
@@ -3137,6 +3172,24 @@ def cmd_brain(args: argparse.Namespace) -> int:
     return 0
 
 
+def _register_open_any_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    p_preflight = sub.add_parser(
+        "preflight",
+        help="Check if your PC or laptop is ready to try, dual-boot, or install SiOS (read-only, zero sudo)",
+    )
+    p_preflight.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_preflight.set_defaults(func=cmd_preflight)
+
+    p_open_any = sub.add_parser(
+        "open-any",
+        help="Plan how to open any file or installer (.exe, .msi, .dmg, .AppImage, .deb, archives, docs, media) — native Linux first",
+    )
+    p_open_any.add_argument("target", nargs="?", default="", help="Filename or path to inspect and plan")
+    p_open_any.add_argument("--supported", action="store_true", help="List supported formats and local runtimes")
+    p_open_any.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_open_any.set_defaults(func=cmd_open_any)
+
+
 def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
     p_hw = sub.add_parser("hardware", help="Show hardware and the adaptive profile")
@@ -3365,13 +3418,6 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_undo.add_argument("--confirm", default="", help="Single-use confirmation token from sios undo preview")
     p_undo.add_argument("--json", action="store_true", help="Output structured JSON")
     p_undo.set_defaults(func=cmd_undo)
-
-    p_preflight = sub.add_parser(
-        "preflight",
-        help="Check if your PC or laptop is ready to try, dual-boot, or install SiOS (read-only, zero sudo)",
-    )
-    p_preflight.add_argument("--json", action="store_true", help="Output structured JSON")
-    p_preflight.set_defaults(func=cmd_preflight)
 
     p_changes = sub.add_parser("changes", help="List recent changes SiOS made")
     p_changes.add_argument("--limit", type=int, default=10)
@@ -3963,6 +4009,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     _register_core_subparsers(sub)
+    _register_open_any_subparsers(sub)
     _register_power_pdf_subparsers(sub)
     _register_orchestrator_subparsers(sub)
     _register_app_concierge_subparsers(sub)
