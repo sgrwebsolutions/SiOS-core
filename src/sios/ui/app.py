@@ -1589,6 +1589,12 @@ class _BreathAppMixin:
                 ".sios-reply-label, .sios-reply-text, .sios-helper-title, .sios-tile-label, .sios-hybrid-tile-lbl, .sios-ready-title, .sios-greeting, .sios-caption, label { color: #eef2ff; }"
                 ".sios-pill-btn, .sios-subtle-pill, .sios-working-hint { background: rgba(44, 52, 76, 0.88); color: #eef2ff; border-color: rgba(160, 180, 230, 0.32); }"
                 "scrolledwindow.sios-settings-scroll scrollbar slider { background: rgba(180, 196, 240, 0.38); }"
+                ".sios-rewind-header, .sios-rewind-scrubber-card, .sios-rewind-preview-card { background: rgba(26, 32, 48, 0.94); color: #eef2ff; border-color: rgba(160, 180, 230, 0.30); }"
+                ".sios-rewind-event-row { background: rgba(34, 41, 62, 0.86); color: #eef2ff; border-color: rgba(160, 180, 230, 0.24); }"
+                ".sios-rewind-event-selected, .sios-rewind-confirm-box { background: rgba(54, 72, 118, 0.90); color: #ffffff; border-color: rgba(138, 170, 255, 0.62); }"
+                ".sios-rewind-title { color: #eef2ff; }"
+                ".sios-rewind-subtitle { color: #b8c2e0; }"
+                ".sios-rewind-time-badge { color: #9ab5ff; }"
             )
         if warm_screen:
             if dark_mode:
@@ -1597,6 +1603,10 @@ class _BreathAppMixin:
                     ".sios-glass-bar, .sios-manual-topbar, .sios-mode-pill, .sios-hybrid-panel, .sios-hybrid-dock, button.sios-tile, button.sios-hybrid-tile { background: rgba(44, 34, 26, 0.90); border-color: rgba(245, 194, 128, 0.32); }"
                     ".sios-reply-card, .sios-reply-box, .sios-manual-reply, .sios-helper-pill, .sios-helper-card, .sios-quick-drawer { background: rgba(42, 32, 24, 0.95); border-color: rgba(245, 194, 128, 0.35); }"
                     "scrolledwindow.sios-settings-scroll scrollbar slider { background: rgba(245, 194, 128, 0.45); }"
+                    ".sios-rewind-header, .sios-rewind-scrubber-card, .sios-rewind-preview-card { background: rgba(42, 32, 24, 0.95); border-color: rgba(245, 194, 128, 0.35); }"
+                    ".sios-rewind-event-row { background: rgba(50, 38, 28, 0.88); border-color: rgba(245, 194, 128, 0.26); }"
+                    ".sios-rewind-event-selected, .sios-rewind-confirm-box { background: rgba(74, 54, 36, 0.92); border-color: rgba(245, 194, 128, 0.62); }"
+                    ".sios-rewind-time-badge { color: #f6c98b; }"
                 )
             else:
                 parts.append(
@@ -1604,6 +1614,10 @@ class _BreathAppMixin:
                     ".sios-glass-bar, .sios-manual-topbar, .sios-mode-pill, .sios-hybrid-panel, .sios-hybrid-dock, button.sios-tile, button.sios-hybrid-tile { background: rgba(255, 249, 238, 0.88); border-color: rgba(206, 152, 82, 0.30); }"
                     ".sios-reply-card, .sios-reply-box, .sios-manual-reply, .sios-helper-pill, .sios-helper-card, .sios-quick-drawer { background: rgba(255, 248, 234, 0.95); border-color: rgba(206, 152, 82, 0.35); }"
                     "scrolledwindow.sios-settings-scroll scrollbar slider { background: rgba(188, 134, 68, 0.45); }"
+                    ".sios-rewind-header, .sios-rewind-scrubber-card, .sios-rewind-preview-card { background: rgba(255, 248, 234, 0.94); border-color: rgba(206, 152, 82, 0.35); }"
+                    ".sios-rewind-event-row { background: rgba(255, 250, 240, 0.86); border-color: rgba(206, 152, 82, 0.26); }"
+                    ".sios-rewind-event-selected, .sios-rewind-confirm-box { background: rgba(252, 237, 210, 0.95); border-color: rgba(196, 136, 62, 0.65); }"
+                    ".sios-rewind-time-badge { color: #9c5d1d; }"
                 )
         if high_contrast:
             parts.append(
@@ -1616,6 +1630,8 @@ class _BreathAppMixin:
                 "entry.sios-entry, .sios-prompt-entry, .sios-manual-search { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
                 "scrolledwindow.sios-settings-scroll scrollbar { background: #000000; border-left: 1px solid #ffffff; }"
                 "scrolledwindow.sios-settings-scroll scrollbar slider { background: #ffffff; }"
+                ".sios-rewind-header, .sios-rewind-scrubber-card, .sios-rewind-preview-card, .sios-rewind-event-row, .sios-rewind-event-selected, .sios-rewind-confirm-box { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+                ".sios-rewind-title, .sios-rewind-subtitle, .sios-rewind-time-badge { color: #ffffff; }"
             )
         return "\n".join(parts)
 
@@ -1848,16 +1864,61 @@ class _BreathAppMixin:
             return True
         return False
 
+    def _verify_destructive_native(self, *, action: str, target: str, summary: str) -> bool:
+        """Fail-closed out-of-band native approval via NativeConfirmBridge / NativeApprovalVerifier."""
+        verifier = getattr(self, "_approval_verifier", None)
+        if verifier is not None:
+            try:
+                decision = verifier.verify(action=action, target=target, summary=summary)
+                return bool(getattr(decision, "approved", False))
+            except Exception:
+                return False
+        bridge = getattr(self, "_confirm_bridge", None)
+        if bridge is not None and hasattr(bridge, "_verify_high_risk"):
+            try:
+                return bool(bridge._verify_high_risk(f"{action}: {target}\n{summary}"))
+            except Exception:
+                return False
+        try:
+            from sios.ui.approval_dialog import NativeApprovalVerifier
+
+            native_verifier = NativeApprovalVerifier(allow_tty_fallback=False)
+            decision = native_verifier.verify(action=action, target=target, summary=summary)
+            return bool(getattr(decision, "approved", False))
+        except Exception:
+            return False
+
     def _build_rewind_screen(self) -> tuple[self._Gtk.Widget, Any]:
         from sios.ui.rewind_view import build_rewind_screen
 
         def _go_back() -> None:
+            prev = str(getattr(self, "_rewind_return_view", "home") or "home")
+            if prev == "manual":
+                self._open_manual()
+                return
             self._ctrl.go_home()
+            if prev == "hybrid":
+                self._interface_mode = "hybrid"
+                if getattr(self, "hybrid_dock", None) is not None:
+                    self.hybrid_dock.set_visible(True)
             self._sync_ui()
 
-        return build_rewind_screen(self._Gtk, on_back=_go_back)
+        return build_rewind_screen(
+            self._Gtk,
+            on_back=_go_back,
+            confirm_fn=self._verify_destructive_native,
+        )
 
     def _open_rewind_screen(self) -> None:
+        cur_page = ""
+        if self.stack is not None and hasattr(self.stack, "get_visible_child_name"):
+            cur_page = str(self.stack.get_visible_child_name() or "")
+        if cur_page == "manual" or getattr(self._ctrl, "screen", None) == UIScreen.MANUAL:
+            self._rewind_return_view = "manual"
+        elif str(getattr(self, "_interface_mode", "talk") or "talk") == "hybrid":
+            self._rewind_return_view = "hybrid"
+        else:
+            self._rewind_return_view = "home"
         self._ensure_page("rewind")
         if hasattr(self, "_refresh_rewind_ui") and self._refresh_rewind_ui:
             self._refresh_rewind_ui()
@@ -2576,53 +2637,11 @@ class _BreathAppMixin:
             body.append(prow)
         body.append(row2)
 
-        # Local AI assistant (plain human labels)
-        try:
-            from sios.brain.manager import brain_status, pin_model, rollback_model, unpin_model
+        # Local AI assistant (plain human labels + off-thread readiness check)
+        self._append_ai_settings_section(body)
 
-            def _friendly_ai_name(model_id: str) -> str:
-                low_m = str(model_id or "").lower()
-                if any(t in low_m for t in ("0.5b", "1b", "1.5b", "mini", "tiny")):
-                    return "Fast local AI (compact)"
-                if any(t in low_m for t in ("3b", "4b")):
-                    return "Balanced local AI"
-                if any(t in low_m for t in ("7b", "8b", "9b")):
-                    return "Capable local AI"
-                if any(t in low_m for t in ("14b", "32b", "70b")):
-                    return "Advanced local AI"
-                return "Local AI ready"
-
-            bst = brain_status()
-            brow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
-            blbl = self._Gtk.Label(label=f"AI assistant: {_friendly_ai_name(bst['active_model'])}")
-            brow.append(blbl)
-            pin_btn = self._Gtk.Button(label="Unpin" if bst.get("pinned_model") else "Keep this AI")
-            pin_btn.add_css_class("sios-pill-btn")
-
-            def _toggle_pin(_b: Gtk.Button) -> None:
-                cur = brain_status()
-                if cur.get("pinned_model"):
-                    unpin_model()
-                    pin_btn.set_label("Keep this AI")
-                else:
-                    pin_model(cur["active_model"])
-                    pin_btn.set_label("Unpin")
-
-            pin_btn.connect("clicked", _toggle_pin)
-            brow.append(pin_btn)
-            if bst.get("previous_model"):
-                rb_btn = self._Gtk.Button(label="Switch back to previous AI")
-                rb_btn.add_css_class("sios-pill-btn")
-
-                def _do_rb(_b: Gtk.Button) -> None:
-                    res = rollback_model()
-                    blbl.set_label(f"AI assistant: {_friendly_ai_name(res.get('active_model', bst['active_model']))}")
-
-                rb_btn.connect("clicked", _do_rb)
-                brow.append(rb_btn)
-            body.append(brow)
-        except Exception:
-            pass
+        # Native local memory ("What SiOS remembers" — 100% local, 1-click Forget, fail-closed Clear all)
+        self._append_memory_settings_section(body)
 
         # Ants community sharing (explicit informed confirmation before enabling; Off is 1 click)
         self._append_ants_settings_section(body)
@@ -2640,6 +2659,328 @@ class _BreathAppMixin:
         card.append(scroll)
         self.settings_scroll = scroll
         return card
+
+    @staticmethod
+    def _friendly_ai_name(model_id: str) -> str:
+        low_m = str(model_id or "").lower()
+        if any(t in low_m for t in ("0.5b", "1b", "1.5b", "mini", "tiny")):
+            return "Fast local AI (compact)"
+        if any(t in low_m for t in ("3b", "4b")):
+            return "Balanced local AI"
+        if any(t in low_m for t in ("7b", "8b", "9b")):
+            return "Capable local AI"
+        if any(t in low_m for t in ("14b", "32b", "70b")):
+            return "Advanced local AI"
+        return "Local AI ready"
+
+    @staticmethod
+    def _model_size_rank(model_id: str) -> int:
+        low_m = str(model_id or "").lower()
+        if any(t in low_m for t in ("32b", "70b")):
+            return 5
+        if "14b" in low_m:
+            return 4
+        if any(t in low_m for t in ("7b", "8b", "9b")):
+            return 3
+        if any(t in low_m for t in ("3b", "4b")):
+            return 2
+        if any(t in low_m for t in ("0.5b", "1b", "1.5b", "mini", "tiny")):
+            return 1
+        return 0
+
+    @classmethod
+    def _run_ai_readiness_check(cls) -> str:
+        from sios.brain.manager import brain_status
+        from sios.core.local_ai_advisor import assess_local_ai_readiness
+
+        bst = brain_status()
+        adv = assess_local_ai_readiness()
+        hw_tier = str(adv.get("hardware_tier") or "Everyday PC")
+        active_id = str(bst.get("active_model") or "")
+        active_friendly = cls._friendly_ai_name(active_id)
+        rec_stack = bst.get("recommended_stack") if isinstance(bst.get("recommended_stack"), dict) else {}
+        rec_id = str(rec_stack.get("llm_model") or "")
+        rec_friendly = cls._friendly_ai_name(rec_id) if rec_id else active_friendly
+
+        if rec_id and cls._model_size_rank(rec_id) > cls._model_size_rank(active_id):
+            fit_note = f"A more capable local model ({rec_friendly}) fits this PC."
+        else:
+            fit_note = "Your current local AI already matches this PC well."
+        return f"{hw_tier} · Active: {active_friendly}. {fit_note}"
+
+    @staticmethod
+    def _format_memory_item_plain(item: Any) -> str:
+        kind_map = {
+            "preference": "Preference",
+            "fact": "Fact",
+            "workflow": "Routine",
+            "habit": "Habit",
+            "note": "Note",
+            "context": "Context",
+        }
+        raw_kind = str(getattr(item, "kind", "") or "").strip().lower()
+        prefix = kind_map.get(raw_kind, "Saved")
+        title = str(getattr(item, "title", "") or "").strip()
+        content = str(getattr(item, "content", "") or "").strip()
+        if title and content and content.lower() != title.lower():
+            text = f"{prefix}: {title} — {content}"
+        elif title:
+            text = f"{prefix}: {title}"
+        elif content:
+            text = f"{prefix}: {content}"
+        else:
+            text = f"{prefix} item"
+        return text if len(text) <= 120 else text[:117] + "…"
+
+    def _append_ai_settings_section(self, card: Gtk.Box) -> None:
+        try:
+            from sios.brain.manager import brain_status, pin_model, rollback_model, unpin_model
+        except Exception:
+            return
+        try:
+            bst = brain_status()
+        except Exception:
+            return
+
+        sec = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=6)
+        sec.add_css_class("sios-settings-ai-section")
+
+        brow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+        blbl = self._Gtk.Label(label=f"AI assistant: {self._friendly_ai_name(bst['active_model'])}")
+        brow.append(blbl)
+
+        pin_btn = self._Gtk.Button(label="Unpin" if bst.get("pinned_model") else "Keep this AI")
+        pin_btn.add_css_class("sios-pill-btn")
+
+        def _toggle_pin(_b: Gtk.Button) -> None:
+            cur = brain_status()
+            if cur.get("pinned_model"):
+                unpin_model()
+                pin_btn.set_label("Keep this AI")
+            else:
+                pin_model(cur["active_model"])
+                pin_btn.set_label("Unpin")
+
+        pin_btn.connect("clicked", _toggle_pin)
+        brow.append(pin_btn)
+
+        if bst.get("previous_model"):
+            rb_btn = self._Gtk.Button(label="Switch back to previous AI")
+            rb_btn.add_css_class("sios-pill-btn")
+
+            def _do_rb(_b: Gtk.Button) -> None:
+                res = rollback_model()
+                blbl.set_label(f"AI assistant: {self._friendly_ai_name(res.get('active_model', bst['active_model']))}")
+
+            rb_btn.connect("clicked", _do_rb)
+            brow.append(rb_btn)
+
+        ready_btn = self._Gtk.Button(label="Check readiness")
+        ready_btn.add_css_class("sios-pill-btn")
+        brow.append(ready_btn)
+        sec.append(brow)
+
+        ready_lbl = self._Gtk.Label(label="")
+        ready_lbl.add_css_class("sios-caption")
+        ready_lbl.set_wrap(True)
+        ready_lbl.set_halign(self._Gtk.Align.START)
+        ready_lbl.set_visible(False)
+        sec.append(ready_lbl)
+
+        def _on_check_readiness(_b: Any = None) -> None:
+            ready_btn.set_sensitive(False)
+            ready_lbl.set_label("Checking this PC's local AI readiness…")
+            ready_lbl.set_visible(True)
+
+            def _worker() -> None:
+                try:
+                    summary = self._run_ai_readiness_check()
+                except Exception:
+                    summary = "Local AI is ready on this PC."
+
+                def _finish() -> bool:
+                    ready_lbl.set_label(summary)
+                    ready_lbl.set_visible(True)
+                    ready_btn.set_sensitive(True)
+                    return False
+
+                self._GLib.idle_add(_finish)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        ready_btn.connect("clicked", _on_check_readiness)
+        card.append(sec)
+        self._settings_ai_widget = sec
+        if getattr(self, "_settings_focus_section", None) == "ai":
+            _on_check_readiness()
+
+    def _append_memory_settings_section(self, card: Gtk.Box) -> None:
+        try:
+            from sios.memory.adaptive import AdaptiveMemoryStore
+        except Exception:
+            return
+
+        store = AdaptiveMemoryStore()
+        sec = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=6)
+        sec.add_css_class("sios-settings-memory-section")
+
+        mrow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+        summary_lbl = self._Gtk.Label(label="What SiOS remembers: 0 saved items (100% local)")
+        summary_lbl.set_halign(self._Gtk.Align.START)
+        summary_lbl.set_hexpand(True)
+        mrow.append(summary_lbl)
+
+        expanded = [getattr(self, "_settings_focus_section", None) == "memory"]
+        view_btn = self._Gtk.Button(label="Hide" if expanded[0] else "View")
+        view_btn.add_css_class("sios-pill-btn")
+        mrow.append(view_btn)
+
+        clear_btn = self._Gtk.Button(label="Clear all")
+        clear_btn.add_css_class("sios-pill-btn")
+        mrow.append(clear_btn)
+        sec.append(mrow)
+
+        items_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=4)
+        items_box.set_visible(expanded[0])
+        sec.append(items_box)
+
+        confirm_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=6)
+        confirm_box.set_visible(False)
+        sec.append(confirm_box)
+
+        status_lbl = self._Gtk.Label(label="")
+        status_lbl.add_css_class("sios-caption")
+        status_lbl.set_wrap(True)
+        status_lbl.set_halign(self._Gtk.Align.START)
+        status_lbl.set_visible(False)
+        sec.append(status_lbl)
+
+        def _refresh_memory_list() -> None:
+            try:
+                items = store.list_items(limit=25)
+            except Exception:
+                items = []
+            count = len(items)
+            if count == 0:
+                summary_lbl.set_label("What SiOS remembers: Nothing saved yet (100% local)")
+            elif count == 1:
+                summary_lbl.set_label("What SiOS remembers: 1 saved item (100% local)")
+            else:
+                summary_lbl.set_label(f"What SiOS remembers: {count} saved items (100% local)")
+            clear_btn.set_sensitive(count > 0)
+
+            self._clear_box(items_box)
+            if not items:
+                empty_lbl = self._Gtk.Label(label="Nothing saved yet. Everything SiOS learns stays 100% on this PC.")
+                empty_lbl.add_css_class("sios-caption")
+                empty_lbl.set_wrap(True)
+                empty_lbl.set_halign(self._Gtk.Align.START)
+                items_box.append(empty_lbl)
+                return
+
+            for item in items:
+                row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+                ilbl = self._Gtk.Label(label=self._format_memory_item_plain(item))
+                ilbl.set_wrap(True)
+                ilbl.set_halign(self._Gtk.Align.START)
+                ilbl.set_hexpand(True)
+                row.append(ilbl)
+
+                fbtn = self._Gtk.Button(label="Forget")
+                fbtn.add_css_class("sios-pill-btn")
+
+                def _forget_one(_b: Gtk.Button, item_id: str = item.id) -> None:
+                    try:
+                        store.delete_item(item_id)
+                        status_lbl.set_label("Forgotten.")
+                        status_lbl.set_visible(True)
+                    except Exception:
+                        status_lbl.set_label("Could not remove that item right now.")
+                        status_lbl.set_visible(True)
+                    _refresh_memory_list()
+
+                fbtn.connect("clicked", _forget_one)
+                row.append(fbtn)
+                items_box.append(row)
+
+        def _toggle_view(_b: Gtk.Button) -> None:
+            expanded[0] = not expanded[0]
+            items_box.set_visible(expanded[0])
+            view_btn.set_label("Hide" if expanded[0] else "View")
+            if expanded[0]:
+                _refresh_memory_list()
+
+        def _prompt_clear_all(_b: Gtk.Button) -> None:
+            self._clear_box(confirm_box)
+            msg = self._Gtk.Label(
+                label="Forget everything SiOS remembers locally? Your personal files are untouched."
+            )
+            msg.set_wrap(True)
+            msg.set_halign(self._Gtk.Align.START)
+            confirm_box.append(msg)
+
+            brow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+            yes_b = self._Gtk.Button(label="Yes, forget everything")
+            yes_b.add_css_class("sios-pill-btn-accent")
+            cancel_b = self._Gtk.Button(label="Cancel")
+            cancel_b.add_css_class("sios-pill-btn")
+
+            def _after_verify(approved: bool) -> None:
+                confirm_box.set_visible(False)
+                if not approved:
+                    status_lbl.set_label("Cancelled — your saved memory was not cleared.")
+                    status_lbl.set_visible(True)
+                    return
+                try:
+                    store.clear_all()
+                    status_lbl.set_label("Cleared all local SiOS memory.")
+                    status_lbl.set_visible(True)
+                except Exception:
+                    status_lbl.set_label("Could not clear memory right now.")
+                    status_lbl.set_visible(True)
+                _refresh_memory_list()
+
+            def _do_clear(_b2: Gtk.Button) -> None:
+                yes_b.set_sensitive(False)
+                cancel_b.set_sensitive(False)
+                summary = "Clear all local remembered preferences and facts from SiOS adaptive memory."
+                in_loop = False
+                try:
+                    in_loop = bool(self._GLib.main_depth() > 0)
+                except Exception:
+                    in_loop = False
+                if not in_loop:
+                    _after_verify(
+                        self._verify_destructive_native(
+                            action="memory_clear_all",
+                            target="local_adaptive_memory",
+                            summary=summary,
+                        )
+                    )
+                    return
+
+                def _worker() -> None:
+                    ok = self._verify_destructive_native(
+                        action="memory_clear_all",
+                        target="local_adaptive_memory",
+                        summary=summary,
+                    )
+                    self._GLib.idle_add(lambda: (_after_verify(ok), False)[1])
+
+                threading.Thread(target=_worker, daemon=True).start()
+
+            yes_b.connect("clicked", _do_clear)
+            cancel_b.connect("clicked", lambda _b2: confirm_box.set_visible(False))
+            brow.append(yes_b)
+            brow.append(cancel_b)
+            confirm_box.append(brow)
+            confirm_box.set_visible(True)
+
+        view_btn.connect("clicked", _toggle_view)
+        clear_btn.connect("clicked", _prompt_clear_all)
+        _refresh_memory_list()
+        card.append(sec)
+        self._settings_memory_widget = sec
 
     def _append_comfort_settings_rows(self, card: Gtk.Box) -> None:
         try:
@@ -2973,10 +3314,28 @@ class _BreathAppMixin:
             parent.add_overlay(new_box)
         self.settings_box = new_box
 
-    def _open_settings_drawer(self) -> None:
+    def _open_settings_drawer(self, focus_section: str | None = None) -> None:
+        self._settings_focus_section = focus_section
         if self.settings_box is not None:
             self._rebuild_settings_drawer()
             self.settings_box.set_visible(True)
+            if focus_section in ("memory", "ai") and getattr(self, "settings_scroll", None) is not None:
+                def _scroll_focus() -> bool:
+                    try:
+                        vadj = self.settings_scroll.get_vadjustment()
+                        if vadj is not None:
+                            upper = float(vadj.get_upper() or 0.0)
+                            page = float(vadj.get_page_size() or 0.0)
+                            target = max(0.0, (upper - page) * (0.50 if focus_section == "ai" else 0.72))
+                            vadj.set_value(target)
+                    except Exception:
+                        pass
+                    return False
+
+                try:
+                    self._GLib.timeout_add(80, _scroll_focus)
+                except Exception:
+                    pass
 
     def _toggle_settings(self) -> None:
         if self.settings_box is not None:
@@ -3091,6 +3450,12 @@ class _BreathAppMixin:
             return
         if tab in ("comfort", "settings"):
             self._open_settings_drawer()
+            return
+        if tab == "memory":
+            self._open_settings_drawer(focus_section="memory")
+            return
+        if tab == "models":
+            self._open_settings_drawer(focus_section="ai")
             return
         if tab == "rewind":
             self._open_rewind_screen()
