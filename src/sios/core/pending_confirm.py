@@ -13,7 +13,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 DEFAULT_PROPOSAL_TTL_S = 180.0
 MAX_PENDING_ENTRIES = 64
@@ -95,7 +95,59 @@ _AMBIGUOUS_PHRASES: frozenset[str] = frozenset(
     }
 )
 
-_INTERNAL_ID_RE = re.compile(r"\b(?:ag|cnt|ct|cu)-[a-z0-9_-]+\b|\boc_[a-z0-9_-]+\b", re.IGNORECASE)
+_INTERNAL_ID_RE = re.compile(r"\b(?:ag|goal|cnt|ct|cu)-[a-z0-9_-]+\b|\boc_[a-z0-9_-]+\b", re.IGNORECASE)
+
+# Prompts that must ALWAYS require an explicit UI/native-approval callback and
+# fail closed when no UI is available (never blanket-approved by a prior chat yes).
+_SENSITIVE_CONFIRM_RE = re.compile(
+    r"(?:"
+    r"program\s+from\s+a\s+download|package\s+from\s+a\s+download|windows\s+program"
+    r"|\.(?:exe|msi|deb|rpm|sh|appimage)\b|\bwine\b"
+    r"|\b(?:driver|nvidia|multiarch|i386|repositor(?:y|ies)|non-free|dpkg|kernel|bootloader)\b"
+    r"|\b(?:privileged|sudo|password|root|admin|system\s+file|reboot|restart|shutdown|factory\s+reset)\b"
+    r"|\b(?:delete|remove|wipe|erase|format|shred|destroy|uninstall|purge)\b"
+    r"|\b(?:hive\s+control|hive\s+sharing|share\s+with\s+hive|shell\s+command|run\s+command|untrusted)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_sensitive_confirm_prompt(prompt: str) -> bool:
+    """Return True if a confirmation prompt involves downloads, Wine, or privileged system changes."""
+    return bool(_SENSITIVE_CONFIRM_RE.search(prompt or ""))
+
+
+def make_scoped_confirm(
+    allowed_target: str,
+    *,
+    fallback_confirm: Callable[[str], bool] | None = None,
+    allow_safe_install: bool = False,
+) -> Callable[[str], bool]:
+    """Return a scoped confirmation callback (fail-closed, never blanket-approves risky steps).
+
+    - Downloaded executables, Windows programs, downloaded packages, and privileged
+      system steps (repos, drivers, multiarch, etc.) always delegate to *fallback_confirm*
+      and fail closed (False) when no UI callback is available.
+    - Non-sensitive prompts (e.g. download size heads-up for the specific target the user
+      just confirmed) are approved only when *allow_safe_install* is True.
+    """
+    target_low = (allowed_target or "").strip().lower()
+
+    def _confirm(prompt: str) -> bool:
+        text = (prompt or "").strip()
+        if not text or is_sensitive_confirm_prompt(text):
+            if fallback_confirm is not None:
+                return bool(fallback_confirm(text))
+            return False
+        if allow_safe_install:
+            low = text.lower()
+            if (target_low and target_low in low) or low.startswith("download ~") or "download" in low:
+                return True
+        if fallback_confirm is not None:
+            return bool(fallback_confirm(text))
+        return False
+
+    return _confirm
 
 
 @dataclass(frozen=True)
@@ -214,6 +266,8 @@ def clear_pending_proposal(base_dir: Path | str) -> None:
 def execute_pending_proposal(
     proposal: PendingProposal,
     base_dir: Path | str,
+    *,
+    confirm_fn: Callable[[str], bool] | None = None,
 ) -> dict[str, Any]:
     """Execute one already-consumed low-risk proposal bound to its exact action and target."""
     base = Path(base_dir)
@@ -230,14 +284,14 @@ def execute_pending_proposal(
     if action == "continuity_resume":
         from sios.core.continuity_engine import execute_resume_item
 
-        res = execute_resume_item(proposal.target_id, confirm=True, sios_home=base)
+        res = execute_resume_item(proposal.target_id, confirm=True, sios_home=base, confirm_fn=confirm_fn)
         msg = strip_internal_ids(str(res.get("message") or "Opened where you left off."))
         return {
             "ok": bool(res.get("ok")),
             "intent": "continuity_resume_execute",
             "tab": "memory",
             "reply": msg,
-            "data": {"read_only": False, "mutated": bool(res.get("executed")), **res},
+            "data": {"read_only": not bool(res.get("executed")), "mutated": bool(res.get("executed")), **res},
         }
 
     if action == "app_goal_install":
@@ -247,22 +301,34 @@ def execute_pending_proposal(
         raw_text = str(proposal.meta.get("raw_text") or "")
         if proposal.meta.get("save_on_confirm") and raw_text:
             saved = plan_app_goal(raw_text, save=True, sios_home=base)
-            if saved.get("ok") and saved.get("goal_id"):
-                gid = str(saved["goal_id"])
+            saved_id = str(saved.get("id") or saved.get("goal_id") or "")
+            if saved.get("ok") and saved_id:
+                gid = saved_id
         heavy = bool(proposal.meta.get("heavy"))
-        res = execute_app_goal(gid, confirm=True, acknowledge_heavy=heavy, sios_home=base)
-        app_name = str(res.get("app_name") or proposal.meta.get("app_name") or "the app")
-        msg = strip_internal_ids(str(res.get("message") or res.get("handoff_prompt") or f"Prepared {app_name}."))
-        if res.get("executed") or res.get("ready_to_open") or res.get("status") == "ready":
+        res = execute_app_goal(
+            gid,
+            confirm=True,
+            acknowledge_heavy=heavy,
+            sios_home=base,
+            confirm_fn=confirm_fn,
+        )
+        open_name = str(res.get("substitute_name") or res.get("app_name") or proposal.meta.get("app_name") or "the app")
+        msg = strip_internal_ids(str(res.get("message") or res.get("handoff_prompt") or f"Prepared {open_name}."))
+        if res.get("ok") and (res.get("executed") or res.get("ready_to_open") or res.get("status") == "ready"):
+            final_gid = str(res.get("goal_id") or res.get("id") or gid)
             set_pending_proposal(
                 base,
                 action="app_goal_open",
-                target_id=gid,
-                summary=f"open {app_name}",
-                meta={"app_name": app_name},
+                target_id=final_gid,
+                summary=f"open {open_name}",
+                meta={"app_name": open_name},
             )
-            if "open" not in msg.lower() or "yes" not in msg.lower():
-                msg = f"{msg} Everything is ready — do you want to open {app_name} now? Just say yes or no."
+            low_msg = msg.lower()
+            if "yes or no" not in low_msg:
+                if "open " in low_msg or "play " in low_msg or "wanna play" in low_msg:
+                    msg = f"{msg} Just say yes or no."
+                else:
+                    msg = f"{msg} Everything is ready — do you want to open {open_name} now? Just say yes or no."
         return {
             "ok": bool(res.get("ok")),
             "intent": "app_goal_concierge_execute",
@@ -272,9 +338,16 @@ def execute_pending_proposal(
         }
 
     if action == "app_goal_open":
-        from sios.core.app_goal_concierge import open_ready_app_goal
+        from sios.core.app_goal_concierge import open_ready_app_goal, plan_app_goal
 
-        res = open_ready_app_goal(proposal.target_id, confirm=True, sios_home=base)
+        gid = proposal.target_id
+        raw_text = str(proposal.meta.get("raw_text") or "")
+        if proposal.meta.get("save_on_confirm") and raw_text:
+            saved = plan_app_goal(raw_text, save=True, sios_home=base)
+            saved_id = str(saved.get("id") or saved.get("goal_id") or "")
+            if saved.get("ok") and saved_id:
+                gid = saved_id
+        res = open_ready_app_goal(gid, confirm=True, sios_home=base, confirm_fn=confirm_fn)
         msg = strip_internal_ids(str(res.get("message") or "Opened your app."))
         return {
             "ok": bool(res.get("ok")),
@@ -298,9 +371,24 @@ def execute_pending_proposal(
         }
 
     if action == "old_os_migration_execute":
-        from sios.core.old_os_migration import execute_old_os_migration
+        from sios.core.old_os_migration import execute_safe_import, plan_optional_import
 
-        res = execute_old_os_migration(proposal.target_id, confirm=True, sios_home=base)
+        plan_id = str(proposal.meta.get("plan_id") or "")
+        if not plan_id and proposal.target_id.startswith("mig-"):
+            plan_id = proposal.target_id
+        if not plan_id:
+            planned = plan_optional_import(proposal.target_id, sios_home=base)
+            if not planned.get("ok") or not planned.get("plan_id"):
+                msg = strip_internal_ids(str(planned.get("message") or "Could not prepare the optional old-OS import."))
+                return {
+                    "ok": False,
+                    "intent": "old_os_migration_execute",
+                    "tab": "backup",
+                    "reply": msg,
+                    "data": {"read_only": True, "mutated": False, **planned},
+                }
+            plan_id = str(planned["plan_id"])
+        res = execute_safe_import(plan_id, confirm=True, sios_home=base)
         msg = strip_internal_ids(str(res.get("message") or "Copied your safe files without touching your old drive."))
         return {
             "ok": bool(res.get("ok")),

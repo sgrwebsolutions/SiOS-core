@@ -985,6 +985,64 @@ def undo_continuity_action(
     return {"ok": False, "error": "unsupported_action", "message": "Cannot undo this continuity entry."}
 
 
+_MUTATING_RESUME_INTENTS: frozenset[str] = frozenset(
+    {
+        "notes_add",
+        "note_add",
+        "reminder_add",
+        "reminder_complete",
+        "reminder_delete",
+        "note_delete",
+        "app_goal_concierge_execute",
+        "offline_catchup_execute",
+        "old_os_migration_execute",
+        "file_organize_apply",
+        "backup_now",
+        "rewind_apply",
+        "cleanup_apply",
+    }
+)
+
+_MUTATING_RESUME_TEXT_RE = re.compile(
+    r"^(?:take\s+a\s+note|add\s+(?:a\s+)?note|save\s+(?:a\s+)?note|write\s+(?:a\s+)?note"
+    r"|remind\s+me|add\s+(?:a\s+)?reminder|set\s+(?:a\s+)?reminder"
+    r"|delete|remove|wipe|erase|format|uninstall|install|send|email|post|buy|purchase)\b",
+    re.IGNORECASE,
+)
+
+
+def _resume_saved_note_or_reminder(
+    *,
+    kind: str,
+    title: str,
+    intent: str,
+    base: Path,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Show saved notes/reminders read-only without ever re-creating them."""
+    from sios.core.quick_notes import list_notes
+
+    is_reminder = kind == "reminder" or intent == "reminder_add" or title.lower().startswith(("reminder:", "remind me"))
+    res = list_notes(include_done=True, sios_home=base)
+    notes = res.get("notes") or []
+    cleaned_query = re.sub(
+        r"^(?:note:|reminder:|take\s+a\s+note\s+|add\s+(?:a\s+)?note\s+|remind\s+me\s+(?:to\s+)?)",
+        "",
+        title.strip(),
+        flags=re.IGNORECASE,
+    ).strip().lower()
+    matched = [n for n in notes if cleaned_query and cleaned_query in str(n.get("text") or "").lower()]
+    if matched:
+        shown = str(matched[0].get("text") or "")
+        label = "reminder" if is_reminder else "note"
+        return True, f"Here is your saved {label}: '{shown}'", {"notes": matched[:3], "read_only": True}
+    if notes:
+        snippets = "; ".join(str(n.get("text") or "")[:60] for n in notes[:3])
+        label = "reminders" if is_reminder else "notes"
+        return True, f"Here are your saved {label}: {snippets}", {"notes": notes[:3], "read_only": True}
+    label = "reminders" if is_reminder else "notes"
+    return False, f"You don't have any saved {label} matching '{title}' right now.", {"notes": [], "read_only": True}
+
+
 def execute_resume_item(
     item_id: str,
     *,
@@ -993,8 +1051,9 @@ def execute_resume_item(
     open_fn: Any = None,
     restore_fn: Any = None,
     route_fn: Any = None,
+    confirm_fn: Any = None,
 ) -> dict[str, Any]:
-    """Carry out a confirmed resume through existing open/workspace/chat pipelines.
+    """Carry out a confirmed resume without ever replaying mutating actions.
 
     Unconfirmed calls (confirm=False) execute nothing and return the safe preview.
     """
@@ -1017,6 +1076,7 @@ def execute_resume_item(
     kind = str(item.get("kind") or "action")
     title = str(item.get("title") or "Recent work")
     target = str(item.get("target") or "").strip()
+    intent = str(item.get("intent") or "").strip().lower()
     base = _resolve_home(sios_home)
 
     if target:
@@ -1029,17 +1089,26 @@ def execute_resume_item(
                 "message": f"Blocked resuming secret or credential path: {why}",
             }
 
+    from sios.core.pending_confirm import make_scoped_confirm
+
     outcome: dict[str, Any] = {}
     ok = False
     reply = ""
 
-    if kind in {"file", "app"}:
+    if kind in {"note", "reminder"} or intent in {"notes_add", "note_add", "reminder_add"} or re.match(
+        r"^(?:note:|reminder:|take\s+a\s+note\b|add\s+(?:a\s+)?note\b|remind\s+me\b)",
+        title.strip(),
+        re.IGNORECASE,
+    ):
+        ok, reply, outcome = _resume_saved_note_or_reminder(kind=kind, title=title, intent=intent, base=base)
+    elif kind in {"file", "app"}:
         open_target = target or title
         if open_fn is None:
             from sios.opener.resolve import open_anything
 
             open_fn = open_anything
-        res = open_fn(open_target, confirm=lambda _q: True)
+        scoped = make_scoped_confirm(open_target, fallback_confirm=confirm_fn, allow_safe_install=False)
+        res = open_fn(open_target, confirm=scoped)
         if isinstance(res, dict):
             ok = bool(res.get("ok"))
             reply = str(res.get("reply") or res.get("message") or f"Opened {open_target}.")
@@ -1069,7 +1138,8 @@ def execute_resume_item(
                 from sios.opener.resolve import open_anything
 
                 open_fn = open_anything
-            res = open_fn(target, confirm=lambda _q: True)
+            scoped = make_scoped_confirm(target, fallback_confirm=confirm_fn, allow_safe_install=False)
+            res = open_fn(target, confirm=scoped)
             ok = bool(res.get("ok") if isinstance(res, dict) else getattr(res, "ok", False))
             reply = str(
                 (res.get("reply") if isinstance(res, dict) else getattr(res, "reply", ""))
@@ -1080,6 +1150,13 @@ def execute_resume_item(
             ok = False
             reply = str((ws_res or {}).get("message") or f"Could not restore workspace '{title}'.")
             outcome = ws_res if isinstance(ws_res, dict) else {}
+    elif intent in _MUTATING_RESUME_INTENTS or bool(_MUTATING_RESUME_TEXT_RE.match(title.strip())):
+        ok = False
+        reply = (
+            f"I won't repeat '{title}' automatically because it makes a change. "
+            "Ask me directly if you want to run it again."
+        )
+        outcome = {"skipped_mutation": True, "intent": intent}
     else:
         if route_fn is None:
             from sios.core.chat_router import route_chat_message
@@ -1087,16 +1164,17 @@ def execute_resume_item(
             route_fn = route_chat_message
         r_res = route_fn(title, base_dir=base)
         if isinstance(r_res, dict):
-            ok = bool(r_res.get("handled", r_res.get("ok", True)))
-            reply = str(r_res.get("reply") or f"Resumed '{title}'.")
+            ok = bool(r_res.get("handled", r_res.get("ok", False)))
+            reply = str(r_res.get("reply") or (f"Resumed '{title}'." if ok else f"I couldn't resume '{title}' automatically — nothing was changed."))
             outcome = dict(r_res)
         else:
             ok = bool(getattr(r_res, "handled", False))
-            reply = str(getattr(r_res, "reply", "") or f"Resumed '{title}'.")
+            reply = str(getattr(r_res, "reply", "") or "")
             outcome = {"handled": ok, "intent": str(getattr(r_res, "intent", "") or ""), "reply": reply}
             if not ok:
-                ok = True
-                reply = f"Picked up '{title}' where you left off."
+                reply = f"I couldn't resume '{title}' automatically — nothing was changed."
+            elif not reply:
+                reply = f"Resumed '{title}'."
 
     if ok:
         state = _load_state(base)

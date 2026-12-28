@@ -584,10 +584,16 @@ class SimulatedGoalSystem:
             return True, f"Launched {uri} (simulated).", None
 
         if action == "open_anything":
+            from sios.core.pending_confirm import make_scoped_confirm
             from sios.opener.resolve import open_anything
 
             target = str(params.get("target") or "")
-            res = open_anything(target, confirm=lambda _q: True)
+            scoped = make_scoped_confirm(
+                target,
+                fallback_confirm=params.get("_confirm_fn"),
+                allow_safe_install=False,
+            )
+            res = open_anything(target, confirm=scoped)
             st.launched.append({"action": "open_anything", "target": target, "ok": res.ok, "strategy": res.strategy})
             self.save()
             return res.ok, res.reply, None

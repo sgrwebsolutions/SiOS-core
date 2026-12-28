@@ -403,7 +403,14 @@ class HelpFlowSession:
             ge = GoalEngine(system=get_goal_system(simulate=dry_run))
             plan = ge.resolve(guess.goal_prompt)
             if plan is not None and not dry_run:
-                res = ge.execute(plan, confirm=lambda _m: True)
+                from sios.core.pending_confirm import make_scoped_confirm
+
+                scoped_cf = make_scoped_confirm(
+                    guess.goal_prompt,
+                    fallback_confirm=getattr(self, "confirm_fn", None),
+                    allow_safe_install=False,
+                )
+                res = ge.execute(plan, confirm=scoped_cf)
                 jids = list(getattr(res, "journal_ids", []) or [])
                 run_id = jids[-1] if jids else None
                 if run_id:

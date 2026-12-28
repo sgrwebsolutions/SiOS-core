@@ -423,22 +423,53 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     backend = KeySealManager(base_dir=base_dir).backend_name
     mode = current_mode()
     receipt = generate_privacy_receipt(base_dir=base_dir)
+    proof = build_trust_proof(sios_home=base_dir)
     mode_label = "Local mode (offline)" if mode == "local" else f"{mode.title()} mode"
+    ants_info = receipt.get("ants_p2p") if isinstance(receipt.get("ants_p2p"), dict) else {}
+    ants_on = bool(ants_info.get("enabled") or ants_info.get("borrow_power_enabled") or ants_info.get("lend_power_enabled"))
+    ants_note = (
+        "the Ants network turned off"
+        if not ants_on
+        else f"Ants P2P {ants_info.get('status', 'enabled')} (Borrow Power: {ants_info.get('borrow_power_status', 'disabled')})"
+    )
+    warn_checks = [
+        str(c.get("label") or c.get("id") or "a privacy check")
+        for c in (receipt.get("checks") or [])
+        if isinstance(c, dict) and str(c.get("status") or "").upper() != "PASS"
+    ]
     key_note = (
         "All local keys are sealed."
         if plaintext == 0
         else f"Found {_plural(plaintext, 'unsealed legacy key')} you may want to review."
     )
-    reply = (
-        f"Your PC is running in {mode_label} with zero telemetry sent and the Ants network turned off. "
-        f"{key_note} Everything stays on this machine."
-    )
+    if not warn_checks and not ants_on and plaintext == 0 and str(proof.get("overall_status") or "") == "verified":
+        reply = (
+            f"Your PC is running in {mode_label} with 0 bytes of telemetry sent and {ants_note}. "
+            f"{key_note} Everything stays on this machine."
+        )
+    else:
+        concerns: list[str] = []
+        if warn_checks:
+            concerns.append("checks needing attention: " + ", ".join(warn_checks))
+        if plaintext > 0:
+            concerns.append(f"{_plural(plaintext, 'unsealed legacy key')}")
+        if ants_on:
+            concerns.append("Ants sharing is active")
+        if str(proof.get("overall_status") or "") != "verified":
+            attn = [str(c.get("title") or "") for c in (proof.get("checks") or []) if isinstance(c, dict) and c.get("status") != "pass"]
+            if attn:
+                concerns.append("trust review: " + ", ".join(attn))
+        concern_txt = "; ".join(concerns) if concerns else "a check flagged for review"
+        reply = (
+            f"Your PC is running in {mode_label} with {ants_note}. "
+            f"{key_note} Heads up — {concern_txt}."
+        )
     data = {
         "mode": mode,
         "kernel_network": net,
         "key_sealing": {"backend": backend, "sealed_envelopes": sealed, "legacy_plaintext_keys": plaintext},
         "privacy_receipt": receipt,
-        "trust_proof": build_trust_proof(sios_home=base_dir),
+        "trust_proof": proof,
     }
     return _result(reply, "privacy_receipt", "privacy", data)
 
@@ -490,7 +521,7 @@ def _route_games(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
         set_pending_proposal(
             base_dir,
             action="app_goal_install",
-            target_id=str(plan.get("goal_id") or ""),
+            target_id=str(plan.get("id") or plan.get("goal_id") or ""),
             summary=f"get {name} ready",
             meta={"save_on_confirm": True, "raw_text": name, "app_name": name, "heavy": is_heavy},
         )
@@ -1215,7 +1246,7 @@ def _route_compat_tuner(text: str, low: str, base_dir: Path) -> ChatRouteResult 
                 set_pending_proposal(
                     base_dir,
                     action="app_goal_install",
-                    target_id=str(plan.get("goal_id") or ""),
+                    target_id=str(plan.get("id") or plan.get("goal_id") or ""),
                     summary=f"get {app_name} ready",
                     meta={"save_on_confirm": True, "raw_text": target, "app_name": app_name, "heavy": is_heavy},
                 )
@@ -2612,16 +2643,32 @@ def _route_old_os_migration(text: str, low: str, base_dir: Path) -> ChatRouteRes
         data = get_migration_status(sios_home=base_dir)
         reply = str(data.get("summary") or "Optional old-OS migration ready.")
         sources = data.get("sources") or []
-        if sources and isinstance(sources[0], dict) and sources[0].get("path"):
+        plans = data.get("plans") or []
+        src_path = ""
+        src_label = "your old drive"
+        existing_plan_id = ""
+        if sources and isinstance(sources[0], dict):
+            src_path = str(sources[0].get("source_root") or sources[0].get("path") or "")
+            src_label = str(
+                sources[0].get("os_type")
+                or sources[0].get("label")
+                or (Path(src_path).name if src_path else "")
+                or "your old drive"
+            )
+        if plans and isinstance(plans[-1], dict) and plans[-1].get("plan_id"):
+            existing_plan_id = str(plans[-1]["plan_id"])
+            if not src_path:
+                src_path = str(plans[-1].get("source_root") or existing_plan_id)
+                src_label = str(plans[-1].get("os_type") or "your old drive")
+        if src_path:
             from sios.core.pending_confirm import set_pending_proposal
 
-            src_path = str(sources[0]["path"])
-            src_label = str(sources[0].get("label") or Path(src_path).name or "your old drive")
             set_pending_proposal(
                 base_dir,
                 action="old_os_migration_execute",
                 target_id=src_path,
                 summary=f"copy safe files from {src_label} (your old drive stays untouched)",
+                meta={"plan_id": existing_plan_id, "source_root": src_path},
             )
             reply = f"{reply} Want me to copy your safe files now? Just say yes or no."
         return _result(
@@ -2675,7 +2722,7 @@ def _route_model_lifecycle_transfer(text: str, low: str, base_dir: Path) -> Chat
 
 
 def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    m_inst = re.search(r"\bconfirm\s+(?:install|prepare)\s+(?:app\s+)?goal\s+(ag-[a-z0-9]+)\b", low)
+    m_inst = re.search(r"\bconfirm\s+(?:install|prepare)\s+(?:app\s+)?goal\s+((?:ag|goal)-[a-z0-9_-]+)\b", low)
     if m_inst:
         from sios.core.app_goal_concierge import execute_app_goal
 
@@ -2688,7 +2735,7 @@ def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteR
             "apps",
             {"read_only": False, "mutated": bool(res.get("executed")), **res},
         )
-    m_open = re.search(r"\bconfirm\s+open\s+(?:app\s+)?goal\s+(ag-[a-z0-9]+)\b", low)
+    m_open = re.search(r"\bconfirm\s+open\s+(?:app\s+)?goal\s+((?:ag|goal)-[a-z0-9_-]+)\b", low)
     if m_open:
         from sios.core.app_goal_concierge import open_ready_app_goal
 
@@ -2776,32 +2823,46 @@ def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteR
         is_heavy = str(plan.get("hardware_fit") or "") in {"heavy", "too_heavy", "heavy_for_this_pc"}
         alt = plan.get("lightweight_alternative") or {}
         alt_name = str(alt.get("name") or "") if isinstance(alt, dict) else ""
-        set_pending_proposal(
-            base_dir,
-            action="app_goal_install",
-            target_id=str(plan.get("goal_id") or ""),
-            summary=f"get {app_name} ready",
-            meta={
-                "save_on_confirm": True,
-                "raw_text": query_text,
-                "app_name": app_name,
-                "heavy": is_heavy,
-            },
-        )
-        if is_heavy:
-            alt_part = f" — {alt_name} is a lighter option if you prefer" if alt_name else ""
-            reply = (
-                f"{app_name} may feel a bit heavy on this PC{alt_part}. "
-                f"Nothing has been installed yet. Say yes if you'd still like me to get {app_name} ready, or no to skip."
+        already_ready = str(plan.get("status") or "") == "ready"
+        if already_ready:
+            set_pending_proposal(
+                base_dir,
+                action="app_goal_open",
+                target_id=str(plan.get("id") or plan.get("goal_id") or ""),
+                summary=f"open {app_name}",
+                meta={
+                    "save_on_confirm": True,
+                    "raw_text": query_text,
+                    "app_name": app_name,
+                },
             )
-        elif str(plan.get("status") or "") == "ready":
-            reply = f"{app_name} is already on this PC and ready to go. Want me to open {app_name} now? Just say yes or no."
+            reply = f"{app_name} is already installed and ready to go. Want me to open {app_name} now? Just say yes or no."
         else:
-            store_note = " Any game store it needs is only installed on demand if you say yes." if plan.get("requires_game_store") else ""
-            reply = (
-                f"{app_name} is a good fit for this PC.{store_note} "
-                f"Nothing has been installed yet — want me to get {app_name} ready? Just say yes or no."
+            set_pending_proposal(
+                base_dir,
+                action="app_goal_install",
+                target_id=str(plan.get("id") or plan.get("goal_id") or ""),
+                summary=f"get {app_name} ready",
+                meta={
+                    "save_on_confirm": True,
+                    "raw_text": query_text,
+                    "app_name": app_name,
+                    "heavy": is_heavy,
+                },
             )
+            if is_heavy:
+                alt_part = f" — {alt_name} is a lighter option if you prefer" if alt_name else ""
+                reply = (
+                    f"{app_name} may feel a bit heavy on this PC{alt_part}. "
+                    f"Nothing has been installed yet. Say yes if you'd still like me to get {app_name} ready, or no to skip."
+                )
+            else:
+                needs_store = bool(plan.get("game_store_on_demand") or plan.get("requires_game_store"))
+                store_note = " Any game store it needs is only installed on demand if you say yes." if needs_store else ""
+                reply = (
+                    f"{app_name} is a good fit for this PC.{store_note} "
+                    f"Nothing has been installed yet — want me to get {app_name} ready? Just say yes or no."
+                )
         return _result(
             strip_internal_ids(reply),
             "app_goal_concierge",
@@ -2832,15 +2893,29 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
         rec = build_weekly_privacy_receipt(days=7, sios_home=base_dir)
         ver = verify_privacy_receipt(rec)
         inv = rec["local_inventory"]
+        guar = rec.get("guarantees") if isinstance(rec.get("guarantees"), dict) else {}
         ants_status = str(rec["ants_p2p"].get("status") or "disabled").lower()
         ants_txt = "Ants sharing is off" if ants_status == "disabled" else f"Ants sharing is {ants_status}"
         queued_n = int(inv.get("offline_catchup_queued") or 0)
         queued_txt = "no offline items waiting" if queued_n == 0 else f"{_plural(queued_n, 'offline item')} waiting"
-        ver_txt = "clean and verified" if ver.get("valid") else "flagged for review"
-        reply = (
-            f"Your privacy check for the last {rec['period_days']} days is {ver_txt}. "
-            f"Nothing was sent off this PC, {ants_txt}, and you have {queued_txt}."
-        )
+        failed_guar = [k.replace("_", " ") for k, ok_g in guar.items() if not ok_g]
+        if ver.get("valid") and not failed_guar and ants_status == "disabled":
+            reply = (
+                f"Your privacy check for the last {rec['period_days']} days is clean and verified. "
+                f"Zero cloud telemetry was sent off this PC, {ants_txt}, and you have {queued_txt}."
+            )
+        else:
+            issues_txt: list[str] = []
+            if not ver.get("valid"):
+                issues_txt.append("the receipt signature did not verify")
+            if failed_guar:
+                issues_txt.append("needs attention: " + ", ".join(failed_guar))
+            if ants_status != "disabled":
+                issues_txt.append(ants_txt)
+            reply = (
+                f"Your privacy check for the last {rec['period_days']} days needs a quick look — "
+                f"{'; '.join(issues_txt)}, and you have {queued_txt}."
+            )
         return _result(
             reply,
             "weekly_privacy_receipt",
@@ -3190,10 +3265,19 @@ def _route_trust_center(text: str, low: str, base_dir: Path) -> ChatRouteResult 
 
         proof = build_trust_proof(sios_home=base_dir)
         if re.search(r"\b(?:is\s+my\s+(?:system|pc|computer)\s+safe|am\s+i\s+safe)\b", low):
-            reply = (
-                "Yes — your system looks safe. SiOS is keeping your data local with zero telemetry, "
-                "Ants sharing is off, and protected core checks are active."
-            )
+            checks = [c for c in (proof.get("checks") or []) if isinstance(c, dict)]
+            failing = [c for c in checks if str(c.get("status") or "").lower() != "pass"]
+            if str(proof.get("overall_status") or "").lower() == "verified" and not failing:
+                reply = (
+                    f"Yes — your system looks safe. All {len(checks)} local trust checks passed, "
+                    "your data stays on this PC with zero telemetry, and protected core integrity is verified."
+                )
+            else:
+                attn = ", ".join(str(c.get("title") or c.get("id") or "a check") for c in failing) or "one or more trust checks"
+                reply = (
+                    f"Your system needs a quick look — {attn} flagged an issue. "
+                    "Open Privacy & Trust to review the details."
+                )
         else:
             reply = str(proof.get("plain_summary") or "Trust proof ready.")
         return _result(
@@ -3564,9 +3648,21 @@ def _record_chat_continuity_safe(
     try:
         from sios.core.continuity_engine import record_activity_safe
 
+        rec_kind = "intent"
+        rec_title = raw[:100]
+        if res.intent in {"notes_add", "note_add"}:
+            rec_kind = "note"
+            note_obj = res.data.get("note") if isinstance(res.data.get("note"), dict) else {}
+            ntxt = str(note_obj.get("text") or re.sub(r"^(?:take|add|save|write)\s+(?:a\s+)?note\s+", "", raw, flags=re.I)).strip()
+            rec_title = f"Note: {ntxt[:80]}" if ntxt else "Saved note"
+        elif res.intent == "reminder_add":
+            rec_kind = "reminder"
+            note_obj = res.data.get("note") if isinstance(res.data.get("note"), dict) else {}
+            rtxt = str(note_obj.get("text") or re.sub(r"^remind\s+me\s+(?:to\s+)?", "", raw, flags=re.I)).strip()
+            rec_title = f"Reminder: {rtxt[:80]}" if rtxt else "Saved reminder"
         record_activity_safe(
-            "intent",
-            raw[:100],
+            rec_kind,
+            rec_title,
             intent=res.intent or "chat",
             input_style="voice" if input_style == "voice" else "text",
             resumable=is_resumable,
@@ -3577,7 +3673,7 @@ def _record_chat_continuity_safe(
     return res
 
 
-def _handle_natural_confirmation(raw: str, base: Path) -> ChatRouteResult | None:
+def _handle_natural_confirmation(raw: str, base: Path, *, confirm_fn: Any = None) -> ChatRouteResult | None:
     """Resolve natural yes/no/ambiguous replies against the single pending proposal."""
     from sios.core.pending_confirm import (
         classify_confirmation_reply,
@@ -3646,6 +3742,7 @@ def route_chat_message(
     lan_url: str = "http://127.0.0.1:8787",
     record_continuity: bool = False,
     input_style: str = "text",
+    confirm_fn: Any = None,
 ) -> ChatRouteResult:
     """Route one glass-bar message to live local subsystem data.
 

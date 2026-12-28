@@ -17,6 +17,7 @@ from sios import journal
 from sios.opener import recipes
 from sios.opener.catalog import (
     EQUIVALENTS,
+    FLATPAK_APPS,
     HEADLESS_CHECKS,
     KIND_PACKAGES,
     MAC_ALTERNATIVES,
@@ -76,7 +77,7 @@ class Opener:
         self.assume_yes = assume_yes
 
     # ------------------------------------------------------------ public
-    def open(self, request: str) -> Result:
+    def open(self, request: str, *, launch: bool = True) -> Result:
         target = detect(request)
         if target.kind == "missing":
             return Result(f"I couldn't find a file called {target.app}. Tell me where it is and I'll open it.", False, target=target)
@@ -114,17 +115,17 @@ class Opener:
             recipe = {k: v for k, v in recipe.items() if k not in {"saved", "hive_packet"}}
         if recipe and recipes.validate_recipe(recipe, check_repo=False)[0]:
             tried.append(f"recipe ({source}): {recipe['strategy']}")
-            outcome = self._run_strategy(recipe["strategy"], target, recipe)
+            outcome = self._run_strategy(recipe["strategy"], target, recipe, launch=launch)
             if outcome.ok:
-                return self._success(target, recipe["strategy"], outcome, tried, recipe_source=source)
+                return self._success(target, recipe["strategy"], outcome, tried, recipe_source=source, launch=launch)
             if source == "remembered":
                 recipes.forget_recipe(target.key)
 
         for strategy in self._ladder(target):
             tried.append(strategy)
-            outcome = self._run_strategy(strategy, target, None)
+            outcome = self._run_strategy(strategy, target, None, launch=launch)
             if outcome.ok:
-                return self._success(target, strategy, outcome, tried)
+                return self._success(target, strategy, outcome, tried, launch=launch)
             if outcome.reason:
                 notes.append(outcome.reason)
             if outcome.how == "declined":
@@ -148,18 +149,18 @@ class Opener:
             return ["installed"]
         return ["installed", "native_package"]
 
-    def _run_strategy(self, strategy: str, t: Target, recipe: dict[str, Any] | None) -> Outcome:
+    def _run_strategy(self, strategy: str, t: Target, recipe: dict[str, Any] | None, *, launch: bool = True) -> Outcome:
         try:
             if strategy == "installed":
-                return self._installed(t)
+                return self._installed(t, launch=launch)
             if strategy == "native_package":
-                return self._native_package(t, recipe)
+                return self._native_package(t, recipe, launch=launch)
             if strategy == "equivalent":
-                return self._equivalent(t, recipe)
+                return self._equivalent(t, recipe, launch=launch)
             if strategy == "wine":
                 return self._wine(t, recipe)
             if strategy == "flatpak":
-                return self._flatpak(t)
+                return self._flatpak(t, launch=launch)
         except Exception as exc:  # never crash the chat
             return Outcome(False, f"{strategy} failed: {exc}")
         return Outcome(False, "")
@@ -212,20 +213,32 @@ class Opener:
         return False, ""
 
     # ------------------------------------------------------------ strategies
-    def _installed(self, t: Target) -> Outcome:
+    def _installed(self, t: Target, *, launch: bool = True) -> Outcome:
         assert t.path is not None or t.kind == "app"
         if t.kind == "app":
             name = normalize_app(t.app)
             pkg = NATIVE_APPS.get(name, name.replace(" ", "-"))
             cmd = self.sys.which(pkg) or self.sys.which(name)
             if cmd and (self.sys.has_display() or simulated()):
+                if not launch:
+                    return Outcome(True, "already installed", how=pkg, settings={"already_installed": "true"})
                 ok, why = self._launch_and_verify([cmd], "installed")
                 return Outcome(ok, "" if ok else why, how=pkg)
             if self.sys.package_installed(pkg):
+                if not launch:
+                    return Outcome(True, "already installed", how=pkg, settings={"already_installed": "true"})
                 if not self.sys.has_display():
                     return Outcome(False, f"{pkg} is installed but there is no screen to show it")
                 ok, why = self._launch_and_verify([pkg], "installed")
                 return Outcome(ok, "" if ok else why, how=pkg)
+            fp_id = FLATPAK_APPS.get(name)
+            if fp_id and self.sys.flatpak_installed(fp_id):
+                if not launch:
+                    return Outcome(True, "already installed", how=fp_id, settings={"already_installed": "true", "flatpak_id": fp_id})
+                if not self.sys.has_display() and not simulated():
+                    return Outcome(False, f"{fp_id} is installed but there is no screen to show it")
+                ok, why = self._launch_and_verify(["flatpak", "run", fp_id], "installed")
+                return Outcome(ok, "" if ok else why, how=fp_id, settings={"flatpak_id": fp_id})
             return Outcome(False, "")
         path = t.path
         assert path is not None
@@ -266,7 +279,7 @@ class Opener:
                 return Outcome(True, why, how=how)
         return Outcome(False, "")
 
-    def _native_package(self, t: Target, recipe: dict[str, Any] | None) -> Outcome:
+    def _native_package(self, t: Target, recipe: dict[str, Any] | None, *, launch: bool = True) -> Outcome:
         if t.kind == "deb" and t.path is not None:
             return self._install_deb(t)
         if t.kind in {"rpm", "flatpakref"}:
@@ -286,7 +299,7 @@ class Opener:
         if not ok:
             return Outcome(False, f"could not install {pkg}: {why}")
         if t.kind == "app":
-            if not self.sys.has_display():
+            if not launch or not self.sys.has_display():
                 return Outcome(True, "installed", how=pkg, packages=[pkg])
             ok, why = self._launch_and_verify([pkg], "native_package")
             return Outcome(ok, "" if ok else why, how=pkg, packages=[pkg])
@@ -325,7 +338,7 @@ class Opener:
             return Outcome(False, "", how="declined")
         return Outcome(False, "installing downloaded .deb files is not automatic yet")
 
-    def _equivalent(self, t: Target, recipe: dict[str, Any] | None) -> Outcome:
+    def _equivalent(self, t: Target, recipe: dict[str, Any] | None, *, launch: bool = True) -> Outcome:
         if t.kind in {"windows_exe", "windows_msi"}:
             # Same app with a native Linux package? (e.g. PuTTY, 7-Zip)
             name = normalize_app(t.app)
@@ -361,15 +374,40 @@ class Opener:
                 if not ok:
                     return Outcome(False, f"could not install {pkg}: {why}")
                 installed_now = [pkg]
-            if self.sys.has_display():
+            if launch and self.sys.has_display():
                 self._launch_and_verify([pkg], "equivalent")
-            return Outcome(True, "", how=alt, packages=installed_now, settings={"package": pkg})
+            return Outcome(
+                True,
+                "installed" if installed_now else "already installed",
+                how=alt,
+                packages=installed_now,
+                settings={"package": pkg, "substitute": alt},
+            )
         return Outcome(False, "")
 
-    def _flatpak(self, t: Target) -> Outcome:
-        if not self.sys.flatpak_available():
+    def _flatpak(self, t: Target, *, launch: bool = True) -> Outcome:
+        if t.kind != "app" or not self.sys.flatpak_available():
             return Outcome(False, "")
-        return Outcome(False, "")  # Flathub lookup is planned; nothing is installed blindly
+        name = normalize_app(t.app)
+        app_id = FLATPAK_APPS.get(name)
+        if not app_id:
+            return Outcome(False, "")
+        installed_now: list[str] = []
+        if not self.sys.flatpak_installed(app_id):
+            ok, why = self.sys.flatpak_install(app_id)
+            if not ok:
+                return Outcome(False, f"could not install {app_id} via Flatpak: {why}")
+            installed_now = [app_id]
+        if not launch or not self.sys.has_display():
+            return Outcome(
+                True,
+                "installed" if installed_now else "already installed",
+                how=app_id,
+                packages=installed_now,
+                settings={"flatpak_id": app_id},
+            )
+        ok, why = self._launch_and_verify(["flatpak", "run", app_id], "flatpak")
+        return Outcome(ok, "" if ok else why, how=app_id, packages=installed_now, settings={"flatpak_id": app_id})
 
     # ------------------------------------------------------------ wine
     def _wine(self, t: Target, recipe: dict[str, Any] | None) -> Outcome:
@@ -456,7 +494,7 @@ class Opener:
         return bool(self.confirm(question))
 
     # ------------------------------------------------------------ replies
-    def _success(self, t: Target, strategy: str, o: Outcome, tried: list[str], recipe_source: str = "") -> Result:
+    def _success(self, t: Target, strategy: str, o: Outcome, tried: list[str], recipe_source: str = "", *, launch: bool = True) -> Result:
         name = t.name
         undo = " Undo anytime." if o.packages or strategy == "wine" else ""
         if t.kind == "app" and strategy == "equivalent":
@@ -467,19 +505,45 @@ class Opener:
             verb = "Ran" if t.kind == "windows_msi" else "Opened"
             reply = f"{verb} {name} using Windows compatibility (Wine).{undo}"
         elif strategy == "native_package" and o.packages:
-            reply = f"Opened {name} with {o.how or o.packages[0]}, which I installed for you.{undo}"
+            if not launch and t.kind == "app":
+                reply = f"Installed {t.app} ({o.how or o.packages[0]}).{undo}"
+            else:
+                reply = f"Opened {name} with {o.how or o.packages[0]}, which I installed for you.{undo}"
+        elif strategy == "flatpak":
+            if not launch and t.kind == "app":
+                reply = f"Installed {t.app} via Flatpak ({o.how}).{undo}"
+            else:
+                reply = f"Opened {t.app} via Flatpak ({o.how}).{undo}"
         elif o.how == "headless check":
             reply = f"Checked {name}: it opens fine ({o.reason}). There is no screen here to show it."
         elif t.kind == "app":
-            reply = f"Opened {t.app}."
+            if not launch:
+                reply = f"{t.app} is already installed and ready."
+            else:
+                reply = f"Opened {t.app}."
         else:
             reply = f"Opened {name} with {o.how or 'the usual app'}."
         if recipe_source == "hive":
             reply += " I used a recipe other SiOS computers tested."
         if not recipe_source:
             self._remember(t, strategy, o)
-        return Result(reply, True, strategy=strategy, target=t, tried=tried, isolation=o.isolation,
-                      details={"reason": o.reason, "packages": o.packages})
+        return Result(
+            reply,
+            True,
+            strategy=strategy,
+            target=t,
+            tried=tried,
+            isolation=o.isolation,
+            details={
+                "reason": o.reason,
+                "how": o.how,
+                "packages": list(o.packages),
+                "settings": dict(o.settings),
+                "substitute": o.how if strategy == "equivalent" else "",
+                "already_installed": o.reason == "already installed",
+                "launched": bool(launch),
+            },
+        )
 
     def _remember(self, t: Target, strategy: str, o: Outcome) -> None:
         if strategy not in recipes.STRATEGIES or t.kind not in recipes.TARGET_KINDS:
@@ -529,8 +593,8 @@ class Opener:
         return Result(reply, False, strategy="alternative", target=t, tried=tried, details={"notes": notes})
 
 
-def open_anything(request: str, confirm: Confirm | None = None, assume_yes: bool = False) -> Result:
-    res = Opener(confirm=confirm, assume_yes=assume_yes).open(request)
+def open_anything(request: str, confirm: Confirm | None = None, assume_yes: bool = False, *, launch: bool = True) -> Result:
+    res = Opener(confirm=confirm, assume_yes=assume_yes).open(request, launch=launch)
     if res.ok:
         try:
             from sios.core.continuity_engine import record_activity_safe

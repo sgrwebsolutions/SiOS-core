@@ -38,6 +38,48 @@ SCHEMA_VERSION = 1
 MAX_GOALS = 25
 MAX_UNDO_RECORDS = 20
 
+_CATALOG_INSTALL_SPECS: dict[str, dict[str, Any]] = {
+    "cyberpunk_2077": {
+        "install_target": "cyberpunk 2077",
+        "use_goal_engine": True,
+    },
+    "davinci_resolve": {
+        "install_target": "davinci resolve",
+        "vendor_manual_only": True,
+        "vendor_note": (
+            "DaVinci Resolve isn't in the Linux package repositories — it requires downloading "
+            "the official Linux installer from Blackmagic Design. If you'd like a native Linux "
+            "video editor installed automatically instead, just ask for Kdenlive."
+        ),
+    },
+    "kdenlive": {"install_target": "kdenlive", "flatpak_id": "org.kde.kdenlive"},
+    "photoshop": {
+        "install_target": "photoshop",
+        "web_fallback": ("Photopea", "https://www.photopea.com"),
+    },
+    "gimp": {"install_target": "gimp", "flatpak_id": "org.gimp.GIMP"},
+    "blender": {"install_target": "blender", "flatpak_id": "org.blender.Blender"},
+    "vlc": {"install_target": "vlc", "flatpak_id": "org.videolan.VLC"},
+    "spotify": {
+        "install_target": "spotify",
+        "flatpak_id": "com.spotify.Client",
+        "web_fallback": ("Spotify Web Player", "https://open.spotify.com"),
+    },
+    "obs": {"install_target": "obs", "flatpak_id": "com.obsproject.Studio"},
+    "libreoffice": {"install_target": "libreoffice", "flatpak_id": "org.libreoffice.LibreOffice"},
+    "steam": {"install_target": "steam", "flatpak_id": "com.valvesoftware.Steam"},
+    "vscode": {"install_target": "vscode", "flatpak_id": "com.visualstudio.code"},
+    "audacity": {"install_target": "audacity", "flatpak_id": "org.audacityteam.Audacity"},
+    "firefox": {"install_target": "firefox", "flatpak_id": "org.mozilla.firefox"},
+    "discord": {
+        "install_target": "discord",
+        "flatpak_id": "com.discordapp.Discord",
+        "web_fallback": ("Discord Web", "https://discord.com/app"),
+    },
+    "pdf_viewer": {"install_target": "evince", "flatpak_id": "org.gnome.Evince"},
+}
+
+
 _TIER_RANK: dict[str, int] = {
     "Weak": 1,
     "Standard": 2,
@@ -333,7 +375,7 @@ _CATALOG: tuple[dict[str, Any], ...] = (
         "key": "pdf_viewer",
         "app_name": "Document Viewer (PDF)",
         "category": "pdf",
-        "aliases": ("open a pdf", "read a pdf", "pdf viewer", "view pdf", "pdf reader"),
+        "aliases": ("open a pdf", "read a pdf", "pdf viewer", "view pdf", "pdf reader", "evince", "document viewer", "document viewer (pdf)"),
         "binaries": ("evince", "okular", "atril", "xreader", "mupdf", "zathura", "firefox", "firefox-esr"),
         "estimated_size_gb": 0.1,
         "min_tier": "Weak",
@@ -567,6 +609,17 @@ def _match_catalog_entry(request_text: str) -> dict[str, Any]:
 
 
 def _find_installed_binary(binaries: tuple[str, ...]) -> str | None:
+    if os.environ.get("SIOS_OPEN", "").strip().lower() == "simulate":
+        from sios.opener.system import SimulatedSystem
+
+        sim = SimulatedSystem()
+        for binary in binaries:
+            if not binary:
+                continue
+            found = sim.which(binary)
+            if found or sim.package_installed(binary):
+                return found or f"/usr/bin/{binary}"
+        return None
     for binary in binaries:
         if not binary:
             continue
@@ -734,10 +787,21 @@ def plan_app_goal(
         installed_binary=installed_binary,
     )
 
+    spec = _CATALOG_INSTALL_SPECS.get(str(entry.get("key") or ""), {})
+    install_target = str(spec.get("install_target") or app_name).strip()
     goal_id = f"goal-{secrets.token_hex(4)}"
     plan: dict[str, Any] = {
         "ok": True,
         "id": goal_id,
+        "goal_id": goal_id,
+        "catalog_key": str(entry.get("key") or ""),
+        "install_target": install_target,
+        "flatpak_id": str(spec.get("flatpak_id") or ""),
+        "web_fallback": list(spec["web_fallback"]) if spec.get("web_fallback") else None,
+        "use_goal_engine": bool(spec.get("use_goal_engine")),
+        "vendor_manual_only": bool(spec.get("vendor_manual_only")),
+        "vendor_note": str(spec.get("vendor_note") or ""),
+        "requires_game_store": bool(entry.get("requires_game_store")),
         "request_text": safe_request,
         "app_name": app_name,
         "category": str(entry["category"]),
@@ -958,6 +1022,125 @@ def _find_goal_by_id(state: dict[str, Any], goal_id: str) -> dict[str, Any] | No
     return None
 
 
+def _call_opener_safe(
+    open_fn: Any,
+    target: str,
+    confirm_cb: Any,
+    *,
+    launch: bool,
+) -> tuple[bool, str, str, dict[str, Any]]:
+    """Invoke open_fn with launch=False when supported, preserving compatibility with test doubles."""
+    import inspect
+
+    kwargs: dict[str, Any] = {"confirm": confirm_cb}
+    try:
+        sig = inspect.signature(open_fn)
+        if "launch" in sig.parameters:
+            kwargs["launch"] = launch
+    except (TypeError, ValueError):
+        pass
+    res = open_fn(target, **kwargs)
+    if isinstance(res, dict):
+        ok = bool(res.get("ok"))
+        reply = str(res.get("reply") or res.get("message") or "")
+        strategy = str(res.get("strategy") or "")
+        details = dict(res.get("details") or {})
+        return ok, reply, strategy, details
+    ok = bool(getattr(res, "ok", False))
+    reply = str(getattr(res, "reply", "") or "")
+    strategy = str(getattr(res, "strategy", "") or "")
+    details = dict(getattr(res, "details", {}) or {})
+    return ok, reply, strategy, details
+
+
+def _update_goal_fields(base: Path, goal_id: str, fields: dict[str, Any]) -> None:
+    state = _load_state(base)
+    goal = _find_goal_by_id(state, goal_id)
+    if goal is None:
+        return
+    goal.update(fields)
+    _save_state(state, base)
+
+
+def _execute_via_goal_engine(
+    goal: dict[str, Any],
+    *,
+    base: Path,
+    confirm_fn: Any = None,
+    goal_system: Any = None,
+) -> dict[str, Any]:
+    """Run multi-step game/app setup through GoalEngine (on-demand store, Proton, etc.)."""
+    from sios.core.pending_confirm import make_scoped_confirm
+    from sios.goals.engine import GoalEngine
+    from sios.goals.system import SimulatedGoalSystem, make_profile
+
+    app_name = str(goal.get("app_name") or goal.get("request_text") or "App")
+    gid = str(goal.get("id") or "")
+    is_sim = os.environ.get("SIOS_OPEN") == "simulate" or os.environ.get("SIOS_GOAL_SIMULATE") == "1"
+    sys_obj = goal_system
+    if sys_obj is None and is_sim:
+        sys_obj = SimulatedGoalSystem(make_profile("amd_gamer"), persist=False)
+
+    engine = GoalEngine(system=sys_obj)
+    prompt = f"I wanna play {app_name}" if str(goal.get("category") or "") == "game" else f"install {app_name}"
+    plan = engine.resolve(prompt)
+    if plan.blockers:
+        return {
+            "ok": False,
+            "executed": False,
+            "status": str(goal.get("status") or "planned"),
+            "goal_id": gid,
+            "app_name": app_name,
+            "blockers": list(plan.blockers),
+            "message": " ".join(plan.blockers),
+        }
+
+    scoped = make_scoped_confirm(app_name, fallback_confirm=confirm_fn, allow_safe_install=True)
+    res = engine.execute(plan, confirm=scoped)
+    if not res.ok:
+        return {
+            "ok": False,
+            "executed": False,
+            "status": str(goal.get("status") or "planned"),
+            "goal_id": gid,
+            "app_name": app_name,
+            "blockers": list(res.blockers),
+            "message": str(res.summary or f"Could not finish setting up {app_name}."),
+        }
+
+    ready_res = mark_goal_ready(gid, sios_home=base)
+    _update_goal_fields(
+        base,
+        gid,
+        {
+            "goal_engine_used": True,
+            "launch_uri": str(res.launch_uri or ""),
+            "goal_engine_goal_id": str(res.goal_id or ""),
+        },
+    )
+    handoff = str(res.ready_title or f"Everything is ready. You wanna play {app_name} now?")
+    try:
+        from sios.core.continuity_engine import record_activity_safe
+
+        record_activity_safe("app", f"Prepared {app_name}", target=app_name, intent="app_goal_install", sios_home=base)
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "executed": True,
+        "status": "ready",
+        "ready_to_open": True,
+        "goal_id": gid,
+        "app_name": app_name,
+        "strategy": "goal_engine",
+        "steps_executed": list(res.steps_executed),
+        "launch_uri": str(res.launch_uri or ""),
+        "handoff_prompt": handoff,
+        "undo_id": ready_res.get("undo_id", ""),
+        "message": handoff,
+    }
+
+
 def execute_app_goal(
     goal_id: str,
     *,
@@ -966,15 +1149,10 @@ def execute_app_goal(
     online_override: bool | None = None,
     sios_home: Path | str | None = None,
     open_fn: Any = None,
+    confirm_fn: Any = None,
+    goal_system: Any = None,
 ) -> dict[str, Any]:
-    """Execute a confirmed app/game goal through the real open/install pipeline.
-
-    - Unconfirmed calls execute nothing.
-    - Heavy-for-this-PC goals warn first unless acknowledge_heavy=True.
-    - Offline requests queue in offline_catchup_receipt instead of failing blindly.
-    - On success, marks the goal ready and returns the calm ready-to-open handoff.
-    - On failure, reports through human_errors and leaves status unchanged.
-    """
+    """Execute a confirmed app/game goal through the real install pipeline without launching early."""
     base = _resolve_home(sios_home)
     state = _load_state(base)
     goal = _find_goal_by_id(state, goal_id)
@@ -982,12 +1160,13 @@ def execute_app_goal(
         return {"ok": False, "executed": False, "error": "goal_not_found", "message": f"App goal '{goal_id}' was not found."}
 
     app_name = str(goal.get("app_name") or goal.get("request_text") or "App")
+    gid = str(goal.get("id") or "")
     if not confirm:
         return {
             "ok": False,
             "executed": False,
             "requires_confirm": True,
-            "goal_id": goal.get("id"),
+            "goal_id": gid,
             "app_name": app_name,
             "hardware_fit": goal.get("hardware_fit"),
             "message": f"Confirmation is required before installing or preparing {app_name}.",
@@ -999,7 +1178,7 @@ def execute_app_goal(
             "ok": False,
             "executed": False,
             "heavy_warning": True,
-            "goal_id": goal.get("id"),
+            "goal_id": gid,
             "app_name": app_name,
             "hardware_fit": "heavy_for_this_pc",
             "hardware_note": note,
@@ -1018,14 +1197,14 @@ def execute_app_goal(
                 "app_install",
                 f"Install {app_name}",
                 action_hint=f"sios want {app_name}",
-                target=str(goal.get("id") or ""),
+                target=gid,
                 sios_home=base,
             )
             return {
                 "ok": False,
                 "executed": False,
                 "offline_queued": True,
-                "goal_id": goal.get("id"),
+                "goal_id": gid,
                 "app_name": app_name,
                 "queue_item": qres.get("item"),
                 "message": (
@@ -1034,36 +1213,49 @@ def execute_app_goal(
                 ),
             }
 
-    install_target = str(goal.get("package_hint") or goal.get("app_id") or app_name).strip()
+    if open_fn is None and goal.get("vendor_manual_only"):
+        note = str(
+            goal.get("vendor_note")
+            or f"{app_name} requires downloading the official Linux installer from its vendor site."
+        )
+        return {
+            "ok": False,
+            "executed": False,
+            "manual_only": True,
+            "status": str(goal.get("status") or "planned"),
+            "goal_id": gid,
+            "app_name": app_name,
+            "message": note,
+        }
+
+    if open_fn is None and goal.get("use_goal_engine"):
+        return _execute_via_goal_engine(goal, base=base, confirm_fn=confirm_fn, goal_system=goal_system)
+
+    install_target = str(
+        goal.get("install_target") or goal.get("package_hint") or goal.get("app_id") or app_name
+    ).strip()
     if open_fn is None:
         from sios.opener.resolve import open_anything
 
         open_fn = open_anything
 
+    from sios.core.pending_confirm import make_scoped_confirm
+
+    scoped_confirm = make_scoped_confirm(install_target, fallback_confirm=confirm_fn, allow_safe_install=False)
+
     try:
-        res = open_fn(install_target, confirm=lambda _q: True)
-        if isinstance(res, dict):
-            pipe_ok = bool(res.get("ok"))
-            pipe_reply = str(res.get("reply") or res.get("message") or "")
-            pipe_strategy = str(res.get("strategy") or "")
-        else:
-            pipe_ok = bool(getattr(res, "ok", False))
-            pipe_reply = str(getattr(res, "reply", "") or "")
-            pipe_strategy = str(getattr(res, "strategy", "") or "")
+        pipe_ok, pipe_reply, pipe_strategy, details = _call_opener_safe(
+            open_fn, install_target, scoped_confirm, launch=False
+        )
     except Exception as exc:
         from sios.core.human_errors import record_friendly_error
 
-        friendly = record_friendly_error(
-            exc,
-            context=f"install {app_name}",
-            source="app_goal_concierge",
-            sios_home=base,
-        )
+        friendly = record_friendly_error(exc, context=f"install {app_name}", source="app_goal_concierge", sios_home=base)
         return {
             "ok": False,
             "executed": False,
             "status": str(goal.get("status") or "planned"),
-            "goal_id": goal.get("id"),
+            "goal_id": gid,
             "app_name": app_name,
             "friendly_error": friendly,
             "message": str(friendly.get("human_message") or f"Could not prepare {app_name} right now."),
@@ -1073,31 +1265,60 @@ def execute_app_goal(
         from sios.core.human_errors import record_friendly_error
 
         friendly = record_friendly_error(
-            RuntimeError(pipe_reply or f"Could not install or open {app_name}"),
+            RuntimeError(pipe_reply or f"Could not install {app_name}"),
             context=f"install {app_name}",
             source="app_goal_concierge",
             sios_home=base,
         )
+        web_fb = goal.get("web_fallback")
+        if isinstance(web_fb, (list, tuple)) and len(web_fb) == 2:
+            fb_label, fb_url = str(web_fb[0]), str(web_fb[1])
+            honest = f"{pipe_reply or f'Could not install {app_name} automatically.'} You can still use {fb_label} at {fb_url}."
+        else:
+            honest = pipe_reply or str(friendly.get("human_message") or f"I couldn't install {app_name} automatically on this PC.")
         return {
             "ok": False,
             "executed": False,
             "status": str(goal.get("status") or "planned"),
-            "goal_id": goal.get("id"),
+            "goal_id": gid,
             "app_name": app_name,
             "pipeline_reply": pipe_reply,
             "friendly_error": friendly,
-            "message": str(friendly.get("human_message") or pipe_reply or f"Could not prepare {app_name}."),
+            "message": honest,
         }
 
-    ready_res = mark_goal_ready(str(goal.get("id") or ""), sios_home=base)
-    handoff = f"Everything is ready — do you want to open {app_name} now?"
+    substitute_name = str(details.get("substitute") or "")
+    already_installed = bool(details.get("already_installed"))
+    settings = details.get("settings") if isinstance(details.get("settings"), dict) else {}
+    open_target = str(settings.get("package") or install_target).strip()
+
+    ready_res = mark_goal_ready(gid, sios_home=base)
+    _update_goal_fields(
+        base,
+        gid,
+        {
+            "open_target": open_target,
+            "substitute_name": substitute_name,
+        },
+    )
+
+    if substitute_name:
+        handoff = (
+            f"{app_name} isn't available natively on Linux, so I installed {substitute_name} instead. "
+            f"Everything is ready — do you want to open {substitute_name} now?"
+        )
+    elif already_installed:
+        handoff = f"{app_name} is already installed. Everything is ready — do you want to open {app_name} now?"
+    else:
+        handoff = f"Everything is ready — do you want to open {app_name} now?"
+
     try:
         from sios.core.continuity_engine import record_activity_safe
 
         record_activity_safe(
             "app",
-            f"Prepared {app_name}",
-            target=install_target,
+            f"Prepared {substitute_name or app_name}",
+            target=open_target,
             intent="app_goal_install",
             sios_home=base,
         )
@@ -1108,8 +1329,11 @@ def execute_app_goal(
         "executed": True,
         "status": "ready",
         "ready_to_open": True,
-        "goal_id": goal.get("id"),
+        "goal_id": gid,
         "app_name": app_name,
+        "substitute_name": substitute_name,
+        "open_target": open_target,
+        "already_installed": already_installed,
         "strategy": pipe_strategy,
         "pipeline_reply": pipe_reply,
         "handoff_prompt": handoff,
@@ -1124,87 +1348,109 @@ def open_ready_app_goal(
     confirm: bool = False,
     sios_home: Path | str | None = None,
     open_fn: Any = None,
+    confirm_fn: Any = None,
+    goal_system: Any = None,
 ) -> dict[str, Any]:
-    """Open a prepared/ready app goal after explicit user confirmation."""
+    """Open an already-ready app goal after explicit user confirmation."""
     base = _resolve_home(sios_home)
     state = _load_state(base)
     goal = _find_goal_by_id(state, goal_id)
     if goal is None:
         return {"ok": False, "executed": False, "error": "goal_not_found", "message": f"App goal '{goal_id}' was not found."}
-
-    app_name = str(goal.get("app_name") or goal.get("request_text") or "App")
+    display_name = str(goal.get("substitute_name") or goal.get("app_name") or "App")
+    gid = str(goal.get("id") or "")
     if not confirm:
         return {
             "ok": False,
             "executed": False,
             "requires_confirm": True,
-            "goal_id": goal.get("id"),
-            "app_name": app_name,
-            "message": f"Confirm to open {app_name} now.",
+            "goal_id": gid,
+            "app_name": display_name,
+            "message": f"Confirmation is required before opening {display_name}.",
+        }
+    if str(goal.get("status") or "") != "ready":
+        return {
+            "ok": False,
+            "executed": False,
+            "error": "not_ready",
+            "goal_id": gid,
+            "app_name": display_name,
+            "message": f"{display_name} is not marked ready yet. Install or prepare it first.",
         }
 
-    open_target = str(goal.get("package_hint") or goal.get("app_id") or app_name).strip()
+    if open_fn is None and goal.get("goal_engine_used") and goal.get("launch_uri"):
+        from sios.goals.engine import GoalEngine
+        from sios.goals.schema import GoalExecutionResult
+        from sios.goals.system import SimulatedGoalSystem, make_profile
+
+        is_sim = os.environ.get("SIOS_OPEN") == "simulate" or os.environ.get("SIOS_GOAL_SIMULATE") == "1"
+        sys_obj = goal_system
+        if sys_obj is None and is_sim:
+            sys_obj = SimulatedGoalSystem(make_profile("amd_gamer"), persist=False)
+        engine = GoalEngine(system=sys_obj)
+        stub = GoalExecutionResult(
+            ok=True,
+            goal_id=str(goal.get("goal_engine_goal_id") or "play_game"),
+            target=display_name,
+            end_state_reached=True,
+            summary="",
+            launch_uri=str(goal.get("launch_uri") or ""),
+        )
+        ok, msg = engine.launch_ready(stub)
+        return {
+            "ok": bool(ok),
+            "executed": bool(ok),
+            "goal_id": gid,
+            "app_name": display_name,
+            "message": f"Opening {display_name} now." if ok else (msg or f"Could not open {display_name}."),
+        }
+
+    open_target = str(
+        goal.get("open_target") or goal.get("install_target") or goal.get("installed_binary") or display_name
+    ).strip()
     if open_fn is None:
         from sios.opener.resolve import open_anything
 
         open_fn = open_anything
 
+    from sios.core.pending_confirm import make_scoped_confirm
+
+    scoped_confirm = make_scoped_confirm(open_target, fallback_confirm=confirm_fn, allow_safe_install=False)
+
     try:
-        res = open_fn(open_target, confirm=lambda _q: True)
-        ok = bool(res.get("ok") if isinstance(res, dict) else getattr(res, "ok", False))
-        reply = str((res.get("reply") if isinstance(res, dict) else getattr(res, "reply", "")) or f"Opened {app_name}.")
+        ok, reply, _strategy, _details = _call_opener_safe(open_fn, open_target, scoped_confirm, launch=True)
     except Exception as exc:
         from sios.core.human_errors import record_friendly_error
 
-        friendly = record_friendly_error(
-            exc,
-            context=f"open {app_name}",
-            source="app_goal_concierge",
-            sios_home=base,
-        )
+        friendly = record_friendly_error(exc, context=f"open {display_name}", source="app_goal_concierge", sios_home=base)
         return {
             "ok": False,
             "executed": False,
-            "goal_id": goal.get("id"),
-            "app_name": app_name,
+            "goal_id": gid,
+            "app_name": display_name,
             "friendly_error": friendly,
-            "message": str(friendly.get("human_message") or f"Could not open {app_name}."),
+            "message": str(friendly.get("human_message") or f"Could not open {display_name}."),
         }
 
     if not ok:
-        from sios.core.human_errors import record_friendly_error
-
-        friendly = record_friendly_error(
-            RuntimeError(reply or f"Could not open {app_name}"),
-            context=f"open {app_name}",
-            source="app_goal_concierge",
-            sios_home=base,
-        )
         return {
             "ok": False,
             "executed": False,
-            "goal_id": goal.get("id"),
-            "app_name": app_name,
-            "friendly_error": friendly,
-            "message": str(friendly.get("human_message") or reply),
+            "goal_id": gid,
+            "app_name": display_name,
+            "message": reply or f"Could not open {display_name}.",
         }
 
     try:
         from sios.core.continuity_engine import record_activity_safe
 
-        record_activity_safe(
-            "app",
-            f"Opened {app_name}",
-            target=open_target,
-            intent="app_goal_open",
-            sios_home=base,
-        )
+        record_activity_safe("app", f"Opened {display_name}", target=open_target, intent="app_goal_open", sios_home=base)
     except Exception:
         pass
     return {
         "ok": True,
         "executed": True,
-        "goal_id": goal.get("id"),
-        "app_name": app_name,
-        "message": reply,
+        "goal_id": gid,
+        "app_name": display_name,
+        "message": reply or f"Opened {display_name}.",
     }

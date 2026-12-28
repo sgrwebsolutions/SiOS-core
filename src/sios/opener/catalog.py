@@ -82,10 +82,24 @@ EQUIVALENTS: dict[str, tuple[str | None, str, str | None]] = {
 
 # Apps known to have a native Linux build in the distro repo.
 NATIVE_APPS: dict[str, str] = {
-    "vlc": "vlc", "gimp": "gimp", "firefox": "firefox-esr", "chrome": "chromium", "chromium": "chromium",
-    "libreoffice": "libreoffice", "inkscape": "inkscape", "blender": "blender", "audacity": "audacity",
-    "thunderbird": "thunderbird", "krita": "krita", "obs": "obs-studio", "putty": "putty",
-    "filezilla": "filezilla", "kdenlive": "kdenlive", "telegram": "telegram-desktop",
+    "vlc": "vlc", "vlc media player": "vlc",
+    "gimp": "gimp",
+    "firefox": "firefox-esr", "mozilla firefox": "firefox-esr", "firefox-esr": "firefox-esr",
+    "chrome": "chromium", "chromium": "chromium",
+    "libreoffice": "libreoffice",
+    "inkscape": "inkscape",
+    "blender": "blender",
+    "audacity": "audacity",
+    "thunderbird": "thunderbird",
+    "krita": "krita",
+    "obs": "obs-studio", "obs studio": "obs-studio", "obs-studio": "obs-studio",
+    "putty": "putty",
+    "filezilla": "filezilla",
+    "kdenlive": "kdenlive",
+    "telegram": "telegram-desktop",
+    "vscode": "code", "vs code": "code", "visual studio code": "code", "code": "code", "vscodium": "codium",
+    "steam": "steam-installer", "steam-installer": "steam-installer",
+    "evince": "evince", "document viewer": "evince", "document viewer (pdf)": "evince", "document viewer pdf": "evince", "pdf viewer": "evince",
 }
 
 # Popular Mac apps and the closest thing on Linux.
@@ -147,9 +161,23 @@ FLATPAK_APPS: dict[str, str] = {
     "bitwarden": "com.bitwarden.desktop",
     "keepassxc": "org.keepassxc.KeePassXC",
     "vlc": "org.videolan.VLC",
+    "vlc media player": "org.videolan.VLC",
     "gimp": "org.gimp.GIMP",
     "blender": "org.blender.Blender",
     "obs": "com.obsproject.Studio",
+    "obs studio": "com.obsproject.Studio",
+    "kdenlive": "org.kde.kdenlive",
+    "libreoffice": "org.libreoffice.LibreOffice",
+    "vscode": "com.visualstudio.code",
+    "vs code": "com.visualstudio.code",
+    "visual studio code": "com.visualstudio.code",
+    "audacity": "org.audacityteam.Audacity",
+    "firefox": "org.mozilla.firefox",
+    "evince": "org.gnome.Evince",
+    "document viewer": "org.gnome.Evince",
+    "document viewer (pdf)": "org.gnome.Evince",
+    "document viewer pdf": "org.gnome.Evince",
+    "pdf viewer": "org.gnome.Evince",
 }
 
 # Official web apps (rung 2 of the program decision ladder)

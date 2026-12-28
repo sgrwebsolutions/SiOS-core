@@ -381,6 +381,7 @@ def handle_native_chat(
             lang=lang,
             record_continuity=True,
             input_style=style,
+            confirm_fn=confirm_fn,
         )
         if routed.handled:
             action = "reply"
@@ -450,3 +451,42 @@ def handle_native_chat(
         }
     except Exception as exc:
         return _friendly_error_reply(exc, raw, base)
+
+
+def resolve_native_goal_plan(
+    text: str,
+    *,
+    app_name: str = "",
+    system: Any = None,
+    answers: dict[str, str] | None = None,
+) -> Any | None:
+    """Resolve a real, non-empty GoalEngine plan for an app/game goal (off the GTK main thread).
+
+    Returns None for unrelated chat, empty custom_goal plans, or blocked plans so
+    the normal chat/concierge path handles them cleanly.
+    """
+    from sios.goals.engine import GoalEngine
+    from sios.goals.intents import parse_goal_intent
+
+    candidates: list[str] = []
+    raw = (text or "").strip()
+    if raw:
+        candidates.append(raw)
+    clean_app = (app_name or "").strip()
+    if clean_app:
+        if f"play {clean_app}".lower() not in raw.lower():
+            candidates.append(f"I wanna play {clean_app}")
+        if f"install {clean_app}".lower() not in raw.lower():
+            candidates.append(f"install {clean_app}")
+
+    engine = GoalEngine(system=system)
+    for cand in candidates:
+        intent = parse_goal_intent(cand)
+        if intent is None or intent.goal_id in {"custom_goal", "impossible_goal", "unsafe_goal"}:
+            continue
+        plan = engine.resolve(intent, answers=answers)
+        if plan.pending_question is not None:
+            return plan
+        if plan.steps and not plan.blockers:
+            return plan
+    return None

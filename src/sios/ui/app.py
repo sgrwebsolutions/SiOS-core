@@ -507,11 +507,9 @@ class _BreathAppMixin:
                 self._sync_ui()
 
                 def _resume_worker() -> None:
-                    from sios.goals.engine import GoalEngine
-
-                    eng = GoalEngine()
+                    eng = self._get_goal_engine()
                     res = eng.resume_pending(
-                        confirm=lambda _p: True,
+                        confirm=self._make_goal_confirm("resume goal"),
                         on_progress=lambda i, t, lbl, f: self._GLib.idle_add(self._update_goal_progress, f, f"{lbl} ({i}/{t})"),
                     )
                     if res is not None:
@@ -2167,13 +2165,53 @@ class _BreathAppMixin:
             daemon=True,
         ).start()
 
+    def _get_goal_engine(self) -> Any:
+        from sios.goals.engine import GoalEngine
+
+        sys_obj = getattr(self, "_goal_system", None)
+        if sys_obj is None and os.environ.get("SIOS_GOAL_SIMULATE") == "1":
+            from sios.goals.system import SimulatedGoalSystem, make_profile
+
+            sys_obj = SimulatedGoalSystem(make_profile("amd_gamer"), persist=False)
+            self._goal_system = sys_obj
+        return GoalEngine(system=sys_obj)
+
+    def _make_goal_confirm(self, target_label: str) -> Any:
+        from sios.core.pending_confirm import make_scoped_confirm
+
+        return make_scoped_confirm(
+            target_label,
+            fallback_confirm=self._get_confirm_bridge().confirm,
+            allow_safe_install=True,
+        )
+
+    def _start_goal_plan_execution(self, plan: Any) -> bool:
+        self._ctrl.clear_goal_overlays()
+        self._set_working_hint("")
+        if getattr(self, "confirm_row", None) is not None:
+            self.confirm_row.set_visible(False)
+        first_lbl = plan.steps[0].working_text if plan.steps else f"Working on {plan.intent.target}…"
+        self._ctrl.start_working(first_lbl, progress=0.15)
+        self._sync_ui()
+
+        def _worker() -> None:
+            engine = self._get_goal_engine()
+            target_lbl = str(getattr(plan.intent, "target", "") or getattr(plan.intent, "raw_text", "") or "")
+
+            def _prog(idx: int, total: int, label: str, frac: float) -> None:
+                self._GLib.idle_add(self._update_goal_progress, frac, f"{label} ({idx}/{total})")
+
+            res = engine.execute(plan, confirm=self._make_goal_confirm(target_lbl), on_progress=_prog)
+            self._GLib.idle_add(self._finish_goal_ui, res)
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return False
+
     def _on_ready_primary(self) -> None:
         if self._ctrl.goal_result is not None:
-            from sios.goals.engine import GoalEngine
-
             res = self._ctrl.goal_result
             self._ctrl.mark_goal_active(res.goal_id)
-            GoalEngine().launch_ready(res)
+            self._get_goal_engine().launch_ready(res)
             self._ctrl.goal_result = None
         self._ctrl.go_home()
         self._sync_ui()
@@ -2186,38 +2224,33 @@ class _BreathAppMixin:
         self._sync_ui()
 
     def _on_goal_answer(self, key: str, value: str) -> None:
-        from sios.goals.engine import GoalEngine
+        prompt_text = self._ctrl.goal_prompt
+        self._set_working_hint("Updating plan…")
 
-        engine = GoalEngine()
-        plan = engine.resolve(self._ctrl.goal_prompt, answers={key: value})
-        if plan.pending_question is not None:
-            self._ctrl.show_goal_question(plan.pending_question, prompt=self._ctrl.goal_prompt)
-        else:
-            self._ctrl.show_goal_plan(plan, prompt=self._ctrl.goal_prompt)
-        self._sync_ui()
+        def _resolve_worker() -> None:
+            engine = self._get_goal_engine()
+            plan = engine.resolve(prompt_text, answers={key: value})
+
+            def _apply() -> bool:
+                self._set_working_hint("")
+                if plan.pending_question is not None:
+                    self._ctrl.show_goal_question(plan.pending_question, prompt=prompt_text)
+                else:
+                    self._ctrl.show_goal_plan(plan, prompt=prompt_text)
+                self._sync_ui()
+                return False
+
+            self._GLib.idle_add(_apply)
+
+        threading.Thread(target=_resolve_worker, daemon=True).start()
 
     def _on_goal_execute(self) -> None:
         plan = self._ctrl.goal_plan
-        self._ctrl.clear_goal_overlays()
         if plan is None:
+            self._ctrl.clear_goal_overlays()
             self._sync_ui()
             return
-        first_lbl = plan.steps[0].working_text if plan.steps else f"Working on {plan.intent.target}…"
-        self._ctrl.start_working(first_lbl, progress=0.15)
-        self._sync_ui()
-
-        def _worker() -> None:
-            from sios.goals.engine import GoalEngine
-
-            engine = GoalEngine()
-
-            def _prog(idx: int, total: int, label: str, frac: float) -> None:
-                self._GLib.idle_add(self._update_goal_progress, frac, f"{label} ({idx}/{total})")
-
-            res = engine.execute(plan, confirm=lambda _p: True, on_progress=_prog)
-            self._GLib.idle_add(self._finish_goal_ui, res)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        self._start_goal_plan_execution(plan)
 
     def _update_goal_progress(self, frac: float, label: str) -> bool:
         self._ctrl.update_progress(frac, label)
@@ -2360,9 +2393,36 @@ class _BreathAppMixin:
         return agent
 
     def _run_agent_prompt(self, text: str, input_style: str = "text") -> None:
-        from sios.ui.native_chat import handle_native_chat, prepare_speech_text
+        from sios.core.pending_confirm import (
+            classify_confirmation_reply,
+            consume_pending_proposal,
+            get_pending_proposal,
+        )
+        from sios.paths import sios_home
+        from sios.ui.native_chat import handle_native_chat, prepare_speech_text, resolve_native_goal_plan
 
         bridge = self._get_confirm_bridge()
+        if classify_confirmation_reply(text) == "yes":
+            base = sios_home()
+            pending = get_pending_proposal(base)
+            if pending is not None and pending.action == "app_goal_install":
+                raw_goal = str(pending.meta.get("raw_text") or "")
+                app_name = str(pending.meta.get("app_name") or "")
+                sys_obj = self._get_goal_engine().system
+                goal_plan = resolve_native_goal_plan(raw_goal, app_name=app_name, system=sys_obj)
+                if goal_plan is not None:
+                    consume_pending_proposal(base)
+                    self._pending_router_proposal = False
+                    if goal_plan.pending_question is not None:
+                        def _show_q() -> bool:
+                            self._set_working_hint("")
+                            self._ctrl.show_goal_question(goal_plan.pending_question, prompt=raw_goal or app_name)
+                            self._sync_ui()
+                            return False
+                        self._GLib.idle_add(_show_q)
+                    else:
+                        self._GLib.idle_add(self._start_goal_plan_execution, goal_plan)
+                    return
         res = handle_native_chat(
             text,
             agent=self._get_native_agent(),

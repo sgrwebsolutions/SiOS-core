@@ -63,6 +63,27 @@ class RealSystem:
     def flatpak_available(self) -> bool:
         return bool(shutil.which("flatpak"))
 
+    def flatpak_installed(self, app_id: str) -> bool:
+        if not app_id or not self.flatpak_available():
+            return False
+        code, _ = self.run(["flatpak", "info", app_id], timeout=15)
+        return code == 0
+
+    def flatpak_install(self, app_id: str) -> tuple[bool, str]:
+        from sios.opener.catalog import FLATPAK_APPS
+
+        if app_id not in set(FLATPAK_APPS.values()):
+            return False, f"Flatpak app '{app_id}' is not in the curated allowlist"
+        if not self.flatpak_available():
+            return False, "Flatpak is not installed on this PC"
+        if self.flatpak_installed(app_id):
+            return True, "already installed"
+        code, out = self.run(["flatpak", "install", "--user", "-y", "flathub", app_id], timeout=300)
+        if code == 0:
+            journal.record("install", f"Installed Flatpak {app_id}", {"type": "opener_flatpak", "app_id": app_id})
+            return True, "installed"
+        return False, (out or "flatpak install failed").strip()[:200]
+
     def wine_available(self) -> bool:
         return bool(shutil.which("wine") or shutil.which("wine64"))
 
@@ -178,9 +199,19 @@ class SimulatedSystem(RealSystem):
                 return json.loads(path.read_text(encoding="utf-8"))
             except json.JSONDecodeError:
                 pass
+        from sios.opener.catalog import FLATPAK_APPS
+
         return {
             "installed": ["libreoffice", "google-chrome"],
-            "available": ["mousepad", "evince", "vlc", "gimp", "wine", "putty", "file-roller", "ristretto", "inkscape", "p7zip-full", "thunderbird"],
+            "available": [
+                "mousepad", "evince", "vlc", "gimp", "wine", "putty", "file-roller",
+                "ristretto", "inkscape", "p7zip-full", "thunderbird",
+                "kdenlive", "blender", "obs-studio", "audacity", "firefox-esr",
+                "code", "codium", "steam-installer",
+            ],
+            "flatpak": True,
+            "flatpaks_installed": [],
+            "flatpaks_available": sorted(set(FLATPAK_APPS.values())),
             "display": True,
             "wine": False,
             "bwrap": True,
@@ -211,7 +242,28 @@ class SimulatedSystem(RealSystem):
         return pkg in state.get("available", []) or pkg in state.get("installed", [])
 
     def flatpak_available(self) -> bool:
-        return False
+        return bool(self._state().get("flatpak", True))
+
+    def flatpak_installed(self, app_id: str) -> bool:
+        return app_id in self._state().get("flatpaks_installed", [])
+
+    def flatpak_install(self, app_id: str) -> tuple[bool, str]:
+        from sios.opener.catalog import FLATPAK_APPS
+
+        if app_id not in set(FLATPAK_APPS.values()):
+            return False, f"Flatpak app '{app_id}' is not in the curated allowlist"
+        state = self._state()
+        if not state.get("flatpak", True):
+            return False, "Flatpak is not available"
+        if self.flatpak_installed(app_id):
+            return True, "already installed"
+        avail = state.get("flatpaks_available")
+        if avail is not None and app_id not in avail:
+            return False, f"Flatpak app '{app_id}' is not available"
+        state.setdefault("flatpaks_installed", []).append(app_id)
+        self._save(state)
+        journal.record("install", f"Installed Flatpak {app_id}", {"type": "opener_sim_flatpak", "app_id": app_id})
+        return True, "installed"
 
     def wine_available(self) -> bool:
         return bool(self.which("wine"))
