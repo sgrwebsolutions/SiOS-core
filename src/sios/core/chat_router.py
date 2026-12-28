@@ -17,6 +17,7 @@ Safety contract:
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -586,20 +587,106 @@ def _route_updates(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
 
 
 def _route_self_improve(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    if not re.search(r"self[- ]improv", low):
+    if re.search(r"\broll\s*back\b|\brollback\b", low):
         return None
+    if not re.search(
+        r"self[- ]improv|\bwhat\s+(?:did|have)\s+you\s+improv|\bshow\s+(?:me\s+)?what\s+you\s+improved\b|\bimprove\s+yourself\b",
+        low,
+    ):
+        return None
+
+    from sios.core.pending_confirm import set_pending_proposal
+    from sios.self_improve.journal import load_improve_settings, update_improve_settings
+    from sios.ui.home_scope import HOME_LOCK
     from sios.ui.self_improve_api import get_self_improve_live
+
+    if re.search(r"\b(?:pause|stop|disable|turn\s+off)\s+(?:the\s+)?self[- ]improv", low):
+        with HOME_LOCK:
+            prev = os.environ.get("SIOS_HOME")
+            os.environ["SIOS_HOME"] = str(base_dir)
+            try:
+                cur = load_improve_settings()
+                already = bool(cur.paused)
+                if not already:
+                    update_improve_settings(paused=True)
+            finally:
+                if prev is None:
+                    os.environ.pop("SIOS_HOME", None)
+                else:
+                    os.environ["SIOS_HOME"] = prev
+        _, live = get_self_improve_live(base_dir)
+        if already:
+            reply = "Self-improvement is already paused. Say \"resume self-improvement\" whenever you want it active again."
+            return _result(reply, "self_improve_paused", "self-improve", {"read_only": True, "mutated": False, "paused": True, "self_improve": live})
+        reply = "Self-improvement is now paused. Nothing will change on its own, and you can say \"resume self-improvement\" anytime."
+        return _result(reply, "self_improve_paused", "self-improve", {"read_only": False, "mutated": True, "paused": True, "self_improve": live})
+
+    if re.search(
+        r"\b(?:run|do|try|perform)\s+(?:a\s+|an\s+|one\s+)?self[- ]improv|\bstart\s+(?:a\s+|an\s+|one\s+)?self[- ]improv\w*\s+(?:check|cycle)\b"
+        r"|\bimprove\s+yourself\b|\bself[- ]improv\w*\s+(?:check|cycle|now)\b|\bcheck\s+for\s+self[- ]improv",
+        low,
+    ):
+        _, live = get_self_improve_live(base_dir)
+        prop = set_pending_proposal(
+            base_dir,
+            action="self_improve_run_execute",
+            target_id="self_improve_cycle",
+            summary="Run a sandboxed self-improvement check without touching core system files.",
+        )
+        reply = (
+            "I can run a self-improvement check in an isolated sandbox without touching any core system files. "
+            "Any change is verified before it's applied and can be undone anytime. "
+            "Want me to go ahead? Say yes or no."
+        )
+        return _result(
+            reply,
+            "self_improve_run_proposal",
+            "self-improve",
+            {"read_only": True, "mutated": False, "requires_confirm": True, "proposal": {"action": prop.action, "target_id": prop.target_id, "summary": prop.summary}, "self_improve": live},
+        )
+
+    if re.search(r"\b(?:resume|unpause|enable|turn\s+on|start)\s+(?:the\s+)?self[- ]improv", low):
+        with HOME_LOCK:
+            prev = os.environ.get("SIOS_HOME")
+            os.environ["SIOS_HOME"] = str(base_dir)
+            try:
+                cur = load_improve_settings()
+                already = not bool(cur.paused)
+                if not already:
+                    update_improve_settings(paused=False)
+            finally:
+                if prev is None:
+                    os.environ.pop("SIOS_HOME", None)
+                else:
+                    os.environ["SIOS_HOME"] = prev
+        _, live = get_self_improve_live(base_dir)
+        if already:
+            reply = "Self-improvement is already active. Every change is tested in a sandbox first and can be undone anytime."
+            return _result(reply, "self_improve_resumed", "self-improve", {"read_only": True, "mutated": False, "paused": False, "self_improve": live})
+        reply = "Self-improvement is active again. Every change is still tested in a sandbox first, never touches core system files, and can be undone anytime."
+        return _result(reply, "self_improve_resumed", "self-improve", {"read_only": False, "mutated": True, "paused": False, "self_improve": live})
 
     _, live = get_self_improve_live(base_dir)
     state = "active" if live.get("active") else "paused"
-    sandbox = "available" if (live.get("sandbox") or {}).get("available") else "unavailable (cycles fail closed)"
+    sandbox = "ready" if (live.get("sandbox") or {}).get("available") else "unavailable (checks stay safe and won't apply changes)"
+    history = live.get("history") or []
     hc = int(live.get("history_count", 0) or 0)
-    reply = (
-        f"Self-Improvement is {state} with {_plural(hc, 'journal entry', 'journal entries')}, "
-        f"{int(live.get('pending_count', 0) or 0)} pending, sandbox {sandbox}, "
-        f"and rollback {'ready' if live.get('rollback_ready') else 'not needed'}."
+    if hc == 0:
+        hist_txt = "Nothing has been changed yet."
+    else:
+        recent = []
+        for entry in history[:3]:
+            t = str(entry.get("title") or entry.get("id") or "improvement").strip()
+            d = str(entry.get("decision") or "checked").replace("_", " ").strip()
+            recent.append(f"{t} ({d})")
+        hist_txt = f"Recent activity ({_plural(hc, 'entry', 'entries')} total): " + "; ".join(recent) + "."
+    rb_txt = (
+        " You can undo the last change anytime by saying \"roll back self-improvement\"."
+        if live.get("rollback_ready")
+        else ""
     )
-    return _result(reply, "self_improve_status", "self-improve", live)
+    reply = f"Self-improvement is {state} (sandbox {sandbox}). {hist_txt}{rb_txt}"
+    return _result(reply, "self_improve_status", "self-improve", {"read_only": True, "mutated": False, **live})
 
 
 def _route_resume(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
@@ -981,51 +1068,221 @@ def _route_safe_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult
     return _result(reply, "safe_recovery_status", "health", data)
 
 
+def _ants_mode_human_label(level: str) -> str:
+    lvl = str(level or "off").strip().lower()
+    if lvl == "full":
+        return "Full sharing"
+    if lvl == "receive":
+        return "Receive only"
+    return "Off"
+
+
 def _route_ants_and_network(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Plain-English Ants P2P & Borrow Power intents (never enables Ants or Borrow Power without explicit approval)."""
-    if re.search(r"\bborrow\s+power(?:\s+from\s+(?:the\s+)?(?:network|ants|peers))?\b", low):
-        from sios.ants.sync import get_ants_live_status
+    if re.search(r"\b(?:ants|hive)\s+(?:blockchain|chain|ledger)\b|\bborrow[- ]power\s+credits\b", low):
+        return None
 
+    from sios.core.pending_confirm import set_pending_proposal
+    from sios.ui.home_scope import HOME_LOCK
+
+    # --- Borrow Power ---
+    if re.search(r"\bborrow(?:ing)?\s+power\b", low):
+        from sios.ants.sync import get_ants_live_status
+        from sios.power.config import load_power_settings, save_power_settings
+
+        pdir = base_dir / "power"
+        pst = load_power_settings(base_dir=pdir)
         st = get_ants_live_status(base_dir=base_dir)
-        if st.get("ants_enabled"):
+
+        if re.search(r"\b(?:turn\s+off|disable|stop)\s+(?:the\s+)?borrow(?:ing)?\s+power\b", low):
+            if not pst.borrow_enabled:
+                reply = "Borrow Power is already off — all tasks run only on this PC."
+                return _result(reply, "borrow_power_status", "ants", {"read_only": True, "mutated": False, "borrow_enabled": False, "ants": st})
+            pst.borrow_enabled = False
+            save_power_settings(pst, base_dir=pdir)
+            reply = "Borrow Power is now off. All tasks will run only on this PC."
+            return _result(reply, "borrow_power_disabled", "ants", {"read_only": False, "mutated": True, "borrow_enabled": False, "ants": st})
+
+        if re.search(
+            r"\b(?:turn\s+on|enable|start|activate)\s+(?:the\s+)?borrow(?:ing)?\s+power\b"
+            r"|\bborrow\s+power\s+from\s+(?:the\s+)?(?:network|ants|peers)\b",
+            low,
+        ):
+            if pst.borrow_enabled:
+                reply = "Borrow Power is already on. Say \"turn off borrow power\" anytime to stop."
+                return _result(reply, "borrow_power_status", "ants", {"read_only": True, "mutated": False, "borrow_enabled": True, "ants": st})
+            prop = set_pending_proposal(
+                base_dir,
+                action="borrow_power_enable",
+                target_id="borrow_power",
+                summary="Turn on Borrow Power (scrubbed, encrypted compute tasks in isolated sandboxes; never personal files).",
+            )
             reply = (
-                "Borrow Power is available through your Ants network. "
-                "Open Ants Network to review credits and explicitly approve any task before sharing compute."
+                "Borrow Power is off by default. Turning it on lets heavy tasks run as scrubbed, encrypted compute jobs "
+                "on nearby peers in isolated sandboxes — never your personal files, chats, or secrets. "
+                "Want me to turn on Borrow Power? Say yes or no."
+            )
+            return _result(
+                reply,
+                "borrow_power_enable_proposal",
+                "ants",
+                {
+                    "read_only": True,
+                    "mutated": False,
+                    "requires_explicit_approval": True,
+                    "borrow_enabled": False,
+                    "proposal": {"action": prop.action, "target_id": prop.target_id, "summary": prop.summary},
+                    "ants": st,
+                },
+            )
+
+        if pst.borrow_enabled:
+            reply = (
+                "Borrow Power is currently on. Only scrubbed, encrypted compute tasks use peers in isolated sandboxes — "
+                "never your personal files. Say \"turn off borrow power\" anytime to stop."
             )
         else:
             reply = (
-                "Borrow Power is off right now because the Ants network is turned off by default. "
-                "SiOS never turns it on automatically — open Ants Network if you want to review and explicitly enable it."
+                "Borrow Power is currently off, so all tasks run only on this PC. "
+                "Say \"turn on borrow power\" if you'd like to review and enable it."
             )
-        return _result(reply, "borrow_power_status", "ants", {"read_only": True, "mutated": False, "ants": st})
+        return _result(reply, "borrow_power_status", "ants", {"read_only": True, "mutated": False, "borrow_enabled": pst.borrow_enabled, "ants": st})
 
-    if re.search(r"\b(?:turn\s+off|disable|stop|leave|pause)\s+(?:the\s+)?ants(?:\s+network|\s+p2p)?\b", low):
+    # --- Ants verifiable privacy proof / outbound log ---
+    if re.search(
+        r"\bwhat\s+(?:did|has)\s+(?:the\s+)?ants\s+(?:send|sent)\b|\bdid\s+(?:the\s+)?ants\s+send\b"
+        r"|\b(?:verify|check|show|audit|prove)\s+(?:the\s+)?ants\s+privacy\b"
+        r"|\bants\s+privacy\s+(?:proof|check|log|report)\b",
+        low,
+    ):
+        from sios.ants.sync import get_ants_live_status
+        from sios.ants.verify_privacy import build_privacy_proof_bundle
+
+        bundle = build_privacy_proof_bundle(base_dir=base_dir, lang="en")
+        payload = bundle.get("payload") if isinstance(bundle.get("payload"), dict) else {}
+        pii_scan = payload.get("pii_scan") if isinstance(payload.get("pii_scan"), dict) else {}
+        st = get_ants_live_status(base_dir=base_dir)
+        mode_lbl = _ants_mode_human_label(str(payload.get("ants_level") or "off"))
+        pkt_count = int(payload.get("outbound_count", 0) or 0)
+        total_bytes = int(payload.get("total_outbound_bytes", 0) or 0)
+        pii_count = int(pii_scan.get("findings_count", 0) or 0)
+        chain_ok = bool(payload.get("ledger_chain_ok", False))
+        clean = bool(pii_scan.get("clean", False)) and chain_ok
+        left_txt = (
+            "Nothing has left your PC."
+            if pkt_count == 0
+            else f"{_plural(pkt_count, 'packet')} ({total_bytes} bytes total) left your PC."
+        )
+        scrub_txt = (
+            "Privacy check passed: scrubbing is clean, 0 personal-data leaks found, and the log chain is intact."
+            if clean and pii_count == 0
+            else f"Privacy check flagged an issue ({pii_count} personal-data finding(s), chain intact={chain_ok})."
+        )
+        reply = f"Ants mode is {mode_lbl}. {left_txt} {scrub_txt}"
+        return _result(
+            reply,
+            "ants_privacy_proof",
+            "ants",
+            {"read_only": True, "mutated": False, "proof": bundle, "ants": st},
+        )
+
+    # --- Ants turn off (immediate, 1-step) ---
+    if re.search(r"\b(?:turn\s+off|disable|stop|leave|pause)\s+(?:the\s+)?ants(?:\s+(?:network|p2p|sharing))?\b", low):
         from sios.ants import settings as ants_settings
         from sios.ants.sync import get_ants_live_status
 
-        st = get_ants_live_status(base_dir=base_dir)
-        if not ants_settings.is_joined():
-            reply = "The Ants network is already off — your PC isn't sharing or syncing with peers."
-            return _result(reply, "ants_status", "ants", {"read_only": True, "mutated": False, "ants": st})
-        ants_settings.leave()
+        with HOME_LOCK:
+            prev = os.environ.get("SIOS_HOME")
+            os.environ["SIOS_HOME"] = str(base_dir)
+            try:
+                joined = ants_settings.is_joined()
+                if joined:
+                    ants_settings.leave()
+            finally:
+                if prev is None:
+                    os.environ.pop("SIOS_HOME", None)
+                else:
+                    os.environ["SIOS_HOME"] = prev
         st_after = get_ants_live_status(base_dir=base_dir)
-        reply = "I've turned off the Ants network. Your PC is no longer sharing or syncing with peers."
+        if not joined:
+            reply = "Ants is already off — nothing is being shared or received."
+            return _result(reply, "ants_status", "ants", {"read_only": True, "mutated": False, "ants": st_after})
+        reply = "Ants is now off. Nothing will be shared or received from the network."
         return _result(reply, "ants_disabled", "ants", {"read_only": False, "mutated": True, "ants": st_after})
 
-    if re.search(r"\b(?:enable|turn\s+on|join|start|activate)\s+(?:the\s+)?ants(?:\s+network|\s+p2p)?\b", low):
+    # --- Ants turn on / enable (2-step informed consent + native approval) ---
+    if re.search(
+        r"\b(?:enable|turn\s+on|join|start|activate)\s+(?:the\s+)?(?:full\s+)?ants(?:\s+(?:network|p2p|sharing|receive(?:\s+only)?))?\b"
+        r"|\breceive\s+fixes\s+from\s+(?:the\s+)?ants\b|\bfull\s+ants\s+sharing\b",
+        low,
+    ):
         from sios.ants.sync import get_ants_live_status
 
         st = get_ants_live_status(base_dir=base_dir)
+        target_level = "full" if re.search(r"\bfull\b|\bshare\s+fixes\b", low) else "receive"
+        mode_lbl = _ants_mode_human_label(target_level)
+        if target_level == "full":
+            what_shared = (
+                "Full sharing pulls signed community fixes and shares only scrubbed, anonymous fix packets "
+                "with zero personal files, chats, or secrets."
+            )
+        else:
+            what_shared = (
+                "Receive only pulls signed community fixes and sends nothing from your PC."
+            )
+        prop = set_pending_proposal(
+            base_dir,
+            action="ants_mode_enable",
+            target_id=target_level,
+            summary=f"Turn on Ants ({mode_lbl}): {what_shared}",
+            meta={"target_level": target_level},
+        )
         reply = (
-            "Turning on the Ants network isn't done automatically from chat so nothing ever shares over the network without your explicit approval. "
-            "Open Ants Network to review the privacy settings and turn it on there."
+            f"Ants is off by default and needs your explicit approval. "
+            f"{what_shared} "
+            f"Want me to turn on Ants ({mode_lbl})? Say yes or no."
         )
         return _result(
             reply,
             "ants_enable_requires_approval",
             "ants",
-            {"read_only": True, "mutated": False, "requires_explicit_approval": True, "ants": st},
+            {
+                "read_only": True,
+                "mutated": False,
+                "requires_explicit_approval": True,
+                "target_level": target_level,
+                "proposal": {"action": prop.action, "target_id": prop.target_id, "summary": prop.summary},
+                "ants": st,
+            },
         )
+
+    # --- Ants read-only status ---
+    if re.search(r"\bants\s+status\b|\bis\s+(?:the\s+)?ants(?:\s+network)?\s+(?:on|off|enabled|disabled|running)\b", low):
+        from sios.ants import settings as ants_settings
+        from sios.ants.sync import get_ants_live_status
+
+        with HOME_LOCK:
+            prev = os.environ.get("SIOS_HOME")
+            os.environ["SIOS_HOME"] = str(base_dir)
+            try:
+                lvl = ants_settings.get_level()
+            finally:
+                if prev is None:
+                    os.environ.pop("SIOS_HOME", None)
+                else:
+                    os.environ["SIOS_HOME"] = prev
+        st = get_ants_live_status(base_dir=base_dir)
+        mode_lbl = _ants_mode_human_label(lvl)
+        reply = (
+            f"Ants is currently {mode_lbl}. "
+            + (
+                "Nothing is being shared or received. Say \"turn on Ants\" if you want to review and enable it."
+                if lvl == "off"
+                else "Say \"what did Ants send?\" to check the privacy proof, or \"turn off Ants\" anytime."
+            )
+        )
+        return _result(reply, "ants_status", "ants", {"read_only": True, "mutated": False, "level": lvl, "ants": st})
+
     return None
 
 
@@ -4036,8 +4293,8 @@ def _route_everyday_controls(text: str, low: str, base_dir: Path) -> ChatRouteRe
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
-    _route_hive_chain,
     _route_ants_and_network,
+    _route_hive_chain,
     _route_personal_recipes,
     _route_app_forge,
     _route_compound_orchestrator,
@@ -4131,7 +4388,10 @@ _NON_RESUMABLE_INTENTS: frozenset[str] = frozenset(
         "model_lifecycle_fit",
         "ants_status",
         "ants_enable_requires_approval",
+        "ants_privacy_proof",
         "borrow_power_status",
+        "borrow_power_enable_proposal",
+        "self_improve_run_proposal",
         "pending_confirm_clarify",
         "pending_confirm_cancelled",
         "pending_confirm_expired",

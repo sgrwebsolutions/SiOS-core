@@ -2445,62 +2445,11 @@ class _BreathAppMixin:
         # Ants community sharing (explicit informed confirmation before enabling; Off is 1 click)
         self._append_ants_settings_section(card)
 
-        # Self-Improvement Loop controls (Pause/Resume, Ask first, Journal, Undo last)
-        try:
-            from sios.self_improve.apply import rollback_last_improvement
-            from sios.self_improve.journal import (
-                format_improvement_journal,
-                load_improve_settings,
-                update_improve_settings,
-            )
+        # Borrow Power (explicit informed confirmation before enabling; Off is 1 click)
+        self._append_borrow_power_settings_section(card)
 
-            si_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
-            si_cfg = load_improve_settings()
-            si_pause_btn = self._Gtk.Button(label="Improve: Paused" if si_cfg.paused else "Improve: On")
-            si_pause_btn.add_css_class("sios-pill-btn")
-
-            def _toggle_si_pause(_b: Gtk.Button) -> None:
-                cur = load_improve_settings()
-                nxt = update_improve_settings(paused=not cur.paused)
-                si_pause_btn.set_label("Improve: Paused" if nxt.paused else "Improve: On")
-
-            si_pause_btn.connect("clicked", _toggle_si_pause)
-            si_row.append(si_pause_btn)
-
-            si_ask_btn = self._Gtk.Button(label="Ask first: On" if si_cfg.approval_required else "Ask first: Off")
-            si_ask_btn.add_css_class("sios-pill-btn")
-
-            def _toggle_si_ask(_b: Gtk.Button) -> None:
-                cur = load_improve_settings()
-                nxt = update_improve_settings(approval_required=not cur.approval_required)
-                si_ask_btn.set_label("Ask first: On" if nxt.approval_required else "Ask first: Off")
-
-            si_ask_btn.connect("clicked", _toggle_si_ask)
-            si_row.append(si_ask_btn)
-
-            si_log_btn = self._Gtk.Button(label="What SiOS improved")
-            si_log_btn.add_css_class("sios-pill-btn")
-
-            def _show_si_journal(_b: Gtk.Button) -> None:
-                self._ctrl.reply_text = format_improvement_journal(limit=10)
-                self._sync_ui()
-
-            si_log_btn.connect("clicked", _show_si_journal)
-            si_row.append(si_log_btn)
-
-            si_undo_btn = self._Gtk.Button(label="Undo last")
-            si_undo_btn.add_css_class("sios-pill-btn")
-
-            def _undo_si_last(_b: Gtk.Button) -> None:
-                _ok, msg = rollback_last_improvement()
-                self._ctrl.reply_text = msg
-                self._sync_ui()
-
-            si_undo_btn.connect("clicked", _undo_si_last)
-            si_row.append(si_undo_btn)
-            card.append(si_row)
-        except Exception:
-            pass
+        # Self-Improvement Loop controls (Active/Paused toggle, Ask first, History, Undo last)
+        self._append_self_improve_settings_section(card)
 
         return card
 
@@ -2605,7 +2554,21 @@ class _BreathAppMixin:
         sent_btn.add_css_class("sios-pill-btn")
 
         def _show_ants_sent(_b: Gtk.Button) -> None:
-            report = PrivacyLedger().format_human(limit=15)
+            try:
+                from sios.ants.verify_privacy import build_privacy_proof_bundle
+
+                b = build_privacy_proof_bundle(lang="en")
+                pl = b.get("payload") if isinstance(b.get("payload"), dict) else {}
+                ps = pl.get("pii_scan") if isinstance(pl.get("pii_scan"), dict) else {}
+                pkts = int(pl.get("outbound_count", 0) or 0)
+                nbytes = int(pl.get("total_outbound_bytes", 0) or 0)
+                clean = bool(ps.get("clean", False)) and bool(pl.get("ledger_chain_ok", False))
+                lvl = str(pl.get("ants_level") or "off")
+                lbl_m = "Full sharing" if lvl == "full" else ("Receive only" if lvl == "receive" else "Off")
+                left = "Nothing has left your PC." if pkts == 0 else f"{pkts} packet(s) ({nbytes} bytes) sent."
+                report = f"Ants ({lbl_m}): {left} Privacy check: {'clean (0 personal data)' if clean else 'needs attention'}."
+            except Exception:
+                report = PrivacyLedger().format_human(limit=15)
             self._set_reply_display(report, show_confirm=False)
             self._sync_ui()
 
@@ -2613,6 +2576,131 @@ class _BreathAppMixin:
         arow.append(sent_btn)
         card.append(arow)
         card.append(confirm_box)
+
+    def _append_borrow_power_settings_section(self, card: Gtk.Box) -> None:
+        try:
+            from sios.power.config import load_power_settings, save_power_settings
+        except Exception:
+            return
+
+        pst = load_power_settings()
+        is_on = bool(pst.borrow_enabled)
+        brow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+        brow.append(self._Gtk.Label(label="Borrow Power:"))
+
+        confirm_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=6)
+        confirm_box.set_visible(False)
+
+        def _prompt_borrow_enable() -> None:
+            self._clear_box(confirm_box)
+            info = self._Gtk.Label(
+                label=(
+                    "Borrow Power sends only scrubbed, encrypted compute tasks to peers in isolated sandboxes — "
+                    "never your personal files, chats, or secrets."
+                )
+            )
+            info.set_wrap(True)
+            info.set_xalign(0.0)
+            info.add_css_class("sios-muted-lbl")
+            confirm_box.append(info)
+            crow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+            ok_b = self._Gtk.Button(label="Enable Borrow Power")
+            ok_b.add_css_class("sios-nav-active")
+
+            def _do_enable(_b: Gtk.Button) -> None:
+                cur = load_power_settings()
+                cur.borrow_enabled = True
+                save_power_settings(cur)
+                confirm_box.set_visible(False)
+                self._rebuild_settings_drawer()
+
+            ok_b.connect("clicked", _do_enable)
+            no_b = self._Gtk.Button(label="Cancel")
+            no_b.add_css_class("sios-pill-btn")
+            no_b.connect("clicked", lambda _b: confirm_box.set_visible(False))
+            crow.append(ok_b)
+            crow.append(no_b)
+            confirm_box.append(crow)
+            confirm_box.set_visible(True)
+
+        off_b = self._Gtk.Button(label="Off")
+        off_b.add_css_class("sios-nav-active" if not is_on else "sios-pill-btn")
+
+        def _do_disable(_b: Gtk.Button) -> None:
+            cur = load_power_settings()
+            cur.borrow_enabled = False
+            save_power_settings(cur)
+            self._rebuild_settings_drawer()
+
+        off_b.connect("clicked", _do_disable)
+        brow.append(off_b)
+
+        on_b = self._Gtk.Button(label="On")
+        on_b.add_css_class("sios-nav-active" if is_on else "sios-pill-btn")
+        on_b.connect("clicked", lambda _b: _prompt_borrow_enable() if not load_power_settings().borrow_enabled else None)
+        brow.append(on_b)
+
+        card.append(brow)
+        card.append(confirm_box)
+
+    def _append_self_improve_settings_section(self, card: Gtk.Box) -> None:
+        try:
+            from sios.self_improve.apply import rollback_last_improvement
+            from sios.self_improve.journal import (
+                format_improvement_journal,
+                load_improve_settings,
+                update_improve_settings,
+            )
+        except Exception:
+            return
+
+        si_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+        si_row.append(self._Gtk.Label(label="Self-improvement:"))
+        si_cfg = load_improve_settings()
+        si_active = not bool(si_cfg.paused)
+        si_pause_btn = self._Gtk.Button(label="Active" if si_active else "Paused")
+        si_pause_btn.add_css_class("sios-nav-active" if si_active else "sios-pill-btn")
+
+        def _toggle_si_pause(_b: Gtk.Button) -> None:
+            cur = load_improve_settings()
+            update_improve_settings(paused=not cur.paused)
+            self._rebuild_settings_drawer()
+
+        si_pause_btn.connect("clicked", _toggle_si_pause)
+        si_row.append(si_pause_btn)
+
+        si_ask_btn = self._Gtk.Button(label="Ask first: On" if si_cfg.approval_required else "Ask first: Off")
+        si_ask_btn.add_css_class("sios-pill-btn")
+
+        def _toggle_si_ask(_b: Gtk.Button) -> None:
+            cur = load_improve_settings()
+            update_improve_settings(approval_required=not cur.approval_required)
+            self._rebuild_settings_drawer()
+
+        si_ask_btn.connect("clicked", _toggle_si_ask)
+        si_row.append(si_ask_btn)
+
+        si_log_btn = self._Gtk.Button(label="History")
+        si_log_btn.add_css_class("sios-pill-btn")
+
+        def _show_si_journal(_b: Gtk.Button) -> None:
+            self._set_reply_display(format_improvement_journal(limit=10), show_confirm=False)
+            self._sync_ui()
+
+        si_log_btn.connect("clicked", _show_si_journal)
+        si_row.append(si_log_btn)
+
+        si_undo_btn = self._Gtk.Button(label="Undo last")
+        si_undo_btn.add_css_class("sios-pill-btn")
+
+        def _undo_si_last(_b: Gtk.Button) -> None:
+            _ok, msg = rollback_last_improvement()
+            self._set_reply_display(msg, show_confirm=False)
+            self._sync_ui()
+
+        si_undo_btn.connect("clicked", _undo_si_last)
+        si_row.append(si_undo_btn)
+        card.append(si_row)
 
     def _rebuild_settings_drawer(self) -> None:
         box = getattr(self, "settings_box", None)

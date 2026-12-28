@@ -159,7 +159,7 @@ def _inspect_ants_status(base: Path) -> dict[str, Any]:
     """Read real local Ants P2P / Borrow Power config; default honestly to disabled."""
     hive_cfg = _read_json_if_file(base / "hive" / "settings.json")
     ants_cfg = _read_json_if_file(base / "ants_settings.json")
-    power_cfg = _read_json_if_file(base / "power_settings.json")
+    power_cfg = _read_json_if_file(base / "power" / "settings.json") or _read_json_if_file(base / "power_settings.json")
     cfg = _read_json_if_file(base / "config.json")
 
     level = str(hive_cfg.get("level") or ants_cfg.get("level") or "off").strip().lower()

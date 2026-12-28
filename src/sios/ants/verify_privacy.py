@@ -140,9 +140,17 @@ def build_privacy_proof_bundle(
         rec["merkle_proof"] = merkle_inclusion_proof(leaf_hashes, int(rec["index"]))
 
     try:
-        settings = load_settings()
-        ants_level = getattr(settings, "level", "off")
-    except (OSError, ValueError, ImportError):
+        if base_dir is not None:
+            sp = home / "hive" / "settings.json"
+            if sp.is_file():
+                sdata = json.loads(sp.read_text(encoding="utf-8"))
+                ants_level = str(sdata.get("level", "off")) if isinstance(sdata, dict) else "off"
+            else:
+                ants_level = "off"
+        else:
+            settings = load_settings()
+            ants_level = str(settings.get("level", "off")) if isinstance(settings, dict) else str(getattr(settings, "level", "off"))
+    except (OSError, ValueError, ImportError, json.JSONDecodeError):
         ants_level = "off"
 
     clean = chain_ok and len(pii_findings) == 0

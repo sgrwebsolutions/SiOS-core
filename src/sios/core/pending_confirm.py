@@ -8,6 +8,7 @@ the out-of-band native GTK4 approval dialog or password-authenticated helper.
 
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -46,6 +47,9 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
         "app_forge_build",
         "app_forge_open",
         "personal_recipe_run",
+        "self_improve_run_execute",
+        "ants_mode_enable",
+        "borrow_power_enable",
     }
 )
 
@@ -386,6 +390,228 @@ def _execute_open_anything_proposal(
     }
 
 
+def _verify_native_approval(
+    approval_prompt: str,
+    *,
+    action: str,
+    target: str,
+    confirm_fn: Callable[[str], bool] | None = None,
+) -> tuple[bool, str]:
+    """Require out-of-band native approval via NativeConfirmBridge or NativeApprovalVerifier (fail-closed)."""
+    if confirm_fn is not None:
+        bridge = getattr(confirm_fn, "__self__", None)
+        try:
+            if bridge is not None and callable(getattr(bridge, "_verify_high_risk", None)):
+                approved = bool(bridge._verify_high_risk(approval_prompt))
+            else:
+                approved = bool(confirm_fn(approval_prompt))
+        except Exception:
+            approved = False
+        if not approved:
+            return False, "it wasn't approved in the confirmation dialog"
+        return True, ""
+    try:
+        from sios.ui.approval_dialog import NativeApprovalVerifier
+
+        verifier = NativeApprovalVerifier(allow_tty_fallback=False)
+        decision = verifier.verify(action=action, target=target, summary=approval_prompt)
+        approved = bool(getattr(decision, "approved", False))
+        if not approved:
+            why_d = str(getattr(decision, "reason", "") or "").strip()
+            return False, why_d or "the native confirmation dialog isn't available right now"
+        return True, ""
+    except Exception:
+        return False, "the native confirmation dialog isn't available right now"
+
+
+def _execute_self_improve_run_proposal(proposal: PendingProposal, base: Path) -> dict[str, Any]:
+    """Run one real sandboxed self-improvement cycle after explicit user yes."""
+    from sios.self_improve.loop import SelfImprovementLoop
+    from sios.ui.home_scope import HOME_LOCK
+
+    with HOME_LOCK:
+        prev_env = os.environ.get("SIOS_HOME")
+        os.environ["SIOS_HOME"] = str(base)
+        try:
+            loop = SelfImprovementLoop(home=base)
+            res = loop.run_once(force=True, approved=True)
+        finally:
+            if prev_env is None:
+                os.environ.pop("SIOS_HOME", None)
+            else:
+                os.environ["SIOS_HOME"] = prev_env
+
+    status = str(getattr(res, "status", "no_candidates") or "no_candidates")
+    title = str(getattr(res, "title", "") or "").strip()
+    reason = str(getattr(res, "reason", "") or "").strip()
+    mutated = status == "applied"
+    if status == "no_candidates":
+        reply = (
+            "I ran a self-improvement check and didn't find anything that needs improving right now. "
+            "Nothing was changed."
+        )
+    elif status == "applied":
+        label = f" ({title})" if title else ""
+        reply = (
+            f"I tested and applied a safe improvement{label}. "
+            "Core system files were untouched, and you can undo it anytime by saying \"roll back self-improvement\"."
+        )
+    elif status == "auto_rolled_back":
+        reply = (
+            "I tested an improvement in the sandbox, detected a problem, and automatically rolled it back. "
+            "Nothing was left changed."
+        )
+    elif status == "rejected":
+        detail = f" ({reason})" if reason else ""
+        reply = (
+            f"I tested a candidate improvement in the sandbox and rejected it{detail}. "
+            "Nothing was changed."
+        )
+    elif status == "pending_approval":
+        reply = (
+            "I tested a candidate improvement in the sandbox and queued it for your review. "
+            "Nothing was applied yet."
+        )
+    else:
+        detail = f" ({reason})" if reason else ""
+        reply = f"Self-improvement check did not apply any changes{detail}."
+
+    return {
+        "ok": True,
+        "intent": "self_improve_run_execute",
+        "tab": "self-improve",
+        "reply": reply,
+        "data": {
+            "read_only": not mutated,
+            "mutated": mutated,
+            "status": status,
+            "title": title,
+            "reason": reason,
+        },
+    }
+
+
+def _execute_ants_mode_enable_proposal(
+    proposal: PendingProposal,
+    base: Path,
+    *,
+    confirm_fn: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """Enable Ants P2P (receive or full) only after out-of-band native approval."""
+    from sios.ants import settings as ants_settings
+    from sios.ants.sync import get_ants_live_status
+    from sios.ui.home_scope import HOME_LOCK
+
+    target_level = str(proposal.meta.get("target_level") or proposal.target_id or "receive").strip().lower()
+    if target_level not in ("receive", "full"):
+        target_level = "receive"
+    mode_label = "Full sharing" if target_level == "full" else "Receive only"
+    approval_prompt = (
+        f"Turn on Ants ({mode_label})? "
+        + (
+            "Only scrubbed, anonymous fix packets are shared — never personal files, chats, or secrets."
+            if target_level == "full"
+            else "Pulls signed community fixes and sends nothing from your PC."
+        )
+    )
+    approved, why = _verify_native_approval(
+        approval_prompt,
+        action="ants_mode_enable",
+        target=target_level,
+        confirm_fn=confirm_fn,
+    )
+    if not approved:
+        return {
+            "ok": False,
+            "intent": "ants_mode_denied",
+            "tab": "ants",
+            "reply": f"Okay, I kept Ants off — {why.rstrip('.')}.",
+            "data": {"read_only": True, "mutated": False, "declined": True, "target_level": target_level},
+        }
+
+    with HOME_LOCK:
+        prev_env = os.environ.get("SIOS_HOME")
+        os.environ["SIOS_HOME"] = str(base)
+        try:
+            ok, _msg = ants_settings.set_level(target_level, confirm=True)
+            st_after = get_ants_live_status(base_dir=base)
+        finally:
+            if prev_env is None:
+                os.environ.pop("SIOS_HOME", None)
+            else:
+                os.environ["SIOS_HOME"] = prev_env
+
+    if not ok:
+        return {
+            "ok": False,
+            "intent": "ants_mode_denied",
+            "tab": "ants",
+            "reply": "I couldn't update Ants settings, so Ants remains off.",
+            "data": {"read_only": True, "mutated": False, "ants": st_after},
+        }
+    if target_level == "full":
+        reply = (
+            "Ants is now set to Full sharing. Only scrubbed, anonymous fix packets are shared — "
+            "never your personal files or chats. Say \"turn off Ants\" anytime to stop."
+        )
+    else:
+        reply = (
+            "Ants is now set to Receive only. SiOS can pull signed community fixes and will not upload anything. "
+            "Say \"turn off Ants\" anytime to stop."
+        )
+    return {
+        "ok": True,
+        "intent": "ants_mode_enabled",
+        "tab": "ants",
+        "reply": reply,
+        "data": {"read_only": False, "mutated": True, "level": target_level, "ants": st_after},
+    }
+
+
+def _execute_borrow_power_enable_proposal(
+    proposal: PendingProposal,
+    base: Path,
+    *,
+    confirm_fn: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """Enable Borrow Power only after out-of-band native approval."""
+    from sios.power.config import load_power_settings, save_power_settings
+
+    approval_prompt = (
+        "Turn on Borrow Power? Only scrubbed, encrypted, non-personal compute tasks run on peers "
+        "in isolated sandboxes — never your personal files or secrets."
+    )
+    approved, why = _verify_native_approval(
+        approval_prompt,
+        action="borrow_power_enable",
+        target="borrow_power",
+        confirm_fn=confirm_fn,
+    )
+    if not approved:
+        return {
+            "ok": False,
+            "intent": "borrow_power_denied",
+            "tab": "ants",
+            "reply": f"Okay, I kept Borrow Power off — {why.rstrip('.')}.",
+            "data": {"read_only": True, "mutated": False, "declined": True},
+        }
+
+    pdir = base / "power"
+    st = load_power_settings(base_dir=pdir)
+    st.borrow_enabled = True
+    save_power_settings(st, base_dir=pdir)
+    return {
+        "ok": True,
+        "intent": "borrow_power_enabled",
+        "tab": "ants",
+        "reply": (
+            "Borrow Power is now on. Only scrubbed, encrypted compute tasks use peers in isolated sandboxes — "
+            "never your personal files or secrets. Say \"turn off borrow power\" anytime to stop."
+        ),
+        "data": {"read_only": False, "mutated": True, "borrow_enabled": True, "power": st.to_dict()},
+    }
+
+
 def _execute_ai_u83_proposal(proposal: PendingProposal, base: Path) -> dict[str, Any] | None:
     """Execute Upgrade 83 conversational proposals: app_forge_build, app_forge_open, personal_recipe_run."""
     action = proposal.action
@@ -648,6 +874,15 @@ def execute_pending_proposal(
 
     if action == "open_anything_execute":
         return _execute_open_anything_proposal(proposal, confirm_fn=confirm_fn)
+
+    if action == "self_improve_run_execute":
+        return _execute_self_improve_run_proposal(proposal, base)
+
+    if action == "ants_mode_enable":
+        return _execute_ants_mode_enable_proposal(proposal, base, confirm_fn=confirm_fn)
+
+    if action == "borrow_power_enable":
+        return _execute_borrow_power_enable_proposal(proposal, base, confirm_fn=confirm_fn)
 
     if action in {"app_forge_build", "app_forge_open", "personal_recipe_run"}:
         ai_res = _execute_ai_u83_proposal(proposal, base)
