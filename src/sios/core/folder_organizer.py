@@ -600,6 +600,19 @@ def apply_organization(
         f"Tidied {moved_count} {f_word} into {len(folders_used)} {d_word} in {folder_label}. "
         "You can undo this anytime with one click."
     )
+    try:
+        from sios.core.continuity_engine import record_activity_safe
+
+        record_activity_safe(
+            "file",
+            f"Organized {folder_label} ({moved_count} {f_word})",
+            target=str(target_real),
+            intent="folder_organize",
+            sios_home=base,
+        )
+    except Exception:
+        pass
+
     return {
         "ok": True,
         "batch_id": batch_id,

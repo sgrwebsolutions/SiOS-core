@@ -831,6 +831,40 @@ def execute_safe_import(
     state["skipped"] = False
     _save_state(state, sios_home)
 
+    try:
+        from sios.importer.state import record_import_receipt
+
+        record_import_receipt(
+            {
+                "id": import_record["import_id"],
+                "plan_id": plan_id,
+                "undo_id": undo_id,
+                "source": str(source_root),
+                "destination": str(dest_folder),
+                "os_label": str(plan.get("os_type") or "Old OS"),
+                "copied_count": len(copied_files),
+                "bytes_copied": total_copied_bytes,
+                "excluded_secret_count": import_record["excluded_secret_count"],
+                "timestamp": now,
+                "summary": summary,
+            },
+            base_dir=Path(sios_home) if sios_home is not None else None,
+        )
+    except Exception:
+        pass
+    try:
+        from sios.core.continuity_engine import record_activity_safe
+
+        record_activity_safe(
+            "file",
+            summary,
+            target=str(dest_folder),
+            intent="old_os_migration_import",
+            sios_home=sios_home,
+        )
+    except Exception:
+        pass
+
     return {
         "ok": True,
         "executed": True,

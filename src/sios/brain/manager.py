@@ -237,6 +237,23 @@ def scout_models(
         bypass_gate=bypass_ants_gate,
     )
     ranked = rank_candidates_for_hardware(disc.candidates, hw, ants_scores=peer_scores)
+    lifecycle_rec: dict[str, Any] | None = None
+    try:
+        from sios.core.model_lifecycle_transfer import recommend_local_model
+
+        hw_ram_gb = round(float(getattr(hw, "ram_mb", 0) or 0) / 1024.0, 2) or None
+        hw_vram_mb = max((int(getattr(g, "memory_mb", 0) or 0) for g in (getattr(hw, "gpus", None) or [])), default=0)
+        hw_free_gb = float(getattr(hw, "storage_free_gb", 0.0) or 0.0) or None
+        lifecycle_rec = recommend_local_model(
+            ram_gb_override=hw_ram_gb,
+            cores_override=int(getattr(hw, "cpu_cores", 0) or 0) or None,
+            vram_gb_override=round(hw_vram_mb / 1024.0, 2),
+            free_disk_gb_override=hw_free_gb,
+        )
+    except Exception:
+        lifecycle_rec = None
+
+    rec_model_name = str((lifecycle_rec or {}).get("recommended_model") or "").lower()
 
     state["last_scout_at"] = datetime.now().isoformat(timespec="seconds")
     state["last_candidates"] = [
@@ -255,7 +272,15 @@ def scout_models(
         "peer_scores_used": len(peer_scores),
         "pinned_model": state.get("pinned_model"),
         "notes": disc.notes,
-        "ranked": [{"candidate": c.to_dict(), "fit": f.to_dict()} for c, f in ranked],
+        "lifecycle_recommendation": lifecycle_rec,
+        "ranked": [
+            {
+                "candidate": c.to_dict(),
+                "fit": f.to_dict(),
+                "lifecycle_recommended": bool(rec_model_name and rec_model_name in str(c.id).lower()),
+            }
+            for c, f in ranked
+        ],
     }
 
 

@@ -941,3 +941,265 @@ def undo_app_goal_action(
         "goal_id": gid,
         "message": msg,
     }
+
+
+def _find_goal_by_id(state: dict[str, Any], goal_id: str) -> dict[str, Any] | None:
+    gid = str(goal_id or "").strip()
+    if not gid:
+        return None
+    for g in state.get("goals") or []:
+        if str(g.get("id") or "") == gid:
+            return g
+    return None
+
+
+def execute_app_goal(
+    goal_id: str,
+    *,
+    confirm: bool = False,
+    acknowledge_heavy: bool = False,
+    online_override: bool | None = None,
+    sios_home: Path | str | None = None,
+    open_fn: Any = None,
+) -> dict[str, Any]:
+    """Execute a confirmed app/game goal through the real open/install pipeline.
+
+    - Unconfirmed calls execute nothing.
+    - Heavy-for-this-PC goals warn first unless acknowledge_heavy=True.
+    - Offline requests queue in offline_catchup_receipt instead of failing blindly.
+    - On success, marks the goal ready and returns the calm ready-to-open handoff.
+    - On failure, reports through human_errors and leaves status unchanged.
+    """
+    base = _resolve_home(sios_home)
+    state = _load_state(base)
+    goal = _find_goal_by_id(state, goal_id)
+    if goal is None:
+        return {"ok": False, "executed": False, "error": "goal_not_found", "message": f"App goal '{goal_id}' was not found."}
+
+    app_name = str(goal.get("app_name") or goal.get("request_text") or "App")
+    if not confirm:
+        return {
+            "ok": False,
+            "executed": False,
+            "requires_confirm": True,
+            "goal_id": goal.get("id"),
+            "app_name": app_name,
+            "hardware_fit": goal.get("hardware_fit"),
+            "message": f"Confirmation is required before installing or preparing {app_name}.",
+        }
+
+    if str(goal.get("hardware_fit") or "") == "heavy_for_this_pc" and not acknowledge_heavy:
+        note = str(goal.get("hardware_note") or f"{app_name} may feel heavy on this PC.")
+        return {
+            "ok": False,
+            "executed": False,
+            "heavy_warning": True,
+            "goal_id": goal.get("id"),
+            "app_name": app_name,
+            "hardware_fit": "heavy_for_this_pc",
+            "hardware_note": note,
+            "message": f"Heads up before installing {app_name}: {note} Confirm again to proceed anyway.",
+        }
+
+    if online_override is not None:
+        from sios.core.offline_catchup import detect_connectivity
+
+        conn = detect_connectivity(online_override=online_override)
+        if not conn.get("online"):
+            from sios.core.offline_catchup_receipt import queue_offline_item, sync_connectivity_state
+
+            sync_connectivity_state(online_override=False, sios_home=base)
+            qres = queue_offline_item(
+                "app_install",
+                f"Install {app_name}",
+                action_hint=f"sios want {app_name}",
+                target=str(goal.get("id") or ""),
+                sios_home=base,
+            )
+            return {
+                "ok": False,
+                "executed": False,
+                "offline_queued": True,
+                "goal_id": goal.get("id"),
+                "app_name": app_name,
+                "queue_item": qres.get("item"),
+                "message": (
+                    f"You are currently offline, so I queued '{app_name}' in your Offline Catch-Up Queue. "
+                    "Nothing will install until you are back online and confirm."
+                ),
+            }
+
+    install_target = str(goal.get("package_hint") or goal.get("app_id") or app_name).strip()
+    if open_fn is None:
+        from sios.opener.resolve import open_anything
+
+        open_fn = open_anything
+
+    try:
+        res = open_fn(install_target, confirm=lambda _q: True)
+        if isinstance(res, dict):
+            pipe_ok = bool(res.get("ok"))
+            pipe_reply = str(res.get("reply") or res.get("message") or "")
+            pipe_strategy = str(res.get("strategy") or "")
+        else:
+            pipe_ok = bool(getattr(res, "ok", False))
+            pipe_reply = str(getattr(res, "reply", "") or "")
+            pipe_strategy = str(getattr(res, "strategy", "") or "")
+    except Exception as exc:
+        from sios.core.human_errors import record_friendly_error
+
+        friendly = record_friendly_error(
+            exc,
+            context=f"install {app_name}",
+            source="app_goal_concierge",
+            sios_home=base,
+        )
+        return {
+            "ok": False,
+            "executed": False,
+            "status": str(goal.get("status") or "planned"),
+            "goal_id": goal.get("id"),
+            "app_name": app_name,
+            "friendly_error": friendly,
+            "message": str(friendly.get("human_message") or f"Could not prepare {app_name} right now."),
+        }
+
+    if not pipe_ok:
+        from sios.core.human_errors import record_friendly_error
+
+        friendly = record_friendly_error(
+            RuntimeError(pipe_reply or f"Could not install or open {app_name}"),
+            context=f"install {app_name}",
+            source="app_goal_concierge",
+            sios_home=base,
+        )
+        return {
+            "ok": False,
+            "executed": False,
+            "status": str(goal.get("status") or "planned"),
+            "goal_id": goal.get("id"),
+            "app_name": app_name,
+            "pipeline_reply": pipe_reply,
+            "friendly_error": friendly,
+            "message": str(friendly.get("human_message") or pipe_reply or f"Could not prepare {app_name}."),
+        }
+
+    ready_res = mark_goal_ready(str(goal.get("id") or ""), sios_home=base)
+    handoff = f"Everything is ready — do you want to open {app_name} now?"
+    try:
+        from sios.core.continuity_engine import record_activity_safe
+
+        record_activity_safe(
+            "app",
+            f"Prepared {app_name}",
+            target=install_target,
+            intent="app_goal_install",
+            sios_home=base,
+        )
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "executed": True,
+        "status": "ready",
+        "ready_to_open": True,
+        "goal_id": goal.get("id"),
+        "app_name": app_name,
+        "strategy": pipe_strategy,
+        "pipeline_reply": pipe_reply,
+        "handoff_prompt": handoff,
+        "undo_id": ready_res.get("undo_id", ""),
+        "message": handoff,
+    }
+
+
+def open_ready_app_goal(
+    goal_id: str,
+    *,
+    confirm: bool = False,
+    sios_home: Path | str | None = None,
+    open_fn: Any = None,
+) -> dict[str, Any]:
+    """Open a prepared/ready app goal after explicit user confirmation."""
+    base = _resolve_home(sios_home)
+    state = _load_state(base)
+    goal = _find_goal_by_id(state, goal_id)
+    if goal is None:
+        return {"ok": False, "executed": False, "error": "goal_not_found", "message": f"App goal '{goal_id}' was not found."}
+
+    app_name = str(goal.get("app_name") or goal.get("request_text") or "App")
+    if not confirm:
+        return {
+            "ok": False,
+            "executed": False,
+            "requires_confirm": True,
+            "goal_id": goal.get("id"),
+            "app_name": app_name,
+            "message": f"Confirm to open {app_name} now.",
+        }
+
+    open_target = str(goal.get("package_hint") or goal.get("app_id") or app_name).strip()
+    if open_fn is None:
+        from sios.opener.resolve import open_anything
+
+        open_fn = open_anything
+
+    try:
+        res = open_fn(open_target, confirm=lambda _q: True)
+        ok = bool(res.get("ok") if isinstance(res, dict) else getattr(res, "ok", False))
+        reply = str((res.get("reply") if isinstance(res, dict) else getattr(res, "reply", "")) or f"Opened {app_name}.")
+    except Exception as exc:
+        from sios.core.human_errors import record_friendly_error
+
+        friendly = record_friendly_error(
+            exc,
+            context=f"open {app_name}",
+            source="app_goal_concierge",
+            sios_home=base,
+        )
+        return {
+            "ok": False,
+            "executed": False,
+            "goal_id": goal.get("id"),
+            "app_name": app_name,
+            "friendly_error": friendly,
+            "message": str(friendly.get("human_message") or f"Could not open {app_name}."),
+        }
+
+    if not ok:
+        from sios.core.human_errors import record_friendly_error
+
+        friendly = record_friendly_error(
+            RuntimeError(reply or f"Could not open {app_name}"),
+            context=f"open {app_name}",
+            source="app_goal_concierge",
+            sios_home=base,
+        )
+        return {
+            "ok": False,
+            "executed": False,
+            "goal_id": goal.get("id"),
+            "app_name": app_name,
+            "friendly_error": friendly,
+            "message": str(friendly.get("human_message") or reply),
+        }
+
+    try:
+        from sios.core.continuity_engine import record_activity_safe
+
+        record_activity_safe(
+            "app",
+            f"Opened {app_name}",
+            target=open_target,
+            intent="app_goal_open",
+            sios_home=base,
+        )
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "executed": True,
+        "goal_id": goal.get("id"),
+        "app_name": app_name,
+        "message": reply,
+    }

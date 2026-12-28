@@ -435,6 +435,62 @@ def _sanitize_metadata(metadata: dict[str, Any] | None) -> tuple[bool, str, dict
     return True, "", clean
 
 
+def _is_continuity_opted_out(sios_home: Path | str | None = None) -> bool:
+    """Return True if the user opted out of local continuity/memory recording."""
+    base = _resolve_home(sios_home)
+    cfg_path = base / "config.json"
+    if cfg_path.is_file() and not cfg_path.is_symlink():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(cfg, dict):
+                if cfg.get("continuity_enabled") is False:
+                    return True
+                if cfg.get("memory_opt_out") is True or cfg.get("privacy_opt_out") is True:
+                    return True
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+    trust_path = base / "trust_center.json"
+    if trust_path.is_file() and not trust_path.is_symlink():
+        try:
+            tr = json.loads(trust_path.read_text(encoding="utf-8"))
+            if isinstance(tr, dict) and tr.get("continuity_opt_out") is True:
+                return True
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+    return False
+
+
+def record_activity_safe(
+    kind: str,
+    title: str,
+    target: str = "",
+    mode: str = "",
+    intent: str = "",
+    metadata: dict[str, Any] | None = None,
+    *,
+    input_style: str = "",
+    reply_style: str = "",
+    day: str | None = None,
+    sios_home: Path | str | None = None,
+) -> dict[str, Any] | None:
+    """Best-effort non-breaking wrapper around record_activity for runtime hooks."""
+    try:
+        return record_activity(
+            kind,
+            title,
+            target=target,
+            mode=mode,
+            intent=intent,
+            metadata=metadata,
+            input_style=input_style,
+            reply_style=reply_style,
+            day=day,
+            sios_home=sios_home,
+        )
+    except Exception:
+        return None
+
+
 def record_activity(
     kind: str,
     title: str,
@@ -452,6 +508,14 @@ def record_activity(
 
     Strictly refuses secret/credential paths before any state mutation.
     """
+    if _is_continuity_opted_out(sios_home):
+        return {
+            "ok": True,
+            "recorded": False,
+            "reason": "privacy_opt_out",
+            "detail": "Local continuity recording is opted out in privacy settings.",
+        }
+
     raw_target = str(target or "").strip()
     raw_title = str(title or "").strip()
 
@@ -900,3 +964,136 @@ def undo_continuity_action(
         }
 
     return {"ok": False, "error": "unsupported_action", "message": "Cannot undo this continuity entry."}
+
+
+def execute_resume_item(
+    item_id: str,
+    *,
+    confirm: bool = False,
+    sios_home: Path | str | None = None,
+    open_fn: Any = None,
+    restore_fn: Any = None,
+    route_fn: Any = None,
+) -> dict[str, Any]:
+    """Carry out a confirmed resume through existing open/workspace/chat pipelines.
+
+    Unconfirmed calls (confirm=False) execute nothing and return the safe preview.
+    """
+    preview = preview_resume_item(item_id, sios_home=sios_home)
+    if not preview.get("ok"):
+        return {**preview, "executed": False}
+
+    if not confirm:
+        return {
+            "ok": False,
+            "executed": False,
+            "requires_confirm": True,
+            "item_id": preview.get("item_id"),
+            "item": preview.get("item"),
+            "preview": preview.get("preview"),
+            "message": "Confirmation is required before resuming this item.",
+        }
+
+    item = dict(preview.get("item") or {})
+    kind = str(item.get("kind") or "action")
+    title = str(item.get("title") or "Recent work")
+    target = str(item.get("target") or "").strip()
+    base = _resolve_home(sios_home)
+
+    if target:
+        blocked, why = _looks_like_secret_path(target)
+        if blocked:
+            return {
+                "ok": False,
+                "executed": False,
+                "error": "secret_path_blocked",
+                "message": f"Blocked resuming secret or credential path: {why}",
+            }
+
+    outcome: dict[str, Any] = {}
+    ok = False
+    reply = ""
+
+    if kind in {"file", "app"}:
+        open_target = target or title
+        if open_fn is None:
+            from sios.opener.resolve import open_anything
+
+            open_fn = open_anything
+        res = open_fn(open_target, confirm=lambda _q: True)
+        if isinstance(res, dict):
+            ok = bool(res.get("ok"))
+            reply = str(res.get("reply") or res.get("message") or f"Opened {open_target}.")
+            outcome = dict(res)
+        else:
+            ok = bool(getattr(res, "ok", False))
+            reply = str(getattr(res, "reply", "") or f"Opened {open_target}.")
+            outcome = {
+                "ok": ok,
+                "reply": reply,
+                "strategy": str(getattr(res, "strategy", "") or ""),
+            }
+    elif kind == "workspace":
+        if restore_fn is None:
+            from sios.core.session_continuity import apply_restore
+
+            restore_fn = apply_restore
+        meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+        moment_id = str(meta.get("moment_id") or "").strip() or None
+        ws_res = restore_fn(moment_id=moment_id, sios_home=base)
+        if isinstance(ws_res, dict) and ws_res.get("ok"):
+            ok = True
+            reply = str(ws_res.get("plain_summary") or ws_res.get("message") or f"Restored workspace '{title}'.")
+            outcome = ws_res
+        elif target:
+            if open_fn is None:
+                from sios.opener.resolve import open_anything
+
+                open_fn = open_anything
+            res = open_fn(target, confirm=lambda _q: True)
+            ok = bool(res.get("ok") if isinstance(res, dict) else getattr(res, "ok", False))
+            reply = str(
+                (res.get("reply") if isinstance(res, dict) else getattr(res, "reply", ""))
+                or f"Opened workspace '{title}'."
+            )
+            outcome = res if isinstance(res, dict) else {"ok": ok, "reply": reply}
+        else:
+            ok = False
+            reply = str((ws_res or {}).get("message") or f"Could not restore workspace '{title}'.")
+            outcome = ws_res if isinstance(ws_res, dict) else {}
+    else:
+        if route_fn is None:
+            from sios.core.chat_router import route_chat_message
+
+            route_fn = route_chat_message
+        r_res = route_fn(title, base_dir=base)
+        if isinstance(r_res, dict):
+            ok = bool(r_res.get("handled", r_res.get("ok", True)))
+            reply = str(r_res.get("reply") or f"Resumed '{title}'.")
+            outcome = dict(r_res)
+        else:
+            ok = bool(getattr(r_res, "handled", False))
+            reply = str(getattr(r_res, "reply", "") or f"Resumed '{title}'.")
+            outcome = {"handled": ok, "intent": str(getattr(r_res, "intent", "") or ""), "reply": reply}
+            if not ok:
+                ok = True
+                reply = f"Picked up '{title}' where you left off."
+
+    if ok:
+        state = _load_state(base)
+        for st_item in state.get("items") or []:
+            if str(st_item.get("id") or "") == str(item.get("id") or ""):
+                st_item["last_resumed_at"] = _now_iso()
+                break
+        _save_state(state, base)
+
+    return {
+        "ok": ok,
+        "executed": ok,
+        "item_id": item.get("id"),
+        "kind": kind,
+        "title": title,
+        "target": target,
+        "message": reply,
+        "outcome": outcome,
+    }

@@ -530,4 +530,16 @@ class Opener:
 
 
 def open_anything(request: str, confirm: Confirm | None = None, assume_yes: bool = False) -> Result:
-    return Opener(confirm=confirm, assume_yes=assume_yes).open(request)
+    res = Opener(confirm=confirm, assume_yes=assume_yes).open(request)
+    if res.ok:
+        try:
+            from sios.core.continuity_engine import record_activity_safe
+
+            t = res.target
+            kind = "file" if (t is not None and t.path) else "app"
+            target_str = str(t.path) if (t is not None and t.path) else str(request or "").strip()
+            title = (t.path.name if (t is not None and t.path) else (t.app if t is not None and t.app else str(request or "").strip()))
+            record_activity_safe(kind, title or "Opened item", target=target_str, intent="open_anything")
+        except Exception:
+            pass
+    return res

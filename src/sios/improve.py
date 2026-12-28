@@ -390,6 +390,19 @@ def run_improvement_cycle(
         accepted = bool(tests_passed and not regressed and (gained or not require_improvement))
         snapshot_id = None
         if accepted:
+            try:
+                from sios.core.boot_safety_sentinel import run_boot_safety_sentinel
+
+                sentinel = run_boot_safety_sentinel()
+                if sentinel.get("verdict") == "attention_needed" or not bool(sentinel.get("can_talk_to_user", True)):
+                    accepted = False
+                    reason = (
+                        "Refused to apply improvement: Boot-Safety Sentinel reported "
+                        f"verdict={sentinel.get('verdict')} (can_talk_to_user={sentinel.get('can_talk_to_user')})."
+                    )
+            except Exception:
+                pass
+        if accepted:
             snapshot_id = f"{_now_id()}-{proposal.id}"
             snapshot_files(root, list(proposal.files), snapshot_id)
             apply_files(root, proposal.files)
@@ -433,6 +446,20 @@ def run_improvement_cycle(
                 "time": _now_id(),
             }
         )
+        try:
+            from sios.core.boot_safety_sentinel import record_improvement_cycle
+
+            record_improvement_cycle(
+                title=proposal.description or proposal.id,
+                observe=f"Baseline workload score={baseline:.4f}",
+                propose=f"Proposal {proposal.id} ({proposal.source})",
+                sandbox_result="passed" if tests_passed else "failed",
+                measure=f"baseline={baseline:.4f} -> candidate={candidate:.4f} ({reason})",
+                outcome="applied" if accepted else "rejected",
+                rollback_ref=str(snapshot_id or "none"),
+            )
+        except Exception:
+            pass
         return result
     finally:
         if not keep_sandbox:

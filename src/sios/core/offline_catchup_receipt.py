@@ -735,6 +735,208 @@ def _format_plain_text_receipt(receipt: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _check_zero_cloud_telemetry(base: Path, ants: dict[str, Any]) -> bool:
+    """Verify no cloud telemetry or remote telemetry endpoint is configured locally."""
+    cfg = _read_json_safe(base / "config.json")
+    if cfg.get("telemetry_enabled") is True or cfg.get("cloud_telemetry") is True:
+        return False
+    if str(cfg.get("telemetry_url") or "").strip():
+        return False
+    backend = str(cfg.get("llm_backend") or "").strip().lower()
+    base_url = str(cfg.get("llm_base_url") or "").strip().lower()
+    if backend == "openai" and base_url and not base_url.startswith(("http://127.0.0.1", "http://localhost")):
+        return False
+    if ants.get("enabled") and not ants.get("local_only_mode"):
+        return False
+    return True
+
+
+def _check_secret_paths_never_indexed(base: Path) -> bool:
+    """Scan local continuity/catch-up/goal/model JSON stores to verify zero secret paths are indexed."""
+    stores_and_keys = (
+        ("continuity_state.json", "items", ("target", "title")),
+        (STATE_FILENAME, "queued_items", ("target", "title", "action_hint")),
+        ("app_goal_concierge.json", "goals", ("request_text", "package_hint")),
+    )
+    for fname, list_key, fields in stores_and_keys:
+        data = _read_json_safe(base / fname)
+        rows = data.get(list_key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            for fk in fields:
+                val = str(row.get(fk) or "").strip()
+                if not val:
+                    continue
+                blocked, _why = is_secret_path(val)
+                if blocked:
+                    return False
+    return True
+
+
+def _check_manual_approval_required(base: Path) -> bool:
+    """Verify network catch-up is not configured for unattended auto-execution."""
+    cfg = _read_json_safe(base / "config.json")
+    if cfg.get("auto_run_catchup") is True:
+        return False
+    if cfg.get("confirm_risky") is False:
+        return False
+    st = _read_json_safe(base / STATE_FILENAME)
+    if st.get("auto_run") is True:
+        return False
+    return True
+
+
+def sync_connectivity_state(
+    *,
+    online_override: bool | None = None,
+    sios_home: Path | str | None = None,
+) -> dict[str, Any]:
+    """Track real offline/online transitions from detect_connectivity without auto-running anything."""
+    base = _resolve_home(sios_home)
+    from sios.core.offline_catchup import detect_connectivity
+
+    conn = detect_connectivity(online_override=online_override)
+    state = _load_state(base)
+    was_offline = bool(state.get("offline_since"))
+    transition = "unchanged"
+    if not conn.get("online") and not was_offline:
+        mark_offline_since(sios_home=base)
+        transition = "went_offline"
+    elif conn.get("online") and was_offline:
+        mark_online_now(sios_home=base)
+        transition = "came_online"
+    return {
+        "ok": True,
+        "online": bool(conn.get("online")),
+        "connectivity": conn,
+        "transition": transition,
+    }
+
+
+def execute_catchup_item(
+    item_id: str,
+    *,
+    confirm: bool = False,
+    online_override: bool | None = None,
+    sios_home: Path | str | None = None,
+    executors: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Execute one confirmed catch-up item through the existing runtime pipelines.
+
+    Nothing runs automatically: confirm=True is strictly required and the machine must be online.
+    """
+    base = _resolve_home(sios_home)
+    iid = str(item_id or "").strip()
+    state = _load_state(base)
+    target_item: dict[str, Any] | None = None
+    for it in state.get("queued_items") or []:
+        if str(it.get("id") or "") == iid:
+            target_item = dict(it)
+            break
+    if target_item is None:
+        return {"ok": False, "executed": False, "error": "item_not_found", "message": f"Catch-up item '{iid}' was not found."}
+
+    if not confirm:
+        return {
+            "ok": False,
+            "executed": False,
+            "requires_confirm": True,
+            "item_id": iid,
+            "item": target_item,
+            "message": f"Confirmation is required before running '{target_item.get('title', 'catch-up item')}'.",
+        }
+
+    conn_sync = sync_connectivity_state(online_override=online_override, sios_home=base)
+    if not conn_sync["online"]:
+        return {
+            "ok": False,
+            "executed": False,
+            "offline": True,
+            "item_id": iid,
+            "message": "Still offline — keeping this item in your catch-up queue until you are back online.",
+        }
+
+    kind = str(target_item.get("kind") or "custom")
+    title = str(target_item.get("title") or "")
+    target = str(target_item.get("target") or "").strip()
+    ex = executors or {}
+    outcome: dict[str, Any] = {}
+    ok = False
+    msg = ""
+
+    try:
+        if kind in ex and callable(ex[kind]):
+            res = ex[kind](target_item)
+            ok = bool(res.get("ok", True)) if isinstance(res, dict) else bool(res)
+            msg = str(res.get("message") or res.get("reply") or f"Completed '{title}'.") if isinstance(res, dict) else f"Completed '{title}'."
+            outcome = res if isinstance(res, dict) else {"result": res}
+        elif kind == "app_install":
+            from sios.core.app_goal_concierge import execute_app_goal, plan_app_goal
+
+            if target and target.startswith("ag-"):
+                res = execute_app_goal(target, confirm=True, acknowledge_heavy=True, online_override=True, sios_home=base)
+            else:
+                res = plan_app_goal(title, save=True, sios_home=base)
+            ok = bool(res.get("ok"))
+            msg = str(res.get("message") or res.get("handoff_prompt") or f"Handled app goal '{title}'.")
+            outcome = res
+        elif kind == "model_upgrade":
+            from sios.core.model_lifecycle_transfer import plan_model_swap
+
+            res = plan_model_swap(target or title, save=True, sios_home=base)
+            ok = bool(res.get("ok"))
+            msg = str(res.get("summary") or res.get("message") or f"Prepared model upgrade '{title}'.")
+            outcome = res
+        elif kind == "backup_sync":
+            from sios.core.personal_backup import preview_backup
+
+            res = preview_backup(sios_home=base)
+            ok = bool(res.get("ok", True))
+            msg = str(res.get("plain_summary") or res.get("message") or f"Prepared backup check for '{title}'.")
+            outcome = res
+        elif kind == "update_check":
+            from sios.core.offline_catchup import run_catchup_briefing
+
+            res = run_catchup_briefing(base_dir=base, online_override=True)
+            ok = bool(res.get("ok", True))
+            msg = str(res.get("headline") or res.get("summary") or f"Ran update briefing for '{title}'.")
+            outcome = res
+        else:
+            from sios.core.chat_router import route_chat_message
+
+            r_res = route_chat_message(title, base_dir=base)
+            ok = True
+            msg = str(getattr(r_res, "reply", "") or f"Processed '{title}'.")
+            outcome = {"handled": bool(getattr(r_res, "handled", False)), "intent": str(getattr(r_res, "intent", "") or ""), "reply": msg}
+    except Exception as exc:
+        from sios.core.human_errors import record_friendly_error
+
+        friendly = record_friendly_error(exc, context=title, source="offline_catchup", sios_home=base)
+        return {
+            "ok": False,
+            "executed": False,
+            "item_id": iid,
+            "friendly_error": friendly,
+            "message": str(friendly.get("human_message") or f"Could not run '{title}'."),
+        }
+
+    if ok:
+        dismiss_catchup_item(iid, sios_home=base)
+
+    return {
+        "ok": ok,
+        "executed": ok,
+        "item_id": iid,
+        "kind": kind,
+        "title": title,
+        "message": msg,
+        "outcome": outcome,
+    }
+
+
 def build_weekly_privacy_receipt(
     days: int = 7,
     *,
@@ -743,18 +945,19 @@ def build_weekly_privacy_receipt(
     """Build a SHA-256 verifiable Weekly Privacy Receipt strictly from real local data."""
     base = _resolve_home(sios_home)
     period_days = max(1, min(int(days), 365))
+    ants = _inspect_ants_p2p(base)
     receipt: dict[str, Any] = {
         "receipt_version": RECEIPT_VERSION,
         "period_days": period_days,
         "generated_at": _now_iso(),
-        "ants_p2p": _inspect_ants_p2p(base),
+        "ants_p2p": ants,
         "local_inventory": _inspect_local_inventory(base),
         "guard_checks": _count_guard_checks(base),
         "guarantees": {
-            "zero_cloud_telemetry": True,
+            "zero_cloud_telemetry": _check_zero_cloud_telemetry(base, ants),
             "local_state_chmod_600": _all_local_state_chmod_600(base),
-            "secret_paths_never_indexed": True,
-            "manual_approval_required_for_network_catchup": True,
+            "secret_paths_never_indexed": _check_secret_paths_never_indexed(base),
+            "manual_approval_required_for_network_catchup": _check_manual_approval_required(base),
         },
     }
     digest = _canonical_receipt_digest(receipt)

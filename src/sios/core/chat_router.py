@@ -2458,6 +2458,31 @@ def _route_model_lifecycle_transfer(text: str, low: str, base_dir: Path) -> Chat
 
 
 def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    m_inst = re.search(r"\bconfirm\s+(?:install|prepare)\s+(?:app\s+)?goal\s+(ag-[a-z0-9]+)\b", low)
+    if m_inst:
+        from sios.core.app_goal_concierge import execute_app_goal
+
+        gid = m_inst.group(1)
+        ack_heavy = bool(re.search(r"\b(?:anyway|heavy|proceed)\b", low))
+        res = execute_app_goal(gid, confirm=True, acknowledge_heavy=ack_heavy, sios_home=base_dir)
+        return _result(
+            str(res.get("message") or res.get("handoff_prompt") or "Processed app goal."),
+            "app_goal_concierge_execute",
+            "apps",
+            {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        )
+    m_open = re.search(r"\bconfirm\s+open\s+(?:app\s+)?goal\s+(ag-[a-z0-9]+)\b", low)
+    if m_open:
+        from sios.core.app_goal_concierge import open_ready_app_goal
+
+        gid = m_open.group(1)
+        res = open_ready_app_goal(gid, confirm=True, sios_home=base_dir)
+        return _result(
+            str(res.get("message") or "Opened app goal."),
+            "app_goal_concierge_open",
+            "apps",
+            {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        )
     if re.search(
         r"\b(?:i\s+want\s+to\s+(?:play|edit|make|record|stream|code|write|open\s+a\s+pdf|watch|listen)|ask\s+for\s+(?:an?\s+)?(?:app|game)|goal[- ]to[- ]ready|app\s+goal\s+concierge|my\s+saved\s+app\s+goals)\b",
         low,
@@ -2494,6 +2519,17 @@ def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteR
 
 
 def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    m_cu = re.search(r"\bconfirm\s+(?:run|execute)\s+catch[- ]?up\s+((?:oc_|cu-)[a-z0-9_-]+)\b", low)
+    if m_cu:
+        from sios.core.offline_catchup_receipt import execute_catchup_item
+
+        res = execute_catchup_item(m_cu.group(1), confirm=True, sios_home=base_dir)
+        return _result(
+            str(res.get("message") or "Processed offline catch-up item."),
+            "offline_catchup_execute",
+            "backup",
+            {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        )
     if re.search(r"\bweekly\s+privacy\s+receipt\b", low):
         from sios.core.offline_catchup_receipt import (
             build_weekly_privacy_receipt,
@@ -2533,6 +2569,17 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
 
 
 def _route_continuity_engine(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    m_res = re.search(r"\b(?:confirm|yes,?\s*)\s+resume\s+((?:cnt|ct)-[a-z0-9_-]+)\b", low)
+    if m_res:
+        from sios.core.continuity_engine import execute_resume_item
+
+        res = execute_resume_item(m_res.group(1), confirm=True, sios_home=base_dir)
+        return _result(
+            str(res.get("message") or "Resumed item."),
+            "continuity_resume_execute",
+            "memory",
+            {"read_only": False, "mutated": bool(res.get("executed")), **res},
+        )
     wants_adapt = bool(
         re.search(
             r"\b(?:what\s+(?:have\s+you\s+learned|did\s+you\s+learn)\s+about\s+me|my\s+7[- ]day\s+rhythm|local\s+adaptation|what\s+traits\s+have\s+you\s+learned)\b",
@@ -3103,12 +3150,47 @@ _ROUTES: tuple[RouteFn, ...] = (
 )
 
 
+def _record_chat_continuity_safe(
+    raw: str,
+    res: ChatRouteResult,
+    base: Path,
+    *,
+    force_record: bool = False,
+) -> ChatRouteResult:
+    """Cheap, non-breaking continuity hook for handled chat routes.
+
+    Respects read-only/preview-only invariants when called directly unless force_record=True
+    (as in live chat sessions).
+    """
+    if not res.handled:
+        return res
+    if res.intent in {"continuity_adaptation", "continuity_resume", "continuity_resume_execute"}:
+        return res
+    if not force_record:
+        if res.data.get("read_only") is True or res.data.get("mutated") is False:
+            return res
+    try:
+        from sios.core.continuity_engine import record_activity_safe
+
+        record_activity_safe(
+            "intent",
+            raw[:100],
+            intent=res.intent or "chat",
+            input_style="text",
+            sios_home=base,
+        )
+    except Exception:
+        pass
+    return res
+
+
 def route_chat_message(
     text: str,
     *,
     base_dir: Path | str,
     lang: str = "en",
     lan_url: str = "http://127.0.0.1:8787",
+    record_continuity: bool = False,
 ) -> ChatRouteResult:
     """Route one glass-bar message to live local subsystem data.
 
@@ -3123,17 +3205,17 @@ def route_chat_message(
     try:
         phone = _route_phone(raw, low, base, lan_url)
         if phone is not None:
-            return phone
+            return _record_chat_continuity_safe(raw, phone, base, force_record=record_continuity)
         for route in _ROUTES:
             res = route(raw, low, base)
             if res is not None:
-                return res
+                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity)
         shortcut = _route_personal_shortcut(raw, low, base)
         if shortcut is not None:
-            return shortcut
+            return _record_chat_continuity_safe(raw, shortcut, base, force_record=record_continuity)
         sem = _route_semantic_fallback(raw, base)
         if sem is not None:
-            return sem
+            return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity)
     except _ROUTER_ERRORS as exc:
         from sios.core.human_errors import record_friendly_error
 

@@ -176,6 +176,85 @@ class SelfImprovementLoop:
             higher_is_better=candidate.higher_is_better,
         )
 
+    def _record_ledger_safe(
+        self,
+        candidate: ImprovementCandidate,
+        *,
+        sandbox_result: str,
+        measure: str,
+        outcome: str,
+        rollback_ref: str = "none",
+    ) -> None:
+        try:
+            from sios.core.boot_safety_sentinel import record_improvement_cycle
+
+            record_improvement_cycle(
+                title=candidate.title or candidate.id,
+                observe=candidate.why or "Observed telemetry pain point",
+                propose=f"{candidate.kind}: {candidate.title}",
+                sandbox_result=sandbox_result,
+                measure=measure,
+                outcome=outcome,
+                rollback_ref=rollback_ref,
+                sios_home=self.home,
+            )
+        except Exception:
+            pass
+
+    def _check_boot_safety_gate(
+        self,
+        candidate: ImprovementCandidate,
+        iso: IsolationResult,
+        meas: MeasureReport,
+        ts: str,
+    ) -> LoopCycleResult | None:
+        try:
+            from sios.core.boot_safety_sentinel import run_boot_safety_sentinel
+
+            sentinel = run_boot_safety_sentinel(sios_home=self.home)
+        except Exception:
+            return None
+        if sentinel.get("verdict") != "attention_needed" and bool(sentinel.get("can_talk_to_user", True)):
+            return None
+        gate_reason = (
+            "Refused to apply self-improvement: Boot-Safety Sentinel reported "
+            f"verdict={sentinel.get('verdict')} (can_talk_to_user={sentinel.get('can_talk_to_user')})."
+        )
+        entry = JournalEntry(
+            id=candidate.id,
+            timestamp=ts,
+            kind=candidate.kind,
+            title=candidate.title,
+            why=candidate.why,
+            what_changed="",
+            decision="rejected",
+            reason=gate_reason,
+            metric_name=meas.metric_name,
+            baseline_value=meas.baseline.median,
+            candidate_value=meas.candidate.median,
+            trials=meas.trials,
+            source=candidate.source,
+            details={"sentinel": sentinel, "isolation": iso.to_dict(), "measurement": meas.to_dict()},
+        )
+        append_journal(entry)
+        self._record_ledger_safe(
+            candidate,
+            sandbox_result=f"passed ({iso.reason})",
+            measure=f"{meas.metric_name}: {meas.baseline.median:.4f} -> {meas.candidate.median:.4f}",
+            outcome="rejected",
+            rollback_ref="sentinel_blocked",
+        )
+        return LoopCycleResult(
+            status="rejected",
+            candidate_id=candidate.id,
+            title=candidate.title,
+            reason=gate_reason,
+            isolation=iso,
+            measurement=meas,
+            journal_entry=entry,
+            details={"sentinel": sentinel},
+        )
+
     def evaluate_and_apply(
         self,
         candidate: ImprovementCandidate,
@@ -223,6 +302,7 @@ class SelfImprovementLoop:
                 details={"isolation": iso.to_dict()},
             )
             append_journal(entry)
+            self._record_ledger_safe(candidate, sandbox_result=f"failed ({iso.reason})", measure="skipped (sandbox failed)", outcome="rejected")
             return LoopCycleResult(
                 status="rejected",
                 candidate_id=candidate.id,
@@ -253,6 +333,7 @@ class SelfImprovementLoop:
                 details={"isolation": iso.to_dict(), "measurement": meas.to_dict()},
             )
             append_journal(entry)
+            self._record_ledger_safe(candidate, sandbox_result=f"passed ({iso.reason})", measure=f"rejected ({meas.reason})", outcome="rejected")
             return LoopCycleResult(
                 status="rejected",
                 candidate_id=candidate.id,
@@ -298,6 +379,10 @@ class SelfImprovementLoop:
                 journal_entry=entry,
             )
 
+        blocked = self._check_boot_safety_gate(candidate, iso, meas, ts)
+        if blocked is not None:
+            return blocked
+
         # Stage 5: Atomic apply + Watchdog health check + Auto-rollback on failure
         outcome = apply_candidate_with_watchdog(
             candidate,
@@ -330,6 +415,13 @@ class SelfImprovementLoop:
             details={"isolation": iso.to_dict(), "measurement": meas.to_dict(), "apply": outcome.to_dict()},
         )
         append_journal(entry)
+        self._record_ledger_safe(
+            candidate,
+            sandbox_result=f"passed ({iso.reason})",
+            measure=f"{meas.metric_name}: {meas.baseline.median:.4f} -> {meas.candidate.median:.4f} ({meas.reason})",
+            outcome="applied" if outcome.applied else "rejected",
+            rollback_ref=str(outcome.snapshot_id or "none"),
+        )
         return LoopCycleResult(
             status=decision,
             candidate_id=candidate.id,

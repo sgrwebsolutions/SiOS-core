@@ -10963,6 +10963,39 @@
       });
       card.appendChild(ul);
     }
+    const itemId = String((data.item && data.item.id) || data.item_id || "");
+    const itemTitle = String((data.item && data.item.title) || "Recent item");
+    if (itemId) {
+      const actRow = el("div", "cc-actions-row");
+      const resumeBtn = el("button", "glass-bar-submit", "Resume now");
+      resumeBtn.type = "button";
+      resumeBtn.id = "cc-living-continuity-resume-btn";
+      resumeBtn.addEventListener("click", async () => {
+        try {
+          const token = await requestInteractiveConfirmation({
+            action: "continuity_resume",
+            target: itemId,
+            title: "Confirm Resume",
+            summary: "Resume '" + itemTitle + "' using SiOS open/workspace pipeline.",
+          });
+          if (!token) return;
+          resumeBtn.disabled = true;
+          const res = await fetchJson("/api/continuity/resume", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ item_id: itemId, confirm_token: token }),
+          });
+          setLivingContinuityStatus(String((res && res.message) || "Resumed."), !(res && res.ok));
+          await loadLivingContinuityLive();
+        } catch (err) {
+          setLivingContinuityStatus("Could not resume item: " + String((err && err.message) || err), true);
+        } finally {
+          resumeBtn.disabled = false;
+        }
+      });
+      actRow.appendChild(resumeBtn);
+      card.appendChild(actRow);
+    }
     box.appendChild(card);
   };
 
@@ -11168,7 +11201,35 @@
             setCatchupPlanStatus("Could not dismiss item: " + String((err && err.message) || err), true);
           }
         });
-        head.appendChild(dBtn);
+        const runBtn = el("button", "mini-btn", "Run now");
+        runBtn.type = "button";
+        runBtn.addEventListener("click", async () => {
+          try {
+            const token = await requestInteractiveConfirmation({
+              action: "catchup_execute",
+              target: String(item.id || ""),
+              title: "Confirm Catch-Up Action",
+              summary: "Run queued offline item: " + String(item.title || "Queued item"),
+            });
+            if (!token) return;
+            runBtn.disabled = true;
+            const res = await fetchJson("/api/catchup/execute", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ item_id: item.id, confirm_token: token }),
+            });
+            setCatchupPlanStatus(String((res && res.message) || "Completed catch-up item."), !(res && res.ok));
+            await loadOfflineCatchupPlanLive();
+          } catch (err) {
+            setCatchupPlanStatus("Could not run item: " + String((err && err.message) || err), true);
+          } finally {
+            runBtn.disabled = false;
+          }
+        });
+        const btnWrap = el("div", "cc-btn-row");
+        btnWrap.appendChild(runBtn);
+        btnWrap.appendChild(dBtn);
+        head.appendChild(btnWrap);
         row.appendChild(head);
         if (item.preview_step) {
           row.appendChild(el("p", "cc-meta", String(item.preview_step)));
@@ -11389,6 +11450,76 @@
       const handoff = el("p", "cc-app-goal-handoff", String(plan.handoff_prompt));
       card.appendChild(handoff);
     }
+    const planGoalId = String(plan.id || plan.goal_id || "");
+    const planAppName = String(plan.app_name || "App");
+    if (planGoalId) {
+      const actRow = el("div", "cc-actions-row");
+      if (plan.status === "ready") {
+        const openBtn = el("button", "glass-bar-submit", "Open " + planAppName + " now");
+        openBtn.type = "button";
+        openBtn.id = "cc-app-goal-open-btn";
+        openBtn.addEventListener("click", async () => {
+          try {
+            const token = await requestInteractiveConfirmation({
+              action: "app_goal_open",
+              target: planGoalId,
+              title: "Open " + planAppName,
+              summary: "Open " + planAppName + " now.",
+            });
+            if (!token) return;
+            openBtn.disabled = true;
+            const res = await fetchJson("/api/apps/goals/open", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ goal_id: planGoalId, confirm_token: token }),
+            });
+            showStatus("cc-app-goal-status", String((res && res.message) || "Opened " + planAppName + "."), !(res && res.ok));
+          } catch (err) {
+            showStatus("cc-app-goal-status", "Could not open " + planAppName + ": " + String((err && err.message) || err), true);
+          } finally {
+            openBtn.disabled = false;
+          }
+        });
+        actRow.appendChild(openBtn);
+      } else {
+        const isHeavy = plan.hardware_fit === "heavy_for_this_pc";
+        const instBtn = el("button", "glass-bar-submit", isHeavy ? "Install anyway (heavy)" : "Install & prepare");
+        instBtn.type = "button";
+        instBtn.id = "cc-app-goal-install-btn";
+        instBtn.addEventListener("click", async () => {
+          try {
+            const warnText = isHeavy
+              ? "Warning: " + String(plan.hardware_note || planAppName + " may be heavy on this PC.") + " Proceed with installing " + planAppName + "?"
+              : "Install and prepare " + planAppName + " through SiOS app concierge.";
+            const token = await requestInteractiveConfirmation({
+              action: "app_goal_install",
+              target: planGoalId,
+              title: isHeavy ? "Confirm Heavy App Install" : "Confirm App Install",
+              summary: warnText,
+            });
+            if (!token) return;
+            instBtn.disabled = true;
+            showStatus("cc-app-goal-status", "Preparing " + planAppName + "...", false);
+            const res = await fetchJson("/api/apps/goals/install", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ goal_id: planGoalId, confirm_token: token, acknowledge_heavy: isHeavy }),
+            });
+            showStatus("cc-app-goal-status", String((res && res.message) || "Ready."), !(res && res.ok));
+            if (res && res.ok) {
+              renderAppGoalPlan({ ...plan, status: "ready", handoff_prompt: res.handoff_prompt });
+            }
+            await loadAppGoalConciergeLive();
+          } catch (err) {
+            showStatus("cc-app-goal-status", "Install failed: " + String((err && err.message) || err), true);
+          } finally {
+            instBtn.disabled = false;
+          }
+        });
+        actRow.appendChild(instBtn);
+      }
+      card.appendChild(actRow);
+    }
     box.appendChild(card);
   };
 
@@ -11587,6 +11718,39 @@
       });
       card.appendChild(list);
     }
+    const targetModel = String(plan.target_model || "");
+    if (targetModel) {
+      const actRow = el("div", "cc-actions-row");
+      const swapBtn = el("button", "glass-bar-submit", "Confirm & Swap Model");
+      swapBtn.type = "button";
+      swapBtn.id = "cc-ml-execute-swap-btn";
+      swapBtn.addEventListener("click", async () => {
+        try {
+          const token = await requestInteractiveConfirmation({
+            action: "model_swap",
+            target: targetModel,
+            title: "Confirm Local AI Model Swap",
+            summary: "Export & SHA-256 verify your local knowledge bundle, then swap local AI to " + targetModel + ".",
+          });
+          if (!token) return;
+          swapBtn.disabled = true;
+          showStatus("cc-ml-status", "Exporting verified knowledge bundle and swapping to " + targetModel + "...", false);
+          const res = await fetchJson("/api/model/swap-execute", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ target_model: targetModel, confirm_token: token }),
+          });
+          showStatus("cc-ml-status", String((res && res.message) || "Model swap finished."), !(res && res.ok));
+          await loadModelLifecycleLive();
+        } catch (err) {
+          showStatus("cc-ml-status", "Model swap failed: " + String((err && err.message) || err), true);
+        } finally {
+          swapBtn.disabled = false;
+        }
+      });
+      actRow.appendChild(swapBtn);
+      card.appendChild(actRow);
+    }
     box.appendChild(card);
   };
 
@@ -11717,6 +11881,74 @@
     card.appendChild(el("p", "cc-meta", "Destination: " + String(plan.dest_folder || "") + " • Free disk: " + String(plan.free_disk_mb || 0) + " MB (" + (plan.disk_ok ? "Space OK" : "Low disk space") + ")"));
     if (plan.rollback_note) {
       card.appendChild(el("p", "cc-meta", String(plan.rollback_note)));
+    }
+    const planId = String(plan.plan_id || "");
+    const safeCount = Number(plan.total_safe_files || 0);
+    if (planId && safeCount > 0) {
+      const actRow = el("div", "cc-actions-row");
+      const impBtn = el("button", "glass-bar-submit", "Import these files");
+      impBtn.type = "button";
+      impBtn.id = "cc-mig-execute-btn";
+      impBtn.addEventListener("click", async () => {
+        try {
+          const token = await requestInteractiveConfirmation({
+            action: "old_os_migration_import",
+            target: planId,
+            title: "Confirm Old-OS File Import",
+            summary:
+              "Copy " +
+              String(safeCount) +
+              " safe file(s) from " +
+              String(plan.os_type || "Old OS") +
+              " into " +
+              String(plan.dest_folder || "your SiOS home") +
+              " (read-only on source, 1-click undoable).",
+          });
+          if (!token) return;
+          impBtn.disabled = true;
+          showStatus("cc-mig-status", "Copying safe files safely (read-only on old drive)...", false);
+          const res = await fetchJson("/api/migration/execute", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ plan_id: planId, confirm_token: token }),
+          });
+          showStatus("cc-mig-status", String((res && res.summary) || (res && res.message) || "Import finished."), !(res && res.ok));
+          if (res && res.ok && res.undo_id) {
+            const undoBtn = el("button", "mini-btn", "1-Click Undo Import");
+            undoBtn.type = "button";
+            undoBtn.id = "cc-mig-undo-btn";
+            undoBtn.addEventListener("click", async () => {
+              undoBtn.disabled = true;
+              try {
+                const uRes = await fetchJson("/api/migration/undo", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ undo_id: String(res.undo_id) }),
+                });
+                showStatus("cc-mig-status", String((uRes && uRes.message) || "Import undone."), !(uRes && uRes.ok));
+                await loadOldOsMigrationLive();
+              } catch (uErr) {
+                showStatus("cc-mig-status", "Undo failed: " + String((uErr && uErr.message) || uErr), true);
+              } finally {
+                undoBtn.disabled = false;
+              }
+            });
+            actRow.appendChild(undoBtn);
+          }
+          await loadOldOsMigrationLive();
+          if (typeof loadImportLive === "function") {
+            try {
+              await loadImportLive();
+            } catch (_e) {}
+          }
+        } catch (err) {
+          showStatus("cc-mig-status", "Import failed: " + String((err && err.message) || err), true);
+        } finally {
+          impBtn.disabled = false;
+        }
+      });
+      actRow.appendChild(impBtn);
+      card.appendChild(actRow);
     }
     box.appendChild(card);
   };

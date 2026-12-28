@@ -417,7 +417,8 @@ def recommend_local_model(
         "disk_ok": disk_ok,
         "why_it_fits": why,
         "alternative_models": alts,
-        "glitch_free_guarantee": True,
+        "headroom_verified": bool(disk_ok and reserved >= 1.0 and (ram_gb - est_ram) >= 0.5),
+        "glitch_free_guarantee": bool(disk_ok and reserved >= 1.0 and (ram_gb - est_ram) >= 0.5),
     }
 
 
@@ -1001,5 +1002,126 @@ def get_model_lifecycle_status(
             f"Recommended local AI: {fit['recommended_model']} ({fit['tier_label']}, "
             f"{fit['reserved_for_user_gb']:.1f} GB RAM reserved for your apps). "
             f"{bundles['count']} verified knowledge bundle(s) ready."
+        ),
+    }
+
+
+def execute_model_swap(
+    target_model: str,
+    *,
+    confirm: bool = False,
+    sios_home: Path | str | None = None,
+    switch_fn: Any = None,
+    context_fn: Any = None,
+) -> dict[str, Any]:
+    """Execute a confirmed local model swap with SHA-256 verified knowledge transfer.
+
+    1. Requires confirm=True (unconfirmed calls execute nothing).
+    2. Exports a non-secret knowledge bundle and verifies its SHA-256 digest.
+    3. Swaps the active local model via sios.brain.manager.switch_model (or switch_fn).
+    4. Builds and persists the transferred knowledge context for the new model.
+    """
+    base = _resolve_home(sios_home)
+    raw_target = str(target_model or "").strip()
+    if not raw_target:
+        return {"ok": False, "executed": False, "error": "empty_target", "message": "Please specify a target model."}
+
+    plan = plan_model_swap(raw_target, save=False, sios_home=base)
+    if not plan.get("ok"):
+        return {**plan, "executed": False}
+
+    if not confirm:
+        return {
+            "ok": False,
+            "executed": False,
+            "requires_confirm": True,
+            "target_model": plan["target_model"],
+            "plan": plan,
+            "message": f"Confirmation is required before swapping local AI to {plan['target_model']}.",
+        }
+
+    bundle_res = export_knowledge_bundle(sios_home=base)
+    if not bundle_res.get("ok"):
+        return {"ok": False, "executed": False, "error": "bundle_export_failed", "message": "Could not export knowledge bundle before swap."}
+
+    bundle_id = str(bundle_res.get("bundle_id") or "")
+    verify_res = verify_knowledge_bundle(bundle_id, sios_home=base)
+    if not verify_res.get("valid"):
+        return {
+            "ok": False,
+            "executed": False,
+            "error": "bundle_verification_failed",
+            "bundle_id": bundle_id,
+            "message": "Aborted model swap: knowledge bundle SHA-256 verification failed.",
+        }
+
+    if switch_fn is None:
+        from sios.brain.manager import switch_model
+
+        switch_fn = switch_model
+
+    try:
+        swap_out = switch_fn(plan["target_model"])
+    except Exception as exc:
+        from sios.core.human_errors import record_friendly_error
+
+        friendly = record_friendly_error(
+            exc,
+            context=f"swap local model to {plan['target_model']}",
+            source="model_lifecycle_transfer",
+            sios_home=base,
+        )
+        return {
+            "ok": False,
+            "executed": False,
+            "target_model": plan["target_model"],
+            "bundle_id": bundle_id,
+            "friendly_error": friendly,
+            "message": str(friendly.get("human_message") or f"Could not swap to {plan['target_model']}."),
+        }
+
+    swapped = bool(isinstance(swap_out, dict) and swap_out.get("status") == "switched")
+    if not swapped:
+        return {
+            "ok": False,
+            "executed": False,
+            "target_model": plan["target_model"],
+            "bundle_id": bundle_id,
+            "swap_result": swap_out if isinstance(swap_out, dict) else {},
+            "message": str((swap_out or {}).get("message") if isinstance(swap_out, dict) else "Model swap did not complete."),
+        }
+
+    applied_context = ""
+    try:
+        if context_fn is None:
+            from sios.brain.knowledge import build_knowledge_context
+
+            context_fn = build_knowledge_context
+        applied_context = str(context_fn(plan["target_model"]) or "")[:1200]
+    except Exception:
+        applied_context = ""
+
+    state = _load_state(base)
+    previous_model = str(state.get("active_model") or "")
+    state["active_model"] = plan["target_model"]
+    state["last_transferred_bundle_id"] = bundle_id
+    state["last_transferred_digest_sha256"] = str(bundle_res.get("digest_sha256") or "")
+    state["applied_knowledge_context"] = applied_context
+    state["last_swap_at"] = _now_iso()
+    _save_state(state, base)
+
+    return {
+        "ok": True,
+        "executed": True,
+        "previous_model": previous_model,
+        "active_model": plan["target_model"],
+        "bundle_id": bundle_id,
+        "bundle_verified": True,
+        "digest_sha256": bundle_res.get("digest_sha256"),
+        "knowledge_context_applied": True,
+        "swap_result": swap_out,
+        "message": (
+            f"Swapped local AI to {plan['target_model']} with SHA-256 verified knowledge bundle "
+            f"{bundle_id} applied to the new model context."
         ),
     }

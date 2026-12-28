@@ -382,7 +382,7 @@ class BreathShellBridge:
         """Offline natural-language router (ADR 0089); None means fall through unchanged."""
         from sios.core.chat_router import route_chat_message
 
-        routed = route_chat_message(raw, base_dir=self.base_dir, lang=lang, lan_url=self.chat_lan_url)
+        routed = route_chat_message(raw, base_dir=self.base_dir, lang=lang, lan_url=self.chat_lan_url, record_continuity=True)
         if not routed.handled:
             return None
         out: dict[str, Any] = {
@@ -1797,6 +1797,31 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             code = 200 if res.get("ok") else (404 if res.get("error") == "not_found" else 400)
             self._send_json(code, res)
             return True
+        if path == "/api/continuity/resume":
+            from sios.core.continuity_engine import execute_resume_item
+
+            item_id = str(data.get("item_id") or data.get("id") or "").strip()
+            tok = str(data.get("confirm_token") or "").strip()
+            if not item_id:
+                self._send_json(400, {"ok": False, "executed": False, "message": "item_id is required."})
+                return True
+            if not self.bridge.confirmation_store.consume_approval(tok, "continuity_resume", item_id):
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "executed": False,
+                        "requires_confirm": True,
+                        "action": "continuity_resume",
+                        "target": item_id,
+                        "message": "Confirmation is required before resuming this item.",
+                    },
+                )
+                return True
+            res = execute_resume_item(item_id, confirm=True, sios_home=self.bridge.base_dir)
+            code = 200 if res.get("ok") else (403 if res.get("error") == "secret_path_blocked" else (404 if res.get("error") == "not_found" else 400))
+            self._send_json(code, res)
+            return True
         if path == "/api/continuity/reset":
             from sios.core.continuity_engine import reset_continuity
 
@@ -2100,6 +2125,37 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             )
             self._send_json(200 if res.get("ok") else 400, res)
             return True
+        if path == "/api/migration/execute":
+            from sios.core.old_os_migration import execute_safe_import
+
+            plan_id = str(data.get("plan_id") or "").strip()
+            tok = str(data.get("confirm_token") or "").strip()
+            if not plan_id:
+                self._send_json(400, {"ok": False, "executed": False, "message": "plan_id is required."})
+                return True
+            if not self.bridge.confirmation_store.consume_approval(tok, "old_os_migration_import", plan_id):
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "executed": False,
+                        "requires_confirm": True,
+                        "action": "old_os_migration_import",
+                        "target": plan_id,
+                        "message": "Confirmation is required before copying files from your old OS.",
+                    },
+                )
+                return True
+            res = execute_safe_import(plan_id, confirm=True, sios_home=self.bridge.base_dir)
+            self._send_json(200 if res.get("ok") else 400, res)
+            return True
+        if path == "/api/migration/undo":
+            from sios.core.old_os_migration import undo_old_os_migration_action
+
+            undo_id = str(data.get("undo_id") or "").strip() or None
+            res = undo_old_os_migration_action(undo_id, sios_home=self.bridge.base_dir)
+            self._send_json(200 if res.get("ok") else 400, res)
+            return True
         if path == "/api/migration/skip":
             from sios.core.old_os_migration import skip_migration
 
@@ -2149,6 +2205,30 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             res = verify_knowledge_bundle(bid, sios_home=self.bridge.base_dir)
             st = 200 if res.get("valid") else (404 if res.get("error") == "bundle_not_found" else 400)
             self._send_json(st, res)
+            return True
+        if path == "/api/model/swap-execute":
+            from sios.core.model_lifecycle_transfer import execute_model_swap
+
+            target = str(data.get("target_model") or data.get("model") or "").strip()
+            tok = str(data.get("confirm_token") or "").strip()
+            if not target:
+                self._send_json(400, {"ok": False, "executed": False, "message": "target_model is required."})
+                return True
+            if not self.bridge.confirmation_store.consume_approval(tok, "model_swap", target):
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "executed": False,
+                        "requires_confirm": True,
+                        "action": "model_swap",
+                        "target": target,
+                        "message": "Confirmation is required before swapping the local AI model.",
+                    },
+                )
+                return True
+            res = execute_model_swap(target, confirm=True, sios_home=self.bridge.base_dir)
+            self._send_json(200 if res.get("ok") else 400, res)
             return True
         return False
 
@@ -2201,6 +2281,57 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
                 sios_home=self.bridge.base_dir,
             )
             st = 200 if res.get("ok") else (403 if res.get("blocked") else 400)
+            self._send_json(st, res)
+            return True
+        if path == "/api/apps/goals/install":
+            from sios.core.app_goal_concierge import execute_app_goal
+
+            gid = str(data.get("goal_id") or data.get("id") or "").strip()
+            tok = str(data.get("confirm_token") or "").strip()
+            if not gid:
+                self._send_json(400, {"ok": False, "executed": False, "message": "goal_id is required."})
+                return True
+            if not self.bridge.confirmation_store.consume_approval(tok, "app_goal_install", gid):
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "executed": False,
+                        "requires_confirm": True,
+                        "action": "app_goal_install",
+                        "target": gid,
+                        "message": "Confirmation is required before installing or preparing this app goal.",
+                    },
+                )
+                return True
+            ack_heavy = bool(data.get("acknowledge_heavy", False))
+            res = execute_app_goal(gid, confirm=True, acknowledge_heavy=ack_heavy, sios_home=self.bridge.base_dir)
+            st = 200 if res.get("ok") else (404 if res.get("error") == "goal_not_found" else 400)
+            self._send_json(st, res)
+            return True
+        if path == "/api/apps/goals/open":
+            from sios.core.app_goal_concierge import open_ready_app_goal
+
+            gid = str(data.get("goal_id") or data.get("id") or "").strip()
+            tok = str(data.get("confirm_token") or "").strip()
+            if not gid:
+                self._send_json(400, {"ok": False, "executed": False, "message": "goal_id is required."})
+                return True
+            if not self.bridge.confirmation_store.consume_approval(tok, "app_goal_open", gid):
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "executed": False,
+                        "requires_confirm": True,
+                        "action": "app_goal_open",
+                        "target": gid,
+                        "message": "Confirmation is required before opening this app.",
+                    },
+                )
+                return True
+            res = open_ready_app_goal(gid, confirm=True, sios_home=self.bridge.base_dir)
+            st = 200 if res.get("ok") else (404 if res.get("error") == "goal_not_found" else 400)
             self._send_json(st, res)
             return True
         if path == "/api/apps/goals/dismiss":
@@ -2842,8 +2973,12 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             self._send_json(status, payload)
             return True
         if path == "/api/catchup/summary":
-            from sios.core.offline_catchup_receipt import get_catchup_plan
+            from sios.core.offline_catchup_receipt import get_catchup_plan, sync_connectivity_state
 
+            try:
+                sync_connectivity_state(sios_home=self.bridge.base_dir)
+            except Exception:
+                pass
             payload = get_catchup_plan(sios_home=self.bridge.base_dir)
             self._send_json(200, payload)
             return True
@@ -2894,6 +3029,31 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             status, payload = post_catchup_queue_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        if path == "/api/catchup/execute":
+            from sios.core.offline_catchup_receipt import execute_catchup_item
+
+            item_id = str(data.get("item_id") or data.get("id") or "").strip()
+            tok = str(data.get("confirm_token") or "").strip()
+            if not item_id:
+                self._send_json(400, {"ok": False, "executed": False, "message": "item_id is required."})
+                return True
+            if not self.bridge.confirmation_store.consume_approval(tok, "catchup_execute", item_id):
+                self._send_json(
+                    403,
+                    {
+                        "ok": False,
+                        "executed": False,
+                        "requires_confirm": True,
+                        "action": "catchup_execute",
+                        "target": item_id,
+                        "message": "Confirmation is required before running a queued catch-up item.",
+                    },
+                )
+                return True
+            res = execute_catchup_item(item_id, confirm=True, sios_home=self.bridge.base_dir)
+            st = 200 if res.get("ok") else (404 if res.get("error") == "item_not_found" else 400)
+            self._send_json(st, res)
             return True
         if path == "/api/catchup/dismiss":
             from sios.core.offline_catchup_receipt import dismiss_catchup_item

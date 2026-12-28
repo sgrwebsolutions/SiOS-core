@@ -1327,6 +1327,21 @@ def run_orchestrated_request(
     lines = [f"{s['step']}. {s['label']}: {s['summary']}" for s in steps]
     combined_reply = "\n".join(lines) if lines else "No matching steps found."
 
+    if executed_count > 0:
+        try:
+            from sios.core.continuity_engine import record_activity_safe
+
+            top_cap = distinct_caps[0] if distinct_caps else "orchestrator"
+            record_activity_safe(
+                "action",
+                raw[:100],
+                intent=str(top_cap),
+                input_style="text",
+                sios_home=sios_home,
+            )
+        except Exception:
+            pass
+
     return {
         "ok": True,
         "request": raw,
