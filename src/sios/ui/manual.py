@@ -714,7 +714,13 @@ class FileBrowserModel:
             )
         return items
 
-    def open_entry(self, path: Path | str, *, dry_run: bool = False) -> dict[str, Any]:
+    def open_entry(
+        self,
+        path: Path | str,
+        *,
+        dry_run: bool = False,
+        confirm: Any = None,
+    ) -> dict[str, Any]:
         p = Path(path)
         if p.is_dir():
             self.navigate(p)
@@ -723,13 +729,18 @@ class FileBrowserModel:
             return {"ok": True, "action": "open_dry_run", "path": str(p), "reply": f"Would open {p.name}"}
         from sios.opener.resolve import open_anything
 
-        outcome = open_anything(str(p))
+        outcome = open_anything(str(p), confirm=confirm)
+        details = dict(getattr(outcome, "details", None) or {})
+        settings = dict(details.get("settings") or {})
         return {
             "ok": bool(outcome.ok),
             "action": "open_anything",
             "strategy": getattr(outcome, "strategy", ""),
             "path": str(p),
             "reply": outcome.reply or f"Opened {p.name}",
+            "extracted_to": str(settings.get("extracted_to") or ""),
+            "declined": bool(not outcome.ok and "won't run" in (outcome.reply or "").lower()),
+            "details": details,
         }
 
     def search_user_files(self, query: str, *, max_results: int = 20) -> list[FileEntry]:

@@ -42,6 +42,7 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
         "maintenance_focus_shield_start",
         "maintenance_helper_toggle",
         "maintenance_journal_undo",
+        "open_anything_execute",
     }
 )
 
@@ -119,7 +120,8 @@ _INTERNAL_ID_RE = re.compile(r"\b(?:ag|goal|cnt|ct|cu)-[a-z0-9_-]+\b|\boc_[a-z0-
 _SENSITIVE_CONFIRM_RE = re.compile(
     r"(?:"
     r"program\s+from\s+a\s+download|package\s+from\s+a\s+download|windows\s+program"
-    r"|\.(?:exe|msi|deb|rpm|sh|appimage)\b|\bwine\b"
+    r"|\.(?:exe|msi|deb|rpm|sh|bin|pkg|flatpakref|appimage)\b|\bwine\b"
+    r"|downloaded\s+linux\s+program|downloaded\s+rpm|flatpak\s+app\s+installer"
     r"|\b(?:driver|nvidia|multiarch|i386|repositor(?:y|ies)|non-free|dpkg|kernel|bootloader)\b"
     r"|\b(?:privileged|sudo|password|root|admin|system\s+file|reboot|restart|shutdown|factory\s+reset)\b"
     r"|\b(?:delete|remove|wipe|erase|format|shred|destroy|uninstall|purge)\b"
@@ -278,6 +280,107 @@ def clear_pending_proposal(base_dir: Path | str) -> None:
     k = _key(base_dir)
     with _LOCK:
         _PENDING.pop(k, None)
+
+
+def _execute_open_anything_proposal(
+    proposal: PendingProposal,
+    *,
+    confirm_fn: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    from sios.opener.resolve import open_anything
+    from sios.security.guard import is_secret_path
+
+    target_path = str(proposal.meta.get("path") or proposal.target_id or "").strip()
+    target_name = str(proposal.meta.get("name") or Path(target_path).name or "the program").strip()
+    kind = str(proposal.meta.get("kind") or "executable").strip()
+    if not target_path:
+        return {
+            "ok": False,
+            "intent": "open_anything_execute",
+            "tab": "apps",
+            "reply": "I couldn't find which file to open, so nothing was run.",
+            "data": {"read_only": True, "mutated": False},
+        }
+    blocked_sec, why_sec = is_secret_path(target_path)
+    if blocked_sec:
+        return {
+            "ok": False,
+            "intent": "open_anything_execute",
+            "tab": "apps",
+            "reply": f"Refused: {why_sec}.",
+            "data": {"read_only": True, "mutated": False, "blocked": True},
+        }
+
+    approval_prompt = f"Run or install downloaded file {target_name} ({kind})?"
+    approved = False
+    deny_reason = ""
+    if confirm_fn is not None:
+        bridge = getattr(confirm_fn, "__self__", None)
+        try:
+            if bridge is not None and callable(getattr(bridge, "_verify_high_risk", None)):
+                approved = bool(bridge._verify_high_risk(approval_prompt))
+            else:
+                approved = bool(confirm_fn(approval_prompt))
+        except Exception:
+            approved = False
+        if not approved:
+            deny_reason = f"Okay, I won't run {target_name} — it wasn't approved in the confirmation dialog."
+    else:
+        try:
+            from sios.ui.approval_dialog import NativeApprovalVerifier
+
+            verifier = NativeApprovalVerifier(allow_tty_fallback=False)
+            decision = verifier.verify(
+                action="open_anything_execute",
+                target=target_name,
+                summary=approval_prompt,
+            )
+            approved = bool(getattr(decision, "approved", False))
+            if not approved:
+                why_d = str(getattr(decision, "reason", "") or "").strip()
+                deny_reason = (
+                    f"Okay, I won't run {target_name} ({why_d})."
+                    if why_d
+                    else f"Running {target_name} requires the native confirmation dialog, which isn't available right now. Nothing was run."
+                )
+        except Exception:
+            approved = False
+            deny_reason = f"Running {target_name} requires the native confirmation dialog, which isn't available right now. Nothing was run."
+
+    if not approved:
+        return {
+            "ok": False,
+            "intent": "open_anything_denied",
+            "tab": "apps",
+            "reply": deny_reason or f"Okay, I won't run {target_name}.",
+            "data": {"read_only": True, "mutated": False, "declined": True, "target": target_name},
+        }
+
+    used_approval = False
+
+    def _approved_once(question: str) -> bool:
+        nonlocal used_approval
+        if used_approval:
+            return False
+        if target_name.lower() not in (question or "").lower():
+            return False
+        used_approval = True
+        return True
+
+    res = open_anything(target_path, confirm=_approved_once)
+    return {
+        "ok": bool(res.ok),
+        "intent": "open_anything_executed" if res.ok else "open_anything_failed",
+        "tab": "apps",
+        "reply": strip_internal_ids(str(res.reply or f"Handled {target_name}.")),
+        "data": {
+            "read_only": not bool(res.ok),
+            "mutated": bool(res.ok),
+            "strategy": res.strategy,
+            "target": target_name,
+            "details": dict(res.details or {}),
+        },
+    }
 
 
 def execute_pending_proposal(
@@ -449,6 +552,9 @@ def execute_pending_proposal(
             "reply": msg,
             "data": {"read_only": not bool(res.get("executed")), "mutated": bool(res.get("executed")), **res},
         }
+
+    if action == "open_anything_execute":
+        return _execute_open_anything_proposal(proposal, confirm_fn=confirm_fn)
 
     if action.startswith("maintenance_"):
         from sios.core.maintenance_actions import execute_maintenance_proposal

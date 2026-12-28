@@ -52,6 +52,8 @@ LABELS = {
     "archive": "an archive",
     "folder": "a folder",
     "web_link": "a web link",
+    "url": "a web link",
+    "ambiguous": "multiple matching files",
     "unknown": "a file of unknown type",
     "app": "an app",
 }
@@ -63,7 +65,7 @@ EXT_KIND = {
     ".dmg": "macos_dmg", ".pkg": "macos_pkg", ".app": "macos_app",
     ".appimage": "appimage", ".deb": "deb", ".rpm": "rpm", ".snap": "snap", ".flatpakref": "flatpakref",
     ".apk": "android_apk", ".jar": "java_jar",
-    ".sh": "shell_script", ".run": "linux_elf",
+    ".sh": "shell_script", ".run": "linux_elf", ".bin": "linux_elf",
     ".iso": "disk_image", ".img": "disk_image", ".qcow2": "disk_image", ".vdi": "disk_image", ".vhd": "disk_image",
     ".ttf": "font", ".otf": "font", ".woff": "font", ".woff2": "font",
     ".epub": "ebook", ".mobi": "ebook", ".azw3": "ebook", ".fb2": "ebook",
@@ -365,26 +367,108 @@ def sniff(path: Path) -> tuple[str | None, dict[str, str]]:
     return None, {}
 
 
+def _extract_url(text: str) -> str | None:
+    m = re.search(r"https?://[^\s<>'\"\)]+", text or "", re.IGNORECASE)
+    if not m:
+        return None
+    return m.group(0).rstrip(".,;:!?")
+
+
+def _search_folders() -> list[Path]:
+    home = user_home()
+    folders: list[Path] = []
+    seen: set[str] = set()
+    for folder in (Path.cwd(), home / "Downloads", home / "Documents", home / "Desktop", home):
+        try:
+            key = str(folder.resolve())
+        except OSError:
+            key = str(folder)
+        if key not in seen:
+            seen.add(key)
+            folders.append(folder)
+    return folders
+
+
+def find_matching_files(text: str) -> list[Path]:
+    """Find matching existing files for a request, skipping secret paths on bare-name searches."""
+    from sios.security.guard import is_secret_path
+
+    raw = (text or "").strip()
+    candidates = [raw.strip("'\"")]
+    candidates += re.findall(r"['\"]([^'\"]+)['\"]", raw)
+    candidates += [tok.strip("'\",?!()") for tok in raw.split()]
+
+    seen_cands: set[str] = set()
+    for cand in candidates:
+        if not cand or cand in seen_cands:
+            continue
+        seen_cands.add(cand)
+        if cand.lower() in {"this", "that", "it", "open", "run", "launch", "start", "extract", "install"}:
+            continue
+        if cand.lower().startswith(("http://", "https://")):
+            continue
+
+        # Explicit path (contains path separator or starts with ~) — resolve directly
+        # so secret-path guards in Opener can explicitly refuse it.
+        if "/" in cand or cand.startswith("~"):
+            try:
+                p = resolve_path(cand)
+            except (OSError, RuntimeError):
+                continue
+            if p.exists():
+                return [p]
+            continue
+
+        # Bare filename: search CWD first for exact match, then common user folders safely.
+        matches: list[Path] = []
+        seen_paths: set[str] = set()
+        for folder in _search_folders():
+            if not folder.is_dir():
+                continue
+            q = folder / cand
+            if q.exists():
+                try:
+                    rq = q.resolve()
+                except OSError:
+                    rq = q
+                blocked, _ = is_secret_path(rq)
+                if blocked:
+                    continue
+                sk = str(rq)
+                if sk not in seen_paths:
+                    seen_paths.add(sk)
+                    matches.append(rq)
+        if not matches:
+            # Case-insensitive fallback in common user folders (skipping secret paths)
+            cand_low = cand.lower()
+            for folder in _search_folders():
+                if not folder.is_dir():
+                    continue
+                try:
+                    for entry in folder.iterdir():
+                        if entry.name.lower() == cand_low:
+                            try:
+                                rq = entry.resolve()
+                            except OSError:
+                                rq = entry
+                            blocked, _ = is_secret_path(rq)
+                            if blocked:
+                                continue
+                            sk = str(rq)
+                            if sk not in seen_paths:
+                                seen_paths.add(sk)
+                                matches.append(rq)
+                except OSError:
+                    continue
+        if matches:
+            return matches
+    return []
+
+
 def _find_file(text: str) -> Path | None:
     """Find an existing file mentioned in the request."""
-    candidates = [text.strip().strip("'\"")]
-    candidates += re.findall(r"['\"]([^'\"]+)['\"]", text)
-    candidates += [tok.strip("'\",?!()") for tok in text.split()]
-    for cand in candidates:
-        if not cand or cand.lower() in {"this", "that", "it", "open", "run"}:
-            continue
-        try:
-            p = resolve_path(cand)
-        except (OSError, RuntimeError):
-            continue
-        if p.exists():
-            return p
-        if "/" not in cand:
-            for folder in (Path.cwd(), user_home() / "Downloads", user_home() / "Documents", user_home() / "Desktop"):
-                q = folder / cand
-                if q.exists():
-                    return q.resolve()
-    return None
+    matches = find_matching_files(text)
+    return matches[0] if matches else None
 
 
 APP_PATTERNS = [
@@ -396,7 +480,20 @@ APP_PATTERNS = [
 
 def detect(request: str) -> Target:
     text = (request or "").strip()
-    path = _find_file(text)
+    url = _extract_url(text)
+    if url:
+        return Target(text, "url", None, app=url, detail={"url": url})
+
+    matches = find_matching_files(text)
+    if len(matches) > 1:
+        return Target(
+            text,
+            "ambiguous",
+            None,
+            app=matches[0].name,
+            detail={"matches": "\n".join(str(p) for p in matches[:8])},
+        )
+    path = matches[0] if matches else None
     if path is not None:
         if path.is_dir():
             kind = "macos_app" if path.suffix.lower() == ".app" else "folder"
@@ -434,14 +531,22 @@ def detect(request: str) -> Target:
             detail["hexdump"] = format_hexdump_preview(path, 128)
 
         target = Target(text, kind, path, detail=detail)
-        stem = re.sub(r"[-_ ]+(setup|install(er)?|x64|x86|win64|latest|\d+(\.\d+)*)$", "", path.stem, flags=re.I)
+        stem = re.sub(
+            r"[-_ ]+(setup|install(er)?|x64|x86|win64|mac|macos|darwin|universal|arm64|latest|\d+(\.\d+)*)$",
+            "",
+            path.stem,
+            flags=re.I,
+        )
         if kind in {"windows_exe", "windows_msi", "macos_dmg", "macos_pkg", "appimage"} and stem:
             target.app = normalize_app(stem)
         return target
 
-    m = re.search(r"(\S+\.[A-Za-z0-9]{1,9})\b", text)
-    if m and Path(m.group(1)).suffix.lower() in EXT_KIND and not text.lower().startswith(("i need", "i want")):
-        return Target(text, "missing", None, app=m.group(1))
+    m = re.search(r"(\S+\.(?:tar\.gz|tar\.bz2|tar\.xz|[A-Za-z0-9]{1,10}))\b", text)
+    if m:
+        cand_name = m.group(1)
+        suf = ".tar.gz" if cand_name.lower().endswith(".tar.gz") else Path(cand_name).suffix.lower()
+        if (suf in EXT_KIND or suf == ".tar.gz") and not text.lower().startswith(("i need", "i want")):
+            return Target(text, "missing", None, app=cand_name)
     app = text
     for pattern in APP_PATTERNS:
         mm = re.match(pattern, text, re.I)

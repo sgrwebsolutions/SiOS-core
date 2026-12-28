@@ -1894,10 +1894,19 @@ class _BreathAppMixin:
         hdr.append(title)
         self.manual_body.append(hdr)
 
+        feedback = self._Gtk.Label(label="")
+        feedback.add_css_class("sios-reply-box")
+        feedback.set_wrap(True)
+        feedback.set_max_width_chars(68)
+        feedback.set_halign(self._Gtk.Align.CENTER)
+        feedback.set_visible(False)
+        self._manual_feedback_lbl = feedback
+        self.manual_body.append(feedback)
+
         folder_dir = _resolve_folder_dir(label)
         items: list[Path] = []
         if folder_dir.is_dir():
-            items = sorted([p for p in folder_dir.iterdir() if not p.name.startswith(".")])[:6]
+            items = sorted([p for p in folder_dir.iterdir() if not p.name.startswith(".")])[:12]
 
         grid = self._Gtk.Grid()
         grid.set_row_spacing(20)
@@ -1923,20 +1932,48 @@ class _BreathAppMixin:
             inner.append(lbl)
             btn.set_child(inner)
             btn.connect("clicked", lambda _b, p=item: self._open_file_in_manual(p))
+            try:
+                dbl = self._Gtk.GestureClick.new()
+                dbl.connect("pressed", lambda _g, n_press, _x, _y, p=item: self._open_file_in_manual(p) if n_press == 2 else None)
+                btn.add_controller(dbl)
+            except Exception:
+                pass
             grid.attach(btn, idx % 3, idx // 3, 1, 1)
 
         self.manual_body.append(grid)
 
+    def _set_manual_feedback(self, message: str, ok: bool = True) -> bool:
+        lbl = getattr(self, "_manual_feedback_lbl", None)
+        if lbl is not None:
+            text = (message or "").strip()
+            lbl.set_label(text)
+            lbl.set_visible(bool(text))
+        return False
+
     def _open_file_in_manual(self, path: Path) -> None:
+        now = time.monotonic()
+        last_path, last_ts = getattr(self, "_last_manual_open", ("", 0.0))
+        if str(path) == last_path and (now - last_ts) < 0.4:
+            return
+        self._last_manual_open = (str(path), now)
+        self._set_manual_feedback(f"Opening {path.name}...", ok=True)
+
         def _worker() -> None:
             from sios.opener.resolve import open_anything
-            res = open_anything(str(path))
-            if not res.ok:
+
+            bridge = self._get_confirm_bridge()
+            res = open_anything(str(path), confirm=bridge.confirm)
+            reply = str(res.reply or (f"Opened {path.name}." if res.ok else f"Could not open {path.name}."))
+            if not res.ok and "won't run" in reply.lower():
+                reply = f"Approval was declined or unavailable, so {path.name} was not run."
+            self._GLib.idle_add(self._set_manual_feedback, reply, bool(res.ok))
+            if not res.ok and "won't run" not in (res.reply or "").lower():
                 dec = self._detector.observe(
-                    StruggleEvent("app_launch_failed", str(path), detail=res.reply, exit_code=1)
+                    StruggleEvent("app_launch_failed", str(path), detail=reply, exit_code=1)
                 )
                 if dec.should_offer and dec.offer:
                     self._GLib.idle_add(self._show_helper_offer, dec.offer)
+
         threading.Thread(target=_worker, daemon=True).start()
 
     def _build_settings_drawer(self) -> Gtk.Box:

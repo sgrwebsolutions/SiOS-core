@@ -3002,21 +3002,51 @@ def _route_continuity_engine(text: str, low: str, base_dir: Path) -> ChatRouteRe
     )
 
 
+_OPEN_UI_EXCLUDED: frozenset[str] = frozenset(
+    {
+        "settings", "quick settings", "files", "file manager", "manual", "manual mode",
+        "hybrid", "hybrid mode", "breath", "breath mode", "talk", "talk mode", "desktop",
+        "control center", "trust center", "rewind", "backup", "backups", "note", "notes",
+        "new note", "a new note", "clipboard", "command palette", "shortcuts", "downloads",
+        "documents", "photos", "pictures", "music", "videos", "home", "trash", "source",
+        "source software", "open source", "open source software", "the door", "a window",
+        "a backup", "backup now", "self-repair", "self repair", "checkup", "a checkup",
+        "diagnostics", "it", "that", "this", "anything", "my files", "the files",
+        "browser", "web browser", "internet", "terminal", "calculator", "text editor",
+        "music player", "video player", "email", "mail", "calendar", "store", "app store",
+    }
+)
+
+_OPEN_FILE_EXT_RE = re.compile(
+    r"([A-Za-z0-9_./~-]+\.(?:tar\.gz|tar\.bz2|tar\.xz|exe|msi|dmg|pkg|appimage|deb|rpm|flatpakref|zip|7z|tgz|rar|pdf|docx|doc|odt|xlsx|xls|csv|pptx|ppt|png|jpg|jpeg|webp|gif|svg|mp4|mkv|avi|mov|mp3|wav|flac|txt|md|json|html|htm|sh|bin|iso|apk|jar))\b",
+    re.IGNORECASE,
+)
+
+_OPEN_URL_RE = re.compile(r"\b(?:open|visit|go\s+to|launch)\s+(https?://[^\s<>'\"\)]+)", re.IGNORECASE)
+
+_OPEN_EXEC_KINDS: frozenset[str] = frozenset(
+    {
+        "windows_exe", "windows_msi", "windows_lnk", "windows_script",
+        "appimage", "deb", "rpm", "flatpakref", "shell_script", "linux_elf",
+        "android_apk", "java_jar",
+    }
+)
+
+
 def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if low.strip() == "open vlc.dmg" or re.search(r"\bready\s+to\s+run\b", low):
         return None
-    file_m = re.search(
-        r"([A-Za-z0-9_./~-]+\.(?:exe|msi|dmg|pkg|appimage|deb|rpm|flatpakref|zip|7z|tar\.gz|tgz|rar|pdf|docx|xlsx|pptx|mp4|mkv|iso))\b",
-        text,
-        re.IGNORECASE,
-    )
+
+    # 1. Explicit planning / educational queries stay read-only via open_anything_concierge.
+    is_plan_query = bool(re.search(r"\b(?:how\s+do\s+i|plan\s+how\s+to|what\s+is|open\s+anything)\b", low))
+    file_m = _OPEN_FILE_EXT_RE.search(text)
     wants_open_any = bool(
         re.search(
             r"\b(?:open\s+anything|how\s+do\s+i\s+(?:run|open)\s+(?:this\s+|a\s+)?(?:dmg|exe|msi|appimage|deb|pkg)|open\s+(?:my\s+|this\s+)?(?:appimage|dmg|exe|msi|deb)|plan\s+how\s+to\s+open)\b",
             low,
         )
     )
-    if file_m and re.search(r"\b(?:open|run|launch|install|extract|how\s+do\s+i|plan|what\s+is)\b", low):
+    if is_plan_query and file_m:
         from sios.core.open_anything_concierge import plan_open_anything
 
         target = file_m.group(1)
@@ -3027,6 +3057,124 @@ def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult
             "apps",
             {"read_only": True, "mutated": False, "plan": data},
         )
+
+    # 2. Direct URL open ("open https://...")
+    url_m = _OPEN_URL_RE.search(text)
+    if url_m:
+        from sios.opener.resolve import open_anything
+
+        url = url_m.group(1).rstrip(".,;:!?")
+        res = open_anything(url)
+        return _result(
+            str(res.reply or f"Opened {url} in your browser."),
+            "open_anything",
+            "apps",
+            {"read_only": True, "mutated": False, "strategy": res.strategy, "ok": res.ok, "url": url},
+        )
+
+    # 3. Direct file or explicit path open/run/extract ("open budget.pdf", "run setup.exe", "open ~/.ssh/id_rsa")
+    path_m = re.search(r"\b(?:open|run|launch|install|extract)\s+(?:the\s+file\s+)?((?:~|/)[^\s'\"]+)", text, re.IGNORECASE)
+    wants_file_action = bool(re.search(r"\b(?:open|run|launch|install|extract)\b", low))
+    raw_target = path_m.group(1).rstrip(".,;:!?") if path_m else (file_m.group(1) if (file_m and wants_file_action) else "")
+    if raw_target:
+        from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
+        from sios.opener.detect import detect
+        from sios.opener.resolve import open_anything
+        from sios.opener.security import scan_file_safety
+        from sios.security.guard import is_secret_path
+
+        blocked_sec, why_sec = is_secret_path(raw_target)
+        if blocked_sec:
+            return _result(
+                f"Blocked for your privacy: {why_sec}.",
+                "open_anything",
+                "apps",
+                {"read_only": True, "mutated": False, "ok": False, "blocked": True},
+            )
+
+        target = detect(raw_target)
+        if target.path is not None:
+            blocked_p, why_p = is_secret_path(target.path)
+            if blocked_p:
+                return _result(
+                    f"Blocked for your privacy: {why_p}.",
+                    "open_anything",
+                    "apps",
+                    {"read_only": True, "mutated": False, "ok": False, "blocked": True},
+                )
+        if target.kind == "ambiguous":
+            res = open_anything(raw_target)
+            return _result(
+                str(res.reply),
+                "open_anything",
+                "files",
+                {"read_only": True, "mutated": False, "ok": False, "strategy": res.strategy, "details": dict(res.details or {})},
+            )
+        if target.kind == "missing":
+            from sios.core.open_anything_concierge import plan_open_anything
+
+            plan = plan_open_anything(raw_target)
+            summary = str(plan.get("plain_summary") or "")
+            reply = f"I couldn't find {raw_target} in your folders."
+            if summary:
+                reply = f"{reply} {summary}"
+            return _result(
+                reply,
+                "open_anything",
+                "apps",
+                {"read_only": True, "mutated": False, "ok": False, "missing": True, "plan": plan},
+            )
+        if target.path is not None and target.path.is_file():
+            verdict = scan_file_safety(target.path, detected_kind=target.kind)
+            if verdict.action == "refuse":
+                return _result(
+                    str(verdict.explanation),
+                    "open_anything",
+                    "apps",
+                    {"read_only": True, "mutated": False, "ok": False, "strategy": "refused_safety", "safety": verdict.to_dict()},
+                )
+        if target.kind in _OPEN_EXEC_KINDS and target.path is not None:
+            kind_label = target.label
+            name = target.path.name
+            set_pending_proposal(
+                base_dir,
+                action="open_anything_execute",
+                target_id=str(target.path),
+                summary=f"run {name}",
+                meta={"path": str(target.path), "name": name, "kind": target.kind},
+            )
+            prompt_reply = (
+                f"{name} is {kind_label}. Because it can run code or install software, "
+                f"do you want me to open the confirmation dialog to run it? Say yes or no."
+            )
+            return _result(
+                strip_internal_ids(prompt_reply),
+                "open_anything_confirm",
+                "apps",
+                {
+                    "read_only": True,
+                    "mutated": False,
+                    "needs_confirmation": True,
+                    "target": name,
+                    "kind": target.kind,
+                    "path": str(target.path),
+                },
+            )
+
+        res = open_anything(str(target.path) if target.path is not None else raw_target)
+        return _result(
+            strip_internal_ids(str(res.reply or f"Handled {raw_target}.")),
+            "open_anything",
+            "files" if target.kind in {"archive", "pdf", "office", "image", "audio", "video", "text", "folder"} else "apps",
+            {
+                "read_only": target.kind != "archive",
+                "mutated": bool(res.ok and target.kind == "archive"),
+                "ok": bool(res.ok),
+                "strategy": res.strategy,
+                "details": dict(res.details or {}),
+            },
+        )
+
     if wants_open_any:
         from sios.core.open_anything_concierge import list_supported_formats, plan_open_anything
 
@@ -3048,6 +3196,34 @@ def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult
             "apps",
             {"read_only": True, "mutated": False, "plan": data},
         )
+
+    # 4. Direct app open ("open Notion", "open Figma", "open Telegram", "open Zoom", "open WhatsApp")
+    app_m = re.match(r"^(?:please\s+)?(?:open|launch|start)\s+(?:the\s+)?([A-Za-z0-9][A-Za-z0-9 .+#_-]{0,36})[?.!]*$", text.strip(), re.IGNORECASE)
+    if app_m:
+        cand = re.sub(r"\s+", " ", app_m.group(1)).strip()
+        cand_low = cand.lower()
+        words = cand_low.split()
+        if (
+            cand_low not in _OPEN_UI_EXCLUDED
+            and len(words) <= 3
+            and not any(w in {"my", "the", "a", "an", "to", "for", "with", "about", "from", "in", "on"} for w in words)
+            and not re.search(r"\b(?:settings|files|mode|folder|backup|rewind|note|notes|center|palette|source|shortcuts|clipboard|checkup|repair|history|memory|privacy|trust)\b", cand_low)
+        ):
+            from sios.opener.resolve import open_anything
+
+            res = open_anything(cand)
+            return _result(
+                str(res.reply or f"Couldn't find {cand} yet."),
+                "open_anything",
+                "apps",
+                {
+                    "read_only": not bool(res.ok and res.details.get("packages")),
+                    "mutated": bool(res.ok and res.details.get("packages")),
+                    "ok": bool(res.ok),
+                    "strategy": res.strategy,
+                    "details": dict(res.details or {}),
+                },
+            )
     return None
 
 

@@ -76,6 +76,9 @@ _HIGH_RISK_PROMPT_RE = re.compile(
     r"|hive\s+control|hive\s+sharing|share\s+with\s+hive"
     r"|run\s+command|execute\s+command|shell\s+command|chmod|chown"
     r"|untrusted\s+content|prompt[- ]injection"
+    r"|windows\s+program|program\s+from\s+a\s+download|package\s+from\s+a\s+download"
+    r"|downloaded\s+linux\s+program|downloaded\s+rpm|flatpak\s+app\s+installer"
+    r"|\.(?:exe|msi|appimage|deb|rpm|flatpakref|pkg|sh|bin)\b|\bwine\b"
     r")\b",
     re.IGNORECASE,
 )

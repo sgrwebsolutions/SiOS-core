@@ -178,6 +178,8 @@ FLATPAK_APPS: dict[str, str] = {
     "document viewer (pdf)": "org.gnome.Evince",
     "document viewer pdf": "org.gnome.Evince",
     "pdf viewer": "org.gnome.Evince",
+    "telegram": "org.telegram.desktop",
+    "signal": "org.signal.Signal",
 }
 
 # Official web apps (rung 2 of the program decision ladder)
@@ -192,6 +194,12 @@ WEB_APPS: dict[str, tuple[str, str]] = {
     "microsoft office": ("Office on the Web", "https://www.office.com"),
     "word": ("Word on the Web", "https://www.office.com"),
     "excel": ("Excel on the Web", "https://www.office.com"),
+    "whatsapp": ("WhatsApp Web", "https://web.whatsapp.com"),
+    "telegram": ("Telegram Web", "https://web.telegram.org"),
+    "zoom": ("Zoom Web", "https://app.zoom.us/wc"),
+    "google docs": ("Google Docs", "https://docs.google.com"),
+    "gmail": ("Gmail", "https://mail.google.com"),
+    "trello": ("Trello Web", "https://trello.com"),
 }
 
 # Known Windows game keywords/titles that prefer Proton over plain Wine

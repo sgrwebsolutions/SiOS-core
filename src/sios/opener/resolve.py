@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import os
 import re
+import tarfile
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -24,6 +26,7 @@ from sios.opener.catalog import (
     NATIVE_APPS,
     NATIVE_COMMANDS,
     NATIVE_HANDLERS,
+    WEB_APPS,
 )
 from sios.opener.detect import Target, detect, normalize_app
 from sios.opener.system import RealSystem, get_system, opener_dir, simulated
@@ -37,6 +40,8 @@ STRATEGY_WORDS = {
     "equivalent": "a Linux alternative",
     "wine": "Windows compatibility (Wine)",
     "flatpak": "Flatpak",
+    "web_app": "the web app",
+    "archive": "safe archive extraction",
     "alternative": "a suggestion",
 }
 
@@ -81,6 +86,8 @@ class Opener:
         target = detect(request)
         if target.kind == "missing":
             return Result(f"I couldn't find a file called {target.app}. Tell me where it is and I'll open it.", False, target=target)
+        if target.kind == "ambiguous":
+            return self._disambiguate(target)
         if target.kind == "app" and target.app in {"this", "that", "it", ""}:
             newest = self._newest_file()
             if newest is None:
@@ -136,7 +143,9 @@ class Opener:
     def _ladder(self, t: Target) -> list[str]:
         k = t.kind
         if k == "app":
-            return ["installed", "native_package", "equivalent", "wine", "flatpak"]
+            return ["installed", "native_package", "equivalent", "wine", "flatpak", "web_app"]
+        if k == "url":
+            return ["installed"]
         if k in {"windows_exe", "windows_msi"}:
             return ["equivalent", "wine"]
         if k in {"macos_dmg", "macos_pkg", "macos_app"}:
@@ -147,6 +156,8 @@ class Opener:
             return ["native_package"]
         if k in {"linux_elf", "shell_script"}:
             return ["installed"]
+        if k == "archive":
+            return ["installed", "native_package"]
         return ["installed", "native_package"]
 
     def _run_strategy(self, strategy: str, t: Target, recipe: dict[str, Any] | None, *, launch: bool = True) -> Outcome:
@@ -161,6 +172,8 @@ class Opener:
                 return self._wine(t, recipe)
             if strategy == "flatpak":
                 return self._flatpak(t, launch=launch)
+            if strategy == "web_app":
+                return self._web_app(t, launch=launch)
         except Exception as exc:  # never crash the chat
             return Outcome(False, f"{strategy} failed: {exc}")
         return Outcome(False, "")
@@ -213,8 +226,35 @@ class Opener:
         return False, ""
 
     # ------------------------------------------------------------ strategies
+    def _disambiguate(self, t: Target) -> Result:
+        from sios.toolkit import user_home
+
+        home_str = str(user_home())
+        raw_matches = [m for m in (t.detail.get("matches") or "").splitlines() if m.strip()]
+        pretty = [m.replace(home_str, "~", 1) if m.startswith(home_str) else m for m in raw_matches]
+        listed = "; ".join(pretty[:5])
+        reply = f"I found {len(pretty)} files named {t.app}: {listed}. Tell me the full path or folder you want to open."
+        return Result(reply, False, strategy="disambiguate", target=t, details={"matches": raw_matches})
+
     def _installed(self, t: Target, *, launch: bool = True) -> Outcome:
-        assert t.path is not None or t.kind == "app"
+        assert t.path is not None or t.kind in {"app", "url"}
+        if t.kind == "url":
+            url = t.detail.get("url") or t.app
+            if not url:
+                return Outcome(False, "no URL to open")
+            if not launch:
+                return Outcome(True, "ready", how="your browser", settings={"url": url})
+            if simulated():
+                ok, why = self._launch_and_verify(["xdg-open", url], "installed")
+                return Outcome(ok, "" if ok else why, how="your browser", settings={"url": url})
+            if not self.sys.has_display():
+                return Outcome(False, "there is no screen to open a browser on")
+            for cmd in ("xdg-open", "firefox", "firefox-esr", "chromium", "google-chrome"):
+                if self.sys.which(cmd):
+                    ok, why = self._launch_and_verify([cmd, url], "installed")
+                    if ok:
+                        return Outcome(True, why, how="your browser", settings={"url": url})
+            return Outcome(False, "no web browser was found to open that link")
         if t.kind == "app":
             name = normalize_app(t.app)
             pkg = NATIVE_APPS.get(name, name.replace(" ", "-"))
@@ -243,13 +283,27 @@ class Opener:
         path = t.path
         assert path is not None
         if t.kind == "appimage":
+            if not self._ask(f"{path.name} is a downloaded Linux program (AppImage). May I make it runnable and open it?"):
+                return Outcome(False, "", how="declined")
             if not os.access(path, os.X_OK) and not simulated():
                 try:
                     path.chmod(path.stat().st_mode | 0o100)
                 except OSError:
                     return Outcome(False, "the AppImage could not be made runnable")
+            if not simulated() and not Path("/dev/fuse").exists():
+                cache_dir = sios_home() / "opener" / "appimage-cache" / _slug(path.stem)
+                cache_dir.mkdir(parents=True, exist_ok=True)
+                code, _ = self.sys.run([str(path), "--appimage-extract"], timeout=60)
+                apprun = cache_dir / "squashfs-root" / "AppRun"
+                if code == 0 and apprun.is_file():
+                    ok, why = self._launch_and_verify([str(apprun)], "installed", cwd=apprun.parent)
+                    return Outcome(ok, "" if ok else why, how="AppImage (extracted without FUSE)")
             ok, why = self._launch_and_verify([str(path)], "installed", cwd=path.parent)
             return Outcome(ok, "" if ok else why, how="AppImage")
+        if t.kind == "archive":
+            extracted = self._extract_archive_safe(path)
+            if extracted is not None:
+                return extracted
         if t.kind in {"linux_elf", "shell_script"}:
             if not self._ask(f"{path.name} is a program from a download. May I run it?"):
                 return Outcome(False, "", how="declined")
@@ -279,11 +333,122 @@ class Opener:
                 return Outcome(True, why, how=how)
         return Outcome(False, "")
 
+    @staticmethod
+    def _unique_extract_dir(path: Path) -> Path:
+        name = path.name
+        low = name.lower()
+        for dbl in (".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"):
+            if low.endswith(dbl):
+                stem = name[: -len(dbl)]
+                break
+        else:
+            stem = path.stem or "extracted"
+        base = path.parent / stem
+        if not base.exists():
+            return base
+        for idx in range(2, 100):
+            cand = path.parent / f"{stem}-{idx}"
+            if not cand.exists():
+                return cand
+        return path.parent / f"{stem}-extracted"
+
+    def _extract_archive_safe(self, path: Path) -> Outcome | None:
+        from sios.opener.security import inspect_archive_safety
+
+        safe, reasons, _ = inspect_archive_safety(path)
+        if not safe:
+            return Outcome(False, "; ".join(reasons) or "archive failed safety checks")
+
+        ext = path.suffix.lower()
+        low_name = path.name.lower()
+
+        if zipfile.is_zipfile(path):
+            dest = self._unique_extract_dir(path)
+            dest.mkdir(parents=True, exist_ok=True)
+            dest_resolved = dest.resolve()
+            count = 0
+            try:
+                with zipfile.ZipFile(path) as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                            continue
+                        out_path = (dest / info.filename).resolve()
+                        if out_path != dest_resolved and dest_resolved not in out_path.parents:
+                            return Outcome(False, f"refused path traversal entry '{info.filename}'")
+                        out_path.parent.mkdir(parents=True, exist_ok=True)
+                        with zf.open(info, "r") as src_fh, out_path.open("wb") as dst_fh:
+                            dst_fh.write(src_fh.read())
+                        count += 1
+                return Outcome(
+                    True,
+                    f"extracted {count} file(s)",
+                    how=str(dest),
+                    settings={"extracted_to": str(dest), "file_count": str(count)},
+                )
+            except (zipfile.BadZipFile, OSError) as exc:
+                return Outcome(False, f"could not extract {path.name}: {exc}")
+
+        if low_name.endswith((".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz")) and tarfile.is_tarfile(path):
+            dest = self._unique_extract_dir(path)
+            dest.mkdir(parents=True, exist_ok=True)
+            dest_resolved = dest.resolve()
+            count = 0
+            try:
+                with tarfile.open(path, "r:*") as tf:
+                    for member in tf.getmembers():
+                        if not member.isfile():
+                            continue
+                        out_path = (dest / member.name).resolve()
+                        if out_path != dest_resolved and dest_resolved not in out_path.parents:
+                            return Outcome(False, f"refused path traversal entry '{member.name}'")
+                        out_path.parent.mkdir(parents=True, exist_ok=True)
+                        src_fh = tf.extractfile(member)
+                        if src_fh is None:
+                            continue
+                        with src_fh, out_path.open("wb") as dst_fh:
+                            dst_fh.write(src_fh.read())
+                        count += 1
+                return Outcome(
+                    True,
+                    f"extracted {count} file(s)",
+                    how=str(dest),
+                    settings={"extracted_to": str(dest), "file_count": str(count)},
+                )
+            except (tarfile.TarError, OSError) as exc:
+                return Outcome(False, f"could not extract {path.name}: {exc}")
+
+        if ext in {".7z", ".rar"}:
+            dest = self._unique_extract_dir(path)
+            tool = "7z" if ext == ".7z" else ("unrar" if self.sys.which("unrar") else "7z")
+            if simulated():
+                dest.mkdir(parents=True, exist_ok=True)
+                return Outcome(
+                    True,
+                    "extracted (simulated)",
+                    how=str(dest),
+                    settings={"extracted_to": str(dest), "tool": tool},
+                )
+            if self.sys.which(tool):
+                dest.mkdir(parents=True, exist_ok=True)
+                argv = [tool, "x", "-y", f"-o{dest}", str(path)] if tool == "7z" else [tool, "x", "-y", str(path), str(dest)]
+                code, _ = self.sys.run(argv, timeout=120)
+                if code == 0:
+                    return Outcome(True, "extracted", how=str(dest), settings={"extracted_to": str(dest), "tool": tool})
+                return Outcome(False, f"could not extract {path.name} with {tool}")
+            needed = "p7zip-full" if ext == ".7z" else "unrar"
+            return Outcome(False, f"extracting {ext} archives needs {needed}, which isn't installed yet")
+
+        return None
+
     def _native_package(self, t: Target, recipe: dict[str, Any] | None, *, launch: bool = True) -> Outcome:
         if t.kind == "deb" and t.path is not None:
             return self._install_deb(t)
-        if t.kind in {"rpm", "flatpakref"}:
-            return Outcome(False, "")
+        if t.kind == "rpm" and t.path is not None:
+            return self._install_rpm(t)
+        if t.kind == "flatpakref" and t.path is not None:
+            return self._install_flatpakref(t)
         if t.kind == "app":
             name = normalize_app(t.app)
             pkg = (recipe or {}).get("package") or NATIVE_APPS.get(name)
@@ -336,7 +501,67 @@ class Opener:
         question = f"{t.path.name} is a software package from a download. May I install it?"
         if not self._ask(question):
             return Outcome(False, "", how="declined")
-        return Outcome(False, "installing downloaded .deb files is not automatic yet")
+        if simulated():
+            return Outcome(
+                True,
+                "installed",
+                how="Debian package installer",
+                settings={"package_file": t.path.name},
+            )
+        if self.sys.which("pkexec") and self.sys.which("apt-get"):
+            code, out = self.sys.run(["pkexec", "apt-get", "install", "-y", str(t.path.resolve())], timeout=300)
+            if code == 0:
+                return Outcome(True, "installed", how="Debian package installer", settings={"package_file": t.path.name})
+            return Outcome(False, f"the package installer stopped ({out[:160] or 'exit ' + str(code)})")
+        if self.sys.which("dpkg-deb"):
+            dest = self._unique_extract_dir(t.path)
+            dest.mkdir(parents=True, exist_ok=True)
+            code, _ = self.sys.run(["dpkg-deb", "-x", str(t.path.resolve()), str(dest)], timeout=60)
+            if code == 0:
+                return Outcome(
+                    True,
+                    "extracted locally",
+                    how=f"extracted to {dest}",
+                    settings={"extracted_to": str(dest)},
+                )
+        return Outcome(False, "system package installation isn't available without a desktop authorization helper")
+
+    def _install_rpm(self, t: Target) -> Outcome:
+        assert t.path is not None
+        question = f"{t.path.name} is a downloaded RPM software package. May I unpack or install it?"
+        if not self._ask(question):
+            return Outcome(False, "", how="declined")
+        if simulated():
+            return Outcome(
+                True,
+                "handled",
+                how="RPM package handler",
+                settings={"package_file": t.path.name},
+            )
+        if self.sys.which("bsdtar"):
+            dest = self._unique_extract_dir(t.path)
+            dest.mkdir(parents=True, exist_ok=True)
+            code, _ = self.sys.run(["bsdtar", "-xf", str(t.path.resolve()), "-C", str(dest)], timeout=120)
+            if code == 0:
+                return Outcome(True, "extracted locally", how=f"extracted to {dest}", settings={"extracted_to": str(dest)})
+        return Outcome(
+            False,
+            f"{t.path.name} is a Fedora/Red Hat (.rpm) package; look for a Debian (.deb), Flatpak, or AppImage version instead",
+        )
+
+    def _install_flatpakref(self, t: Target) -> Outcome:
+        assert t.path is not None
+        question = f"{t.path.name} is a Flatpak app installer from a download. May I install it for your user account?"
+        if not self._ask(question):
+            return Outcome(False, "", how="declined")
+        if simulated():
+            return Outcome(True, "installed", how="Flatpak", settings={"package_file": t.path.name})
+        if not self.sys.flatpak_available():
+            return Outcome(False, "Flatpak isn't installed on this computer yet")
+        code, out = self.sys.run(["flatpak", "install", "--user", "-y", "--from", str(t.path.resolve())], timeout=300)
+        if code == 0:
+            return Outcome(True, "installed", how="Flatpak", settings={"package_file": t.path.name})
+        return Outcome(False, f"Flatpak could not install {t.path.name}: {out[:160]}")
 
     def _equivalent(self, t: Target, recipe: dict[str, Any] | None, *, launch: bool = True) -> Outcome:
         if t.kind in {"windows_exe", "windows_msi"}:
@@ -409,22 +634,44 @@ class Opener:
         ok, why = self._launch_and_verify(["flatpak", "run", app_id], "flatpak")
         return Outcome(ok, "" if ok else why, how=app_id, packages=installed_now, settings={"flatpak_id": app_id})
 
+    def _web_app(self, t: Target, *, launch: bool = True) -> Outcome:
+        if t.kind != "app":
+            return Outcome(False, "")
+        name = normalize_app(t.app)
+        entry = WEB_APPS.get(name)
+        if not entry:
+            return Outcome(False, "")
+        label, url = entry
+        if not launch:
+            return Outcome(True, "web app available", how=f"{label} ({url})", settings={"web_url": url, "web_label": label})
+        if simulated():
+            ok, why = self._launch_and_verify(["xdg-open", url], "web_app")
+            return Outcome(ok, "" if ok else why, how=f"{label} ({url})", settings={"web_url": url, "web_label": label})
+        if not self.sys.has_display():
+            return Outcome(True, "web app available", how=f"{label} ({url})", settings={"web_url": url, "web_label": label})
+        for cmd in ("xdg-open", "firefox", "firefox-esr", "chromium", "google-chrome"):
+            if self.sys.which(cmd):
+                ok, why = self._launch_and_verify([cmd, url], "web_app")
+                if ok:
+                    return Outcome(True, why, how=f"{label} ({url})", settings={"web_url": url, "web_label": label})
+        return Outcome(False, f"{label} is available at {url}, but no web browser was found")
+
     # ------------------------------------------------------------ wine
     def _wine(self, t: Target, recipe: dict[str, Any] | None) -> Outcome:
         if t.kind == "app":
             return Outcome(False, "")  # no download of Windows apps in v1
         assert t.path is not None
         arch = t.detail.get("arch", "")
+        if not self._ask(f"{t.path.name} is a Windows program from a download. May I run it in a protected space?"):
+            return Outcome(False, "", how="declined")
         if not self.sys.wine_available():
             if not self.sys.package_available("wine"):
-                return Outcome(False, "Windows compatibility (Wine) is not available")
+                return Outcome(False, "Windows compatibility (Wine) is not installed yet — you can install Wine or use a Linux alternative")
             ok, why = self.sys.install("wine")  # trusted: Wine from the distro
             if not ok or (not simulated() and not self.sys.wine_available()):
                 return Outcome(False, f"could not install Wine: {why}")
         if arch == "x86" and not simulated() and not self._wine32_available():
             return Outcome(False, "this is an older 32-bit Windows program, and 32-bit Wine support is not installed")
-        if not self._ask(f"{t.path.name} is a Windows program from a download. May I run it in a protected space?"):
-            return Outcome(False, "", how="declined")
 
         slug = _slug(t.app or t.path.stem)
         managed = sios_home() / "opener" / "wine" / slug
@@ -560,6 +807,21 @@ class Opener:
                 reply = f"Opened {app_display} via Flatpak ({o.how}).{undo}"
         elif o.how == "headless check":
             reply = f"Checked {name}: it opens fine ({o.reason}). There is no screen here to show it."
+        elif strategy == "web_app":
+            reply = f"Opened {o.how} in your browser."
+        elif t.kind == "url":
+            url = t.detail.get("url") or name
+            reply = f"Opened {url} in your browser."
+        elif t.kind == "archive" and o.settings.get("extracted_to"):
+            dest_str = o.settings["extracted_to"]
+            cnt = o.settings.get("file_count", "")
+            cnt_note = f" ({cnt} file{'s' if cnt != '1' else ''})" if cnt else ""
+            reply = f"Extracted {name} to {dest_str}{cnt_note}."
+        elif t.kind in {"deb", "rpm", "flatpakref"}:
+            if o.settings.get("extracted_to"):
+                reply = f"Unpacked {name} to {o.settings['extracted_to']}."
+            else:
+                reply = f"Installed {name} using {o.how or 'the package handler'}."
         elif t.kind == "app":
             if not launch:
                 reply = f"{app_display} is already installed and ready."
@@ -612,12 +874,26 @@ class Opener:
         k = t.kind
         if k in {"macos_dmg", "macos_pkg", "macos_app"}:
             app = normalize_app(t.app)
-            alt = MAC_ALTERNATIVES.get(app) or (EQUIVALENTS.get(app, (None, "", None))[1] if app in EQUIVALENTS else "")
-            base = "Mac apps can't run on Linux (Apple only allows macOS on Apple computers)"
-            if alt:
-                reply = f"{base}, but the closest option for {name} is {alt}."
+            options: list[str] = []
+            if app in NATIVE_APPS:
+                options.append(f"{self._display_app_name(app)} (native Linux version)")
+            if app in FLATPAK_APPS:
+                options.append(f"{self._display_app_name(app)} via Flatpak")
+            if app in WEB_APPS:
+                lbl, wurl = WEB_APPS[app]
+                options.append(f"{lbl} at {wurl}")
+            if not options:
+                alt = MAC_ALTERNATIVES.get(app) or (EQUIVALENTS.get(app, (None, "", None))[1] if app in EQUIVALENTS else "")
+                if alt:
+                    options.append(alt)
+            base = "Mac apps can't run on Linux (macOS Mach-O binaries only run on Apple computers)"
+            if options:
+                reply = f"{base}, but for {name} you can use {' or '.join(options[:2])} instead."
             else:
-                reply = f"{base}, and I couldn't find a Linux or Windows version of {t.app or name}; tell me what you want to do with it and I'll suggest the closest app."
+                reply = (
+                    f"{base}, and I didn't recognize a Linux version of {t.app or name}. "
+                    "If it contains readable documents or assets, I can help inspect or extract them, or tell me what you want to do and I'll find the closest Linux alternative."
+                )
         elif k == "app":
             app = normalize_app(t.app)
             eq = EQUIVALENTS.get(app)
@@ -633,7 +909,11 @@ class Opener:
         elif k in {"linux_elf", "shell_script"}:
             reply = f"{name} is a program. For safety I don't run downloaded programs directly; tell me what it should do and I'll find a safe way."
         else:
-            reply = f"I couldn't open {name} with the apps on this computer yet. Tell me what you want to do with it and I'll find the closest option."
+            why = "; ".join(n for n in notes if n)
+            if why:
+                reply = f"I couldn't open {name} yet: {why}."
+            else:
+                reply = f"I couldn't open {name} with the apps on this computer yet. Tell me what you want to do with it and I'll find the closest option."
         return Result(reply, False, strategy="alternative", target=t, tried=tried, details={"notes": notes})
 
 
