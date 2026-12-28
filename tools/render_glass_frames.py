@@ -78,9 +78,37 @@ def sample(img: np.ndarray, sx: np.ndarray, sy: np.ndarray) -> np.ndarray:
     return top * (1 - fy) + bot * fy
 
 
+_BAYER4 = (
+    np.array(
+        [
+            [0, 8, 2, 10],
+            [12, 4, 14, 6],
+            [3, 11, 1, 9],
+            [15, 7, 13, 5],
+        ],
+        dtype=np.float32,
+    )
+    / 16.0
+    - 0.5
+)
+
+
 def save_palette_png(im: "Image.Image", path: Path) -> None:
-    """Write an RGBA image as a 256-colour palette PNG with per-entry alpha."""
-    q = im.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.FLOYDSTEINBERG)
+    """Write a smooth 256-colour palette PNG with Bayer 4x4 pre-dithering.
+
+    Pillow's FASTOCTREE ignores Floyd-Steinberg dithering on RGBA images, which
+    causes visible posterisation on soft glass gradients. Applying subtle 4x4
+    ordered dithering to the RGB channels before quantising eliminates banding
+    while keeping each frame compact (~28 KiB).
+    """
+    arr = np.asarray(im.convert("RGBA"), dtype=np.float32)
+    h, w = arr.shape[:2]
+    tiled = np.tile(_BAYER4, (h // 4 + 1, w // 4 + 1))[:h, :w, None]
+    # Only dither visible pixels so fully transparent regions stay clean.
+    mask = (arr[..., 3:4] > 0.5).astype(np.float32)
+    arr[..., :3] = np.clip(arr[..., :3] + tiled * 11.0 * mask, 0.0, 255.0)
+    dithered = Image.fromarray((arr + 0.5).astype(np.uint8), "RGBA")
+    q = dithered.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
     q.save(path, optimize=True)
 
 

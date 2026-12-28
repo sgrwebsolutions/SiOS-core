@@ -240,13 +240,63 @@ button.sios-pill-btn-accent {
   padding: 7px 16px;
 }
 
+button.sios-pebble-btn,
+button.sios-pebble-btn:hover,
+button.sios-pebble-btn:focus,
+button.sios-pebble-btn:active {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  padding: 0;
+}
+
 .sios-reply-box {
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  border-radius: 20px;
-  padding: 12px 20px;
+  background: rgba(255, 255, 255, 0.80);
+  border: 1.2px solid rgba(255, 255, 255, 0.96);
+  border-radius: 22px;
+  box-shadow: 0 10px 28px rgba(84, 92, 130, 0.10);
+  padding: 12px 18px;
   font-size: 15px;
-  color: #36394a;
+  color: #2f3242;
+}
+
+.sios-reply-text {
+  font-size: 15px;
+  color: #2f3242;
+}
+
+scrolledwindow.sios-reply-scroll {
+  background: transparent;
+  border: none;
+}
+
+.sios-working-hint {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  border-radius: 18px;
+  color: #545973;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 5px 16px;
+}
+
+.sios-hybrid-dock {
+  background: rgba(255, 255, 255, 0.68);
+  border: 1.2px solid rgba(255, 255, 255, 0.95);
+  border-radius: 24px;
+  box-shadow: 0 8px 24px rgba(84, 92, 130, 0.09);
+  padding: 6px 12px;
+}
+
+.sios-manual-reply {
+  background: rgba(255, 255, 255, 0.86);
+  border: 1.2px solid rgba(255, 255, 255, 0.98);
+  border-radius: 20px;
+  box-shadow: 0 10px 24px rgba(84, 92, 130, 0.11);
+  padding: 10px 18px;
+  margin-left: 24px;
+  margin-right: 24px;
 }
 
 .sios-manual-topbar {
@@ -320,6 +370,16 @@ class _BreathAppMixin:
         self.clock_lbl: Gtk.Label | None = None
         self.entry: Gtk.Entry | None = None
         self.reply_lbl: Gtk.Label | None = None
+        self.reply_container: Gtk.Box | None = None
+        self.reply_scroll: Gtk.ScrolledWindow | None = None
+        self.confirm_row: Gtk.Box | None = None
+        self.working_hint_lbl: Gtk.Label | None = None
+        self.hybrid_dock: Gtk.Box | None = None
+        self.manual_reply_box: Gtk.Box | None = None
+        self.manual_reply_lbl: Gtk.Label | None = None
+        self._interface_mode: str = "talk"
+        self._confirm_bridge: Any = None
+        self._pending_router_proposal: bool = False
         self.working_lbl: Gtk.Label | None = None
         self.ready_lbl: Gtk.Label | None = None
         self.manual_body: Gtk.Box | None = None
@@ -354,6 +414,7 @@ class _BreathAppMixin:
         win.set_default_size(1280, 720)
         if self._fullscreen:
             win.fullscreen()
+        win.connect("close-request", self._on_window_close)
         self.win = win
 
         overlay = self._Gtk.Overlay()
@@ -557,7 +618,7 @@ class _BreathAppMixin:
         self.clock_lbl.set_halign(self._Gtk.Align.CENTER)
         root.append(self.clock_lbl)
 
-        center = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=22)
+        center = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=12)
         center.set_vexpand(True)
         center.set_valign(self._Gtk.Align.CENTER)
         center.set_halign(self._Gtk.Align.CENTER)
@@ -565,7 +626,8 @@ class _BreathAppMixin:
         # Interactive pebble (click to toggle push-to-talk)
         pebble_btn = self._Gtk.Button()
         pebble_btn.set_has_frame(False)
-        pebble_btn.set_child(self._make_lightform_area("home", 740, 620))
+        pebble_btn.add_css_class("sios-pebble-btn")
+        pebble_btn.set_child(self._make_lightform_area("home", 420, 300))
         pebble_btn.connect("clicked", lambda _b: self._toggle_voice_input())
         pebble_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Talk to SiOS"])
         pebble_btn.set_can_focus(True)
@@ -615,13 +677,73 @@ class _BreathAppMixin:
         self.voice_indicator_lbl = v_ind
         center.append(v_ind)
 
+        working_hint = self._Gtk.Label(label="")
+        working_hint.add_css_class("sios-working-hint")
+        working_hint.set_halign(self._Gtk.Align.CENTER)
+        working_hint.set_visible(False)
+        self.working_hint_lbl = working_hint
+        center.append(working_hint)
+
+        reply_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
+        reply_box.add_css_class("sios-reply-box")
+        reply_box.set_halign(self._Gtk.Align.CENTER)
+        reply_box.set_size_request(560, -1)
+        reply_box.set_visible(False)
+        self.reply_container = reply_box
+
+        reply_scroll = self._Gtk.ScrolledWindow()
+        reply_scroll.add_css_class("sios-reply-scroll")
+        reply_scroll.set_policy(self._Gtk.PolicyType.NEVER, self._Gtk.PolicyType.AUTOMATIC)
+        reply_scroll.set_propagate_natural_height(True)
+        reply_scroll.set_min_content_width(520)
+        reply_scroll.set_max_content_width(620)
+        reply_scroll.set_min_content_height(44)
+        reply_scroll.set_max_content_height(124)
+        self.reply_scroll = reply_scroll
+
         reply = self._Gtk.Label(label="")
-        reply.add_css_class("sios-reply-box")
+        reply.add_css_class("sios-reply-text")
         reply.set_wrap(True)
-        reply.set_max_width_chars(68)
-        reply.set_visible(False)
+        reply.set_max_width_chars(74)
+        reply.set_xalign(0.0)
+        reply.set_selectable(True)
         self.reply_lbl = reply
-        center.append(reply)
+        reply_scroll.set_child(reply)
+        reply_box.append(reply_scroll)
+
+        confirm_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
+        confirm_row.set_halign(self._Gtk.Align.END)
+        confirm_row.set_visible(False)
+        yes_btn = self._Gtk.Button(label="Yes")
+        yes_btn.add_css_class("sios-pill-btn-accent")
+        yes_btn.connect("clicked", lambda _b: self._on_confirm_button(True))
+        confirm_row.append(yes_btn)
+        no_btn = self._Gtk.Button(label="No")
+        no_btn.add_css_class("sios-pill-btn")
+        no_btn.connect("clicked", lambda _b: self._on_confirm_button(False))
+        confirm_row.append(no_btn)
+        self.confirm_row = confirm_row
+        reply_box.append(confirm_row)
+        center.append(reply_box)
+
+        # Hybrid quick-launch strip: hidden in Talk mode so Talk mode stays uncluttered,
+        # shown in Hybrid mode so Hybrid is visibly distinct from Talk mode.
+        hybrid_dock = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+        hybrid_dock.add_css_class("sios-hybrid-dock")
+        hybrid_dock.set_halign(self._Gtk.Align.CENTER)
+        for h_lbl, h_cb in (
+            ("Files", lambda _b: self._open_manual()),
+            ("Apps", lambda _b: (self._open_manual(), self._show_manual_apps())),
+            ("Windows", lambda _b: (self._open_manual(), self._show_manual_windows())),
+            ("Terminal", lambda _b: self._launch_terminal()),
+            ("Settings", lambda _b: self._toggle_settings()),
+        ):
+            hb = self._Gtk.Button(label=h_lbl)
+            hb.add_css_class("sios-subtle-pill")
+            hb.connect("clicked", h_cb)
+            hybrid_dock.append(hb)
+        self.hybrid_dock = hybrid_dock
+        center.append(hybrid_dock)
 
         caption = self._Gtk.Label(label="")
         caption.add_css_class("sios-caption")
@@ -631,23 +753,26 @@ class _BreathAppMixin:
         self.caption_lbl = caption
         center.append(caption)
 
-        guest_btn = self._Gtk.Button(label="Guest")
-        guest_btn.add_css_class("sios-subtle-pill")
-        guest_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Start guest mode"])
-        guest_btn.connect("clicked", lambda _b: self._start_guest_mode())
-        center.append(guest_btn)
-
         root.append(center)
 
         # Subtle bottom corner controls
         footer = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
         footer.set_halign(self._Gtk.Align.END)
         footer.set_margin_end(28)
-        footer.set_margin_bottom(22)
+        footer.set_margin_bottom(18)
+
+        guest_btn = self._Gtk.Button(label="Guest")
+        guest_btn.add_css_class("sios-subtle-pill")
+        guest_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Start guest mode"])
+        guest_btn.connect("clicked", lambda _b: self._start_guest_mode())
+        footer.append(guest_btn)
 
         from sios.core.workspace_mode import get_interface_mode
 
         iface_state = get_interface_mode()
+        self._interface_mode = str(iface_state.get("mode") or "talk")
+        if self.hybrid_dock is not None:
+            self.hybrid_dock.set_visible(self._interface_mode == "hybrid")
         self._iface_mode_btn = self._Gtk.Button(label=f"Mode: {iface_state['label']}")
         self._iface_mode_btn.add_css_class("sios-subtle-pill")
         self._iface_mode_btn.connect("clicked", lambda _b: self._cycle_interface_mode())
@@ -754,17 +879,30 @@ class _BreathAppMixin:
             box.append(live_bar)
         return box
 
+    def _apply_interface_mode(self, mode: str, *, switch_screen: bool = True) -> None:
+        norm = mode if mode in ("talk", "hybrid", "manual") else "talk"
+        self._interface_mode = norm
+        labels = {"talk": "Talk", "hybrid": "Hybrid", "manual": "Manual"}
+        if getattr(self, "_iface_mode_btn", None) is not None:
+            self._iface_mode_btn.set_label(f"Mode: {labels.get(norm, norm.title())}")
+        if getattr(self, "hybrid_dock", None) is not None:
+            self.hybrid_dock.set_visible(norm == "hybrid")
+        if switch_screen:
+            if norm == "manual":
+                self._ctrl.enter_manual()
+                self._populate_manual_folders()
+            elif self._ctrl.screen == UIScreen.MANUAL:
+                self._ctrl.go_home()
+            self._sync_ui()
+
     def _cycle_interface_mode(self) -> None:
         from sios.core.workspace_mode import VALID_INTERFACE_MODES, get_interface_mode, set_interface_mode
 
         cur = str(get_interface_mode().get("mode") or "talk")
         idx = (VALID_INTERFACE_MODES.index(cur) + 1) % len(VALID_INTERFACE_MODES) if cur in VALID_INTERFACE_MODES else 0
         nxt = VALID_INTERFACE_MODES[idx]
-        state = set_interface_mode(nxt, source="gtk")
-        if hasattr(self, "_iface_mode_btn") and self._iface_mode_btn is not None:
-            self._iface_mode_btn.set_label(f"Mode: {state['label']}")
-        if nxt == "manual":
-            self._open_manual()
+        set_interface_mode(nxt, source="gtk")
+        self._apply_interface_mode(nxt, switch_screen=True)
 
     def _build_first_boot_live_setup_bar(self) -> Gtk.Widget | None:
         info = gtk_live_setup_actions()
@@ -1214,6 +1352,31 @@ class _BreathAppMixin:
         top.append(mini_btn)
 
         root.append(top)
+
+        m_reply = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=10)
+        m_reply.add_css_class("sios-manual-reply")
+        m_reply.set_visible(False)
+        m_scroll = self._Gtk.ScrolledWindow()
+        m_scroll.add_css_class("sios-reply-scroll")
+        m_scroll.set_policy(self._Gtk.PolicyType.NEVER, self._Gtk.PolicyType.AUTOMATIC)
+        m_scroll.set_propagate_natural_height(True)
+        m_scroll.set_max_content_height(110)
+        m_scroll.set_hexpand(True)
+        m_lbl = self._Gtk.Label(label="")
+        m_lbl.add_css_class("sios-reply-text")
+        m_lbl.set_wrap(True)
+        m_lbl.set_xalign(0.0)
+        m_lbl.set_selectable(True)
+        m_scroll.set_child(m_lbl)
+        m_reply.append(m_scroll)
+        m_close = self._Gtk.Button(label="Dismiss")
+        m_close.add_css_class("sios-pill-btn")
+        m_close.set_valign(self._Gtk.Align.START)
+        m_close.connect("clicked", lambda _b: m_reply.set_visible(False))
+        m_reply.append(m_close)
+        self.manual_reply_box = m_reply
+        self.manual_reply_lbl = m_lbl
+        root.append(m_reply)
 
         body = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=18)
         body.set_vexpand(True)
@@ -1856,44 +2019,94 @@ class _BreathAppMixin:
         self._populate_manual_folders()
         self._sync_ui()
 
+    def _on_window_close(self, _win: Any) -> bool:
+        bridge = getattr(self, "_confirm_bridge", None)
+        if bridge is not None:
+            bridge.cancel_all()
+        return False
+
+    def _set_working_hint(self, text: str) -> None:
+        lbl = getattr(self, "working_hint_lbl", None)
+        if lbl is not None:
+            lbl.set_label(text)
+            lbl.set_visible(bool(text))
+
+    def _set_reply_display(self, text: str, *, show_confirm: bool = False) -> None:
+        self._ctrl.reply_text = text
+        if self.reply_lbl is not None:
+            self.reply_lbl.set_label(text)
+            self.reply_lbl.set_visible(bool(text))
+        if getattr(self, "reply_container", None) is not None:
+            self.reply_container.set_visible(bool(text))
+        if getattr(self, "confirm_row", None) is not None:
+            self.confirm_row.set_visible(bool(text) and bool(show_confirm))
+        if self._ctrl.screen == UIScreen.MANUAL and getattr(self, "manual_reply_box", None) is not None:
+            if getattr(self, "manual_reply_lbl", None) is not None:
+                self.manual_reply_lbl.set_label(text)
+            self.manual_reply_box.set_visible(bool(text))
+
+    def _on_confirm_button(self, approved: bool) -> None:
+        bridge = getattr(self, "_confirm_bridge", None)
+        if bridge is not None and bridge.has_pending():
+            if getattr(self, "confirm_row", None) is not None:
+                self.confirm_row.set_visible(False)
+            self._set_working_hint("Working on that…" if approved else "")
+            bridge.resolve(approved)
+            return
+        if self._pending_router_proposal:
+            self._pending_router_proposal = False
+            if getattr(self, "confirm_row", None) is not None:
+                self.confirm_row.set_visible(False)
+            self._submit_prompt_text("yes" if approved else "no", input_style="text")
+
     def _on_prompt_activate(self, entry: Gtk.Entry) -> None:
         text = entry.get_text().strip()
         if not text:
             return
         entry.set_text("")
+        self._submit_prompt_text(text, input_style="text")
+
+    def _submit_prompt_text(self, text: str, *, input_style: str = "text") -> None:
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return
         self._ctrl.clear_goal_overlays()
-        low = text.lower()
-        if any(
-            trig in low
-            for trig in (
-                "i wanna use the pc manually",
-                "use the pc manually",
-                "manual mode",
-                "open desktop",
-                "show files",
-                "my files",
-            )
-        ) and "manual helper" not in low and "manual mode helper" not in low:
-            try:
-                from sios.core.mode_bridge import switch_mode
 
-                switch_mode("manual", reason="chat")
-            except Exception:
-                pass
-            if getattr(self, "_iface_mode_btn", None) is not None:
-                self._iface_mode_btn.set_label("Mode: Manual")
-            self._ctrl.enter_manual()
-            self._populate_manual_folders()
-            self._sync_ui()
-            return
+        # If an Agent confirmation is waiting, handle natural yes/no/ambiguous replies
+        # directly, or fail-closed cancel it on a brand-new unrelated request.
+        bridge = getattr(self, "_confirm_bridge", None)
+        if bridge is not None and bridge.has_pending():
+            from sios.core.pending_confirm import classify_confirmation_reply
 
-        intent = self._ctrl.submit_prompt(text)
-        if intent == "manual":
-            self._populate_manual_folders()
-            self._sync_ui()
-            return
-        self._sync_ui()
-        threading.Thread(target=self._run_agent_prompt, args=(text,), daemon=True).start()
+            kind = classify_confirmation_reply(cleaned)
+            if kind == "yes":
+                if getattr(self, "confirm_row", None) is not None:
+                    self.confirm_row.set_visible(False)
+                self._set_working_hint("Working on that…")
+                bridge.resolve(True)
+                return
+            if kind == "no":
+                if getattr(self, "confirm_row", None) is not None:
+                    self.confirm_row.set_visible(False)
+                bridge.resolve(False)
+                return
+            if kind == "ambiguous":
+                self._set_reply_display(
+                    f"Just to be sure — {bridge.pending_question()}",
+                    show_confirm=True,
+                )
+                return
+            bridge.cancel_all()
+
+        self._ctrl.history.append({"role": "user", "text": cleaned})
+        self._set_working_hint("Working on that…")
+        if getattr(self, "confirm_row", None) is not None:
+            self.confirm_row.set_visible(False)
+        threading.Thread(
+            target=self._run_agent_prompt,
+            args=(cleaned, input_style),
+            daemon=True,
+        ).start()
 
     def _on_ready_primary(self) -> None:
         if self._ctrl.goal_result is not None:
@@ -2037,42 +2250,76 @@ class _BreathAppMixin:
         card.append(btns)
         self.goal_box.append(card)
 
+    def _get_confirm_bridge(self) -> Any:
+        bridge = getattr(self, "_confirm_bridge", None)
+        if bridge is None:
+            from sios.ui.native_chat import NativeConfirmBridge
+
+            def _on_prompt(question: str) -> None:
+                def _show() -> bool:
+                    self._set_working_hint("")
+                    self._set_reply_display(question, show_confirm=True)
+                    return False
+
+                self._GLib.idle_add(_show)
+
+            def _on_resolved(_approved: bool) -> None:
+                def _hide() -> bool:
+                    if getattr(self, "confirm_row", None) is not None:
+                        self.confirm_row.set_visible(False)
+                    return False
+
+                self._GLib.idle_add(_hide)
+
+            bridge = NativeConfirmBridge(on_prompt=_on_prompt, on_resolved=_on_resolved)
+            self._confirm_bridge = bridge
+        return bridge
+
     def _get_native_agent(self) -> Any:
         agent = getattr(self, "_native_agent", None)
         if agent is None:
-            from sios.agent import Agent, never_confirm
+            from sios.agent import Agent
 
-            agent = Agent(confirm=never_confirm)
+            agent = Agent(confirm=self._get_confirm_bridge().confirm)
             self._native_agent = agent
         return agent
 
-    def _run_agent_prompt(self, text: str) -> None:
-        from sios.ui.native_chat import handle_native_chat
+    def _run_agent_prompt(self, text: str, input_style: str = "text") -> None:
+        from sios.ui.native_chat import handle_native_chat, prepare_speech_text
 
-        res = handle_native_chat(text, agent=self._get_native_agent())
+        bridge = self._get_confirm_bridge()
+        res = handle_native_chat(
+            text,
+            agent=self._get_native_agent(),
+            confirm_fn=bridge.confirm,
+            input_style=input_style,
+        )
         reply = str(res.get("reply") or "")
         action = str(res.get("action") or "reply")
         iface_mode = str(res.get("interface_mode") or "")
+        pending_prop = bool(res.get("pending_proposal"))
 
         def _done() -> bool:
-            if iface_mode and getattr(self, "_iface_mode_btn", None) is not None:
-                labels = {"talk": "Talk", "hybrid": "Hybrid", "manual": "Manual"}
-                self._iface_mode_btn.set_label(f"Mode: {labels.get(iface_mode, iface_mode.title())}")
+            self._set_working_hint("")
+            self._pending_router_proposal = pending_prop
             if action == "switch_manual":
-                self._ctrl.enter_manual()
-                self._populate_manual_folders()
-            else:
-                self._ctrl.go_home()
-            self._ctrl.reply_text = reply
-            if self.reply_lbl is not None:
-                self.reply_lbl.set_label(self._ctrl.reply_text[:320])
-                self.reply_lbl.set_visible(bool(self._ctrl.reply_text))
+                self._apply_interface_mode("manual", switch_screen=True)
+            elif action == "switch_hybrid":
+                self._apply_interface_mode("hybrid", switch_screen=True)
+            elif action == "switch_breath":
+                self._apply_interface_mode("talk", switch_screen=True)
+            elif iface_mode:
+                self._apply_interface_mode(iface_mode, switch_screen=False)
+            # Preserve the user's current view (manual or hybrid) unless they asked to switch.
+            self._set_reply_display(reply, show_confirm=pending_prop or bridge.has_pending())
             self._sync_ui()
-            if self._voice_cfg.enabled and self._ctrl.reply_text:
-                threading.Thread(
-                    target=lambda: self._active_synth.speak(self._ctrl.reply_text[:240]),
-                    daemon=True,
-                ).start()
+            if self._voice_cfg.enabled and reply:
+                spoken = prepare_speech_text(reply)
+                if spoken:
+                    threading.Thread(
+                        target=lambda: self._active_synth.speak(spoken),
+                        daemon=True,
+                    ).start()
             return False
 
         self._GLib.idle_add(_done)
@@ -2116,9 +2363,7 @@ class _BreathAppMixin:
             if matched is not None:
                 self._on_goal_answer(matched[0], matched[1])
                 return False
-        if self.entry is not None:
-            self.entry.set_text(text)
-            self._on_prompt_activate(self.entry)
+        self._submit_prompt_text(text, input_style="voice")
         return False
 
     def _show_helper_offer(self, offer: Any) -> bool:
@@ -2273,9 +2518,7 @@ class _BreathAppMixin:
 
             def _after() -> bool:
                 self._ctrl.go_home()
-                if self.reply_lbl is not None:
-                    self.reply_lbl.set_label(summary)
-                    self.reply_lbl.set_visible(True)
+                self._set_reply_display(summary, show_confirm=False)
                 self._sync_ui()
                 return False
 
@@ -2558,8 +2801,7 @@ class _BreathAppMixin:
 
         GuestSession(create_unix_users=False).start()
         if getattr(self, "reply_lbl", None) is not None:
-            self.reply_lbl.set_text("Guest mode is on. This session is fresh and will be wiped when it ends.")
-            self.reply_lbl.set_visible(True)
+            self._set_reply_display("Guest mode is on. This session is fresh and will be wiped when it ends.", show_confirm=False)
 
     def show_caption(self, text: str) -> None:
         from sios.accessibility.settings import caption_for_reply

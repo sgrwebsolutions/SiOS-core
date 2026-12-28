@@ -59,6 +59,23 @@ def release_frame_cache(form: str | None = None) -> None:
         _FRAME_CACHE.pop(form, None)
 
 
+_STILL_SPRITE_FILES: dict[str, str] = {
+    "home": "home.png",
+    "ready": "ready.png",
+    "working": "work_shell.png",
+    "liquid": "work_liquid.png",
+}
+
+
+def still_sprite_path(form: str) -> Path | None:
+    """Return the full-RGBA still sprite for *form* when available (zero banding on Weak PCs)."""
+    fname = _STILL_SPRITE_FILES.get(form)
+    if not fname:
+        return None
+    candidate = ASSET_DIR / fname
+    return candidate if candidate.is_file() else None
+
+
 def _cached_pixbufs(form: str, files: list[Path]) -> list[Any]:
     lite = glass_lite_enabled()
     key = f"{form}:{'still' if lite else 'loop'}"
@@ -70,7 +87,11 @@ def _cached_pixbufs(form: str, files: list[Path]) -> list[Any]:
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf
 
-    use = files[:1] if lite else files
+    if lite:
+        still = still_sprite_path(form)
+        use = [still] if still is not None else files[:1]
+    else:
+        use = files
     loaded = [GdkPixbuf.Pixbuf.new_from_file(str(f)) for f in use]
     _FRAME_CACHE[key] = loaded
     return loaded

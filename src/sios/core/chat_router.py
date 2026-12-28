@@ -3224,6 +3224,7 @@ def _record_chat_continuity_safe(
     base: Path,
     *,
     force_record: bool = False,
+    input_style: str = "text",
 ) -> ChatRouteResult:
     """Cheap, non-breaking continuity hook for handled chat routes.
 
@@ -3244,7 +3245,7 @@ def _record_chat_continuity_safe(
             "intent",
             raw[:100],
             intent=res.intent or "chat",
-            input_style="text",
+            input_style="voice" if input_style == "voice" else "text",
             sios_home=base,
         )
     except Exception:
@@ -3320,6 +3321,7 @@ def route_chat_message(
     lang: str = "en",
     lan_url: str = "http://127.0.0.1:8787",
     record_continuity: bool = False,
+    input_style: str = "text",
 ) -> ChatRouteResult:
     """Route one glass-bar message to live local subsystem data.
 
@@ -3332,22 +3334,23 @@ def route_chat_message(
     low = raw.lower()
     base = Path(base_dir)
     try:
+        style = "voice" if input_style == "voice" else "text"
         pending_res = _handle_natural_confirmation(raw, base)
         if pending_res is not None:
-            return _record_chat_continuity_safe(raw, pending_res, base, force_record=record_continuity)
+            return _record_chat_continuity_safe(raw, pending_res, base, force_record=record_continuity, input_style=style)
         phone = _route_phone(raw, low, base, lan_url)
         if phone is not None:
-            return _record_chat_continuity_safe(raw, phone, base, force_record=record_continuity)
+            return _record_chat_continuity_safe(raw, phone, base, force_record=record_continuity, input_style=style)
         for route in _ROUTES:
             res = route(raw, low, base)
             if res is not None:
-                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity)
+                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
         shortcut = _route_personal_shortcut(raw, low, base)
         if shortcut is not None:
-            return _record_chat_continuity_safe(raw, shortcut, base, force_record=record_continuity)
+            return _record_chat_continuity_safe(raw, shortcut, base, force_record=record_continuity, input_style=style)
         sem = _route_semantic_fallback(raw, base)
         if sem is not None:
-            return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity)
+            return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity, input_style=style)
     except _ROUTER_ERRORS as exc:
         from sios.core.human_errors import record_friendly_error
 

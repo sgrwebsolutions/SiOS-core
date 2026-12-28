@@ -119,11 +119,15 @@ def transition_duration_ms(motion: ComfortMotion) -> int:
 
 MANUAL_TRIGGERS = (
     "i wanna use the pc manually",
+    "i want to use the pc manually",
     "use the pc manually",
+    "switch to manual mode",
+    "switch to manual",
+    "enter manual mode",
+    "go to manual mode",
+    "open manual mode",
     "manual mode",
     "open desktop",
-    "show files",
-    "my files",
     "mode manuel",
     "utiliser le pc manuellement",
     "ручной режим",
@@ -234,8 +238,9 @@ class UIController:
         if not cleaned:
             return "empty"
         self.history.append({"role": "user", "text": cleaned})
-        low = cleaned.lower()
-        if any(trig in low for trig in MANUAL_TRIGGERS):
+        from sios.ui.native_chat import detect_mode_switch_intent
+
+        if detect_mode_switch_intent(cleaned) == "manual":
             self.enter_manual()
             return "manual"
         self.start_working(f"Working on: {cleaned}", progress=0.15)

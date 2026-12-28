@@ -1,32 +1,279 @@
-"""Shared chat/orchestration backend for the native GTK4 Breath desktop (Upgrade 76 / ADR 0152).
+"""Shared chat/orchestration backend for the native GTK4 Breath desktop (Upgrades 76-77 / ADRs 0152-0153).
 
 Routes the native desktop through the same sios.core.chat_router and
-sios.core.mode_bridge pipeline as the web shell, with automatic local
-continuity recording, zero-jargon friendly error translation, and safe
-fallback to Agent without ever calling blocking stdin input() or
-leaking raw AgentTurn(...) representations.
+sios.core.mode_bridge pipeline as the web shell, with:
+- Strict, non-overbroad mode-switch detection (so file requests reach the router)
+- Thread-safe GUI confirmation bridge (NativeConfirmBridge) with bounded timeout,
+  fail-closed cancellation, and out-of-band NativeApprovalVerifier routing for
+  high-risk/privileged/tainted actions (never blocks GTK main loop, never uses stdin)
+- Sentence-aware speech preparation (never chops mid-word)
+- Honest empty-reply fallback (never claims "Done." when nothing happened)
+- Automatic local continuity recording preserving text vs voice input_style
 """
 
 from __future__ import annotations
 
 import re
+import threading
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from sios.config import sios_home
 
+DEFAULT_AGENT_CONFIRM_TIMEOUT_S = 60.0
+DEFAULT_SPEECH_MAX_CHARS = 600
 
-def _mode_switch_response(raw: str, low: str, base: Path) -> dict[str, Any] | None:
+# Strict mode-switch patterns: only match clear mode-switch requests so normal
+# file/app prompts ("organize my files", "find my files about taxes", "what is
+# manual mode", "manual mode helper") always reach the router.
+_MANUAL_SWITCH_RE = re.compile(
+    r"^(?:"
+    r"(?:please\s+)?(?:i\s+wanna|i\s+want\s+to|let\s+me)\s+use\s+(?:the\s+)?pc\s+manually"
+    r"|(?:please\s+)?use\s+(?:the\s+)?pc\s+manually"
+    r"|(?:please\s+)?(?:switch|go|enter|open|change|turn\s+on)\s+(?:to\s+)?(?:the\s+)?manual(?:\s+mode)?"
+    r"|manual\s+mode"
+    r"|(?:please\s+)?(?:open|go\s+to|switch\s+to|show)\s+(?:the\s+)?desktop"
+    r"|mode\s+manuel"
+    r"|(?:passer\s+en\s+|activer\s+le\s+)?mode\s+manuel"
+    r"|utiliser\s+le\s+pc\s+manuellement"
+    r"|(?:перейти\s+в\s+|включить\s+)?ручной\s+режим"
+    r"|использовать\s+пк\s+вручную"
+    r")[.!?]*$",
+    re.IGNORECASE,
+)
+
+_HYBRID_SWITCH_RE = re.compile(
+    r"^(?:"
+    r"(?:please\s+)?(?:switch|go|enter|open|change|use|turn\s+on)\s+(?:to\s+)?(?:the\s+)?hybrid(?:\s+mode)?"
+    r"|hybrid\s+mode"
+    r"|(?:passer\s+en\s+|activer\s+le\s+)?mode\s+hybride"
+    r"|(?:перейти\s+в\s+|включить\s+)?гибридный\s+режим"
+    r")[.!?]*$",
+    re.IGNORECASE,
+)
+
+_TALK_SWITCH_RE = re.compile(
+    r"^(?:"
+    r"(?:please\s+)?(?:go\s+)?(?:back|return)\s+to\s+(?:breath|talk|chat)(?:\s+mode)?"
+    r"|(?:please\s+)?(?:switch|go|enter|change|use)\s+(?:to\s+)?(?:breath|talk)(?:\s+mode)?"
+    r"|(?:breath|talk)\s+mode"
+    r"|retour\s+[àa]\s+(?:breath|chat)"
+    r"|вернуться\s+в\s+(?:breath|чат)"
+    r")[.!?]*$",
+    re.IGNORECASE,
+)
+
+# High-risk / privileged / untrusted-taint prompts MUST go through the
+# out-of-band native GTK4 approval dialog (NativeApprovalVerifier), never
+# inline chat yes/no.
+_HIGH_RISK_PROMPT_RE = re.compile(
+    r"\b(?:"
+    r"delete|remove|wipe|erase|format|shred|destroy|uninstall|purge"
+    r"|privileged|sudo|password|root|admin|system\s+file|bootloader|kernel"
+    r"|reboot|shutdown|power\s*off|factory\s+reset"
+    r"|hive\s+control|hive\s+sharing|share\s+with\s+hive"
+    r"|run\s+command|execute\s+command|shell\s+command|chmod|chown"
+    r"|untrusted\s+content|prompt[- ]injection"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def detect_mode_switch_intent(text: str) -> str | None:
+    """Return 'manual', 'hybrid', 'talk', or None for clear mode-switch requests only."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return None
+    low = cleaned.lower()
     if re.search(r"\b(?:manual mode|screen|manual) helper\b", low):
         return None
-    if re.search(
-        r"i wanna use the pc manually|use the pc manually|manual mode|open desktop|show files|my files|"
-        r"utiliser le pc manuellement|использовать пк вручную",
-        low,
-    ):
-        from sios.core.mode_bridge import switch_mode
+    if _MANUAL_SWITCH_RE.match(cleaned):
+        return "manual"
+    if _HYBRID_SWITCH_RE.match(cleaned):
+        return "hybrid"
+    if _TALK_SWITCH_RE.match(cleaned):
+        return "talk"
+    return None
 
-        state = switch_mode("manual", reason="chat", sios_home=base)
+
+def prepare_speech_text(text: str, max_chars: int = DEFAULT_SPEECH_MAX_CHARS) -> str:
+    """Return a clean, speakable portion of *text* without ever chopping mid-word."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return ""
+    limit = max(80, int(max_chars))
+    if len(cleaned) <= limit:
+        return cleaned
+    window = cleaned[:limit]
+    best_end = -1
+    for m in re.finditer(r"[.!?](?:\s|$)", window):
+        best_end = m.start() + 1
+    if best_end >= int(limit * 0.35):
+        return window[:best_end].strip()
+    if limit < len(cleaned) and not cleaned[limit].isspace():
+        last_space = window.rfind(" ")
+        if last_space > 0:
+            return window[:last_space].rstrip(",;:- ")
+    return window.rstrip(",;:- ")
+
+
+def is_high_risk_confirm_prompt(prompt: str) -> bool:
+    """Return True if an Agent confirmation prompt describes a high-risk/privileged action."""
+    return bool(_HIGH_RISK_PROMPT_RE.search(prompt or ""))
+
+
+def format_confirm_question(prompt: str) -> str:
+    """Format an Agent confirmation prompt into a clear plain-English question."""
+    raw = (prompt or "").strip()
+    if not raw:
+        return "Would you like me to go ahead with this action? Say or click Yes to continue, or No to cancel."
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    headline = lines[0]
+    if len(lines) > 1:
+        details = [ln for ln in lines[1:3] if not ln.startswith(("@@", "---", "+++"))]
+        if details:
+            headline = f"{headline}\n" + "\n".join(details)
+    if not headline.endswith("?"):
+        headline = f"{headline}?"
+    return f"{headline}\nSay or click Yes to go ahead, or No to cancel."
+
+
+@dataclass
+class _PendingAgentConfirm:
+    request_id: int
+    prompt: str
+    question: str
+    created_at: float
+    event: threading.Event = field(default_factory=threading.Event)
+    decision: bool | None = None
+
+
+class NativeConfirmBridge:
+    """Thread-safe GUI confirmation bridge for Agent tool confirmations.
+
+    - Worker thread calls confirm(prompt) and waits up to timeout_s.
+    - High-risk / privileged / tainted prompts are routed directly to the
+      out-of-band native GTK4 approval dialog (NativeApprovalVerifier).
+    - Normal prompts invoke on_prompt(question) (which schedules a GTK
+      main-loop UI update) and accept Yes/No button clicks or natural yes/no
+      chat/voice replies via resolve(approved).
+    - Strictly fail-closed on timeout, window close, new unrelated request,
+      or any error. Never reads stdin and never blocks the GTK main loop.
+    """
+
+    def __init__(
+        self,
+        *,
+        on_prompt: Callable[[str], None] | None = None,
+        on_resolved: Callable[[bool], None] | None = None,
+        approval_verifier: Any = None,
+        timeout_s: float = DEFAULT_AGENT_CONFIRM_TIMEOUT_S,
+    ) -> None:
+        self._on_prompt = on_prompt
+        self._on_resolved = on_resolved
+        self._approval_verifier = approval_verifier
+        self.timeout_s = max(0.05, float(timeout_s))
+        self._lock = threading.Lock()
+        self._seq = 0
+        self._pending: _PendingAgentConfirm | None = None
+
+    def has_pending(self) -> bool:
+        with self._lock:
+            return self._pending is not None
+
+    def pending_question(self) -> str:
+        with self._lock:
+            return self._pending.question if self._pending is not None else ""
+
+    def resolve(self, approved: bool) -> bool:
+        """Resolve the active pending Agent confirmation. Returns True if one was waiting."""
+        with self._lock:
+            req = self._pending
+            if req is None:
+                return False
+            req.decision = bool(approved)
+            self._pending = None
+            req.event.set()
+        if self._on_resolved is not None:
+            try:
+                self._on_resolved(bool(approved))
+            except Exception:
+                pass
+        return True
+
+    def cancel_all(self) -> bool:
+        """Fail-closed cancellation (e.g., on window close or new unrelated request)."""
+        return self.resolve(False)
+
+    def _verify_high_risk(self, prompt: str) -> bool:
+        verifier = self._approval_verifier
+        if verifier is None:
+            from sios.ui.approval_dialog import NativeApprovalVerifier
+
+            verifier = NativeApprovalVerifier(allow_tty_fallback=False)
+        headline = (prompt or "Sensitive action").splitlines()[0].strip()[:120]
+        try:
+            decision = verifier.verify(
+                action="agent_high_risk_action",
+                target=headline,
+                summary=prompt[:400],
+            )
+            return bool(getattr(decision, "approved", False))
+        except Exception:
+            return False
+
+    def confirm(self, prompt: str) -> bool:
+        """ConfirmFn for Agent(confirm=bridge.confirm). Always fails closed."""
+        if is_high_risk_confirm_prompt(prompt):
+            return self._verify_high_risk(prompt)
+
+        question = format_confirm_question(prompt)
+        with self._lock:
+            if self._pending is not None:
+                self._pending.decision = False
+                self._pending.event.set()
+            self._seq += 1
+            req = _PendingAgentConfirm(
+                request_id=self._seq,
+                prompt=prompt,
+                question=question,
+                created_at=time.monotonic(),
+            )
+            self._pending = req
+
+        if self._on_prompt is not None:
+            try:
+                self._on_prompt(question)
+            except Exception:
+                with self._lock:
+                    if self._pending is req:
+                        self._pending = None
+                return False
+
+        signaled = req.event.wait(timeout=self.timeout_s)
+        with self._lock:
+            if self._pending is req:
+                self._pending = None
+        if not signaled:
+            if self._on_resolved is not None:
+                try:
+                    self._on_resolved(False)
+                except Exception:
+                    pass
+            return False
+        return req.decision is True
+
+
+def _mode_switch_response(raw: str, base: Path) -> dict[str, Any] | None:
+    target = detect_mode_switch_intent(raw)
+    if target is None:
+        return None
+    from sios.core.mode_bridge import switch_mode
+
+    state = switch_mode(target, reason="chat", sios_home=base)
+    if target == "manual":
         return {
             "ok": True,
             "action": "switch_manual",
@@ -35,11 +282,9 @@ def _mode_switch_response(raw: str, low: str, base: Path) -> dict[str, Any] | No
             "reply": "Switching to Manual Mode. Say or click 'Back to Breath' anytime.",
             "data": state,
             "handled_by": "mode_bridge",
+            "pending_proposal": False,
         }
-    if re.search(r"\bhybrid mode\b|switch to hybrid|mode hybride|гибридный режим", low):
-        from sios.core.mode_bridge import switch_mode
-
-        state = switch_mode("hybrid", reason="chat", sios_home=base)
+    if target == "hybrid":
         return {
             "ok": True,
             "action": "switch_hybrid",
@@ -48,21 +293,18 @@ def _mode_switch_response(raw: str, low: str, base: Path) -> dict[str, Any] | No
             "reply": "Switched to Hybrid mode — you can talk to SiOS or open apps directly.",
             "data": state,
             "handled_by": "mode_bridge",
+            "pending_proposal": False,
         }
-    if re.search(r"back to breath|breath mode|\btalk mode\b|retour [àa] breath|вернуться в breath", low):
-        from sios.core.mode_bridge import switch_mode
-
-        state = switch_mode("talk", reason="chat", sios_home=base)
-        return {
-            "ok": True,
-            "action": "switch_breath",
-            "interface_mode": "talk",
-            "intent": "interface_mode_switch",
-            "reply": "Welcome back to Breath mode.",
-            "data": state,
-            "handled_by": "mode_bridge",
-        }
-    return None
+    return {
+        "ok": True,
+        "action": "switch_breath",
+        "interface_mode": "talk",
+        "intent": "interface_mode_switch",
+        "reply": "Welcome back to Breath mode.",
+        "data": state,
+        "handled_by": "mode_bridge",
+        "pending_proposal": False,
+    }
 
 
 def _friendly_error_reply(exc: BaseException, context: str, base: Path) -> dict[str, Any]:
@@ -80,6 +322,7 @@ def _friendly_error_reply(exc: BaseException, context: str, base: Path) -> dict[
             "reply": reply,
             "data": {"friendly_error": friendly},
             "handled_by": "human_errors",
+            "pending_proposal": False,
         }
     except Exception:
         return {
@@ -89,7 +332,15 @@ def _friendly_error_reply(exc: BaseException, context: str, base: Path) -> dict[
             "reply": "Something hit a small snag, and nothing was lost. Please try again in a moment.",
             "data": {},
             "handled_by": "human_errors",
+            "pending_proposal": False,
         }
+
+
+def _honest_empty_reply(tools_used: list[str]) -> str:
+    if tools_used:
+        joined = ", ".join(tools_used[:3])
+        return f"I ran {joined}, but didn't get a summary back. Please check if it did what you expected."
+    return "I didn't get a response back, so nothing was changed. Try asking again or rephrasing."
 
 
 def handle_native_chat(
@@ -98,10 +349,13 @@ def handle_native_chat(
     base_dir: Path | str | None = None,
     lang: str = "en",
     agent: Any = None,
+    confirm_fn: Callable[[str], bool] | None = None,
+    input_style: str = "text",
 ) -> dict[str, Any]:
     """Process one native GTK4 Breath desktop prompt through the shared backend."""
     raw = (text or "").strip()
     base = Path(base_dir) if base_dir is not None else sios_home()
+    style = "voice" if input_style == "voice" else "text"
     if not raw:
         return {
             "ok": True,
@@ -110,17 +364,24 @@ def handle_native_chat(
             "reply": "",
             "data": {},
             "handled_by": "native_chat",
+            "pending_proposal": False,
         }
-    low = raw.lower()
 
     try:
-        mode_resp = _mode_switch_response(raw, low, base)
+        mode_resp = _mode_switch_response(raw, base)
         if mode_resp is not None:
             return mode_resp
 
         from sios.core.chat_router import route_chat_message
+        from sios.core.pending_confirm import get_pending_proposal
 
-        routed = route_chat_message(raw, base_dir=base, lang=lang, record_continuity=True)
+        routed = route_chat_message(
+            raw,
+            base_dir=base,
+            lang=lang,
+            record_continuity=True,
+            input_style=style,
+        )
         if routed.handled:
             action = "reply"
             iface_mode = None
@@ -135,6 +396,7 @@ def handle_native_chat(
                 "suggested_tab": routed.suggested_tab,
                 "data": routed.data,
                 "handled_by": "chat_router",
+                "pending_proposal": get_pending_proposal(base) is not None,
             }
             if iface_mode:
                 out["interface_mode"] = iface_mode
@@ -149,6 +411,7 @@ def handle_native_chat(
                 "reply": human_msg,
                 "data": routed.data,
                 "handled_by": "human_errors",
+                "pending_proposal": False,
             }
 
         # Fallback to Agent for general conversation / LLM tool calls.
@@ -156,15 +419,16 @@ def handle_native_chat(
         if agent is None:
             from sios.agent import Agent, never_confirm
 
-            agent = Agent(confirm=never_confirm)
+            agent = Agent(confirm=confirm_fn or never_confirm)
         turn = agent.handle(raw)
+        tools_used = list(getattr(turn, "tools_used", []) or [])
         reply_text = str(getattr(turn, "reply", turn) or "").strip()
         if not reply_text:
-            reply_text = "Done."
+            reply_text = _honest_empty_reply(tools_used)
         try:
             from sios.core.continuity_engine import record_activity_safe
 
-            record_activity_safe("intent", raw[:100], intent="agent_chat", input_style="text", sios_home=base)
+            record_activity_safe("intent", raw[:100], intent="agent_chat", input_style=style, sios_home=base)
         except Exception:
             pass
         return {
@@ -173,10 +437,11 @@ def handle_native_chat(
             "intent": "agent_chat",
             "reply": reply_text,
             "data": {
-                "tools_used": list(getattr(turn, "tools_used", []) or []),
+                "tools_used": tools_used,
                 "backend": str(getattr(turn, "backend", "") or ""),
             },
             "handled_by": "agent",
+            "pending_proposal": False,
         }
     except Exception as exc:
         return _friendly_error_reply(exc, raw, base)
