@@ -2047,9 +2047,21 @@ class _BreathAppMixin:
         try:
             from sios.brain.manager import brain_status, pin_model, rollback_model, unpin_model
 
+            def _friendly_ai_name(model_id: str) -> str:
+                low_m = str(model_id or "").lower()
+                if any(t in low_m for t in ("0.5b", "1b", "1.5b", "mini", "tiny")):
+                    return "Fast local AI (compact)"
+                if any(t in low_m for t in ("3b", "4b")):
+                    return "Balanced local AI"
+                if any(t in low_m for t in ("7b", "8b", "9b")):
+                    return "Capable local AI"
+                if any(t in low_m for t in ("14b", "32b", "70b")):
+                    return "Advanced local AI"
+                return "Local AI ready"
+
             bst = brain_status()
             brow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
-            blbl = self._Gtk.Label(label=f"AI assistant: {bst['active_model']}")
+            blbl = self._Gtk.Label(label=f"AI assistant: {_friendly_ai_name(bst['active_model'])}")
             brow.append(blbl)
             pin_btn = self._Gtk.Button(label="Unpin" if bst.get("pinned_model") else "Keep this AI")
             pin_btn.add_css_class("sios-pill-btn")
@@ -2071,7 +2083,7 @@ class _BreathAppMixin:
 
                 def _do_rb(_b: Gtk.Button) -> None:
                     res = rollback_model()
-                    blbl.set_label(f"AI assistant: {res.get('active_model', bst['active_model'])}")
+                    blbl.set_label(f"AI assistant: {_friendly_ai_name(res.get('active_model', bst['active_model']))}")
 
                 rb_btn.connect("clicked", _do_rb)
                 brow.append(rb_btn)

@@ -180,7 +180,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
     import base64
 
     probe_src = (
-        "import http.client, json, subprocess, tempfile\n"
+        "import http.client, json, shutil, subprocess, tempfile\n"
         "from pathlib import Path\n"
         "from sios.ui.perf_recovery_api import verify_protected_core\n"
         "from sios.core.rewind_hub import VALID_REWIND_SOURCES, list_rewind_timeline\n"
@@ -305,6 +305,8 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'native_chat_resume_ok': bool(nc_res1.get('ok')) and nc_res1.get('intent') == 'continuity_resume' and ('cnt-' not in str(nc_res1.get('reply', ''))) and nc_res_no.get('intent') == 'pending_confirm_cancelled',\n"
         "    'native_chat_app_goal_ok': bool(nc_app1.get('ok')) and nc_app1.get('intent') == 'app_goal_concierge' and ('ag-' not in str(nc_app1.get('reply', ''))) and nc_app_no.get('intent') == 'pending_confirm_cancelled',\n"
         "    'native_chat_mode_ok': nc_man.get('action') == 'switch_manual' and nc_talk.get('action') == 'switch_breath',\n"
+        "    'everyday_tools': {t: bool(shutil.which(t)) for t in ('wpctl', 'brightnessctl', 'grim', 'swaylock', 'nmcli')},\n"
+        "    'everyday_tools_ok': all(bool(shutil.which(t)) for t in ('wpctl', 'brightnessctl', 'grim', 'swaylock', 'nmcli')),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )

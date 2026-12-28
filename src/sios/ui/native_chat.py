@@ -70,7 +70,7 @@ _TALK_SWITCH_RE = re.compile(
 # inline chat yes/no.
 _HIGH_RISK_PROMPT_RE = re.compile(
     r"\b(?:"
-    r"delete|remove|wipe|erase|format|shred|destroy|uninstall|purge"
+    r"delete|remove|wipe|erase|format|shred|destroy|uninstall|purge|rollback|roll\s*back|rewind_restore|restore\s+rewind"
     r"|privileged|sudo|password|root|admin|system\s+file|bootloader|kernel"
     r"|reboot|shutdown|power\s*off|factory\s+reset"
     r"|hive\s+control|hive\s+sharing|share\s+with\s+hive"

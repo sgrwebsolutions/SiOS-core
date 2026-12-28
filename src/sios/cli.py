@@ -2,17 +2,11 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import sys
-from pathlib import Path
-from typing import TYPE_CHECKING
 
 from sios import __version__
-
-if TYPE_CHECKING:
-    from typing import Any, Sequence
 
 
 def build_agent(*args, **kwargs):
@@ -146,6 +140,10 @@ def ensure_home(*args, **kwargs):
 
 
 def __getattr__(name: str):
+    if name == "Path":
+        from pathlib import Path
+
+        return Path
     if name in ("CHOICE_DUAL", "CHOICE_REPLACE"):
         from sios import installer as _installer
         return getattr(_installer, name)
@@ -175,6 +173,7 @@ def cmd_redo_setup(args: argparse.Namespace) -> int:
 
 
 def cmd_first_boot(args: argparse.Namespace) -> int:
+    from pathlib import Path
     if getattr(args, "scan_only", False):
         from sios.first_boot import run_hardware_scan
 
@@ -4312,6 +4311,7 @@ def cmd_comfort(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    import argparse
     parser = argparse.ArgumentParser(
         prog="sios",
         description="SiOS — talk to your computer. Technical details stay out of the way.",
@@ -4370,6 +4370,7 @@ def _handle_cli_exception(exc: BaseException, *, as_json: bool = False, command:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    import argparse
     ensure_home()
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)

@@ -27,6 +27,21 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
         "old_os_migration_execute",
         "everyday_control_confirm",
         "model_lifecycle_swap",
+        "maintenance_memory_wipe",
+        "maintenance_files_cleanup",
+        "maintenance_file_recovery",
+        "maintenance_rewind_restore",
+        "maintenance_backup_run",
+        "maintenance_clipboard_clear",
+        "maintenance_self_improve_rollback",
+        "maintenance_app_uninstall",
+        "maintenance_offline_sync",
+        "maintenance_task_plan_undo",
+        "maintenance_storage_cleanup_undo",
+        "maintenance_rewind_hub_undo",
+        "maintenance_focus_shield_start",
+        "maintenance_helper_toggle",
+        "maintenance_journal_undo",
     }
 )
 
@@ -434,6 +449,11 @@ def execute_pending_proposal(
             "reply": msg,
             "data": {"read_only": not bool(res.get("executed")), "mutated": bool(res.get("executed")), **res},
         }
+
+    if action.startswith("maintenance_"):
+        from sios.core.maintenance_actions import execute_maintenance_proposal
+
+        return execute_maintenance_proposal(proposal, base, confirm_fn=confirm_fn)
 
     return {
         "ok": False,

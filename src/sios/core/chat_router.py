@@ -88,140 +88,98 @@ def _confirm_note(tab: str) -> str:
 def _route_memory_wipe(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\b(wipe|clear|erase|delete|forget)\b.*\b(memory|memories|habits)\b", low):
         return None
-    from sios.ui.memory_api import get_memory_live
+    from sios.core.maintenance_actions import preview_memory_wipe_action
 
-    _, live = get_memory_live(base_dir)
-    total = int((live.get("stats") or {}).get("total_items", 0) or 0)
-    reply = f"Memory wipe preview (read-only): {total} stored memory item(s) would be affected. " + _confirm_note("memory")
-    return _result(reply, "memory_wipe_preview", "memory", {"read_only": True, "mutated": False, "memory": live})
+    reply, data = preview_memory_wipe_action(base_dir)
+    return _result(reply, "memory_wipe_preview", "memory", data)
 
 
 def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\b(clean\s*up|cleanup|tidy|organi[sz]e|declutter)\b", low):
         return None
-    from sios.ui.files_api import preview_folder_cleanup
+    from sios.core.maintenance_actions import preview_files_cleanup_action
 
-    status, prev = preview_folder_cleanup(base_dir)
-    data = {"read_only": True, "mutated": False, "preview": prev}
-    if status != 200 or not prev.get("ok"):
-        reason = str(prev.get("reason") or prev.get("error") or "blocked")
-        return _result(f"Cleanup preview is unavailable for Downloads: {reason}. Nothing was changed.", "files_cleanup_preview", "files", data)
-    moves = int(prev.get("move_count", 0) or 0)
-    dupes = int(prev.get("duplicate_count", 0) or 0)
-    savings = float(prev.get("byte_savings_mb", 0.0) or 0.0)
-    folder_name = Path(str(prev.get("dir") or "Downloads")).name or "Downloads"
-    if moves == 0 and dupes == 0:
-        reply = f"I checked your {folder_name} folder and it already looks tidy — nothing needs organizing and no duplicates were found."
-    else:
-        parts = []
-        if moves:
-            parts.append(f"{_plural(moves, 'file')} to organize")
-        if dupes:
-            parts.append(f"{_plural(dupes, 'duplicate')} found")
-        detail = ", ".join(parts)
-        extra = f" (about {savings:.1f} MB reclaimable)" if savings > 0 else ""
-        reply = f"I checked your {folder_name} folder: {detail}{extra}. " + _confirm_note("files")
+    reply, data = preview_files_cleanup_action(base_dir)
     return _result(reply, "files_cleanup_preview", "files", data)
 
 
 def _route_file_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    from sios.core.file_recovery import extract_recovery_target, preview_file_recovery
+    from sios.core.maintenance_actions import preview_file_recovery_action
     from sios.core.nlu_intent import classify_semantic_intent
 
     sem_id, _ = classify_semantic_intent(text)
     if sem_id != "file_recovery":
         return None
-    target = extract_recovery_target(text)
-    prev = preview_file_recovery(target, base_dir=base_dir)
-    reply = str(prev.get("summary") or "Checked Trash and Rewind for deleted files.")
-    if prev.get("requires_confirm"):
-        reply += " " + _confirm_note("rewind")
+    reply, prev = preview_file_recovery_action(text, base_dir)
     return _result(reply, "file_recovery_preview", "rewind", prev)
 
 
 def _route_rewind(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\brewind\b|\bundo my last\b|\brestore (my )?(last|previous)\b", low):
         return None
-    from sios.core.rewind_hub import list_rewind_timeline
-    from sios.ui.rewind_workspace_api import get_rewind_timeline, preview_rewind_checkpoint
+    from sios.core.maintenance_actions import preview_rewind_action
 
-    _, timeline = get_rewind_timeline(base_dir)
-    hub = list_rewind_timeline(limit=10, base_dir=base_dir)
-    count = int(timeline.get("count", 0) or 0)
-    latest = str(timeline.get("latest_id") or "")
-    data: dict[str, Any] = {"read_only": True, "mutated": False, "timeline": timeline, "rewind_hub": hub}
     wants_restore = bool(re.search(r"\b(rewind my last|undo|restore|go back)\b", low))
-    if latest:
-        status, prev = preview_rewind_checkpoint(base_dir, checkpoint_id=latest)
-        if status == 200:
-            data["preview"] = prev
-    if count == 0:
-        reply = "There aren't any Rewind snapshots saved yet, so there's nothing to roll back right now. Nothing was changed."
-    else:
-        reply = f"You have {_plural(count, 'Rewind snapshot')} saved (latest: {latest})."
-        summary = str((data.get("preview") or {}).get("summary") or "")
-        if summary:
-            reply += f" {summary}"
-        reply += " " + (_confirm_note("rewind") if wants_restore else "Nothing has been changed.")
-    return _result(reply, "rewind_restore_preview" if wants_restore else "rewind_timeline", "rewind", data)
+    reply, intent, data = preview_rewind_action(base_dir, wants_restore=wants_restore)
+    return _result(reply, intent, "rewind", data)
 
 
 def _route_backup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\bbackups?\b", low):
         return None
+    from sios.core.maintenance_actions import preview_backup_run_action
     from sios.ui.backup_phone_api import get_backup_status
 
-    _, status = get_backup_status(base_dir)
     wants_run = bool(re.search(r"\b(run|start|make|create|do|take)\b.*\bbackup|\bbackup\b.*\bnow\b", low))
-    bits = [f"{k.replace('_', ' ')}: {status[k]}" for k in ("encrypted", "repo_exists", "snapshot_count") if k in status]
-    summary = "; ".join(bits) if bits else "status loaded"
-    data = {"read_only": True, "mutated": False, "backup": status}
     if wants_run:
-        reply = f"Backup run preview (read-only): current backup status — {summary}. " + _confirm_note("backup")
+        reply, data = preview_backup_run_action(base_dir)
         return _result(reply, "backup_run_preview", "backup", data)
-    return _result(f"Encrypted backup status: {summary}.", "backup_status", "backup", data)
+    _, status = get_backup_status(base_dir)
+    snaps = int(status.get("snapshot_count", 0) or 0)
+    enc = "encrypted" if status.get("encrypted") else "local"
+    reply = f"Your {enc} backup currently has {_plural(snaps, 'snapshot')}. Say 'run a backup now' anytime you want to save a fresh one."
+    return _result(reply, "backup_status", "backup", {"read_only": True, "mutated": False, "backup": status})
 
 
 def _route_clipboard_clear(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\b(clear|wipe|erase|empty)\b.*\bclipboard\b", low):
         return None
-    from sios.ui.games_clipboard_api import get_clipboard_status
+    from sios.core.maintenance_actions import preview_clipboard_clear_action
 
-    _, status = get_clipboard_status(base_dir)
-    reply = "Clipboard clear preview (read-only): current clipboard status loaded. " + _confirm_note("games")
-    return _result(reply, "clipboard_clear_preview", "games", {"read_only": True, "mutated": False, "clipboard": status})
+    reply, data = preview_clipboard_clear_action(base_dir)
+    return _result(reply, "clipboard_clear_preview", "games", data)
 
 
 def _route_rollback(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\broll\s*back\b|\brollback\b", low):
         return None
-    from sios.ui.self_improve_api import get_self_improve_live
+    from sios.core.maintenance_actions import preview_self_improve_rollback_action
 
-    _, live = get_self_improve_live(base_dir)
-    ready = "a rollback target is available" if live.get("rollback_ready") else "no rollback target is available"
-    reply = f"Self-improvement rollback preview (read-only): {ready}. " + _confirm_note("self-improve")
-    return _result(reply, "self_improve_rollback_preview", "self-improve", {"read_only": True, "mutated": False, "self_improve": live})
+    reply, data = preview_self_improve_rollback_action(base_dir)
+    return _result(reply, "self_improve_rollback_preview", "self-improve", data)
 
 
 def _route_app_delete(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    if not re.search(r"\b(delete|remove|uninstall)\b.*\bapps?\b", low):
+    is_app_noun = bool(re.search(r"\b(delete|remove|uninstall)\b.*\bapps?\b", low))
+    is_direct_uninstall = bool(
+        re.match(r"^\s*(?:please\s+|can\s+you\s+)?uninstall\s+(?:the\s+|my\s+)?[a-z0-9][a-z0-9 ._-]{0,40}\s*[?.!]*$", low)
+        and not re.search(r"\b(memory|memories|file|files|folder|clipboard|backup)\b", low)
+    )
+    if not is_app_noun and not is_direct_uninstall:
         return None
-    reply = "App deletion preview (read-only): no app was deleted. " + _confirm_note("apps")
-    return _result(reply, "app_delete_preview", "apps", {"read_only": True, "mutated": False})
+    from sios.core.maintenance_actions import preview_app_delete_action
+
+    reply, data = preview_app_delete_action(text, base_dir)
+    return _result(reply, "app_delete_preview", "apps", data)
 
 
 def _route_offline_sync(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\b(sync|flush|send)\b.*\b(offline|catch[- ]?up|queue)\b|\boffline (queue|catch[- ]?up)\b", low):
         return None
-    from sios.ui.backup_phone_api import get_offline_queue
+    from sios.core.maintenance_actions import preview_offline_sync_action
 
-    _, queue = get_offline_queue(base_dir)
-    count = queue.get("count", queue.get("pending_count", 0))
-    reply = (
-        f"Offline Catch-Up Queue status (read-only): {count} queued item(s), mode {queue.get('mode', 'local')}. "
-        + _confirm_note("backup")
-    )
-    return _result(reply, "offline_sync_preview", "backup", {"read_only": True, "mutated": False, "offline_queue": queue})
+    reply, data = preview_offline_sync_action(base_dir)
+    return _result(reply, "offline_sync_preview", "backup", data)
 
 
 # --------------------------------------------------------------------------
@@ -637,17 +595,17 @@ def _route_resume(text: str, low: str, base_dir: Path) -> ChatRouteResult | None
     if latest.get("workspace"):
         where.append(f"workspace {latest['workspace']}")
     where.append(f"{live.get('active_mode') or 'normal'} mode")
+    saved_count = int(live.get("count", 0) or 0)
+    topic = str(latest.get("topic") or "your last session")
+    summary_txt = str(latest.get("summary") or "").strip()
     reply = (
-        f"Pick up where you left off (read-only): {live.get('count', 0)} saved session(s). "
-        f"Latest {latest.get('snapshot_id')} at {latest.get('timestamp')} "
-        f"('{latest.get('topic')}', {', '.join(where)}): {latest.get('summary')}"
+        f"You have {_plural(saved_count, 'saved session')} — your latest is '{topic}' ({latest.get('snapshot_id')}, {', '.join(where)})."
     )
+    if summary_txt:
+        reply += f" {summary_txt}"
     if bits:
         reply += " Saved: " + ", ".join(bits) + "."
-    reply += (
-        " Nothing was restored. To resume it, open the Rewind & Focus tab and complete "
-        "the two-step confirmation on 'Resume session'."
-    )
+    reply += " Nothing was restored yet — open Rewind & Focus whenever you'd like to resume it."
     return _result(reply, "resume_status", "rewind", data)
 
 
@@ -684,13 +642,13 @@ def _route_profiles_access(text: str, low: str, base_dir: Path) -> ChatRouteResu
     def on_off(v: Any) -> str:
         return "on" if v else "off"
 
+    p_count = int(prof.get("count", 0) or 0)
+    scale_pct = int(round(float(settings.get("text_scale", 1.0) or 1.0) * 100))
     reply = (
-        f"Profiles (read-only): {prof.get('count', 0)} local profile(s): {names}. Active: {active_txt}. "
-        f"Accessibility: high contrast {on_off(settings.get('high_contrast'))}, "
-        f"reduced motion {on_off(settings.get('reduced_motion'))}, "
-        f"text scale {settings.get('text_scale', 1.0)}, spoken replies {on_off(settings.get('spoken_replies'))}. "
-        "Nothing was changed. Profiles are only switched from the Profiles & Access tab "
-        "after the two-step confirmation."
+        f"You have {_plural(p_count, 'local profile')}: {names} (currently active: {active_txt}). "
+        f"Comfort & accessibility: text size {scale_pct}%, high contrast {on_off(settings.get('high_contrast'))}, "
+        f"reduced motion {on_off(settings.get('reduced_motion'))}, spoken replies {on_off(settings.get('spoken_replies'))}. "
+        "You can ask me to change text size, contrast, or spoken replies anytime, or switch profiles from Profiles & Access."
     )
     data = {"read_only": True, "mutated": False, "profiles": prof, "accessibility": a11y}
     intent = "accessibility_status" if wants_a11y and not wants_profiles else "profiles_status"
@@ -807,19 +765,33 @@ def _route_action_journal(text: str, low: str, base_dir: Path) -> ChatRouteResul
 
     snap = journal_snapshot(base_dir, limit=5)
     entries = snap.get("entries") or []
+    data: dict[str, Any] = {"read_only": True, "mutated": False, "undone": False, "journal": snap}
     if not entries:
-        reply = "Action journal: SiOS has not changed anything yet, so there is nothing to undo. Nothing was changed."
+        reply = "SiOS hasn't made any recent changes yet, so there's nothing to undo."
     else:
         lines = []
-        for e in entries:
-            mark = " (undone)" if e.get("undone") else ("" if e.get("undoable") else " [cannot undo]")
-            lines.append(f"{e.get('at')}: {e.get('description')}{mark}")
-        reply = (
-            f"Action journal (read-only), {snap.get('total', len(entries))} recorded action(s), most recent first: "
-            + "; ".join(lines)
-            + ". Nothing was undone or changed. To undo an action, open Rewind & Focus and confirm Undo there."
-        )
-    data = {"read_only": True, "mutated": False, "undone": False, "journal": snap}
+        for e in entries[:3]:
+            mark = " (already undone)" if e.get("undone") else ""
+            lines.append(f"{e.get('description')}{mark}")
+        total_j = int(snap.get("total", len(entries)) or len(entries))
+        latest_undoable = next((e for e in entries if e.get("undoable") and not e.get("undone")), None)
+        reply = f"Here are your latest changes ({_plural(total_j, 'recorded action')}): " + "; ".join(lines) + "."
+        if latest_undoable is not None:
+            from sios.core.pending_confirm import set_pending_proposal
+
+            eid = str(latest_undoable.get("id") or "")
+            if eid:
+                set_pending_proposal(
+                    base_dir,
+                    action="maintenance_journal_undo",
+                    target_id=eid,
+                    summary=f"undo {latest_undoable.get('description') or 'last action'}",
+                    meta={"entry_id": eid},
+                )
+                data["proposed"] = True
+                reply += f" Would you like me to undo '{latest_undoable.get('description')}'? Just say yes or no."
+        else:
+            reply += " Nothing has been changed."
     return _result(reply, "action_journal_status", "rewind", data)
 
 
@@ -836,15 +808,14 @@ def _route_quick_settings(text: str, low: str, base_dir: Path) -> ChatRouteResul
     snap = quick_settings_snapshot(base_dir)
     st = snap.get("settings") or {}
     reply = (
-        f"Quick settings (read-only): volume {st.get('volume_pct')}%"
+        f"Right now your sound is at {st.get('volume_pct')}%"
         + (" (muted)" if st.get("muted") else "")
         + f", brightness {st.get('brightness_pct')}%, Wi-Fi {'on' if st.get('wifi_enabled') else 'off'}"
-        + f", Bluetooth {'on' if st.get('bluetooth_enabled') else 'off'}"
-        + f", display scale {int(round(float(st.get('display_scale') or 1.0) * 100))}%"
-        + f", keyboard {str(st.get('keyboard_layout') or 'us').upper()}"
-        + f", default browser {st.get('default_browser')}. "
-        + str(snap.get("wifi_scan_note") or "")
-        + " Manual Mode lets you use the PC directly. Nothing was changed."
+        + f", Bluetooth is {'on' if st.get('bluetooth_enabled') else 'off'}"
+        + f", display scale is {int(round(float(st.get('display_scale') or 1.0) * 100))}%"
+        + f", keyboard is {str(st.get('keyboard_layout') or 'us').upper()}"
+        + f", and your default browser is {st.get('default_browser')}. "
+        + "You can ask me to adjust volume, brightness, Wi-Fi, or text size anytime, or use Manual Mode to control the PC directly. Nothing was changed."
     )
     return _result(reply, "quick_settings_status", "games", {"read_only": True, "mutated": False, "quick_settings": snap})
 
@@ -860,14 +831,25 @@ def _route_manual_helper(text: str, low: str, base_dir: Path) -> ChatRouteResult
     from sios.ui.helper_recipes_api import helper_live_snapshot
 
     snap = helper_live_snapshot(base_dir)
-    state = "on" if snap.get("enabled") else "off"
+    enabled = bool(snap.get("enabled"))
+    state = "on" if enabled else "off"
     quiet = "on" if snap.get("quiet_hours") else "off"
-    reply = (
-        f"Manual Mode Helper (read-only): {state}, sensitivity {snap.get('sensitivity')}, quiet hours {quiet}. "
-        f"{snap.get('nudge_count', 0)} recent nudge(s), {snap.get('dismissal_count', 0)} dismissal(s). "
-        "It is 100% local and never uploads screenshots. Nothing was changed."
+    toggle_verb = "turn it off" if enabled else "turn it on"
+    from sios.core.pending_confirm import set_pending_proposal
+
+    set_pending_proposal(
+        base_dir,
+        action="maintenance_helper_toggle",
+        target_id="manual_helper",
+        summary=f"{toggle_verb} Manual Mode Helper",
+        meta={"target_enabled": not enabled},
     )
-    data = {"read_only": True, "mutated": False, "helper": snap}
+    reply = (
+        f"The Manual Mode Helper is currently {state} (sensitivity: {snap.get('sensitivity')}, quiet hours {quiet}). "
+        "It runs 100% locally and never uploads screenshots. "
+        f"Would you like me to {toggle_verb}? Just say yes or no."
+    )
+    data = {"read_only": True, "mutated": False, "helper": snap, "proposed": True}
     return _result(reply, "manual_helper_status", "rewind", data)
 
 
@@ -882,10 +864,14 @@ def _route_goal_recipes(text: str, low: str, base_dir: Path) -> ChatRouteResult 
 
     snap = recipes_snapshot(base_dir)
     sm = snap.get("summary") or {}
+    total_r = int(sm.get("total", 0) or 0)
+    built_in = int(sm.get("built_in", 0) or 0)
+    self_written = int(sm.get("self_written", 0) or 0)
+    caps = int(sm.get("capabilities_count", 0) or 0)
     reply = (
-        f"Goal recipes (read-only): {sm.get('total', 0)} recipe(s), {sm.get('built_in', 0)} built-in and "
-        f"{sm.get('self_written', 0)} self-written, with {sm.get('capabilities_count', 0)} local capabilities. "
-        "Nothing was executed, installed or changed."
+        f"You have {_plural(total_r, 'goal recipe')} ready ({built_in} built-in and {self_written} learned) "
+        f"across {_plural(caps, 'local capability', 'local capabilities')}. "
+        "Just tell me what you'd like to do or install and I'll handle it."
     )
     data = {"read_only": True, "mutated": False, "recipes": snap.get("summary")}
     return _result(reply, "goal_recipes_status", "apps", data)
@@ -936,13 +922,13 @@ def _route_safe_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult
 
     snap = recovery_live_snapshot(base_dir)
     health = "healthy" if snap.get("protected_core_healthy") else "needs attention"
+    snaps_c = int(snap.get("snapshots_count", 0) or 0)
     reply = (
-        f"Safe recovery (read-only): protected core is {health}, "
-        f"{snap.get('paths_ok', 0)} of {snap.get('paths_total', 0)} protected paths verified. "
-        f"{snap.get('snapshots_count', 0)} recovery checkpoint(s) available. "
-        + ("Recovery is ready. " if snap.get("recovery_ready") else "Recovery entry points are unavailable. ")
-        + "Rolling back the last change needs the two-step confirmation in Health & Activity. "
-        "Nothing was rolled back or changed."
+        f"Your protected system files look {health} "
+        f"({snap.get('paths_ok', 0)} of {snap.get('paths_total', 0)} verified), "
+        f"with {_plural(snaps_c, 'recovery checkpoint')} available. "
+        + ("Safe recovery is ready if you ever need it. " if snap.get("recovery_ready") else "Recovery entry points need attention. ")
+        + "Say 'rewind my last change' anytime you want to roll something back. Nothing was rolled back or changed."
     )
     data = {"read_only": True, "mutated": False, "recovery": snap}
     return _result(reply, "safe_recovery_status", "health", data)
@@ -1012,12 +998,11 @@ def _route_hive_chain(text: str, low: str, base_dir: Path) -> ChatRouteResult | 
     wants_verify = bool(re.search(r"\b(verify|check|audit|proof)\b", low))
     state = "not created yet" if not chain["initialized"] else ("valid" if chain["chain_valid"] else "INVALID")
     reply = (
-        f"Ants Hive chain (read-only): height {chain['height']}, {chain['block_count']} block(s), "
-        f"chain {state}"
+        f"Your local Ants Hive ledger is at height {chain['height']} ({_plural(int(chain['block_count']), 'block')}, {state}"
         + (f", tip {chain['tip_hash_short']}" if chain["tip_hash_short"] else "")
-        + f". Honey {rep['honey']} ({rep['rank']}), {rep['verified_contributions']} verified contribution(s), "
-        f"{rep['peer_count']} peer(s). Borrow Power credits: {credits['balance']} "
-        f"(earned {credits['earned_total']}, spent {credits['spent_total']}). "
+        + f"). Honey: {rep['honey']} ({rep['rank']}), {_plural(int(rep['verified_contributions']), 'verified contribution')}, "
+        + f"{_plural(int(rep['peer_count']), 'peer')}. Borrow Power credits: {credits['balance']} "
+        + f"(earned {credits['earned_total']}, spent {credits['spent_total']}). "
     )
     data: dict[str, Any] = {"read_only": True, "mutated": False, "chain": snap}
     if wants_verify:
@@ -1120,25 +1105,10 @@ def _route_task_planner(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     from sios.core.task_planner import build_task_plan, list_recent_plans
 
     if re.search(r"\bundo\s+(my\s+)?(last\s+)?plan\b", low):
-        recent = list_recent_plans(limit=25, base_dir=base_dir)
-        undoable = next((p for p in recent if p.get("undo_available")), None)
-        if undoable is None:
-            return _result(
-                "There is no recent plan available to undo right now.",
-                "task_plan_undo_preview",
-                "",
-                {"read_only": True, "mutated": False, "plan": None},
-            )
-        reply = (
-            f"Ready to undo '{undoable.get('goal', '')}' ({undoable.get('plan_id', '')}). "
-            "Use the Undo button on the step card (two-step confirmation) or run 'sios plan --undo'."
-        )
-        return _result(
-            reply,
-            "task_plan_undo_preview",
-            "",
-            {"read_only": True, "mutated": False, "plan": undoable},
-        )
+        from sios.core.maintenance_actions import preview_task_plan_undo_action
+
+        reply, data = preview_task_plan_undo_action(base_dir)
+        return _result(reply, "task_plan_undo_preview", "", data)
 
     if re.search(r"\b(show|list|view)\s+(my\s+)?recent\s+plans\b|^recent\s+plans\??$", low):
         recent = list_recent_plans(limit=10, base_dir=base_dir)
@@ -1340,29 +1310,10 @@ def _route_human_shortcuts(text: str, low: str, base_dir: Path) -> ChatRouteResu
 def _route_storage_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     _ = text
     if re.search(r"\bundo\s+(?:my\s+|the\s+|last\s+)?(?:storage\s+)?cleanup\b|\brestore\s+cleaned\s+files\b", low):
-        from sios.core.storage_cleaner import list_trash_batches
+        from sios.core.maintenance_actions import preview_storage_cleanup_undo_action
 
-        batches = list_trash_batches(base_dir)
-        restorable = [b for b in batches if b.get("restorable")]
-        if not restorable:
-            return _result(
-                "There are no reversible storage cleanup batches waiting to be restored right now.",
-                "storage_cleanup_undo_preview",
-                "files",
-                {"read_only": True, "mutated": False, "trash_batches": batches},
-            )
-        latest = restorable[0]
-        reply = (
-            f"Latest reversible cleanup batch is {latest['batch_id']} "
-            f"({latest['restorable_count']} file(s), {latest['total_human']}). "
-            + _confirm_note("files")
-        )
-        return _result(
-            reply,
-            "storage_cleanup_undo_preview",
-            "files",
-            {"read_only": True, "mutated": False, "latest_batch": latest, "trash_batches": batches},
-        )
+        reply, data = preview_storage_cleanup_undo_action(base_dir)
+        return _result(reply, "storage_cleanup_undo_preview", "files", data)
 
     if re.search(
         r"\bwhy\s+is\s+my\s+disk\s+full\b|\bfree\s+up\s+(?:disk\s+|storage\s+)?space\b|\bcheck\s+(?:my\s+)?(?:disk|storage)\s+space\b",
@@ -1753,7 +1704,7 @@ def _route_rewind_hub_and_welcome(text: str, low: str, base_dir: Path) -> ChatRo
         from sios.core.rewind_hub import list_rewind_timeline
 
         hub = list_rewind_timeline(limit=15, base_dir=base_dir)
-        reply = f"Rewind Anything timeline (read-only): {hub['summary']} Nothing was changed."
+        reply = f"Here's your Rewind timeline: {hub['summary']} Nothing was changed."
         return _result(
             reply,
             "rewind_hub_timeline",
@@ -1762,24 +1713,10 @@ def _route_rewind_hub_and_welcome(text: str, low: str, base_dir: Path) -> ChatRo
         )
 
     if re.search(r"\bundo\s+what\s+i\s+just\s+did\b|\brewind\s+what\s+i\s+just\s+did\b", low):
-        from sios.core.rewind_hub import list_rewind_timeline
+        from sios.core.maintenance_actions import preview_rewind_hub_undo_action
 
-        hub = list_rewind_timeline(limit=10, base_dir=base_dir)
-        latest = next((e for e in hub["entries"] if e.get("reversible")), None)
-        if latest is None:
-            reply = "Rewind Anything (read-only): there is no recent reversible change to undo yet. Nothing was changed."
-        else:
-            reply = (
-                f"Rewind Anything preview (read-only): latest reversible action is "
-                f"[{latest['source_label']}] {latest['summary']}. "
-                "Open Rewind & Focus and confirm to undo, or run 'sios rewind-hub undo --latest --confirm'. Nothing was changed."
-            )
-        return _result(
-            reply,
-            "rewind_hub_undo_preview",
-            "rewind",
-            {"read_only": True, "mutated": False, "rewind_hub": hub, "latest_reversible": latest},
-        )
+        reply, data = preview_rewind_hub_undo_action(base_dir)
+        return _result(reply, "rewind_hub_undo_preview", "rewind", data)
 
     if re.search(
         r"\bshow\s+me\s+how\s+sios\s+works\b|\bguided\s+setup\b|\bmeet\s+sios\b|\bguided\s+welcome\b",
@@ -2045,9 +1982,18 @@ def _route_focus_and_converter(text: str, low: str, base_dir: Path) -> ChatRoute
         mins = int(m_min.group(1)) if m_min else 25
         mins = max(5, min(240, mins))
         preset = "reading" if "read" in low or "study" in low else ("deep" if "deep" in low else "quiet")
+        from sios.core.pending_confirm import set_pending_proposal
+
+        set_pending_proposal(
+            base_dir,
+            action="maintenance_focus_shield_start",
+            target_id=f"focus_{mins}_{preset}",
+            summary=f"start Focus Shield for {mins} minutes ({preset})",
+            meta={"minutes": mins, "preset": preset},
+        )
         reply = (
-            f"Focus Shield is ready for {mins} minutes ({preset} preset) — it will mute distractions and restore your settings when done. "
-            + _confirm_note("rewind")
+            f"Focus Shield is ready for {mins} minutes ({preset} preset) — it will quiet distractions and restore your settings when done. "
+            "Nothing has been changed yet — would you like me to start it now? Just say yes or no."
         )
         return _result(
             reply,
@@ -2056,6 +2002,7 @@ def _route_focus_and_converter(text: str, low: str, base_dir: Path) -> ChatRoute
             {
                 "read_only": True,
                 "mutated": False,
+                "proposed": True,
                 "preview": {"minutes": mins, "preset": preset},
             },
         )
@@ -3954,7 +3901,7 @@ def _handle_natural_confirmation(raw: str, base: Path, *, confirm_fn: Any = None
                 {"read_only": True, "mutated": False, "expired": True},
             )
         return None
-    out = execute_pending_proposal(prop, base)
+    out = execute_pending_proposal(prop, base, confirm_fn=confirm_fn)
     return _result(
         str(out.get("reply") or "Done."),
         str(out.get("intent") or "pending_confirm_executed"),
@@ -3985,7 +3932,7 @@ def route_chat_message(
     base = Path(base_dir)
     try:
         style = "voice" if input_style == "voice" else "text"
-        pending_res = _handle_natural_confirmation(raw, base)
+        pending_res = _handle_natural_confirmation(raw, base, confirm_fn=confirm_fn)
         if pending_res is not None:
             return _record_chat_continuity_safe(raw, pending_res, base, force_record=record_continuity, input_style=style)
         phone = _route_phone(raw, low, base, lan_url)

@@ -17,6 +17,7 @@ inject a fake command runner so host settings are never touched.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -201,22 +202,30 @@ def adjust_volume(
             "message": f"Sound is unmuted (volume {target_pct}%).",
         }
 
+    delta = abs(int(step))
+    relative_only = live_pct is None and action in ("up", "down")
     if action == "up":
-        target_pct = max(0, min(100, cur_pct + abs(int(step))))
+        target_pct = max(0, min(100, cur_pct + delta))
+        wp_arg = f"{delta}%+" if relative_only else f"{target_pct}%"
+        pa_arg = f"+{delta}%" if relative_only else f"{target_pct}%"
     elif action == "down":
-        target_pct = max(0, min(100, cur_pct - abs(int(step))))
+        target_pct = max(0, min(100, cur_pct - delta))
+        wp_arg = f"{delta}%-" if relative_only else f"{target_pct}%"
+        pa_arg = f"-{delta}%" if relative_only else f"{target_pct}%"
     else:
         target_pct = max(0, min(100, int(pct if pct is not None else cur_pct)))
+        wp_arg = f"{target_pct}%"
+        pa_arg = f"{target_pct}%"
 
-    rc, out = run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{target_pct}%"])
+    rc, out = run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", wp_arg])
     tool = "wpctl"
     if rc == 0:
-        if cur_muted and target_pct > 0:
+        if cur_muted and (action == "up" or target_pct > 0):
             run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
     else:
-        rc, out = run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{target_pct}%"])
+        rc, out = run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", pa_arg])
         tool = "pactl"
-        if rc == 0 and cur_muted and target_pct > 0:
+        if rc == 0 and cur_muted and (action == "up" or target_pct > 0):
             run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
 
     if rc != 0:
@@ -229,16 +238,33 @@ def adjust_volume(
             "message": "I couldn't change the volume — no working audio control (wpctl or pactl) responded on this PC.",
         }
 
-    final_muted = False if target_pct > 0 else cur_muted
-    _write_quick_settings({"volume_pct": target_pct, "muted": final_muted}, base_dir)
+    post_pct, post_muted = _probe_volume(run)
+    if post_pct is not None and (relative_only or post_pct != live_pct):
+        reported_pct: int | None = post_pct
+    elif relative_only:
+        reported_pct = None
+    else:
+        reported_pct = target_pct
+
+    final_muted = (
+        post_muted
+        if post_muted is not None
+        else (False if (action == "up" or (reported_pct is not None and reported_pct > 0)) else cur_muted)
+    )
+    if reported_pct is not None:
+        _write_quick_settings({"volume_pct": reported_pct, "muted": final_muted}, base_dir)
+        msg = f"Volume is now {reported_pct}%."
+    else:
+        _write_quick_settings({"muted": final_muted}, base_dir)
+        msg = "Turned the volume up." if action == "up" else "Turned the volume down."
     return {
         "ok": True,
         "mutated": True,
         "tool": tool,
-        "volume_pct": target_pct,
+        "volume_pct": reported_pct if reported_pct is not None else cur_pct,
         "muted": final_muted,
         "previous": {"volume_pct": cur_pct, "muted": cur_muted},
-        "message": f"Volume is now {target_pct}%.",
+        "message": msg,
     }
 
 
@@ -270,14 +296,19 @@ def adjust_brightness(
     live_pct = _probe_brightness(run)
     cur_pct = live_pct if live_pct is not None else int(qs.get("brightness_pct", 80))
 
+    delta = abs(int(step))
+    relative_only = live_pct is None and action in ("up", "down")
     if action == "up":
-        target_pct = max(10, min(100, cur_pct + abs(int(step))))
+        target_pct = max(10, min(100, cur_pct + delta))
+        br_arg = f"+{delta}%" if relative_only else f"{target_pct}%"
     elif action == "down":
-        target_pct = max(10, min(100, cur_pct - abs(int(step))))
+        target_pct = max(10, min(100, cur_pct - delta))
+        br_arg = f"{delta}%-" if relative_only else f"{target_pct}%"
     else:
         target_pct = max(10, min(100, int(pct if pct is not None else cur_pct)))
+        br_arg = f"{target_pct}%"
 
-    rc, out = run(["brightnessctl", "set", f"{target_pct}%"])
+    rc, out = run(["brightnessctl", "set", br_arg])
     if rc != 0:
         low_out = (out or "").lower()
         if "not found" in low_out or rc == 127:
@@ -292,13 +323,25 @@ def adjust_brightness(
             "message": msg,
         }
 
-    _write_quick_settings({"brightness_pct": target_pct}, base_dir)
+    post_pct = _probe_brightness(run)
+    if post_pct is not None and (relative_only or post_pct != live_pct):
+        reported_pct: int | None = post_pct
+    elif relative_only:
+        reported_pct = None
+    else:
+        reported_pct = target_pct
+
+    if reported_pct is not None:
+        _write_quick_settings({"brightness_pct": reported_pct}, base_dir)
+        msg = f"Screen brightness is now {reported_pct}%."
+    else:
+        msg = "Turned screen brightness up." if action == "up" else "Turned screen brightness down."
     return {
         "ok": True,
         "mutated": True,
-        "brightness_pct": target_pct,
+        "brightness_pct": reported_pct if reported_pct is not None else cur_pct,
         "previous": {"brightness_pct": cur_pct},
-        "message": f"Screen brightness is now {target_pct}%.",
+        "message": msg,
     }
 
 
@@ -393,16 +436,20 @@ def take_screenshot(
 
 
 def lock_screen(*, runner: CommandRunner | None = None) -> dict[str, Any]:
-    """Lock the active desktop session via loginctl without sudo."""
+    """Lock the active desktop session (swaylock on Wayland/labwc, loginctl fallback) without sudo."""
     run = get_command_runner(runner)
+    if os.environ.get("WAYLAND_DISPLAY"):
+        rc_sw, _ = run(["swaylock", "-f", "-c", "0e1420"])
+        if rc_sw == 0:
+            return {"ok": True, "mutated": True, "tool": "swaylock", "message": "Locked your screen."}
     rc, out = run(["loginctl", "lock-session"])
     if rc != 0:
         if rc == 127 or "not found" in (out or "").lower():
-            msg = "I couldn't lock the screen because loginctl isn't available on this PC."
+            msg = "I couldn't lock the screen because no screen locker (swaylock or loginctl) is available on this PC."
         else:
             msg = f"I couldn't lock the screen ({out or 'no active desktop session responded'})."
         return {"ok": False, "mutated": False, "error": out or "lock_unavailable", "message": msg}
-    return {"ok": True, "mutated": True, "message": "Locked your screen."}
+    return {"ok": True, "mutated": True, "tool": "loginctl", "message": "Locked your screen."}
 
 
 def execute_power_action(
