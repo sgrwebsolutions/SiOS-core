@@ -247,6 +247,31 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u84_t2 = u84_flow.accept_offer() if u84_t1 else None\n"
         "    u84_flow.decline_offer(snooze_s=1800.0)\n"
         "    u84_cd_dec = u84_det.observe(StruggleEvent('app_launch_failed', 'Other.exe', 'failed'))\n"
+        "    from sios.first_boot import FirstBootFlow, voice_preview_text\n"
+        "    from sios.voice import load_voice_settings\n"
+        "    u85_vcfg = load_voice_settings()\n"
+        "    u85_pm = voice_preview_text('male')\n"
+        "    u85_pf = voice_preview_text('female')\n"
+        "    u85_fb = FirstBootFlow()\n"
+        "    from sios.ants import settings as u86_ants_cfg\n"
+        "    from sios.power.config import load_power_settings as u86_load_power\n"
+        "    from sios.core.chat_router import route_chat_message\n"
+        "    u86_ants_lvl = u86_ants_cfg.get_level()\n"
+        "    u86_ants_proof = route_chat_message('what did Ants send?', base_dir=nc_home)\n"
+        "    u86_si_stat = route_chat_message('show self-improvement status', base_dir=nc_home)\n"
+        "    u86_bp = u86_load_power()\n"
+        "    u87_off = route_chat_message('what did I miss while offline?', base_dir=nc_home)\n"
+        "    u87_rec = route_chat_message('show my weekly privacy receipt', base_dir=nc_home)\n"
+        "    u87_exp = route_chat_message('export my weekly privacy receipt', base_dir=nc_home)\n"
+        "    u87_exp_path = Path(str((u87_exp.data or {}).get('exported_path', '')))\n"
+        "    u87_exp_ok = u87_exp_path.is_file() and '# SiOS Weekly Privacy Receipt' in u87_exp_path.read_text(encoding='utf-8')\n"
+        "    from sios.ui.app import _BreathAppMixin\n"
+        "    class _W: pass\n"
+        "    u88_m = _BreathAppMixin()\n"
+        "    _w1024 = _W(); _w1024.get_height = lambda: 768; u88_m.win = _w1024\n"
+        "    u88_h768 = u88_m._compute_settings_max_height()\n"
+        "    _w600 = _W(); _w600.get_height = lambda: 600; u88_m.win = _w600\n"
+        "    u88_h600 = u88_m._compute_settings_max_height()\n"
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -333,6 +358,10 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u82_opener_safety_ok': (not bool(u82_zip.ok)) and (not bool(u82_sec.ok)) and (not bool(u82_url_ok)),\n"
         "    'u83_memory_and_llm_ok': bool(u83_rem.get('ok')) and bool(u83_fgt.get('ok')) and bool(getattr(u83_prof, 'tier_label', '')) and int(getattr(u83_prof, 'num_ctx', 0)) > 0,\n"
         "    'u84_helper_flow_ok': (not u84_sec_dec.should_offer) and (u84_sec_dec.reason == 'suppressed:secret_path') and (not u84_qh_dec.should_offer) and (u84_qh_dec.reason == 'suppressed:quiet_hours') and bool(u84_ok_dec.should_offer) and (u84_t1 is not None and u84_t1.state == HelpFlowState.OFFERED) and (u84_t2 is not None and u84_t2.state == HelpFlowState.CONFIRMING) and (not u84_cd_dec.should_offer),\n"
+        "    'u85_welcome_voice_ok': bool(u85_pm) and bool(u85_pf) and (u85_vcfg.gender in {'male', 'female'}) and (getattr(u85_fb, 'ants_level', 'off') == 'off'),\n"
+        "    'u86_si_ants_borrow_ok': (u86_ants_lvl == 'off') and bool(u86_ants_proof.handled) and bool(u86_si_stat.handled) and (not bool(u86_bp.borrow_enabled)),\n"
+        "    'u87_signature_features_ok': bool(u87_off.handled) and bool(u87_rec.handled) and bool(u87_exp.handled) and bool(u87_exp_ok),\n"
+        "    'u88_settings_scroll_ok': (220 <= u88_h768 <= 480) and (220 <= u88_h600 <= 390) and (u88_h600 < u88_h768),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -667,6 +696,13 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("native_chat_resume_ok")),
             bool(feat.get("native_chat_app_goal_ok")),
             bool(feat.get("native_chat_mode_ok")),
+            bool(feat.get("u82_opener_safety_ok")),
+            bool(feat.get("u83_memory_and_llm_ok")),
+            bool(feat.get("u84_helper_flow_ok")),
+            bool(feat.get("u85_welcome_voice_ok")),
+            bool(feat.get("u86_si_ants_borrow_ok")),
+            bool(feat.get("u87_signature_features_ok")),
+            bool(feat.get("u88_settings_scroll_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)

@@ -271,6 +271,35 @@ scrolledwindow.sios-reply-scroll {
   border: none;
 }
 
+.sios-settings-drawer {
+  padding: 16px 18px;
+}
+
+scrolledwindow.sios-settings-scroll {
+  background: transparent;
+  border: none;
+}
+
+scrolledwindow.sios-settings-scroll > viewport {
+  background: transparent;
+}
+
+scrolledwindow.sios-settings-scroll scrollbar slider {
+  background: rgba(110, 118, 152, 0.36);
+  border-radius: 99px;
+  min-width: 6px;
+  min-height: 28px;
+}
+
+scrolledwindow.sios-settings-scroll scrollbar slider:hover {
+  background: rgba(90, 98, 134, 0.56);
+}
+
+.sios-settings-body {
+  padding-right: 8px;
+  padding-bottom: 4px;
+}
+
 .sios-working-hint {
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.94);
@@ -436,6 +465,7 @@ class _BreathAppMixin:
         self.reply_lbl: Gtk.Label | None = None
         self.reply_container: Gtk.Box | None = None
         self.reply_scroll: Gtk.ScrolledWindow | None = None
+        self.settings_scroll: Gtk.ScrolledWindow | None = None
         self.confirm_row: Gtk.Box | None = None
         self.open_tab_btn: Gtk.Button | None = None
         self._suggested_tab: str = ""
@@ -516,6 +546,7 @@ class _BreathAppMixin:
         self.settings_box = self._build_settings_drawer()
         self.settings_box.set_halign(self._Gtk.Align.END)
         self.settings_box.set_valign(self._Gtk.Align.END)
+        self.settings_box.set_margin_top(76)
         self.settings_box.set_margin_end(28)
         self.settings_box.set_margin_bottom(78)
         self.settings_box.set_visible(False)
@@ -1557,6 +1588,7 @@ class _BreathAppMixin:
                 "button.sios-mode-seg-active { background: rgba(64, 76, 112, 0.95); color: #ffffff; border-color: rgba(160, 180, 230, 0.45); }"
                 ".sios-reply-label, .sios-reply-text, .sios-helper-title, .sios-tile-label, .sios-hybrid-tile-lbl, .sios-ready-title, .sios-greeting, .sios-caption, label { color: #eef2ff; }"
                 ".sios-pill-btn, .sios-subtle-pill, .sios-working-hint { background: rgba(44, 52, 76, 0.88); color: #eef2ff; border-color: rgba(160, 180, 230, 0.32); }"
+                "scrolledwindow.sios-settings-scroll scrollbar slider { background: rgba(180, 196, 240, 0.38); }"
             )
         if warm_screen:
             if dark_mode:
@@ -1564,12 +1596,14 @@ class _BreathAppMixin:
                     ".sios-window { background: linear-gradient(155deg, #1f1914 0%, #2b2118 55%, #231b14 100%); }"
                     ".sios-glass-bar, .sios-manual-topbar, .sios-mode-pill, .sios-hybrid-panel, .sios-hybrid-dock, button.sios-tile, button.sios-hybrid-tile { background: rgba(44, 34, 26, 0.90); border-color: rgba(245, 194, 128, 0.32); }"
                     ".sios-reply-card, .sios-reply-box, .sios-manual-reply, .sios-helper-pill, .sios-helper-card, .sios-quick-drawer { background: rgba(42, 32, 24, 0.95); border-color: rgba(245, 194, 128, 0.35); }"
+                    "scrolledwindow.sios-settings-scroll scrollbar slider { background: rgba(245, 194, 128, 0.45); }"
                 )
             else:
                 parts.append(
                     ".sios-window { background: linear-gradient(155deg, #fdf5e6 0%, #f8ebd4 55%, #f5e5c8 100%); }"
                     ".sios-glass-bar, .sios-manual-topbar, .sios-mode-pill, .sios-hybrid-panel, .sios-hybrid-dock, button.sios-tile, button.sios-hybrid-tile { background: rgba(255, 249, 238, 0.88); border-color: rgba(206, 152, 82, 0.30); }"
                     ".sios-reply-card, .sios-reply-box, .sios-manual-reply, .sios-helper-pill, .sios-helper-card, .sios-quick-drawer { background: rgba(255, 248, 234, 0.95); border-color: rgba(206, 152, 82, 0.35); }"
+                    "scrolledwindow.sios-settings-scroll scrollbar slider { background: rgba(188, 134, 68, 0.45); }"
                 )
         if high_contrast:
             parts.append(
@@ -1580,6 +1614,8 @@ class _BreathAppMixin:
                 ".sios-reply-label, .sios-reply-text, .sios-helper-title, .sios-tile-label, .sios-hybrid-tile-lbl, .sios-ready-title, .sios-greeting, .sios-caption, label { color: #ffffff; }"
                 ".sios-pill-btn, .sios-subtle-pill, .sios-pill-btn-accent, .sios-working-hint, button.sios-mode-seg, button.sios-mode-seg-active { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
                 "entry.sios-entry, .sios-prompt-entry, .sios-manual-search { background: #000000; color: #ffffff; border: 2px solid #ffffff; }"
+                "scrolledwindow.sios-settings-scroll scrollbar { background: #000000; border-left: 1px solid #ffffff; }"
+                "scrolledwindow.sios-settings-scroll scrollbar slider { background: #ffffff; }"
             )
         return "\n".join(parts)
 
@@ -2399,14 +2435,51 @@ class _BreathAppMixin:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _compute_settings_max_height(self) -> int:
+        win = getattr(self, "win", None)
+        win_h = 0
+        if win is not None:
+            try:
+                win_h = int(win.get_height() or 0)
+            except Exception:
+                win_h = 0
+            if win_h <= 0 and hasattr(win, "get_default_size"):
+                try:
+                    _, dh = win.get_default_size()
+                    win_h = int(dh or 0)
+                except Exception:
+                    win_h = 0
+        if win_h <= 0:
+            return 440
+        return max(220, min(480, win_h - 230))
+
     def _build_settings_drawer(self) -> Gtk.Box:
         card = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
         card.add_css_class("sios-helper-card")
+        card.add_css_class("sios-settings-drawer")
 
+        hdr_row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
         hdr = self._Gtk.Label(label="SiOS Settings")
         hdr.add_css_class("sios-helper-title")
         hdr.set_halign(self._Gtk.Align.START)
-        card.append(hdr)
+        hdr.set_hexpand(True)
+        hdr_row.append(hdr)
+        close_btn = self._Gtk.Button(label="Close")
+        close_btn.add_css_class("sios-pill-btn")
+        close_btn.set_tooltip_text("Close settings")
+        close_btn.connect("clicked", lambda _b: self.settings_box.set_visible(False) if self.settings_box is not None else None)
+        hdr_row.append(close_btn)
+        card.append(hdr_row)
+
+        scroll = self._Gtk.ScrolledWindow()
+        scroll.add_css_class("sios-settings-scroll")
+        scroll.set_policy(self._Gtk.PolicyType.NEVER, self._Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_propagate_natural_width(True)
+        scroll.set_vexpand(True)
+        scroll.set_max_content_height(self._compute_settings_max_height())
+        body = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
+        body.add_css_class("sios-settings-body")
 
         # Voice style toggle (plain human labels)
         row1 = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -2425,10 +2498,10 @@ class _BreathAppMixin:
         female_b.connect("clicked", lambda _b: _set_gender("female"))
         row1.append(male_b)
         row1.append(female_b)
-        card.append(row1)
+        body.append(row1)
 
         # Comfort settings (unified with human_settings & Quick Settings)
-        self._append_comfort_settings_rows(card)
+        self._append_comfort_settings_rows(body)
 
         # Voice on/off + Helper on/off
         row2 = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -2479,7 +2552,7 @@ class _BreathAppMixin:
         w_row.append(w_btn)
         w_priv = self._Gtk.Label(label="100% local · 0 bytes sent · audio never saved")
         w_row.append(w_priv)
-        card.append(w_row)
+        body.append(w_row)
 
         # Saved Goal Engine preferences (user can change anytime)
         from sios.goals.preferences import PREFERENCE_OPTIONS, get_preference, set_preference
@@ -2500,8 +2573,8 @@ class _BreathAppMixin:
 
             pbtn.connect("clicked", _cycle_pref)
             prow.append(pbtn)
-            card.append(prow)
-        card.append(row2)
+            body.append(prow)
+        body.append(row2)
 
         # Local AI assistant (plain human labels)
         try:
@@ -2547,22 +2620,25 @@ class _BreathAppMixin:
 
                 rb_btn.connect("clicked", _do_rb)
                 brow.append(rb_btn)
-            card.append(brow)
+            body.append(brow)
         except Exception:
             pass
 
         # Ants community sharing (explicit informed confirmation before enabling; Off is 1 click)
-        self._append_ants_settings_section(card)
+        self._append_ants_settings_section(body)
 
         # Borrow Power (explicit informed confirmation before enabling; Off is 1 click)
-        self._append_borrow_power_settings_section(card)
+        self._append_borrow_power_settings_section(body)
 
         # Self-Improvement Loop controls (Active/Paused toggle, Ask first, History, Undo last)
-        self._append_self_improve_settings_section(card)
+        self._append_self_improve_settings_section(body)
 
         # Weekly Privacy Receipt (live verified summary + save Markdown copy)
-        self._append_privacy_receipt_settings_section(card)
+        self._append_privacy_receipt_settings_section(body)
 
+        scroll.set_child(body)
+        card.append(scroll)
+        self.settings_scroll = scroll
         return card
 
     def _append_comfort_settings_rows(self, card: Gtk.Box) -> None:
@@ -2888,6 +2964,7 @@ class _BreathAppMixin:
         new_box = self._build_settings_drawer()
         new_box.set_halign(self._Gtk.Align.END)
         new_box.set_valign(self._Gtk.Align.END)
+        new_box.set_margin_top(76)
         new_box.set_margin_end(28)
         new_box.set_margin_bottom(78)
         new_box.set_visible(was_visible)

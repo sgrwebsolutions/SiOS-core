@@ -98,7 +98,7 @@
     "src/sios/self_improve/propose.py": "b0c5c5ad240f35cc10a637dd6d6743ceff5ec62b9f86186054940a70bfe60363",
     "src/sios/self_improve/sandbox_test.py": "64d04338ad0c81ed69d07dec86eb27a8b4dc1017dc2353a3656ada72a1879ef3",
     "src/sios/ui/__init__.py": "06527e96a3377c3ca735ab9fb56addf7a8eadb43c75ea186bc6aa60ae0f9de3d",
-    "src/sios/ui/app.py": "287af562194f622cb40b5508f2d5b3aa94b821778401b99927c0feb88cb1c5e7",
+    "src/sios/ui/app.py": "88bc8ff0a9f6a5ad9ee55710f7dbddc93c4d94e6deeadfab2b21046cf2175cac",
     "src/sios/ui/app_concierge_api.py": "4f9f2b468d9380f3649e567c8eeab354afddbc2de1107f1fca93901addf3496d",
     "src/sios/ui/approval_dialog.py": "65ce42285d75e41e6a70bb1ad0b2ec1b33d9040f346a274232ee5317732cab0a",
     "src/sios/ui/archive_calc_api.py": "d4598cc359ff4cf68d257fbd921fb534160068e5a8cb11c4b6784fb1f59d64e7",
