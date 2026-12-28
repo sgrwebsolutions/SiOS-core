@@ -3677,21 +3677,78 @@
   const cleanupUndoBtn = $("cc-cleanup-undo-btn");
   if (cleanupUndoBtn) cleanupUndoBtn.addEventListener("click", runCleanupUndo);
 
-  // Keyboard shortcuts: Ctrl+K / Cmd+K toggles Ask Anything Command Palette (ADR 0126); Esc closes cleanly
+  // Keyboard-first fluid shortcuts (ADR 0126 + ADR 0141):
+  // / focuses central Breath input, Ctrl+K/Cmd+K toggles Command Palette,
+  // Ctrl+Z/Cmd+Z (outside text inputs) opens Undo Last Change preview, Esc closes cleanly & restores focus.
+  let lastFocusBeforeOverlay = null;
+  const rememberOverlayFocus = () => {
+    const active = document.activeElement;
+    if (active && active !== document.body && typeof active.focus === "function") {
+      lastFocusBeforeOverlay = active;
+    }
+  };
+  const restoreOverlayFocus = (fallbackEl) => {
+    const target = (lastFocusBeforeOverlay && lastFocusBeforeOverlay.isConnected)
+      ? lastFocusBeforeOverlay
+      : fallbackEl;
+    lastFocusBeforeOverlay = null;
+    if (target && typeof target.focus === "function") {
+      try { target.focus(); } catch (_err) { /* ignore */ }
+    }
+  };
+  const isEditableTarget = (target) => {
+    if (!target || typeof target !== "object") return false;
+    const tag = String(target.tagName || "").toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (target.isContentEditable) return true;
+    if (typeof target.closest === "function" && target.closest('[contenteditable=""], [contenteditable="true"]')) {
+      return true;
+    }
+    return false;
+  };
   document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    const keyLower = String(e.key || "").toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && keyLower === "k") {
       e.preventDefault();
       if (paletteOpen) {
         closePalette();
       } else {
+        rememberOverlayFocus();
         openPalette();
         if (!isOpen) setOpen(true);
+      }
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && keyLower === "z" && !isEditableTarget(e.target)) {
+      e.preventDefault();
+      if (undoLastModal && !undoLastModal.hidden) {
+        closeUndoLastModal();
+      } else {
+        rememberOverlayFocus();
+        openUndoLastPreview();
+      }
+      return;
+    }
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditableTarget(e.target)) {
+      const stage = $("breath-stage");
+      const hybridInput = $("hybrid-chat-input");
+      const chatInput = $("chat-input");
+      const targetInput = (stage && stage.classList.contains("hidden") && hybridInput) ? hybridInput : chatInput;
+      if (targetInput && typeof targetInput.focus === "function") {
+        e.preventDefault();
+        targetInput.focus();
       }
       return;
     }
     if (e.key === "Escape" && activeConfirm) {
       e.preventDefault();
       cancelActiveConfirm();
+      restoreOverlayFocus($("chat-input"));
+      return;
+    }
+    if (e.key === "Escape" && undoLastModal && !undoLastModal.hidden) {
+      e.preventDefault();
+      closeUndoLastModal();
       return;
     }
     if (e.key === "Escape" && paletteOpen) {
@@ -3700,7 +3757,9 @@
       return;
     }
     if (e.key === "Escape" && isOpen) {
+      e.preventDefault();
       setOpen(false);
+      restoreOverlayFocus($("btn-control-center"));
     }
   });
 
@@ -9646,6 +9705,7 @@
     paletteOpen = false;
     paletteOverlay.hidden = true;
     if (paletteOpenBtn) paletteOpenBtn.setAttribute("aria-expanded", "false");
+    restoreOverlayFocus(paletteOpenBtn || $("chat-input"));
   }
 
   if (paletteOpenBtn) {
@@ -10462,7 +10522,14 @@
   function applyComfortCssClasses(profile) {
     const root = document.documentElement;
     if (!root || !profile || typeof profile !== "object") return;
-    root.classList.toggle("sios-reduced-motion", Boolean(profile.reduced_motion));
+    const reduced = Boolean(profile.reduced_motion);
+    const isWeakStill = String(profile.active_preset || "") === "weak_pc_still";
+    root.classList.toggle("sios-reduced-motion", reduced || isWeakStill);
+    root.classList.toggle("weak-pc-still", isWeakStill);
+    if (document.body) {
+      document.body.classList.toggle("reduced-motion", reduced || isWeakStill);
+      document.body.classList.toggle("weak_pc_still", isWeakStill);
+    }
     root.classList.toggle("sios-high-contrast", Boolean(profile.high_contrast));
     const scale = String(profile.text_scale || "normal");
     root.classList.toggle("sios-text-large", scale === "large");
@@ -10626,6 +10693,7 @@
     if (undoLastBackdrop) undoLastBackdrop.hidden = true;
     if (undoLastModal) undoLastModal.hidden = true;
     if (undoLastBtn) undoLastBtn.setAttribute("aria-expanded", "false");
+    restoreOverlayFocus(undoLastBtn || $("chat-input"));
   };
 
   const openUndoLastPreview = async () => {
@@ -10633,6 +10701,9 @@
     if (undoLastBackdrop) undoLastBackdrop.hidden = false;
     if (undoLastModal) undoLastModal.hidden = false;
     if (undoLastBtn) undoLastBtn.setAttribute("aria-expanded", "true");
+    if (undoLastCancelBtn && typeof undoLastCancelBtn.focus === "function") {
+      try { undoLastCancelBtn.focus(); } catch (_err) { /* ignore */ }
+    }
     const badgeEl = $("undo-last-source-badge");
     const whenEl = $("undo-last-when");
     const sumEl = $("undo-last-summary");

@@ -812,3 +812,48 @@ html.sios-text-large {
 html.sios-text-xlarge {
   font-size: 125%;
 }
+
+/* Breath Visual & Interaction Craft Pass (ADR 0141) */
+.cc-tab:focus-visible,
+.cc-btn:focus-visible,
+.cc-palette-item:focus-visible,
+.cc-input:focus-visible,
+.cc-select:focus-visible,
+.cc-close:focus-visible {
+  outline: 3px solid var(--accent, #5e6ad2);
+  outline-offset: 2px;
+}
+
+html.weak-pc-still *,
+html.weak-pc-still *::before,
+html.weak-pc-still *::after,
+body.weak_pc_still *,
+body.weak_pc_still *::before,
+body.weak_pc_still *::after,
+body.reduced-motion *,
+body.reduced-motion *::before,
+body.reduced-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 1120px) {
+  .cc-drawer {
+    max-width: 100vw;
+  }
+  .cc-confirm-modal,
+  .cc-palette-dialog {
+    max-width: calc(100vw - 24px);
+  }
+}

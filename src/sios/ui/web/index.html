@@ -35,8 +35,9 @@ html, body {
   color: var(--text-primary);
   background: linear-gradient(135deg, var(--bg-start) 0%, var(--bg-mid) 52%, var(--bg-end) 100%);
 }
-button:focus-visible, input:focus-visible, select:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible, .pill-btn:focus-visible, .starter-chip:focus-visible, .mode-pill-btn:focus-visible, .mini-btn:focus-visible {
   outline: 3px solid var(--accent); outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(94, 106, 210, 0.22);
 }
 .topbar {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -65,7 +66,26 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   filter: drop-shadow(0 14px 28px rgba(94, 106, 210, 0.22));
   animation: gentleBreath 5.2s ease-in-out infinite;
 }
-body.reduced-motion .glass-orb-img { animation: none; }
+body.reduced-motion .glass-orb-img,
+body.weak_pc_still .glass-orb-img,
+html.weak-pc-still .glass-orb-img,
+html.sios-reduced-motion .glass-orb-img,
+html[data-reduced-motion="true"] .glass-orb-img { animation: none !important; }
+body.weak_pc_still, html.weak-pc-still { --blur: 0px; }
+body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .glass-orb-img { animation: none !important; }
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 @keyframes gentleBreath {
   0%, 100% { transform: scale(1) translateY(0px); }
   50% { transform: scale(1.035) translateY(-4px); }
@@ -75,6 +95,37 @@ body.reduced-motion .glass-orb-img { animation: none; }
   background: var(--glass-bg); border: 1.5px solid var(--glass-border);
   backdrop-filter: blur(var(--blur)); border-radius: 26px; padding: 8px 10px 8px 18px;
   box-shadow: 0 12px 34px rgba(24, 26, 36, 0.09);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.glass-bar-form:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 14px 36px rgba(94, 106, 210, 0.16), 0 0 0 3px rgba(94, 106, 210, 0.14);
+}
+.breath-starter-chips {
+  width: 100%; max-width: 680px; display: flex; flex-wrap: wrap;
+  justify-content: center; align-items: center; gap: 8px;
+  margin-top: -2px;
+}
+.starter-chip {
+  background: var(--glass-bg); border: 1px solid var(--glass-border);
+  backdrop-filter: blur(var(--blur)); border-radius: 999px;
+  padding: 7px 14px; color: var(--text-primary); cursor: pointer;
+  font-size: 0.87em; font-weight: 500; line-height: 1.25;
+  box-shadow: 0 3px 12px rgba(24, 26, 36, 0.06);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.starter-chip:hover {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(94, 106, 210, 0.45);
+  transform: translateY(-1px);
+}
+.starter-chip:active { transform: translateY(0); }
+@media (max-width: 1120px) {
+  .topbar { padding: 8px 14px; gap: 8px; }
+  .pill-row { gap: 6px; max-width: 100%; }
+  .pill-btn { padding: 5px 10px; font-size: 0.84em; }
+  .breath-stage { padding: 6px 14px 24px; gap: 12px; max-width: 100%; }
+  .cards-grid { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
 }
 .glass-bar-input {
   flex: 1; min-width: 0; border: none; background: transparent; color: var(--text-primary);
@@ -207,7 +258,7 @@ body.reduced-motion .glass-orb-img { animation: none; }
     </div>
     <span id="mode-bridge-status" class="mode-bridge-status" aria-live="polite" hidden></span>
     <button type="button" id="btn-mode-toggle" class="pill-btn">Use PC manually</button>
-    <button type="button" id="btn-undo-last" class="pill-btn" aria-expanded="false" aria-controls="undo-last-modal" title="Preview and undo your most recent file or OS change">Undo last change</button>
+    <button type="button" id="btn-undo-last" class="pill-btn" aria-expanded="false" aria-controls="undo-last-modal" title="Preview and undo your most recent file or OS change (Ctrl+Z / Cmd+Z)">Undo last change</button>
     <button type="button" id="btn-command-palette" class="pill-btn" aria-expanded="false" aria-controls="cc-palette-overlay" title="Ask Anything Command Palette (Ctrl+K / Cmd+K)">Ask · ⌘K</button>
     <button type="button" id="btn-control-center" class="pill-btn" aria-expanded="false" aria-controls="control-center-drawer" title="Control Center (Ctrl+K / Cmd+K)">Control Center</button>
   </nav>
@@ -219,10 +270,16 @@ body.reduced-motion .glass-orb-img { animation: none; }
   </div>
 
   <form id="chat-form" class="glass-bar-form" role="search" aria-label="Ask SiOS">
-    <input id="chat-input" class="glass-bar-input" type="text" placeholder="What do you want to do today?" aria-label="What do you want to do today?" autocomplete="off">
+    <input id="chat-input" class="glass-bar-input" type="text" placeholder="What do you want to do today?" aria-label="What do you want to do today?" title="Ask SiOS anything (press / to focus)" autocomplete="off">
     <button id="chat-plan-btn" class="mini-btn" type="button" title="Preview as a step-by-step plan">Plan</button>
     <button id="chat-submit" class="glass-bar-submit" type="submit">Go</button>
   </form>
+
+  <div id="breath-starter-chips" class="breath-starter-chips" role="group" aria-label="Quick starter prompts">
+    <button type="button" class="starter-chip" data-starter-prompt="I deleted a file by accident, help me get it back">Get a deleted file back</button>
+    <button type="button" class="starter-chip" data-starter-prompt="Why is my laptop so slow lately?">Why is my PC slow?</button>
+    <button type="button" class="starter-chip" data-starter-prompt="How do I open a Windows .exe or app?">Open an app or .exe/.dmg</button>
+  </div>
 
   <div id="reply-banner" class="reply-banner" role="status" aria-live="polite"></div>
   <section id="plan-card-host" class="plan-card-host" aria-label="Task Plan Preview" hidden></section>
@@ -520,6 +577,15 @@ body.reduced-motion .glass-orb-img { animation: none; }
   });
   document.querySelectorAll("[data-prompt]").forEach((btn) => {
     btn.addEventListener("click", () => sendChat(btn.getAttribute("data-prompt") || ""));
+  });
+  document.querySelectorAll("#breath-starter-chips [data-starter-prompt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const promptText = btn.getAttribute("data-starter-prompt") || "";
+      if (!promptText) return;
+      const inp = $("chat-input");
+      if (inp) inp.value = promptText;
+      sendChat(promptText);
+    });
   });
   $("btn-mode-toggle").addEventListener("click", () => setMode(!$("manual-desktop").classList.contains("active")));
   $("btn-back-breath").addEventListener("click", () => setMode(false));
