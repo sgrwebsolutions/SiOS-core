@@ -22,9 +22,11 @@ MAX_PENDING_ENTRIES = 64
 ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
     {
         "continuity_resume",
+        "session_continuity_restore",
         "app_goal_install",
         "app_goal_open",
         "offline_catchup_execute",
+        "offline_catchup_clear",
         "old_os_migration_execute",
         "everyday_control_confirm",
         "model_lifecycle_swap",
@@ -702,6 +704,137 @@ def _execute_ai_u83_proposal(proposal: PendingProposal, base: Path) -> dict[str,
     return None
 
 
+
+def _execute_session_continuity_restore_proposal(
+    proposal: PendingProposal,
+    base: Path,
+    *,
+    confirm_fn: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """Restore a saved session_continuity moment after explicit yes, fail-closed on secrets/apps."""
+    from sios.core.session_continuity import apply_restore, preview_restore
+    from sios.security.guard import is_secret_path
+
+    mid = str(proposal.target_id or "").strip() or None
+    prev = preview_restore(moment_id=mid, sios_home=base)
+    if not isinstance(prev, dict) or not prev.get("ok"):
+        msg = strip_internal_ids(str((prev or {}).get("message") or "No saved session was found to restore."))
+        return {
+            "ok": False,
+            "intent": "session_continuity_restore",
+            "tab": "rewind",
+            "reply": msg,
+            "data": {"read_only": True, "mutated": False, **(prev if isinstance(prev, dict) else {})},
+        }
+    moment = prev.get("moment") if isinstance(prev.get("moment"), dict) else {}
+    label = str(moment.get("label") or proposal.meta.get("label") or "your last session")
+    apps = [str(a) for a in (moment.get("apps") or []) if str(a).strip()]
+    ws_path = str(moment.get("workspace") or "").strip()
+    for candidate in ([ws_path] if ws_path else []) + apps:
+        if candidate and is_secret_path(candidate)[0]:
+            return {
+                "ok": False,
+                "intent": "session_continuity_restore",
+                "tab": "rewind",
+                "reply": "Blocked restoring that session because it references a protected secret path.",
+                "data": {"read_only": True, "mutated": False, "blocked": True, "error": "secret_path_blocked"},
+            }
+    if apps or proposal.meta.get("requires_native_approval"):
+        approved, reason = _verify_native_approval(
+            f"Restore '{label}' and reopen its saved apps?",
+            action="session_continuity_restore",
+            target=label,
+            confirm_fn=confirm_fn,
+        )
+        if not approved:
+            return {
+                "ok": False,
+                "intent": "session_continuity_restore",
+                "tab": "rewind",
+                "reply": f"Nothing was restored because {reason}.",
+                "data": {"read_only": True, "mutated": False, "blocked": True, "reason": reason},
+            }
+    tok = str(prev.get("confirm_token") or "")
+    res = apply_restore(moment_id=str(moment.get("id") or mid or ""), confirm_token=tok, sios_home=base)
+    msg = strip_internal_ids(str(res.get("plain_summary") or res.get("message") or f"Restored '{label}'."))
+    return {
+        "ok": bool(res.get("ok")),
+        "intent": "session_continuity_restore",
+        "tab": "rewind",
+        "reply": msg,
+        "data": {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), **res},
+    }
+
+
+def _execute_offline_catchup_proposal(
+    proposal: PendingProposal,
+    base: Path,
+    *,
+    confirm_fn: Callable[[str], bool] | None = None,
+) -> dict[str, Any]:
+    """Run one queued offline catch-up item with fail-closed native approval for network/mutating kinds."""
+    from sios.core.offline_catchup_receipt import execute_catchup_item
+
+    kind = str(proposal.meta.get("kind") or "").strip().lower()
+    title = str(proposal.meta.get("title") or proposal.summary or "your queued item")
+    needs_native = bool(proposal.meta.get("requires_native_approval")) or kind in {
+        "app_install",
+        "model_upgrade",
+        "backup_sync",
+        "update_check",
+    }
+    if needs_native:
+        approved, reason = _verify_native_approval(
+            f"Run queued offline catch-up item '{title}'?",
+            action="offline_catchup_execute",
+            target=title,
+            confirm_fn=confirm_fn,
+        )
+        if not approved:
+            return {
+                "ok": False,
+                "intent": "offline_catchup_execute",
+                "tab": "backup",
+                "reply": f"Kept '{title}' in your offline queue because {reason}.",
+                "data": {"read_only": True, "mutated": False, "blocked": True, "reason": reason},
+            }
+    online_override = proposal.meta.get("online_override")
+    res = execute_catchup_item(
+        proposal.target_id,
+        confirm=True,
+        online_override=online_override if isinstance(online_override, bool) else None,
+        sios_home=base,
+    )
+    msg = strip_internal_ids(str(res.get("message") or "Ran your queued catch-up item."))
+    return {
+        "ok": bool(res.get("ok")),
+        "intent": "offline_catchup_execute",
+        "tab": "backup",
+        "reply": msg,
+        "data": {"read_only": not bool(res.get("executed")), "mutated": bool(res.get("executed")), **res},
+    }
+
+
+def _execute_offline_catchup_clear_proposal(base: Path) -> dict[str, Any]:
+    """Clear the offline catch-up queue after explicit confirmation."""
+    from sios.core.offline_catchup_receipt import clear_catchup_queue
+
+    res = clear_catchup_queue(sios_home=base)
+    cleared = int(res.get("cleared_count", 0) or 0)
+    if cleared == 0:
+        reply = "Your offline catch-up queue was already empty. Nothing was changed."
+    else:
+        noun = "item" if cleared == 1 else "items"
+        reply = f"Cleared {cleared} queued offline {noun}. You can undo this anytime in Rewind Hub."
+    return {
+        "ok": bool(res.get("ok")),
+        "intent": "offline_catchup_clear",
+        "tab": "backup",
+        "reply": reply,
+        "data": {"read_only": cleared == 0, "mutated": cleared > 0, **res},
+    }
+
+
 def execute_pending_proposal(
     proposal: PendingProposal,
     base_dir: Path | str,
@@ -732,6 +865,9 @@ def execute_pending_proposal(
             "reply": msg,
             "data": {"read_only": not bool(res.get("executed")), "mutated": bool(res.get("executed")), **res},
         }
+
+    if action == "session_continuity_restore":
+        return _execute_session_continuity_restore_proposal(proposal, base, confirm_fn=confirm_fn)
 
     if action == "app_goal_install":
         from sios.core.app_goal_concierge import execute_app_goal, plan_app_goal
@@ -797,17 +933,10 @@ def execute_pending_proposal(
         }
 
     if action == "offline_catchup_execute":
-        from sios.core.offline_catchup_receipt import execute_catchup_item
+        return _execute_offline_catchup_proposal(proposal, base, confirm_fn=confirm_fn)
 
-        res = execute_catchup_item(proposal.target_id, confirm=True, sios_home=base)
-        msg = strip_internal_ids(str(res.get("message") or "Ran your queued catch-up item."))
-        return {
-            "ok": bool(res.get("ok")),
-            "intent": "offline_catchup_execute",
-            "tab": "backup",
-            "reply": msg,
-            "data": {"read_only": False, "mutated": bool(res.get("executed")), **res},
-        }
+    if action == "offline_catchup_clear":
+        return _execute_offline_catchup_clear_proposal(base)
 
     if action == "old_os_migration_execute":
         from sios.core.old_os_migration import execute_safe_import, plan_optional_import

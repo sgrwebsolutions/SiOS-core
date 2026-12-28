@@ -173,6 +173,21 @@ def _inspect_ants_status(base: Path) -> dict[str, Any]:
     else:
         ants_enabled = level != "off"
 
+    outbound_packets = 0
+    outbound_bytes = 0
+    ledger_clean = True
+    ledger_path = base / "hive" / "outgoing_ledger.jsonl"
+    if ledger_path.is_file():
+        try:
+            from sios.ants.ledger import PrivacyLedger
+
+            ver = PrivacyLedger(path=ledger_path).verify_chain()
+            outbound_packets = int(ver.get("entries", 0) or 0)
+            outbound_bytes = int(ver.get("total_bytes", 0) or 0)
+            ledger_clean = bool(ver.get("ok", True))
+        except Exception:
+            ledger_clean = False
+
     return {
         "enabled": ants_enabled,
         "status": "enabled" if ants_enabled else "disabled",
@@ -180,6 +195,9 @@ def _inspect_ants_status(base: Path) -> dict[str, Any]:
         "borrow_power_enabled": borrow_enabled,
         "lend_power_enabled": lend_enabled,
         "borrow_power_status": "enabled" if (borrow_enabled or lend_enabled) else "disabled",
+        "outbound_packets": outbound_packets,
+        "outbound_bytes": outbound_bytes,
+        "ledger_clean": ledger_clean,
     }
 
 

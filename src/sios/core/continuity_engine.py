@@ -1081,6 +1081,10 @@ def execute_resume_item(
 
     if target:
         blocked, why = _looks_like_secret_path(target)
+        if not blocked:
+            from sios.security.guard import is_secret_path
+
+            blocked, why = is_secret_path(target)
         if blocked:
             return {
                 "ok": False,
@@ -1122,13 +1126,19 @@ def execute_resume_item(
                 "strategy": str(getattr(res, "strategy", "") or ""),
             }
     elif kind == "workspace":
-        if restore_fn is None:
-            from sios.core.session_continuity import apply_restore
-
-            restore_fn = apply_restore
         meta = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
         moment_id = str(meta.get("moment_id") or "").strip() or None
-        ws_res = restore_fn(moment_id=moment_id, sios_home=base)
+        if restore_fn is None:
+            from sios.core.session_continuity import apply_restore, preview_restore
+
+            prev = preview_restore(moment_id=moment_id, sios_home=base)
+            tok = str(prev.get("confirm_token") or "") if isinstance(prev, dict) and prev.get("ok") else ""
+            if tok:
+                ws_res = apply_restore(moment_id=moment_id, confirm_token=tok, sios_home=base)
+            else:
+                ws_res = prev if isinstance(prev, dict) else {"ok": False, "message": "No saved workspace moment found."}
+        else:
+            ws_res = restore_fn(moment_id=moment_id, sios_home=base)
         if isinstance(ws_res, dict) and ws_res.get("ok"):
             ok = True
             reply = str(ws_res.get("plain_summary") or ws_res.get("message") or f"Restored workspace '{title}'.")

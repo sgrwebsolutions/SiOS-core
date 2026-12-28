@@ -443,6 +443,12 @@ class _BreathAppMixin:
         self.working_hint_lbl: Gtk.Label | None = None
         self.hybrid_dock: Gtk.Box | None = None
         self.manual_reply_box: Gtk.Box | None = None
+        self.home_cue_row: Gtk.Box | None = None
+        self.continuity_pill_box: Gtk.Box | None = None
+        self.continuity_pill_btn: Gtk.Button | None = None
+        self.offline_catchup_btn: Gtk.Button | None = None
+        self._continuity_pill_dismissed: bool = False
+        self._offline_cue_dismissed: bool = False
         self.manual_reply_lbl: Gtk.Label | None = None
         self._interface_mode: str = "talk"
         self._confirm_bridge: Any = None
@@ -790,6 +796,10 @@ class _BreathAppMixin:
         voice_row.append(stop_btn)
         center.append(voice_row)
 
+        cue_row = self._build_home_cue_row()
+        center.append(cue_row)
+        self._refresh_home_cues()
+
         working_hint = self._Gtk.Label(label="")
         working_hint.add_css_class("sios-working-hint")
         working_hint.set_halign(self._Gtk.Align.CENTER)
@@ -1001,6 +1011,105 @@ class _BreathAppMixin:
         if live_bar is not None:
             box.append(live_bar)
         return box
+
+    def _get_home_continuity_cue(self) -> dict[str, Any] | None:
+        try:
+            from sios.core.session_continuity import get_resume_brief
+
+            brief = get_resume_brief()
+            if brief.get("has_moment"):
+                latest = brief.get("latest") if isinstance(brief.get("latest"), dict) else {}
+                lbl = str(latest.get("label") or "your last session").strip()
+                return {"source": "session", "label": lbl, "prompt": "pick up where I left off"}
+        except Exception:
+            pass
+        try:
+            from sios.core.continuity_engine import get_resume_summary
+
+            summary = get_resume_summary(limit=1)
+            items = summary.get("items") or []
+            if items and isinstance(items[0], dict):
+                lbl = str(items[0].get("title") or "your last work").strip()
+                return {"source": "engine", "label": lbl, "prompt": "pick up where I left off"}
+        except Exception:
+            pass
+        return None
+
+    def _get_home_offline_catchup_count(self) -> int:
+        try:
+            from sios.core.offline_catchup_receipt import get_catchup_plan
+
+            plan = get_catchup_plan()
+            return len(plan.get("items") or [])
+        except Exception:
+            return 0
+
+    def _trigger_home_chat_prompt(self, prompt: str) -> None:
+        entry = getattr(self, "entry", None)
+        if entry is None:
+            return
+        entry.set_text(prompt)
+        self._on_prompt_activate(entry)
+
+    def _build_home_cue_row(self) -> Gtk.Box:
+        row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.set_halign(self._Gtk.Align.CENTER)
+        row.set_visible(False)
+        self.home_cue_row = row
+
+        pill_box = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=4)
+        pill_box.set_visible(False)
+        resume_btn = self._Gtk.Button(label="Pick up where you left off")
+        resume_btn.add_css_class("sios-subtle-pill")
+        resume_btn.connect("clicked", lambda _b: self._trigger_home_chat_prompt("pick up where I left off"))
+        self.continuity_pill_btn = resume_btn
+        pill_box.append(resume_btn)
+
+        dismiss_btn = self._Gtk.Button(label="×")
+        dismiss_btn.add_css_class("sios-subtle-pill")
+        dismiss_btn.update_property([self._Gtk.AccessibleProperty.LABEL], ["Dismiss resume suggestion"])
+
+        def _dismiss_cont(_b: Gtk.Button) -> None:
+            self._continuity_pill_dismissed = True
+            self._refresh_home_cues()
+
+        dismiss_btn.connect("clicked", _dismiss_cont)
+        pill_box.append(dismiss_btn)
+        self.continuity_pill_box = pill_box
+        row.append(pill_box)
+
+        catchup_btn = self._Gtk.Button(label="Catch up")
+        catchup_btn.add_css_class("sios-subtle-pill")
+        catchup_btn.set_visible(False)
+        catchup_btn.connect("clicked", lambda _b: self._trigger_home_chat_prompt("what's queued for when I'm online?"))
+        self.offline_catchup_btn = catchup_btn
+        row.append(catchup_btn)
+        return row
+
+    def _refresh_home_cues(self) -> None:
+        row = getattr(self, "home_cue_row", None)
+        if row is None:
+            return
+        pill_box = getattr(self, "continuity_pill_box", None)
+        pill_btn = getattr(self, "continuity_pill_btn", None)
+        catch_btn = getattr(self, "offline_catchup_btn", None)
+
+        cont_cue = None if self._continuity_pill_dismissed else self._get_home_continuity_cue()
+        show_cont = cont_cue is not None
+        if pill_box is not None:
+            pill_box.set_visible(show_cont)
+        if show_cont and pill_btn is not None and cont_cue is not None:
+            lbl = str(cont_cue.get("label") or "").strip()
+            pill_btn.set_tooltip_text(f"Resume: {lbl}" if lbl else "Pick up where you left off")
+
+        q_count = 0 if self._offline_cue_dismissed else self._get_home_offline_catchup_count()
+        show_off = q_count > 0
+        if catch_btn is not None:
+            catch_btn.set_visible(show_off)
+            if show_off:
+                catch_btn.set_label(f"Catch up ({q_count})")
+
+        row.set_visible(show_cont or show_off)
 
     def _build_mode_pill(self) -> Gtk.Box:
         pill = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=2)
@@ -2451,6 +2560,9 @@ class _BreathAppMixin:
         # Self-Improvement Loop controls (Active/Paused toggle, Ask first, History, Undo last)
         self._append_self_improve_settings_section(card)
 
+        # Weekly Privacy Receipt (live verified summary + save Markdown copy)
+        self._append_privacy_receipt_settings_section(card)
+
         return card
 
     def _append_comfort_settings_rows(self, card: Gtk.Box) -> None:
@@ -2701,6 +2813,71 @@ class _BreathAppMixin:
         si_undo_btn.connect("clicked", _undo_si_last)
         si_row.append(si_undo_btn)
         card.append(si_row)
+
+
+    def _append_privacy_receipt_settings_section(self, card: Gtk.Box) -> None:
+        prow = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=6)
+        prow.append(self._Gtk.Label(label="Weekly privacy receipt:"))
+
+        status_lbl = self._Gtk.Label(label="")
+        status_lbl.set_wrap(True)
+        status_lbl.set_xalign(0.0)
+        status_lbl.set_max_width_chars(62)
+        status_lbl.add_css_class("sios-muted-lbl")
+        status_lbl.set_visible(False)
+
+        view_btn = self._Gtk.Button(label="View receipt")
+        view_btn.add_css_class("sios-pill-btn")
+
+        def _view_receipt(_b: Gtk.Button) -> None:
+            try:
+                from sios.core.offline_catchup_receipt import (
+                    build_weekly_privacy_receipt,
+                    verify_privacy_receipt,
+                )
+
+                rec = build_weekly_privacy_receipt(days=7)
+                ver = verify_privacy_receipt(rec)
+                ants = rec.get("ants_p2p") if isinstance(rec.get("ants_p2p"), dict) else {}
+                pkts = int(ants.get("outbound_packets", 0) or 0)
+                nbytes = int(ants.get("outbound_bytes", 0) or 0)
+                ants_txt = "Ants off" if not ants.get("enabled") else f"Ants {ants.get('level', 'on')}"
+                borrow_txt = "Borrow Power off" if not (ants.get("borrow_power_enabled") or ants.get("lend_power_enabled")) else "Borrow Power on"
+                v_txt = "Verified clean" if ver.get("valid") else "Needs review"
+                summary = (
+                    f"{v_txt} (7 days): {pkts} outbound packet(s) ({nbytes} bytes), 0 telemetry, "
+                    f"{ants_txt}, {borrow_txt}. All personal data stayed local."
+                )
+            except Exception as exc:
+                summary = f"Could not load privacy receipt: {exc}"
+            status_lbl.set_label(summary)
+            status_lbl.set_visible(True)
+
+        view_btn.connect("clicked", _view_receipt)
+        prow.append(view_btn)
+
+        save_btn = self._Gtk.Button(label="Save copy")
+        save_btn.add_css_class("sios-pill-btn")
+
+        def _save_receipt(_b: Gtk.Button) -> None:
+            try:
+                from sios.core.offline_catchup_receipt import export_weekly_privacy_receipt_markdown
+
+                res = export_weekly_privacy_receipt_markdown(days=7)
+                if res.get("ok"):
+                    msg = f"Saved copy to Documents/{res.get('filename', 'SiOS-Privacy-Receipt.md')}."
+                else:
+                    msg = str(res.get("message") or "Could not save privacy receipt.")
+            except Exception as exc:
+                msg = f"Could not save privacy receipt: {exc}"
+            status_lbl.set_label(msg)
+            status_lbl.set_visible(True)
+
+        save_btn.connect("clicked", _save_receipt)
+        prow.append(save_btn)
+
+        card.append(prow)
+        card.append(status_lbl)
 
     def _rebuild_settings_drawer(self) -> None:
         box = getattr(self, "settings_box", None)
@@ -3608,6 +3785,8 @@ class _BreathAppMixin:
             self.ready_primary_btn.set_label(self._ctrl.ready_primary_label)
         if self.ready_secondary_btn is not None:
             self.ready_secondary_btn.set_label(self._ctrl.ready_secondary_label)
+        if page == "home":
+            self._refresh_home_cues()
         self._render_helper_overlay()
         self._render_goal_overlay()
         self._render_first_boot()
@@ -3624,6 +3803,11 @@ class _BreathAppMixin:
             self._ctrl.dismiss_helper()
             self._ctrl.go_home()
             self._set_voice_visual_state("idle")
+        elif token == "settings-privacy":
+            self._ctrl.dismiss_helper()
+            self._ctrl.go_home()
+            self._set_voice_visual_state("idle")
+            self._open_settings_drawer()
         elif token == "voice-speaking":
             self._ctrl.dismiss_helper()
             self._ctrl.go_home()

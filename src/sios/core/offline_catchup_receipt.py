@@ -611,21 +611,23 @@ def undo_offline_catchup_action(
 
 
 def _inspect_ants_p2p(base: Path) -> dict[str, Any]:
-    hive_cfg = _read_json_safe(base / "hive" / "settings.json")
-    ants_cfg = _read_json_safe(base / "ants_settings.json")
-    cfg = _read_json_safe(base / "config.json")
+    from sios.core.privacy_receipt import _inspect_ants_status
 
+    cfg = _read_json_safe(base / "config.json")
     mode = str(cfg.get("mode") or "local").strip().lower()
     local_only_mode = mode == "local"
-    level = str(hive_cfg.get("level") or ants_cfg.get("level") or "off").strip().lower()
-    if level not in ("off", "receive", "full"):
-        level = "off"
-    enabled = (not local_only_mode) and (level != "off")
+    ants = _inspect_ants_status(base)
     return {
-        "enabled": enabled,
-        "status": "enabled" if enabled else "disabled",
+        "enabled": bool(ants["enabled"]),
+        "status": str(ants["status"]),
         "local_only_mode": local_only_mode,
-        "level": level if enabled else "off",
+        "level": str(ants["level"]),
+        "borrow_power_enabled": bool(ants.get("borrow_power_enabled", False)),
+        "lend_power_enabled": bool(ants.get("lend_power_enabled", False)),
+        "borrow_power_status": str(ants.get("borrow_power_status") or "disabled"),
+        "outbound_packets": int(ants.get("outbound_packets", 0) or 0),
+        "outbound_bytes": int(ants.get("outbound_bytes", 0) or 0),
+        "ledger_clean": bool(ants.get("ledger_clean", True)),
     }
 
 
@@ -862,6 +864,19 @@ def execute_catchup_item(
     kind = str(target_item.get("kind") or "custom")
     title = str(target_item.get("title") or "")
     target = str(target_item.get("target") or "").strip()
+    if target:
+        blocked, why = _contains_secret_path(target)
+        if not blocked:
+            from sios.security.guard import is_secret_path
+
+            blocked, why = is_secret_path(target)
+        if blocked:
+            return {
+                "ok": False,
+                "executed": False,
+                "error": "secret_path_blocked",
+                "message": f"Blocked catch-up item touching a secret path ({why}).",
+            }
     ex = executors or {}
     outcome: dict[str, Any] = {}
     ok = False
@@ -990,4 +1005,119 @@ def verify_privacy_receipt(receipt_dict: dict[str, Any]) -> dict[str, Any]:
             if valid
             else "Tamper detected or digest mismatch: canonical SHA-256 does not match."
         ),
+    }
+
+
+def _next_collision_safe_markdown_path(docs_dir: Path, date_str: str) -> Path:
+    stem = f"SiOS-Privacy-Receipt-{date_str}"
+    cand = docs_dir / f"{stem}.md"
+    if not cand.exists() and not cand.is_symlink():
+        return cand
+    for idx in range(2, 1000):
+        alt = docs_dir / f"{stem}-{idx}.md"
+        if not alt.exists() and not alt.is_symlink():
+            return alt
+    return docs_dir / f"{stem}-{secrets.token_hex(4)}.md"
+
+
+def format_weekly_privacy_receipt_markdown(
+    weekly: dict[str, Any],
+    verification: dict[str, Any],
+    live_receipt: dict[str, Any],
+) -> str:
+    """Format a clean, human-readable Markdown Weekly Privacy Receipt."""
+    ants = weekly.get("ants_p2p") if isinstance(weekly.get("ants_p2p"), dict) else {}
+    inv = weekly.get("local_inventory") if isinstance(weekly.get("local_inventory"), dict) else {}
+    guar = weekly.get("guarantees") if isinstance(weekly.get("guarantees"), dict) else {}
+    pkts = int(ants.get("outbound_packets", 0) or 0)
+    nbytes = int(ants.get("outbound_bytes", 0) or 0)
+    ants_on = bool(ants.get("enabled"))
+    borrow_on = bool(ants.get("borrow_power_enabled") or ants.get("lend_power_enabled"))
+    verified = bool(verification.get("valid")) and bool(ants.get("ledger_clean", True))
+    overall = str(live_receipt.get("overall_status") or "PASS")
+    status_line = "Verified clean" if (verified and overall == "PASS") else "Needs review"
+    local_only = "Yes — all personal data stays on this PC" if guar.get("zero_cloud_telemetry") else "Review recommended"
+    lines = [
+        f"# SiOS Weekly Privacy Receipt ({weekly.get('period_days', 7)} days)",
+        "",
+        f"- **Generated:** {weekly.get('generated_at', '')}",
+        f"- **Verification status:** {status_line}",
+        f"- **Outbound packets / bytes:** {pkts} packet(s), {nbytes} byte(s)",
+        f"- **Cloud telemetry sent:** {int(live_receipt.get('telemetry_bytes_sent', 0) or 0)} bytes",
+        f"- **Ants community sharing:** {'Enabled (' + str(ants.get('level', 'off')) + ')' if ants_on else 'Off'}",
+        f"- **Borrow Power:** {'Enabled' if borrow_on else 'Off'}",
+        f"- **Local-only data guarantee:** {local_only}",
+        f"- **Offline catch-up items waiting:** {int(inv.get('offline_catchup_queued', 0) or 0)}",
+        "",
+        "## Guarantees",
+        f"- Zero cloud telemetry: {'PASS' if guar.get('zero_cloud_telemetry') else 'WARN'}",
+        f"- Private state file permissions (0600): {'PASS' if guar.get('local_state_chmod_600') else 'WARN'}",
+        f"- Secret paths never indexed: {'PASS' if guar.get('secret_paths_never_indexed') else 'WARN'}",
+        f"- Manual approval required for network catch-up: {'PASS' if guar.get('manual_approval_required_for_network_catchup') else 'WARN'}",
+        "",
+        "## Verification Fingerprint",
+        f"- Weekly receipt SHA-256: `{weekly.get('digest_sha256', '')}`",
+        f"- Live proof SHA-256: `{live_receipt.get('receipt_sha256', '')}`",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def export_weekly_privacy_receipt_markdown(
+    *,
+    days: int = 7,
+    sios_home: Path | str | None = None,
+    home_dir: Path | str | None = None,
+) -> dict[str, Any]:
+    """Export a human-readable Markdown Weekly Privacy Receipt into ~/Documents."""
+    from sios.core.privacy_receipt import (
+        _is_within,
+        _resolve_documents_dir,
+        _resolve_home as _resolve_user_home,
+        generate_privacy_receipt,
+    )
+
+    base = _resolve_home(sios_home)
+    docs_dir, err = _resolve_documents_dir(home_dir)
+    if docs_dir is None:
+        return {"ok": False, "blocked": True, "error": "unsafe_documents_dir", "message": err}
+
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    home_root = _resolve_user_home(home_dir)
+    if docs_dir.is_symlink() or Path(os.path.realpath(str(docs_dir))) != home_root / "Documents":
+        return {
+            "ok": False,
+            "blocked": True,
+            "error": "unsafe_documents_dir",
+            "message": "Documents folder failed symlink safety verification.",
+        }
+
+    weekly = build_weekly_privacy_receipt(days=days, sios_home=base)
+    ver = verify_privacy_receipt(weekly)
+    live = generate_privacy_receipt(base_dir=base, home_dir=home_dir)
+    date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    dest = _next_collision_safe_markdown_path(docs_dir, date_str)
+    if not _is_within(Path(os.path.realpath(str(dest.parent))), home_root / "Documents"):
+        return {
+            "ok": False,
+            "blocked": True,
+            "error": "unsafe_export_path",
+            "message": "Export destination is outside your Documents folder.",
+        }
+
+    from sios.core.atomic import write_atomic_bytes
+
+    md = format_weekly_privacy_receipt_markdown(weekly, ver, live)
+    raw_bytes = md.encode("utf-8")
+    write_atomic_bytes(dest, raw_bytes, keep_backup=False, mode=0o600)
+    return {
+        "ok": True,
+        "exported_path": str(dest),
+        "filename": dest.name,
+        "bytes_written": len(raw_bytes),
+        "verified": bool(ver.get("valid")),
+        "weekly_receipt": weekly,
+        "verification": ver,
+        "privacy_receipt": live,
+        "message": f"Saved your weekly privacy receipt to {dest}.",
     }

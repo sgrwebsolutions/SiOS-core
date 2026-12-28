@@ -432,11 +432,20 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     proof = build_trust_proof(sios_home=base_dir)
     mode_label = "Local mode (offline)" if mode == "local" else f"{mode.title()} mode"
     ants_info = receipt.get("ants_p2p") if isinstance(receipt.get("ants_p2p"), dict) else {}
-    ants_on = bool(ants_info.get("enabled") or ants_info.get("borrow_power_enabled") or ants_info.get("lend_power_enabled"))
+    ants_on = bool(ants_info.get("enabled"))
+    borrow_on = bool(ants_info.get("borrow_power_enabled") or ants_info.get("lend_power_enabled"))
+    pkts = int(ants_info.get("outbound_packets", 0) or 0)
+    nbytes = int(ants_info.get("outbound_bytes", 0) or 0)
     ants_note = (
         "the Ants network turned off"
         if not ants_on
-        else f"Ants P2P {ants_info.get('status', 'enabled')} (Borrow Power: {ants_info.get('borrow_power_status', 'disabled')})"
+        else f"Ants sharing is on ({ants_info.get('level', 'enabled')})"
+    )
+    borrow_note = "Borrow Power is on" if borrow_on else "Borrow Power is off"
+    outbound_note = (
+        "0 outbound packets (0 bytes) sent"
+        if pkts == 0
+        else f"{_plural(pkts, 'outbound packet')} ({nbytes} bytes) logged"
     )
     warn_checks = [
         str(c.get("label") or c.get("id") or "a privacy check")
@@ -448,10 +457,10 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
         if plaintext == 0
         else f"Found {_plural(plaintext, 'unsealed legacy key')} you may want to review."
     )
-    if not warn_checks and not ants_on and plaintext == 0 and str(proof.get("overall_status") or "") == "verified":
+    if not warn_checks and not ants_on and not borrow_on and plaintext == 0 and str(proof.get("overall_status") or "") == "verified":
         reply = (
-            f"Your PC is running in {mode_label} with 0 bytes of telemetry sent and {ants_note}. "
-            f"{key_note} Everything stays on this machine."
+            f"Privacy check verified: your PC is in {mode_label} with {outbound_note}, 0 bytes of cloud telemetry, "
+            f"{ants_note}, and {borrow_note}. {key_note} All personal data stays local on this PC."
         )
     else:
         concerns: list[str] = []
@@ -460,16 +469,20 @@ def _route_privacy(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
         if plaintext > 0:
             concerns.append(f"{_plural(plaintext, 'unsealed legacy key')}")
         if ants_on:
-            concerns.append("Ants sharing is active")
+            concerns.append(ants_note)
+        if borrow_on:
+            concerns.append(borrow_note)
         if str(proof.get("overall_status") or "") != "verified":
             attn = [str(c.get("title") or "") for c in (proof.get("checks") or []) if isinstance(c, dict) and c.get("status") != "pass"]
             if attn:
                 concerns.append("trust review: " + ", ".join(attn))
         concern_txt = "; ".join(concerns) if concerns else "a check flagged for review"
         reply = (
-            f"Your PC is running in {mode_label} with {ants_note}. "
+            f"Your PC is in {mode_label} with {outbound_note}, {ants_note}, and {borrow_note}. "
             f"{key_note} Heads up — {concern_txt}."
         )
+    if re.search(r"\b(?:hash|sha256|digest|fingerprint)\b", low) and receipt.get("receipt_sha256"):
+        reply += f" Verification fingerprint: {receipt['receipt_sha256']}."
     data = {
         "mode": mode,
         "kernel_network": net,
@@ -710,7 +723,7 @@ def _route_resume(text: str, low: str, base_dir: Path) -> ChatRouteResult | None
                 return None
         reply = (
             "Pick up where you left off: no saved sessions yet. "
-            "Use 'Save current session' in the Rewind & Focus tab to record one. Nothing was changed."
+            "Say 'save where I am' anytime to record your spot. Nothing was changed."
         )
         return _result(reply, "resume_status", "rewind", data)
     counts = latest.get("counts") or {}
@@ -3172,6 +3185,25 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
             "backup",
             {"read_only": False, "mutated": bool(res.get("executed")), **res},
         )
+
+    if re.search(
+        r"\b(?:export|save)\s+(?:a\s+copy\s+of\s+)?(?:my\s+)?(?:weekly\s+)?privacy\s+receipt\b",
+        low,
+    ):
+        from sios.core.offline_catchup_receipt import export_weekly_privacy_receipt_markdown
+
+        res = export_weekly_privacy_receipt_markdown(days=7, sios_home=base_dir)
+        if res.get("ok"):
+            reply = f"Saved your weekly privacy receipt to {res['exported_path']}."
+        else:
+            reply = str(res.get("message") or "Could not save your weekly privacy receipt right now.")
+        return _result(
+            reply,
+            "privacy_receipt_export",
+            "privacy",
+            {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), **res},
+        )
+
     if re.search(r"\bweekly\s+privacy\s+receipt\b", low):
         from sios.core.offline_catchup_receipt import (
             build_weekly_privacy_receipt,
@@ -3182,28 +3214,41 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
         ver = verify_privacy_receipt(rec)
         inv = rec["local_inventory"]
         guar = rec.get("guarantees") if isinstance(rec.get("guarantees"), dict) else {}
-        ants_status = str(rec["ants_p2p"].get("status") or "disabled").lower()
-        ants_txt = "Ants sharing is off" if ants_status == "disabled" else f"Ants sharing is {ants_status}"
+        ants = rec.get("ants_p2p") if isinstance(rec.get("ants_p2p"), dict) else {}
+        ants_on = bool(ants.get("enabled"))
+        borrow_on = bool(ants.get("borrow_power_enabled") or ants.get("lend_power_enabled"))
+        pkts = int(ants.get("outbound_packets", 0) or 0)
+        nbytes = int(ants.get("outbound_bytes", 0) or 0)
+        ants_txt = "Ants sharing is off" if not ants_on else f"Ants sharing is on ({ants.get('level', 'enabled')})"
+        borrow_txt = "Borrow Power is off" if not borrow_on else "Borrow Power is on"
+        out_txt = "0 outbound packets (0 bytes)" if pkts == 0 else f"{_plural(pkts, 'outbound packet')} ({nbytes} bytes)"
         queued_n = int(inv.get("offline_catchup_queued") or 0)
         queued_txt = "no offline items waiting" if queued_n == 0 else f"{_plural(queued_n, 'offline item')} waiting"
         failed_guar = [k.replace("_", " ") for k, ok_g in guar.items() if not ok_g]
-        if ver.get("valid") and not failed_guar and ants_status == "disabled":
+        if ver.get("valid") and not failed_guar and not ants_on and not borrow_on and bool(ants.get("ledger_clean", True)):
             reply = (
-                f"Your privacy check for the last {rec['period_days']} days is clean and verified. "
-                f"Zero cloud telemetry was sent off this PC, {ants_txt}, and you have {queued_txt}."
+                f"Your weekly privacy receipt ({rec['period_days']} days) is verified clean: "
+                f"{out_txt} sent, zero cloud telemetry, {ants_txt}, {borrow_txt}, all personal data stayed local, "
+                f"and you have {queued_txt}."
             )
         else:
             issues_txt: list[str] = []
             if not ver.get("valid"):
-                issues_txt.append("the receipt signature did not verify")
+                issues_txt.append("the receipt verification failed")
+            if not bool(ants.get("ledger_clean", True)):
+                issues_txt.append("the outbound ledger needs review")
             if failed_guar:
                 issues_txt.append("needs attention: " + ", ".join(failed_guar))
-            if ants_status != "disabled":
+            if ants_on:
                 issues_txt.append(ants_txt)
+            if borrow_on:
+                issues_txt.append(borrow_txt)
             reply = (
-                f"Your privacy check for the last {rec['period_days']} days needs a quick look — "
+                f"Your weekly privacy receipt ({rec['period_days']} days) needs a quick look ({out_txt}) — "
                 f"{'; '.join(issues_txt)}, and you have {queued_txt}."
             )
+        if re.search(r"\b(?:hash|sha256|digest|fingerprint)\b", low) and rec.get("digest_sha256"):
+            reply += f" Verification fingerprint: {rec['digest_sha256']}."
         return _result(
             reply,
             "weekly_privacy_receipt",
@@ -3212,11 +3257,56 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
         )
 
     if re.search(
-        r"\b(?:offline\s+catch[- ]?up(?:\s+plan|\s+queue)?|what\s+did\s+i\s+queue\s+offline|show\s+(?:my\s+)?offline\s+(?:catch[- ]?up|queue)"
-        r"|what\s+did\s+i\s+miss(?:\s+while\s+(?:i\s+was\s+)?offline)?|what\s+happened\s+while\s+(?:i\s+was\s+)?offline"
-        r"|did\s+i\s+miss\s+anything(?:\s+while\s+offline)?|catch\s+up)\b",
+        r"\b(?:clear|drop|empty|wipe)\s+(?:my\s+|the\s+)?(?:queued\s+)?offline\s+(?:catch[- ]?up\s+)?(?:queue|items)\b"
+        r"|\bdrop\s+queued\s+offline\s+items\b",
         low,
-    ) and not re.search(r"\bbriefing\b", low):
+    ):
+        from sios.core.offline_catchup_receipt import get_catchup_plan
+
+        plan = get_catchup_plan(sios_home=base_dir)
+        queued_items = plan.get("items") or []
+        if not queued_items:
+            return _result(
+                "Your offline catch-up queue is already empty. Nothing was changed.",
+                "offline_catchup_clear_preview",
+                "backup",
+                {"read_only": True, "mutated": False, **plan},
+            )
+        from sios.core.pending_confirm import set_pending_proposal
+
+        n_q = len(queued_items)
+        set_pending_proposal(
+            base_dir,
+            action="offline_catchup_clear",
+            target_id="queue",
+            summary=f"clear {_plural(n_q, 'queued offline item')}",
+        )
+        return _result(
+            f"You have {_plural(n_q, 'queued offline item')}. Want me to clear the offline queue? Just say yes or no.",
+            "offline_catchup_clear_preview",
+            "backup",
+            {"read_only": True, "mutated": False, **plan},
+        )
+
+    is_queue_add = bool(
+        re.search(
+            r"\bwhen\s+(?:i'?m\s+)?(?:back\s+)?online\s+(?:remind|queue|check|install|update|download|sync|run|please)\b"
+            r"|\bremind\s+me\b",
+            low,
+        )
+    )
+    if (
+        not is_queue_add
+        and not re.search(r"\bbriefing\b", low)
+        and re.search(
+            r"\b(?:offline\s+catch[- ]?up(?:\s+plan|\s+queue)?|what\s+did\s+i\s+queue\s+offline|show\s+(?:my\s+)?offline\s+(?:catch[- ]?up|queue)"
+            r"|what(?:'s|\s+is)\s+queued\s+for\s+when\s+i(?:'m|\s+am)\s+online"
+            r"|i(?:'m|\s+am)\s+back\s+online|what\s+did\s+i\s+miss(?:\s+while\s+(?:i\s+was\s+)?offline)?"
+            r"|what\s+happened\s+while\s+(?:i\s+was\s+)?offline"
+            r"|did\s+i\s+miss\s+anything(?:\s+while\s+offline)?|catch\s+up)\b",
+            low,
+        )
+    ):
         from sios.core.offline_catchup_receipt import get_catchup_plan
 
         plan = get_catchup_plan(sios_home=base_dir)
@@ -3226,18 +3316,27 @@ def _route_offline_catchup_receipt(text: str, low: str, base_dir: Path) -> ChatR
 
             first = queued_items[0]
             title = str(first.get("title") or "your first queued item")
+            kind = str(first.get("kind") or "custom").strip().lower()
+            titles = [str(it.get("title") or "").strip() for it in queued_items[:3] if isinstance(it, dict) and str(it.get("title") or "").strip()]
+            listing = ", ".join(titles)
+            extra = f" (+{len(queued_items) - 3} more)" if len(queued_items) > 3 else ""
             set_pending_proposal(
                 base_dir,
                 action="offline_catchup_execute",
                 target_id=str(first["id"]),
                 summary=f"run catch-up for {title}",
+                meta={
+                    "title": title,
+                    "kind": kind,
+                    "requires_native_approval": kind in {"app_install", "model_upgrade", "backup_sync", "update_check"},
+                },
             )
             reply = strip_internal_ids(
-                f"You have {_plural(len(queued_items), 'item')} waiting from while you were offline (next up: {title}). "
+                f"You have {_plural(len(queued_items), 'item')} waiting from while you were offline: {listing}{extra}. "
                 f"Want me to run {title} now? Just say yes or no."
             )
         else:
-            reply = "You didn't miss anything — there are no offline catch-up items waiting right now."
+            reply = "You're all caught up — there are no offline catch-up items waiting right now."
         return _result(
             reply,
             "offline_catchup_plan",
@@ -3993,19 +4092,22 @@ def _route_smart_home_hub(text: str, low: str, base_dir: Path) -> ChatRouteResul
 
 
 def _route_session_continuity(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
-    """Route Unified Session Continuity ('Pick Up Where I Left Off') asks (ADR 0124)."""
+    """Route Unified Session Continuity ('Pick Up Where I Left Off') asks (ADR 0124, ADR 0163)."""
     if re.search(
         r"\b(?:save|capture)\s+(?:my\s+|this\s+|current\s+)?(?:work\s+)?moment\b"
-        r"|\bsave\s+where\s+i\s+left\s+off\b",
+        r"|\bsave\s+where\s+i\s+(?:left\s+off|am)\b"
+        r"|\bremember\s+(?:this\s+spot|where\s+i\s+am)\b",
         low,
     ):
+        from sios.core.pending_confirm import strip_internal_ids
         from sios.core.session_continuity import capture_moment
 
         m_lbl = re.search(r"\b(?:as|named|called|for)\s+([A-Za-z0-9 _-]{1,60})", text, re.I)
         lbl = m_lbl.group(1).strip(" .!?") if m_lbl else ""
         res = capture_moment(label=lbl, sios_home=base_dir)
+        reply = strip_internal_ids(str(res.get("plain_summary") or "Saved where you are right now."))
         return _result(
-            str(res.get("plain_summary") or "Saved your current work moment."),
+            reply,
             "session_continuity_capture",
             "rewind",
             {"read_only": False, "mutated": True, **res},
@@ -4018,17 +4120,38 @@ def _route_session_continuity(text: str, low: str, base_dir: Path) -> ChatRouteR
             low,
         )
     )
-    pick_up = bool(re.search(r"\bpick\s+up\s+where\s+i\s+left\s+off\b", low))
-    if explicit_resume or pick_up:
+    natural_resume = bool(
+        re.search(
+            r"\bpick\s+up\s+where\s+(?:i|we)\s+left\s+off\b"
+            r"|\bwhat\s+was\s+i\s+(?:working|doing)\s+on\b"
+            r"|\bwhat\s+was\s+i\s+doing\b"
+            r"|\bresume\s+my\s+(?:last|previous)\s+session\b",
+            low,
+        )
+    )
+    if explicit_resume or natural_resume:
+        from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
         from sios.core.session_continuity import get_resume_brief, preview_restore
 
         brief = get_resume_brief(sios_home=base_dir)
-        if pick_up and not brief.get("has_moment"):
+        if natural_resume and not explicit_resume and not brief.get("has_moment"):
             return None
         preview = preview_restore(sios_home=base_dir) if brief.get("has_moment") else None
-        reply = str(brief.get("plain_summary") or "Session continuity ready.")
+        reply = strip_internal_ids(str(brief.get("plain_summary") or "No saved session yet. Say 'save where I am' anytime to record your spot."))
         if preview and preview.get("ok"):
-            reply = f"{reply} Preview ready to restore when you confirm."
+            moment = preview.get("moment") if isinstance(preview.get("moment"), dict) else {}
+            mid = str(moment.get("id") or "")
+            label = str(moment.get("label") or "your last session")
+            apps = [str(a) for a in (moment.get("apps") or []) if str(a).strip()]
+            if mid:
+                set_pending_proposal(
+                    base_dir,
+                    action="session_continuity_restore",
+                    target_id=mid,
+                    summary=f"restore '{label}'",
+                    meta={"label": label, "requires_native_approval": bool(apps)},
+                )
+                reply = strip_internal_ids(f"{reply} Want me to restore '{label}' now? Just say yes or no.")
         return _result(
             reply,
             "session_continuity_resume",
