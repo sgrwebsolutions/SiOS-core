@@ -52,6 +52,15 @@ _CAPABILITIES: tuple[dict[str, str], ...] = (
         "cli_hint": "sios mode status",
     },
     {
+        "id": "continuity_resume",
+        "label": "Living Continuity & 7-Day Local Adaptation",
+        "category": "memory",
+        "mode": "read_only",
+        "description": "Preview safe recent work items ('Pick up where I left off') and inspect or forget transparent 7-day local rhythm traits.",
+        "example": "pick up where I left off",
+        "cli_hint": "sios resume",
+    },
+    {
         "id": "open_anything",
         "label": "Universal Open Anything File & Installer Concierge",
         "category": "apps",
@@ -349,6 +358,13 @@ _MATCH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "mode_bridge",
         re.compile(
             r"\b(?:use\s+(?:the\s+)?(?:pc|computer|laptop)\s+manually|switch\s+to\s+(?:talk|hybrid|manual)\s+mode|back\s+to\s+(?:talk\s+mode|breath)|leave\s+me\s+alone(?:\s+for\s+now)?|do\s+you\s+see\s+what\s+i['’]?m\s+stuck\s+on|am\s+i\s+stuck|need\s+a\s+hand)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "continuity_resume",
+        re.compile(
+            r"\b(?:pick\s+up\s+where\s+(?:i|we)\s+left\s+off|continue\s+where\s+i\s+left\s+off|what\s+was\s+i\s+(?:doing|working\s+on)|resume\s+my\s+(?:work|last\s+session)|what\s+(?:have\s+you\s+learned|did\s+you\s+learn)\s+about\s+me|my\s+7[- ]day\s+rhythm)\b",
             re.IGNORECASE,
         ),
     ),

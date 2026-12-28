@@ -2354,6 +2354,42 @@ def _route_mode_bridge_assist(text: str, low: str, base_dir: Path) -> ChatRouteR
     return None
 
 
+def _route_continuity_engine(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    wants_adapt = bool(
+        re.search(
+            r"\b(?:what\s+(?:have\s+you\s+learned|did\s+you\s+learn)\s+about\s+me|my\s+7[- ]day\s+rhythm|local\s+adaptation|what\s+traits\s+have\s+you\s+learned)\b",
+            low,
+        )
+    )
+    wants_resume = bool(
+        re.search(
+            r"\b(?:pick\s+up\s+where\s+(?:i|we)\s+left\s+off|continue\s+where\s+i\s+left\s+off|what\s+was\s+i\s+(?:doing|working\s+on)|resume\s+my\s+(?:work|last\s+session))\b",
+            low,
+        )
+    )
+    if not (wants_adapt or wants_resume):
+        return None
+    from sios.core.continuity_engine import get_adaptation_summary, get_resume_summary
+
+    if wants_adapt:
+        ad = get_adaptation_summary(sios_home=base_dir)
+        traits = ad.get("learned_traits") or []
+        if traits:
+            bullets = "; ".join(str(t.get("label") or "") for t in traits[:4])
+            reply = f"{ad['phase_label']} (100% local, zero cloud telemetry). Learned so far: {bullets}. You can forget any trait in one click."
+        else:
+            reply = f"{ad['phase_label']} (100% local, zero cloud telemetry). No rhythm traits learned yet — SiOS only records honest local patterns you can inspect or forget anytime."
+        return _result(reply, "continuity_adaptation", "memory", {"read_only": True, "mutated": False, **ad})
+
+    summary = get_resume_summary(limit=3, sios_home=base_dir)
+    return _result(
+        str(summary.get("plain_english") or "Pick up where you left off."),
+        "continuity_resume",
+        "memory",
+        {"read_only": True, "mutated": False, **summary},
+    )
+
+
 def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if low.strip() == "open vlc.dmg" or re.search(r"\bready\s+to\s+run\b", low):
         return None
@@ -2859,6 +2895,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_old_os_import,
     _route_comfort,
     _route_resume,
+    _route_continuity_engine,
     _route_profiles_access,
     _route_memory_wipe,
     _route_cleanup,

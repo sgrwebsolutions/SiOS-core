@@ -3458,7 +3458,7 @@
     rewind: () => [loadPersonalBackupsLive(), loadContinuityLive(), loadWorkspaces(), loadRewindTimeline(), loadRewindHubLive(), loadWelcomeLive(), loadAutomations(), loadResumeLive(), loadJournalLive(), loadManualHelperLive(), loadShortcutsLive(), loadHabitsLive(), loadCatchupLive(), loadFocusShieldLive(), loadClipboardVaultLive(), loadQuickNotesLive(), loadCalcHistoryLive()],
     models: () => [loadVoiceComfortLive(), loadLocalAiAdvisorLive(), loadHardwareProfile(), loadModelsLive(), loadVoiceSettings()],
     backup: () => [loadBackupStatus(), loadPhoneStatus(), loadOfflineQueue(), loadImportLive()],
-    memory: () => [loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
+    memory: () => [loadLivingContinuityLive(), loadPersonalRecipesLive(), loadMemoryLive(), loadPersonalLive()],
     "self-improve": () => [loadSelfImproveLive(), loadUpdatesStatus(), loadHelperStatus()],
     "games-devices": () => [loadGamesLive(), loadPeripheralsStatus(), loadClipboardStatus(), loadQuickSettingsLive(), loadCompatTunerLive(), loadDevicePhrasebookLive()],
     profiles: () => [loadProfilesLive(), loadAccessibilityLive()],
@@ -10930,5 +10930,188 @@
     });
   }
 
-  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  // Lazy Living Continuity & 7-Day Local Adaptation card (ADR 0143 — 0 eager fetches)
+  const setLivingContinuityStatus = (msg, isErr) => {
+    const st = $("cc-living-continuity-status");
+    if (!st) return;
+    st.hidden = !msg;
+    st.className = isErr ? "cc-status-msg err" : "cc-status-msg";
+    st.textContent = String(msg || "");
+  };
+
+  const renderLivingContinuityPreview = (data) => {
+    const box = $("cc-living-continuity-preview");
+    if (!box) return;
+    box.textContent = "";
+    if (!data || !data.ok) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const card = el("div", "cc-list-card");
+    const head = el("div", "cc-section-head");
+    head.appendChild(el("strong", "", "Preview: " + String((data.item && data.item.title) || "Recent item")));
+    head.appendChild(el("span", "badge on", "Preview only"));
+    card.appendChild(head);
+    card.appendChild(el("p", "cc-meta", String(data.plain_english || "")));
+    const steps = Array.isArray(data.steps) ? data.steps : [];
+    if (steps.length) {
+      const ul = el("ul", "cc-list");
+      steps.forEach((step) => {
+        const li = el("li", "cc-meta", String(step));
+        ul.appendChild(li);
+      });
+      card.appendChild(ul);
+    }
+    box.appendChild(card);
+  };
+
+  const renderLivingContinuity = (data) => {
+    const summaryEl = $("cc-living-continuity-summary");
+    const phaseEl = $("cc-living-rhythm-phase");
+    const progEl = $("cc-living-rhythm-progress");
+    const daysEl = $("cc-living-rhythm-days");
+    const itemsBox = $("cc-living-continuity-items");
+    const traitsBox = $("cc-living-rhythm-traits");
+    if (!itemsBox || !traitsBox || !data) return;
+
+    if (summaryEl) {
+      summaryEl.textContent = String(data.plain_english || "Pick up where you left off.");
+    }
+    const ad = data.adaptation || {};
+    if (phaseEl) {
+      phaseEl.textContent = String(ad.phase_label || "Day 1 — Getting to know you");
+    }
+    if (progEl) {
+      const pct = Math.max(5, Math.min(100, Number(ad.progress_pct || 14)));
+      progEl.style.width = String(pct) + "%";
+    }
+    if (daysEl) {
+      const dc = Number(ad.active_day_count || 0);
+      daysEl.textContent = dc === 1 ? "1 active day" : String(dc) + " active days";
+    }
+
+    itemsBox.textContent = "";
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (!items.length) {
+      itemsBox.appendChild(el("p", "cc-empty", "No recent safe items recorded yet. Secret paths are always skipped."));
+    } else {
+      items.forEach((item) => {
+        const row = el("div", "cc-list-card");
+        const head = el("div", "cc-section-head");
+        head.appendChild(el("strong", "", String(item.title || "Recent work")));
+        head.appendChild(el("span", "badge", String(item.kind || "action")));
+        row.appendChild(head);
+        const previewInfo = item.resume_preview || {};
+        row.appendChild(el("p", "cc-meta", String(previewInfo.suggestion || item.summary || "")));
+        const acts = el("div", "cc-actions-row");
+        const prevBtn = el("button", "mini-btn", "Preview");
+        prevBtn.type = "button";
+        prevBtn.addEventListener("click", async () => {
+          try {
+            const res = await fetchJson("/api/continuity/preview", {
+              method: "POST",
+              body: JSON.stringify({ item_id: String(item.id || "") }),
+            });
+            renderLivingContinuityPreview(res);
+            setLivingContinuityStatus("Showing safe preview — nothing was opened or changed.", false);
+          } catch (err) {
+            setLivingContinuityStatus("Could not preview item: " + String((err && err.message) || err), true);
+          }
+        });
+        const forgetBtn = el("button", "mini-btn", "Forget");
+        forgetBtn.type = "button";
+        forgetBtn.addEventListener("click", async () => {
+          try {
+            const res = await fetchJson("/api/continuity/forget", {
+              method: "POST",
+              body: JSON.stringify({ item_id: String(item.id || "") }),
+            });
+            setLivingContinuityStatus(String((res && res.message) || "Forgot item."), false);
+            await loadLivingContinuityLive();
+          } catch (err) {
+            setLivingContinuityStatus("Could not forget item: " + String((err && err.message) || err), true);
+          }
+        });
+        acts.appendChild(prevBtn);
+        acts.appendChild(forgetBtn);
+        row.appendChild(acts);
+        itemsBox.appendChild(row);
+      });
+    }
+
+    traitsBox.textContent = "";
+    const traits = Array.isArray(ad.learned_traits) ? ad.learned_traits : [];
+    if (!traits.length) {
+      traitsBox.appendChild(el("p", "cc-empty", "No rhythm traits learned yet — SiOS only records honest local patterns you can forget anytime."));
+    } else {
+      traits.forEach((tr) => {
+        const row = el("div", "cc-list-card");
+        const head = el("div", "cc-section-head");
+        head.appendChild(el("strong", "", String(tr.label || "")));
+        const fBtn = el("button", "mini-btn", "Forget trait");
+        fBtn.type = "button";
+        fBtn.addEventListener("click", async () => {
+          try {
+            const res = await fetchJson("/api/continuity/forget", {
+              method: "POST",
+              body: JSON.stringify({ trait_key: String(tr.trait_key || "") }),
+            });
+            setLivingContinuityStatus(String((res && res.message) || "Forgot learned trait."), false);
+            await loadLivingContinuityLive();
+          } catch (err) {
+            setLivingContinuityStatus("Could not forget trait: " + String((err && err.message) || err), true);
+          }
+        });
+        head.appendChild(fBtn);
+        row.appendChild(head);
+        if (tr.detail) {
+          row.appendChild(el("p", "cc-meta", String(tr.detail)));
+        }
+        traitsBox.appendChild(row);
+      });
+    }
+  };
+
+  async function loadLivingContinuityLive() {
+    const itemsBox = $("cc-living-continuity-items");
+    if (!itemsBox) return null;
+    try {
+      const data = await fetchJson("/api/continuity/summary");
+      renderLivingContinuity(data);
+      return data;
+    } catch (err) {
+      setLivingContinuityStatus("Could not load continuity summary: " + String((err && err.message) || err), true);
+      return null;
+    }
+  }
+
+  const contRefreshBtn = $("cc-living-continuity-refresh-btn");
+  if (contRefreshBtn) {
+    contRefreshBtn.addEventListener("click", () => {
+      loadLivingContinuityLive();
+    });
+  }
+  const contResetBtn = $("cc-living-continuity-reset-btn");
+  if (contResetBtn) {
+    contResetBtn.addEventListener("click", async () => {
+      try {
+        const res = await fetchJson("/api/continuity/reset", {
+          method: "POST",
+          body: JSON.stringify({ clear_adaptation: true }),
+        });
+        const prevBox = $("cc-living-continuity-preview");
+        if (prevBox) {
+          prevBox.textContent = "";
+          prevBox.hidden = true;
+        }
+        setLivingContinuityStatus(String((res && res.message) || "Cleared continuity & adaptation data."), false);
+        await loadLivingContinuityLive();
+      } catch (err) {
+        setLivingContinuityStatus("Could not reset continuity: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
 })();

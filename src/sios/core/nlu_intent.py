@@ -384,6 +384,43 @@ _INTENT_SPECS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "id": "continuity_resume",
+        "min_score": 2.2,
+        "strong_phrases": (
+            "pick up where i left off",
+            "pick up where we left off",
+            "continue where i left off",
+            "where i left off",
+            "what was i doing",
+            "what was i working on",
+            "resume my work",
+            "resume my last session",
+            "recent work summary",
+        ),
+        "concept_groups": (
+            (1.6, frozenset({"resume", "continuity", "left", "off", "working"})),
+            (1.1, frozenset({"pick", "continue", "session", "recent", "work", "doing"})),
+        ),
+    },
+    {
+        "id": "continuity_adaptation",
+        "min_score": 2.2,
+        "strong_phrases": (
+            "what have you learned about me",
+            "what did you learn about me",
+            "show my 7-day rhythm",
+            "show my 7 day rhythm",
+            "my 7-day rhythm",
+            "my local adaptation",
+            "what traits have you learned",
+            "forget what you learned about me",
+        ),
+        "concept_groups": (
+            (1.7, frozenset({"rhythm", "adaptation", "traits", "learned"})),
+            (1.0, frozenset({"about", "me", "local", "preferences", "patterns", "7-day", "week"})),
+        ),
+    },
+    {
         "id": "open_anything",
         "min_score": 2.2,
         "strong_phrases": (

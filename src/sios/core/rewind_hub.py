@@ -71,6 +71,7 @@ SOURCE_LABELS: dict[str, str] = {
     "voice_comfort": "Voice & Comfort",
     "file_snapshots": "File Snapshots",
     "mode_bridge": "Mode Switcher",
+    "continuity_engine": "Continuity & Rhythm",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -814,6 +815,36 @@ def _collect_mode_bridge(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_continuity_engine(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "continuity_state.json")
+    if not isinstance(raw, dict):
+        return []
+    history = raw.get("undo_history")
+    if not isinstance(history, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        uid = str(item.get("undo_id") or "").strip()
+        if not uid:
+            continue
+        summary = str(item.get("summary") or "Continuity change")
+        ts = str(item.get("timestamp") or "")
+        out.append(
+            {
+                "entry_id": uid,
+                "source": "continuity_engine",
+                "source_label": SOURCE_LABELS["continuity_engine"],
+                "summary": summary,
+                "timestamp": ts,
+                "reversible": not bool(item.get("undone")),
+                "batch_id": uid,
+            }
+        )
+    return out
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -824,6 +855,7 @@ def list_rewind_timeline(
     cap = max(1, min(int(limit or 25), 200))
 
     collectors = (
+        _collect_continuity_engine,
         _collect_mode_bridge,
         _collect_file_snapshots,
         _collect_human_settings,
@@ -1075,6 +1107,10 @@ def _dispatch_subsystem_undo(
         from sios.core.mode_bridge import undo_last_mode_switch
 
         return undo_last_mode_switch(undo_id=bid or eid or None, sios_home=base)
+    if src == "continuity_engine":
+        from sios.core.continuity_engine import undo_continuity_action
+
+        return undo_continuity_action(undo_id=bid or eid or None, sios_home=base)
     return None
 
 

@@ -848,6 +848,32 @@ body.reduced-motion *::after {
   }
 }
 
+/* Living Continuity & 7-Day Rhythm bar (ADR 0143) */
+.cc-rhythm-bar-wrap {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  margin: 8px 0 12px;
+}
+
+.cc-rhythm-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent, #5e6ad2);
+  transition: width 0.25s ease;
+}
+
+.cc-rhythm-subhead {
+  margin-top: 12px;
+}
+
+.mini-btn:focus-visible {
+  outline: 3px solid var(--accent, #5e6ad2);
+  outline-offset: 2px;
+}
+
 @media (max-width: 1120px) {
   .cc-drawer {
     max-width: 100vw;

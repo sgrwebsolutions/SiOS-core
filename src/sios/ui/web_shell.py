@@ -1410,6 +1410,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_hardware_preflight_get(path)
             or self._handle_mode_bridge_get(path)
             or self._handle_open_anything_get(path)
+            or self._handle_continuity_engine_get(path)
         )
 
     def _handle_checkup_get(self, path: str) -> bool:
@@ -1756,6 +1757,48 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             if not res.get("ok"):
                 self._send_json(400, res)
                 return True
+            self._send_json(200, res)
+            return True
+        return False
+
+    def _handle_continuity_engine_get(self, path: str) -> bool:
+        if path == "/api/continuity/summary":
+            from sios.core.continuity_engine import get_resume_summary
+
+            self._send_json(200, get_resume_summary(limit=5, sios_home=self.bridge.base_dir))
+            return True
+        return False
+
+    def _handle_continuity_engine_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/continuity/preview":
+            from sios.core.continuity_engine import preview_resume_item
+
+            item_id = str(data.get("item_id") or data.get("id") or "").strip()
+            res = preview_resume_item(item_id, sios_home=self.bridge.base_dir)
+            if not res.get("ok"):
+                err = str(res.get("error") or "")
+                code = 403 if err == "secret_path_blocked" else (404 if err == "not_found" else 400)
+                self._send_json(code, res)
+                return True
+            self._send_json(200, res)
+            return True
+        if path == "/api/continuity/forget":
+            from sios.core.continuity_engine import forget_item, forget_trait
+
+            trait_key = str(data.get("trait_key") or "").strip()
+            if trait_key:
+                res = forget_trait(trait_key, sios_home=self.bridge.base_dir)
+            else:
+                item_id = str(data.get("item_id") or data.get("id") or "").strip()
+                res = forget_item(item_id, sios_home=self.bridge.base_dir)
+            code = 200 if res.get("ok") else (404 if res.get("error") == "not_found" else 400)
+            self._send_json(code, res)
+            return True
+        if path == "/api/continuity/reset":
+            from sios.core.continuity_engine import reset_continuity
+
+            clear_adapt = bool(data.get("clear_adaptation", True))
+            res = reset_continuity(clear_adaptation=clear_adapt, sios_home=self.bridge.base_dir)
             self._send_json(200, res)
             return True
         return False
@@ -3198,6 +3241,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_hive_explorer_post(path, data)
             or self._handle_mode_bridge_post(path, data)
             or self._handle_open_anything_post(path, data)
+            or self._handle_continuity_engine_post(path, data)
             or self._handle_live_setup_post(path, data)
             or self._handle_task_planner_post(path, data)
             or self._handle_compat_post(path, data)

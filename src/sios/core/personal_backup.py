@@ -45,6 +45,7 @@ ALLOWLISTED_PERSONAL_STORES: tuple[str, ...] = (
     "focus_shield.json",
     "voice_comfort.json",
     "mode_bridge.json",
+    "continuity_state.json",
 )
 _ALLOWLIST_SET: frozenset[str] = frozenset(ALLOWLISTED_PERSONAL_STORES)
 

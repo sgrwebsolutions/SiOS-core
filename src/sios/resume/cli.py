@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-_LEGACY_ACTIONS = frozenset({"list", "show", "restore", "forget", "pause", "snapshot"})
+_LEGACY_ACTIONS = frozenset({"list", "show", "restore", "forget", "pause", "snapshot", "status", "preview"})
 
 
 def _wants_smart_workspace(args: argparse.Namespace) -> bool:
@@ -103,23 +103,53 @@ def _wants_continuity_brief(args: argparse.Namespace) -> bool:
 
 
 def cmd_resume(args: argparse.Namespace) -> int:
+    raw_action = getattr(args, "resume_action", None)
+    as_json = bool(getattr(args, "json", False))
+
+    if raw_action == "status" and not getattr(args, "resume_dir", None):
+        from sios.core.continuity_engine import get_resume_summary
+
+        out = get_resume_summary(limit=5)
+        if as_json:
+            print(json.dumps(out, indent=2))
+        else:
+            print(out.get("plain_english", "Pick up where you left off."))
+            ad = out.get("adaptation") or {}
+            print(f"Rhythm: {ad.get('phase_label', 'Day 1')} (100% local, zero cloud telemetry)")
+        return 0
+
+    if raw_action == "preview" and not getattr(args, "resume_dir", None):
+        from sios.core.continuity_engine import preview_resume_item
+
+        out = preview_resume_item(str(getattr(args, "target", "") or ""))
+        print(json.dumps(out, indent=2) if as_json else str(out.get("plain_english") or out.get("message") or ""))
+        return 0 if out.get("ok") else 1
+
     if _wants_continuity_brief(args):
+        from sios.core.continuity_engine import get_resume_summary
         from sios.core.session_continuity import get_resume_brief, preview_restore
 
         brief = get_resume_brief()
         preview = preview_restore() if brief.get("has_moment") else None
+        continuity = get_resume_summary(limit=3)
         payload = {
             "ok": True,
             "brief": brief,
             "preview": preview,
             "plain_summary": brief.get("plain_summary", ""),
+            "continuity": continuity,
+            "items": continuity.get("items", []),
+            "adaptation": continuity.get("adaptation", {}),
+            "plain_english": continuity.get("plain_english", ""),
         }
-        if bool(getattr(args, "json", False)):
+        if as_json:
             print(json.dumps(payload, indent=2))
         else:
-            print(payload["plain_summary"])
+            print(payload["plain_summary"] or payload["plain_english"])
             if preview and preview.get("ok"):
                 print(preview.get("plain_summary", ""))
+            for it in continuity.get("items") or []:
+                print(f"  - [{it['id']}] ({it['kind']}) {it['title']}")
         return 0
 
     if _wants_smart_workspace(args):
@@ -174,6 +204,24 @@ def cmd_resume(args: argparse.Namespace) -> int:
 
     if action == "forget":
         target = getattr(args, "target", None)
+        clear_all = bool(getattr(args, "clear_all", False))
+        as_trait = bool(getattr(args, "as_trait", False))
+        if not getattr(args, "resume_dir", None) and (
+            clear_all
+            or as_trait
+            or (isinstance(target, str) and (target.startswith("cnt-") or target.startswith("trait:")))
+        ):
+            from sios.core.continuity_engine import forget_item, forget_trait, reset_continuity
+
+            if clear_all:
+                out = reset_continuity(clear_adaptation=True)
+            elif as_trait or (isinstance(target, str) and target.startswith("trait:")):
+                tkey = target[6:] if isinstance(target, str) and target.startswith("trait:") else str(target or "")
+                out = forget_trait(tkey)
+            else:
+                out = forget_item(str(target or ""))
+            print(json.dumps(out, indent=2) if as_json else str(out.get("message") or ""))
+            return 0 if out.get("ok") else 1
         removed = store.forget(target)
         msg = f"Forgot {removed} session(s)."
         print(json.dumps({"removed": removed, "message": msg}) if as_json else msg)
@@ -213,6 +261,8 @@ def register_resume_cli(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     p.add_argument("--allow-heavy", action="store_true", help="Also reopen heavy apps (Wine/games/LibreOffice) on weak PCs")
     p.add_argument("--launch", action="store_true", help="Actually launch apps instead of dry-run summary")
     p.add_argument("--rewind-files", action="store_true", help="Also link Rewind to restore files to that session's time")
+    p.add_argument("--all", dest="clear_all", action="store_true", help="Forget all local continuity items & 7-day adaptation")
+    p.add_argument("--trait", dest="as_trait", action="store_true", help="Forget a learned 7-day rhythm trait key")
     p.add_argument("--resume-dir", help="Override resume state directory")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_resume)
