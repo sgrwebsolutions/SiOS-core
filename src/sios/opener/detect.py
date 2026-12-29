@@ -207,7 +207,8 @@ def _inspect_zip_kind(path: Path, ext: str) -> tuple[str, dict[str, str]]:
             if nested:
                 detail["nested_archives"] = ",".join(nested[:5])
     except (zipfile.BadZipFile, OSError):
-        pass
+        detail["broken"] = "true"
+        detail["broken_reason"] = "corrupt_archive"
     if ext == ".apk":
         return "android_apk", detail
     if ext == ".jar":
@@ -237,6 +238,19 @@ def sniff(path: Path) -> tuple[str | None, dict[str, str]]:
         return None, {}
 
     ext = path.suffix.lower()
+    if size == 0:
+        return None, {"empty": "true", "broken": "true", "broken_reason": "empty"}
+
+    _binary_exts = {
+        ".exe", ".msi", ".appimage", ".deb", ".rpm", ".dmg", ".pkg",
+        ".zip", ".pdf", ".7z", ".rar", ".gz", ".tgz", ".xz", ".bz2", ".iso", ".apk", ".jar",
+    }
+    head_strip = head.lstrip()[:64].lower()
+    if ext in _binary_exts and (
+        head_strip.startswith((b"<!doctype html", b"<html", b"<head", b"<body"))
+        or (head_strip.startswith(b"<?xml") and b"<error" in head[:256].lower())
+    ):
+        return None, {"broken": "true", "broken_reason": "html_download"}
 
     if head.startswith(b"MZ"):
         info = _pe_info(head)
@@ -518,7 +532,26 @@ def detect(request: str) -> Target:
         ext_kind = EXT_KIND.get(ext)
         if kind is None:
             kind = ext_kind or "unknown"
+            if detail.get("broken") != "true" and ext_kind in {
+                "windows_exe", "windows_msi", "appimage", "deb", "rpm", "pdf", "macos_pkg",
+            }:
+                detail["broken"] = "true"
+                detail["broken_reason"] = "corrupt_header"
+            elif detail.get("broken") != "true" and ext_kind == "macos_dmg":
+                try:
+                    if path.stat().st_size < 512:
+                        detail["broken"] = "true"
+                        detail["broken_reason"] = "corrupt_header"
+                except OSError:
+                    pass
+        elif ext_kind == "appimage" and kind == "text":
+            kind = "appimage"
+            detail["broken"] = "true"
+            detail["broken_reason"] = "corrupt_header"
         elif ext_kind in {"macos_dmg", "macos_pkg", "appimage", "flatpakref"} and kind in {"archive", "unknown", "text"}:
+            if ext_kind in {"macos_dmg", "macos_pkg"} and kind == "text":
+                detail["broken"] = "true"
+                detail["broken_reason"] = "corrupt_header"
             kind = ext_kind
         elif ext_kind == "windows_msi" and kind == "archive":
             kind = "windows_msi"

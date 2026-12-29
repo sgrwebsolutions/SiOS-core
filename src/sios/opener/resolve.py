@@ -104,6 +104,8 @@ class Opener:
             _verdict = scan_file_safety(target.path, detected_kind=target.kind)
             if _verdict.action == "refuse":
                 return Result(_verdict.explanation, False, strategy="refused_safety", target=target, details={"safety": _verdict.to_dict()})
+            if target.detail.get("broken") == "true":
+                return self._broken_file_result(target)
         tried: list[str] = []
         notes: list[str] = []
 
@@ -143,7 +145,7 @@ class Opener:
     def _ladder(self, t: Target) -> list[str]:
         k = t.kind
         if k == "app":
-            return ["installed", "native_package", "equivalent", "wine", "flatpak", "web_app"]
+            return ["installed", "native_package", "equivalent", "flatpak", "wine", "web_app"]
         if k == "url":
             return ["installed"]
         if k in {"windows_exe", "windows_msi"}:
@@ -293,7 +295,7 @@ class Opener:
             if not simulated() and not Path("/dev/fuse").exists():
                 cache_dir = sios_home() / "opener" / "appimage-cache" / _slug(path.stem)
                 cache_dir.mkdir(parents=True, exist_ok=True)
-                code, _ = self.sys.run([str(path), "--appimage-extract"], timeout=60)
+                code, _ = self.sys.run([str(path), "--appimage-extract"], timeout=60, cwd=cache_dir)
                 apprun = cache_dir / "squashfs-root" / "AppRun"
                 if code == 0 and apprun.is_file():
                     ok, why = self._launch_and_verify([str(apprun)], "installed", cwd=apprun.parent)
@@ -512,7 +514,7 @@ class Opener:
             code, out = self.sys.run(["pkexec", "apt-get", "install", "-y", str(t.path.resolve())], timeout=300)
             if code == 0:
                 return Outcome(True, "installed", how="Debian package installer", settings={"package_file": t.path.name})
-            return Outcome(False, f"the package installer stopped ({out[:160] or 'exit ' + str(code)})")
+            return Outcome(False, "the Debian package installer could not install this .deb file (it may need missing dependencies or be damaged)")
         if self.sys.which("dpkg-deb"):
             dest = self._unique_extract_dir(t.path)
             dest.mkdir(parents=True, exist_ok=True)
@@ -869,6 +871,44 @@ class Opener:
         if recipes.validate_recipe(recipe, check_repo=False)[0]:
             recipes.save_recipe(recipe)
 
+    @staticmethod
+    def _broken_file_result(t: Target) -> Result:
+        name = t.name
+        reason = t.detail.get("broken_reason", "corrupt_header")
+        labels = {
+            "windows_exe": "Windows program (.exe)",
+            "windows_msi": "Windows installer (.msi)",
+            "appimage": "Linux AppImage",
+            "deb": "Debian package (.deb)",
+            "rpm": "RPM package (.rpm)",
+            "macos_dmg": "macOS disk image (.dmg)",
+            "macos_pkg": "macOS package (.pkg)",
+            "archive": "archive",
+            "pdf": "PDF document",
+        }
+        label = labels.get(t.kind, "file")
+        is_mac = t.kind in {"macos_dmg", "macos_pkg"}
+        mac_note = " Also note: macOS apps (.dmg/.pkg) cannot run on Linux; look for a Linux (.deb, Flatpak, or AppImage) version instead." if is_mac else ""
+        if reason == "empty":
+            next_step = "Download the file again from the original source or check whether the copy finished."
+            reply = f"{name} is empty (0 bytes), so there is nothing inside to open. Next step: {next_step}{mac_note}"
+        elif reason == "html_download":
+            next_step = "Open the download page in your browser and download the actual file again."
+            reply = f"{name} contains a webpage or download error instead of a valid {label}. Next step: {next_step}{mac_note}"
+        elif reason == "corrupt_archive":
+            next_step = "Re-download the archive or ask the sender for a fresh copy."
+            reply = f"{name} appears to be a damaged or incomplete archive and could not be read. Next step: {next_step}"
+        else:
+            next_step = "Re-download the file from a trusted source, or inspect it in the File Manager to verify what it is."
+            reply = f"{name} looks incomplete or damaged and isn't a valid {label}. Next step: {next_step}{mac_note}"
+        return Result(
+            reply,
+            False,
+            strategy="broken_file",
+            target=t,
+            details={"broken_reason": reason, "next_step": next_step},
+        )
+
     def _fallback(self, t: Target, tried: list[str], notes: list[str]) -> Result:
         name = t.name
         k = t.kind
@@ -905,16 +945,33 @@ class Opener:
                 reply = f"I couldn't find {t.app} for Linux yet. Tell me what you want to do with it and I'll suggest the closest app."
         elif k in {"windows_exe", "windows_msi"}:
             why = "; ".join(n for n in notes if n)
-            reply = f"I couldn't open {name} yet" + (f" because {why}" if why else "") + ". If you trust where it came from, tell me and I'll try again."
+            next_step = "Install Wine or look for a native Linux / Flatpak version of this app."
+            reply = f"I couldn't open {name} yet" + (f" because {why}" if why else "") + f". Next step: {next_step}"
+        elif k == "appimage":
+            why = "; ".join(n for n in notes if n)
+            next_step = "Check that the AppImage finished downloading, or open it manually in Manual mode with '--appimage-extract-and-run'."
+            reply = f"I couldn't run {name} yet" + (f" ({why})" if why else "") + f". Next step: {next_step}"
+        elif k == "deb":
+            why = "; ".join(n for n in notes if n)
+            next_step = "Try installing the app from SiOS's built-in catalog or Flatpak, or inspect the .deb in Manual mode."
+            reply = f"I couldn't install {name} yet" + (f" ({why})" if why else "") + f". Next step: {next_step}"
+        elif k == "rpm":
+            next_step = "Download the Debian (.deb), Flatpak, or AppImage version of this app for SiOS."
+            reply = f"{name} is a Fedora/Red Hat (.rpm) package and isn't directly supported on Debian-based SiOS. Next step: {next_step}"
         elif k in {"linux_elf", "shell_script"}:
-            reply = f"{name} is a program. For safety I don't run downloaded programs directly; tell me what it should do and I'll find a safe way."
+            next_step = "Tell me what this program should do so I can find a safe native app, or inspect it in Manual mode."
+            reply = f"{name} is a program. For safety I don't run downloaded programs directly. Next step: {next_step}"
+        elif k == "unknown":
+            next_step = "Open it manually in the File Manager, tell me which app created it, or view it as plain text if it is a config file."
+            reply = f"I don't recognize the format of {name} yet. Next step: {next_step}"
         else:
             why = "; ".join(n for n in notes if n)
+            next_step = "Open it manually in the File Manager or tell me what you want to do with it so I can suggest an app."
             if why:
-                reply = f"I couldn't open {name} yet: {why}."
+                reply = f"I couldn't open {name} yet: {why}. Next step: {next_step}"
             else:
-                reply = f"I couldn't open {name} with the apps on this computer yet. Tell me what you want to do with it and I'll find the closest option."
-        return Result(reply, False, strategy="alternative", target=t, tried=tried, details={"notes": notes})
+                reply = f"I couldn't open {name} with the apps on this computer yet. Next step: {next_step}"
+        return Result(reply, False, strategy="alternative", target=t, tried=tried, details={"notes": notes, "next_step": next_step if 'next_step' in locals() else ""})
 
 
 def open_anything(request: str, confirm: Confirm | None = None, assume_yes: bool = False, *, launch: bool = True) -> Result:

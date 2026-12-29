@@ -815,6 +815,35 @@ def plan_open_anything(
             filename, category, format_label, ext, rt
         )
 
+    file_health = "not_on_disk" if not exists else "ok"
+    next_step = manual_option
+    if exists:
+        head_low = header.lstrip()[:64].lower()
+        strict_binary_cats = {
+            "windows_executable", "windows_installer", "linux_appimage",
+            "linux_package_deb", "linux_package_rpm", "document_pdf",
+        }
+        if len(header) == 0:
+            file_health = "empty"
+            rec_tier = "manual"
+            next_step = "Download the file again from the original source or check whether the copy finished."
+            mac_hint = " Note: macOS .dmg/.pkg apps cannot run on Linux; look for a Linux version instead." if category in ("macos_disk_image", "macos_package") else ""
+            plain_summary = f"{filename} is empty (0 bytes), so it cannot be opened yet. Next step: {next_step}{mac_hint}"
+        elif (
+            category in strict_binary_cats | {"macos_disk_image", "macos_package", "archive"}
+            and head_low.startswith((b"<!doctype html", b"<html", b"<head", b"<body"))
+        ):
+            file_health = "html_download"
+            rec_tier = "manual"
+            next_step = "Open the download page in your browser and download the actual file again."
+            mac_hint = " Note: macOS .dmg/.pkg apps cannot run on Linux; look for a Linux version instead." if category in ("macos_disk_image", "macos_package") else ""
+            plain_summary = f"{filename} contains an HTML webpage instead of a valid {format_label}. Next step: {next_step}{mac_hint}"
+        elif category in strict_binary_cats and magic_cat is None:
+            file_health = "corrupt_header"
+            rec_tier = "manual"
+            next_step = "Re-download the file from a trusted source and verify it is complete."
+            plain_summary = f"{filename} looks damaged or incomplete (its header does not match {format_label}). Next step: {next_step}"
+
     return {
         "ok": True,
         "blocked": False,
@@ -823,6 +852,8 @@ def plan_open_anything(
         "filename": filename,
         "exists": exists,
         "bytes_read": len(header),
+        "file_health": file_health,
+        "next_step": next_step,
         "category": category,
         "format_label": format_label,
         "detection_method": detection_method,

@@ -177,11 +177,11 @@ class RealSystem:
         except (ProcessLookupError, PermissionError):
             pass
 
-    def run(self, argv: list[str], timeout: int = 120, env: dict[str, str] | None = None) -> tuple[int, str]:
+    def run(self, argv: list[str], timeout: int = 120, env: dict[str, str] | None = None, cwd: Path | None = None) -> tuple[int, str]:
         full_env = os.environ.copy()
         full_env.update(env or {})
         try:
-            proc = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=timeout, env=full_env)
+            proc = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=timeout, env=full_env, cwd=str(cwd) if cwd else None)
         except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
             return 1, str(exc)
         return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
@@ -301,7 +301,7 @@ class SimulatedSystem(RealSystem):
     def stop(self, handle: dict[str, Any]) -> None:
         return
 
-    def run(self, argv: list[str], timeout: int = 120, env: dict[str, str] | None = None) -> tuple[int, str]:
+    def run(self, argv: list[str], timeout: int = 120, env: dict[str, str] | None = None, cwd: Path | None = None) -> tuple[int, str]:
         return 0, "simulated"
 
 
