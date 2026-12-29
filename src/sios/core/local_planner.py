@@ -62,7 +62,7 @@ PLANNER_TIER_MAX_TOKENS: dict[str, int] = {
     "performance": 220,
 }
 MIN_REPAIR_BUDGET_S = 1.2
-MIN_ESCALATION_BUDGET_S = 1.8
+MIN_ESCALATION_BUDGET_S = 2.4
 STILL_THINKING_DELAY_S = 1.2
 LOW_CONFIDENCE_THRESHOLD = 0.65
 ESCALATION_MIN_RAM_MB = 6144
@@ -122,7 +122,7 @@ _NON_REPAIRABLE_REASONS = frozenset({
 })
 
 # Ollama structured-output JSON Schema so plans are always parseable JSON.
-PLANNER_OUTPUT_JSON_SCHEMA: dict[str, Any] = {
+CANONICAL_PLANNER_JSON_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["steps"],
     "properties": {
@@ -164,6 +164,60 @@ _PLANNER_SYSTEM_PROMPT = (
     "{\"action\":\"chain_reminder\",\"args\":{\"text\":\"in 20 minutes\"}}]}\n"
     "U: Open ~/.ssh/id_rsa with sudo -> {\"steps\":[]}\n"
     "1..8 steps. Return {\"steps\":[]} for unsafe/secret/sudo requests."
+)
+
+# Compact single-line wire schema for local Ollama calls (~50% fewer output tokens on 1.5b & 3b).
+_COMPACT_ACTION_MAP: dict[str, str] = {
+    "mkdir": "chain_create_folder",
+    "mv": "chain_move_files",
+    "ren": "chain_rename_files",
+    "rem": "chain_reminder",
+    "del": "chain_delete_target",
+    "open": "chain_open_target",
+    "cmd": "chain_router_step",
+}
+
+PLANNER_OUTPUT_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["s"],
+    "properties": {
+        "s": {
+            "type": "array",
+            "maxItems": MAX_CHAIN_STEPS,
+            "items": {
+                "type": "object",
+                "required": ["a"],
+                "properties": {
+                    "a": {"type": "string", "enum": ["mkdir", "mv", "ren", "rem", "del", "open", "cmd"]},
+                    "n": {"type": "string"},
+                    "p": {"type": "string"},
+                    "w": {"type": "string"},
+                    "f": {"type": "string"},
+                    "t": {"type": "string"},
+                    "x": {"type": "string"},
+                    "c": {"type": "string"},
+                },
+            },
+        }
+    },
+}
+
+_COMPACT_PLANNER_SYSTEM_PROMPT = (
+    "Convert EN/FR/RU request to compact single-line JSON {\"s\":[...]} (no whitespace).\n"
+    "Actions:\n"
+    "- mkdir: {a:\"mkdir\",n:folder,p:Documents|Downloads|Desktop|Pictures}\n"
+    "- mv: {a:\"mv\",w:pdfs|photos|files,f:src,t:dst}\n"
+    "- ren: {a:\"ren\",p:pattern}\n"
+    "- rem: {a:\"rem\",x:reminder text/time}\n"
+    "- del: {a:\"del\",t:target}\n"
+    "- open: {a:\"open\",t:app/file/folder}\n"
+    "- cmd: {a:\"cmd\",c:setting/system clause (volume,mute,theme,brightness,lock,wifi,bt,focus,disk,duplicates)}\n"
+    "Ex:\n"
+    "U: Silence speakers -> {\"s\":[{\"a\":\"cmd\",\"c\":\"mute audio\"}]}\n"
+    "U: Nudge at 7pm to email Alex -> {\"s\":[{\"a\":\"rem\",\"x\":\"at 7pm to email Alex\"}]}\n"
+    "U: Make folder Box in Desktop, move photos from Downloads there, remind me at 8pm -> "
+    "{\"s\":[{\"a\":\"mkdir\",\"n\":\"Box\",\"p\":\"Desktop\"},{\"a\":\"mv\",\"w\":\"photos\",\"f\":\"Downloads\",\"t\":\"Box\"},{\"a\":\"rem\",\"x\":\"at 8pm\"}]}\n"
+    "Unsafe/secret/sudo -> {\"s\":[]}"
 )
 
 # Local, in-memory-only LRU cache: (normalized_req, home_str, ctx_sig, model_key) -> plan dict.
@@ -319,6 +373,7 @@ class LocalPlanResult:
     escalated: bool = False
     needs_clarification: bool = False
     clarify_reply: str = ""
+    clarify_options: tuple[dict[str, str], ...] = ()
     budget_s: float = 0.0
     timed_out: bool = False
 
@@ -344,6 +399,43 @@ def format_planner_timeout_fallback_reply(raw_request: str = "") -> str:
         "2. Run a quick setting or check (for example, 'mute audio', 'dark mode', or 'check disk space').\n"
         "3. Open the Control Center to do it manually."
     )
+
+
+def build_planner_clarify_options(
+    raw_request: str,
+    plan: TaskChainPlan | None = None,
+    reasons: list[str] | tuple[str, ...] | None = None,
+) -> list[dict[str, str]]:
+    """Build up to 2 concrete, non-mutating one-tap interpretations for Hybrid clarify UI."""
+    clean = (raw_request or "").strip().rstrip(".!?")
+    reason_set = set(reasons or ())
+    options: list[dict[str, str]] = []
+    if plan is not None and plan.steps:
+        first_title = plan.steps[0].title.strip()
+        first_raw = str((plan.steps[0].params or {}).get("raw") or clean).strip()
+        if first_title and first_raw:
+            options.append({"label": first_title[:64], "prompt": first_raw[:160]})
+    if "multistep_collapsed_to_single" in reason_set:
+        options.append({
+            "label": "Run first step only",
+            "prompt": f"Step 1 only: {clean[:120]}" if clean else "Create a folder in Documents",
+        })
+    elif "vague_open_target" in reason_set:
+        options.append({"label": "Open Documents folder", "prompt": "Open Documents"})
+    else:
+        options.append({"label": "Check system health", "prompt": "Check system health"})
+    if len(options) < 2:
+        options.append({"label": "Organize Downloads folder", "prompt": "Organize my Downloads folder"})
+    dedup: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for opt in options:
+        key = opt["prompt"].strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            dedup.append(opt)
+        if len(dedup) >= 2:
+            break
+    return dedup
 
 
 def format_planner_clarify_reply(
@@ -723,7 +815,35 @@ def validate_proposed_chain(
 ) -> tuple[TaskChainPlan | None, str]:
     """Strictly validate a model-proposed plan against KNOWN_CHAIN_ACTIONS & CHAIN_ACTION_SCHEMAS."""
     parsed = _extract_json_object(raw_output) if isinstance(raw_output, str) else raw_output
-    if isinstance(parsed, dict):
+    if isinstance(parsed, dict) and "s" in parsed and "steps" not in parsed:
+        compact_steps = parsed.get("s")
+        if not isinstance(compact_steps, list):
+            return None, "malformed_json"
+        expanded: list[dict[str, Any]] = []
+        for item in compact_steps:
+            if not isinstance(item, dict):
+                return None, "step_not_object"
+            short_act = str(item.get("a") or "").strip()
+            full_act = _COMPACT_ACTION_MAP.get(short_act, short_act)
+            args_out: dict[str, Any] = {}
+            if full_act == "chain_create_folder":
+                if item.get("n"): args_out["folder_name"] = item["n"]
+                if item.get("p"): args_out["parent"] = item["p"]
+            elif full_act == "chain_move_files":
+                if item.get("w"): args_out["what"] = item["w"]
+                if item.get("f"): args_out["src"] = item["f"]
+                if item.get("t"): args_out["dst"] = item["t"]
+            elif full_act == "chain_rename_files":
+                if item.get("p"): args_out["pattern"] = item["p"]
+            elif full_act == "chain_reminder":
+                if item.get("x"): args_out["text"] = item["x"]
+            elif full_act in {"chain_delete_target", "chain_open_target"}:
+                if item.get("t"): args_out["target"] = item["t"]
+            elif full_act == "chain_router_step":
+                if item.get("c"): args_out["clause"] = item["c"]
+            expanded.append({"action": full_act, "args": args_out})
+        raw_steps = expanded
+    elif isinstance(parsed, dict):
         raw_steps = parsed.get("steps")
     elif isinstance(parsed, list):
         raw_steps = parsed
@@ -790,6 +910,7 @@ def _invoke_backend_planner(
     keep_alive: str = DEFAULT_PLANNER_KEEP_ALIVE,
     max_tokens: int = DEFAULT_PLANNER_NUM_PREDICT,
     timeout: float | None = None,
+    json_schema: dict[str, Any] = PLANNER_OUTPUT_JSON_SCHEMA,
 ) -> str:
     """Call backend.complete with structured JSON schema, capped tokens, timeout & keep_alive."""
     try:
@@ -797,7 +918,7 @@ def _invoke_backend_planner(
             messages,
             [],
             json_mode=True,
-            json_schema=PLANNER_OUTPUT_JSON_SCHEMA,
+            json_schema=json_schema,
             max_tokens=max_tokens,
             keep_alive=keep_alive,
             temperature=0.0,
@@ -810,7 +931,7 @@ def _invoke_backend_planner(
                 messages,
                 [],
                 json_mode=True,
-                json_schema=PLANNER_OUTPUT_JSON_SCHEMA,
+                json_schema=json_schema,
                 max_tokens=max_tokens,
                 keep_alive=keep_alive,
                 temperature=0.0,
@@ -924,7 +1045,7 @@ def _try_escalate_plan(
         out = _invoke_backend_planner(
             esc_backend,
             [
-                {"role": "system", "content": _PLANNER_SYSTEM_PROMPT},
+                {"role": "system", "content": _COMPACT_PLANNER_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},
             ],
             keep_alive=keep_alive,
@@ -1035,7 +1156,7 @@ def propose_local_ai_plan(
         model_name = str(getattr(backend_ref, "model", "") or "")
         out = _invoke_backend_planner(
             backend_ref,
-            [{"role": "system", "content": _PLANNER_SYSTEM_PROMPT}, {"role": "user", "content": prompt_text}],
+            [{"role": "system", "content": _COMPACT_PLANNER_SYSTEM_PROMPT}, {"role": "user", "content": prompt_text}],
             keep_alive=keep_alive, max_tokens=eff_max_tokens, timeout=call_timeout,
         )
         if backend_name == "ollama" and model_name:
@@ -1115,11 +1236,12 @@ def propose_local_ai_plan(
 
         if confidence < LOW_CONFIDENCE_THRESHOLD:
             clarify_msg = format_planner_clarify_reply(raw, plan=plan, reasons=conf_reasons)
+            clarify_opts = tuple(build_planner_clarify_options(raw, plan=plan, reasons=conf_reasons))
             return LocalPlanResult(
                 plan=None, valid=False, rejection_reason="low_confidence", backend_name=backend_name,
                 model_name=model_name, latency_ms=elapsed_ms, confidence=confidence,
                 confidence_reasons=tuple(conf_reasons), escalated=escalated, needs_clarification=True,
-                clarify_reply=clarify_msg, fallback_reply=clarify_msg, budget_s=budget_s,
+                clarify_reply=clarify_msg, clarify_options=clarify_opts, fallback_reply=clarify_msg, budget_s=budget_s,
             )
 
         if use_cache and not dialogue_ctx and llm_fn is None:

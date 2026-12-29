@@ -216,6 +216,22 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
   align-items: center; gap: 8px;
 }
 .hybrid-floating-bar.visible { display: flex; }
+.hybrid-clarify-choices {
+  position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%);
+  width: min(680px, calc(100vw - 32px)); z-index: 36;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  background: rgba(255, 255, 255, 0.94); border: 1px solid var(--accent);
+  backdrop-filter: blur(var(--blur)); border-radius: 16px;
+  padding: 8px 12px; box-shadow: 0 10px 28px rgba(24,26,36,0.14);
+}
+.hybrid-clarify-choices[hidden] { display: none; }
+.hybrid-clarify-label { font-size: 0.8em; font-weight: 600; color: var(--text-secondary); }
+.hybrid-clarify-btn {
+  border: 1px solid var(--accent); background: rgba(94, 106, 210, 0.1);
+  color: var(--text-primary); border-radius: 999px; padding: 5px 12px;
+  font-size: 0.85em; cursor: pointer;
+}
+.hybrid-clarify-btn:hover { background: var(--accent); color: #ffffff; }
 .hybrid-floating-tag {
   font-size: 0.75em; font-weight: 700; color: var(--accent);
   background: rgba(94, 106, 210, 0.12); padding: 3px 8px; border-radius: 999px;
@@ -356,6 +372,7 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
   </div>
 </section>
 
+<div id="hybrid-clarify-choices" class="hybrid-clarify-choices" role="group" aria-label="Choose an interpretation" hidden></div>
 <form id="hybrid-floating-bar" class="hybrid-floating-bar" role="search" aria-label="Floating Breath bar (Hybrid mode)">
   <span class="hybrid-floating-tag">Hybrid • Ctrl+Space</span>
   <input id="hybrid-chat-input" class="hybrid-floating-input" type="text" placeholder="Ask SiOS to take over any step..." aria-label="Ask SiOS to take over any step" autocomplete="off">
@@ -540,8 +557,35 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
     if (d.interface_mode && d.interface_mode.mode) applyInterfaceMode(d.interface_mode.mode);
     $("sig-text").textContent = `Rewind • Resume • Borrow Power • App Maker • Offline • Privacy Receipt (${d.privacy_receipt.total_bytes_sent} B sent, ${d.privacy_receipt.encrypted_pct}% encrypted) • Peripherals • Backup & Phone QR`;
   };
+  const renderHybridClarifyChoices = (options) => {
+    const box = $("hybrid-clarify-choices");
+    if (!box) return;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!Array.isArray(options) || options.length === 0) {
+      box.hidden = true;
+      return;
+    }
+    const lbl = document.createElement("span");
+    lbl.className = "hybrid-clarify-label";
+    lbl.textContent = "Did you mean:";
+    box.appendChild(lbl);
+    options.slice(0, 2).forEach((opt) => {
+      if (!opt || typeof opt.prompt !== "string" || !opt.prompt.trim()) return;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "hybrid-clarify-btn";
+      btn.textContent = String(opt.label || opt.prompt).slice(0, 72);
+      btn.addEventListener("click", () => {
+        box.hidden = true;
+        sendChat(opt.prompt);
+      });
+      box.appendChild(btn);
+    });
+    box.hidden = box.children.length <= 1;
+  };
   const sendChat = async (text) => {
     if (!text.trim()) return;
+    renderHybridClarifyChoices([]);
     $("glass-orb").src = "/assets/glass/work_shell.png";
     const slowTimer = setTimeout(() => {
       showReply("Still thinking…");
@@ -558,6 +602,9 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
       $("glass-orb").src = "/assets/glass/ready.png";
     }
     showChatReply(d.reply || "", d.suggested_tab);
+    if (d.data && d.data.needs_clarification && Array.isArray(d.data.clarify_options)) {
+      renderHybridClarifyChoices(d.data.clarify_options);
+    }
     if (d.action === "switch_manual") applyInterfaceMode("manual");
     if (d.action === "switch_hybrid") applyInterfaceMode("hybrid");
     if (d.action === "switch_breath" || d.action === "switch_talk") applyInterfaceMode("talk");

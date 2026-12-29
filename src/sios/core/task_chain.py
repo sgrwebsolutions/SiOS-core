@@ -100,17 +100,58 @@ _FOLDER_ALIASES: dict[str, str] = {
     "desktop": "Desktop",
     "pictures": "Pictures",
     "photos": "Pictures",
+    "images": "Pictures",
     "music": "Music",
     "videos": "Videos",
+    "téléchargements": "Downloads",
+    "telechargements": "Downloads",
+    "bureau": "Desktop",
+    "le bureau": "Desktop",
+    "musique": "Music",
+    "vidéos": "Videos",
+    "документы": "Documents",
+    "документах": "Documents",
+    "документов": "Documents",
+    "загрузки": "Downloads",
+    "загрузках": "Downloads",
+    "загрузок": "Downloads",
+    "рабочий стол": "Desktop",
+    "рабочем столе": "Desktop",
+    "рабочего стола": "Desktop",
+    "изображения": "Pictures",
+    "изображениях": "Pictures",
+    "изображений": "Pictures",
+    "картинки": "Pictures",
+    "картинках": "Pictures",
+    "музыка": "Music",
+    "видео": "Videos",
 }
 
 _EXT_GROUPS: dict[str, tuple[str, ...]] = {
     "pdf": (".pdf",),
     "pdfs": (".pdf",),
+    "jpg": (".jpg", ".jpeg"),
+    "jpgs": (".jpg", ".jpeg"),
+    "jpeg": (".jpg", ".jpeg"),
+    "jpegs": (".jpg", ".jpeg"),
+    "png": (".png",),
+    "pngs": (".png",),
+    "webp": (".webp",),
+    "gif": (".gif",),
+    "heic": (".heic",),
+    "zip": (".zip",),
+    "zips": (".zip",),
+    "txt": (".txt",),
+    "csv": (".csv",),
+    "md": (".md",),
+    "doc": (".doc", ".docx"),
+    "docx": (".docx",),
     "image": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"),
     "images": (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg"),
     "photo": (".png", ".jpg", ".jpeg", ".webp", ".heic"),
     "photos": (".png", ".jpg", ".jpeg", ".webp", ".heic"),
+    "picture": (".png", ".jpg", ".jpeg", ".webp", ".heic"),
+    "pictures": (".png", ".jpg", ".jpeg", ".webp", ".heic"),
     "video": (".mp4", ".mkv", ".mov", ".avi", ".webm"),
     "videos": (".mp4", ".mkv", ".mov", ".avi", ".webm"),
     "audio": (".mp3", ".wav", ".flac", ".ogg", ".m4a"),
@@ -447,7 +488,12 @@ class TaskChainPlan:
 def _resolve_folder_token(token: str, home: Path, last_folder: Path | None) -> Path | None:
     cleaned = (token or "").strip().strip("'\"").rstrip(".!?")
     low = cleaned.lower()
-    if low in ("there", "into it", "in there", "to there", "here"):
+    if low in (
+        "there", "into it", "in there", "to there", "here",
+        "that folder", "into that folder", "to that folder",
+        "dedans", "là-dedans", "la-dedans", "ce dossier", "dans ce dossier", "vers ce dossier",
+        "туда", "в эту папку", "эту папку", "в этот каталог", "этот каталог",
+    ):
         return last_folder
     if low in _FOLDER_ALIASES:
         return home / _FOLDER_ALIASES[low]
@@ -483,7 +529,7 @@ def _parse_single_step(
     low = raw.lower()
 
     m_mk = re.match(
-        r"^(?:make|create|mkdir)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory)\s+(?:called\s+|named\s+)?([\w.\- ]+?)(?:\s+(?:in|inside|under)\s+(.+))?$",
+        r"^(?:make|create|mkdir)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory)\s+(?:called\s+|named\s+)?([\w.\- ]+?)(?:\s+(?:in|inside|under|on)\s+(.+))?$",
         raw,
         re.IGNORECASE,
     )
@@ -529,7 +575,7 @@ def _parse_single_step(
         )
 
     m_mv = re.match(
-        r"^move\s+(?:my\s+|all\s+)?(.+?)(?:\s+from\s+([A-Za-z0-9._~/\\\- ]+?))?\s+(?:to\s+(.+)|there|in\s+there|into\s+it)$",
+        r"^move\s+(?:my\s+|all\s+)?(.+?)(?:\s+(?:from|out\s+of)\s+([\w._~/\\\- ]+?))?\s+(?:(?:(?:over\s+)?to|into)\s+(.+)|there|in\s+there|into\s+it)$",
         raw,
         re.IGNORECASE,
     )

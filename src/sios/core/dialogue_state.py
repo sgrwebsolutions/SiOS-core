@@ -74,16 +74,23 @@ _EXTEND_FR_REMIND_RE = re.compile(
 )
 
 _PRONOUN_OPEN_RE = re.compile(
-    r"^(?:open|show|launch|view)\s+(it|them|that|those|that\s+file|that\s+folder|those\s+files)\s*[.!?]*$"
-    r"|^(?:ouvre|affiche)[- ]?(le|la|les|ça|ca)\s*[.!?]*$"
-    r"|^(?:открой|покажи)\s+(это|его|её|ее|их)\s*[.!?]*$",
+    r"^(?:please\s+|now\s+)?(?:open|show|launch|view)\s+(it|them|that|those|that\s+file|that\s+folder|those\s+files)(?:\s+(?:for\s+me|now|please|up))*\s*[.!?]*$"
+    r"|^(?:maintenant\s+)?(?:ouvre|affiche)[- ]?(le|la|les|ça|ca)(?:\s+(?:maintenant|stp|s['’]il\s+te\s+pla[îi]t))*\s*[.!?]*$"
+    r"|^(?:теперь\s+|пожалуйста\s+)?(?:открой|покажи)\s+(это|его|её|ее|их)(?:\s+(?:сейчас|пожалуйста))*\s*[.!?]*$",
     re.IGNORECASE,
 )
 
 _PRONOUN_DELETE_RE = re.compile(
-    r"^(?:delete|remove|erase|trash)\s+(it|them|that|those|that\s+file|that\s+folder|those\s+files)\s*[.!?]*$"
-    r"|^(?:supprime|efface)[- ]?(le|la|les|ça|ca)\s*[.!?]*$"
-    r"|^(?:удали|сотри)\s+(это|его|её|ее|их)\s*[.!?]*$",
+    r"^(?:please\s+|now\s+)?(?:delete|remove|erase|trash)\s+(it|them|that|those|that\s+file|that\s+folder|those\s+files)(?:\s+(?:for\s+me|now|please))*\s*[.!?]*$"
+    r"|^(?:maintenant\s+)?(?:supprime|efface)[- ]?(le|la|les|ça|ca)(?:\s+(?:maintenant|stp|s['’]il\s+te\s+pla[îi]t))*\s*[.!?]*$"
+    r"|^(?:теперь\s+|пожалуйста\s+)?(?:удали|сотри)\s+(это|его|её|ее|их)(?:\s+(?:сейчас|пожалуйста))*\s*[.!?]*$",
+    re.IGNORECASE,
+)
+
+_DEST_ANAPHORA_RE = re.compile(
+    r"(?:\b(?:there|into\s+it|in\s+there|to\s+there|into\s+that\s+folder|to\s+that\s+folder|in\s+that\s+folder"
+    r"|dedans|l[àa]-dedans|dans\s+ce\s+dossier|vers\s+ce\s+dossier|dans\s+ce\s+r[ée]pertoire|vers\s+ce\s+r[ée]pertoire)\b"
+    r"|(?:(?<![а-яА-ЯёЁ])(?:туда|в\s+эту\s+папку|в\s+этот\s+каталог|в\s+не[ёе]|в\s+него)(?![а-яА-ЯёЁ])))",
     re.IGNORECASE,
 )
 
@@ -963,6 +970,42 @@ def resolve_dialogue_followup(
     m_ren = _PRONOUN_RENAME_RE.match(raw)
     if m_ren:
         return _resolve_pronoun_action("rename", m_ren.group(1), m_ren.group(2).strip(), turns, base, home_dir, context)
+
+    if turns and _DEST_ANAPHORA_RE.search(raw) and not _SECRET_TOKEN_RE.search(raw):
+        from sios.core.multilingual_fastpath import (
+            has_unsafe_or_secret_tokens,
+            try_multilingual_fastpath,
+            try_parse_multilingual_chain,
+        )
+
+        if not has_unsafe_or_secret_tokens(raw):
+            ctx_obj = sanitize_context(context) if context is not None else AssistantContext()
+            _cands, folder = _collect_pronoun_candidates(turns, ctx_obj)
+            if folder and not _is_path_secret(folder):
+                ctx_with_folder = AssistantContext(
+                    mode=ctx_obj.mode,
+                    view=ctx_obj.view,
+                    focused_folder=folder,
+                    selected_files=list(ctx_obj.selected_files),
+                )
+                chain_plan = try_parse_multilingual_chain(raw, home_dir=home_dir, context=ctx_with_folder)
+                if chain_plan is not None:
+                    return _build_plan_response(
+                        chain_plan,
+                        base,
+                        home_dir,
+                        intent="dialogue_pronoun_plan",
+                        extra_data={"resolved_folder": folder},
+                    )
+                fp = try_multilingual_fastpath(raw, base_dir=base, home_dir=home_dir, context=ctx_with_folder)
+                if fp is not None and fp.get("plan_obj") is not None:
+                    return _build_plan_response(
+                        fp["plan_obj"],
+                        base,
+                        home_dir,
+                        intent="dialogue_pronoun_plan",
+                        extra_data={"resolved_folder": folder},
+                    )
 
     if _AMBIGUOUS_BARE_RE.match(raw):
         prev = _last_actionable_turn(turns)

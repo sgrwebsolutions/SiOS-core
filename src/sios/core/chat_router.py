@@ -4885,7 +4885,7 @@ def route_chat_message(
             return _record_chat_continuity_safe(raw, shortcut, base, force_record=record_continuity, input_style=style)
         from sios.core.multilingual_fastpath import try_multilingual_fastpath
 
-        fp = try_multilingual_fastpath(raw, base_dir=base, home_dir=home_dir)
+        fp = try_multilingual_fastpath(raw, base_dir=base, home_dir=home_dir, context=context)
         if fp is not None:
             plan_obj = fp.get("plan_obj")
             if plan_obj is not None:
@@ -5060,6 +5060,7 @@ def _route_local_ai_planner(
                 "read_only": True,
                 "mutated": False,
                 "needs_clarification": True,
+                "clarify_options": [dict(o) for o in plan_res.clarify_options[:2]],
                 "confidence": plan_res.confidence,
                 "confidence_reasons": list(plan_res.confidence_reasons),
                 "escalated": plan_res.escalated,

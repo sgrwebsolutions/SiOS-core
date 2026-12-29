@@ -56,13 +56,13 @@ _ACTION_VERB_RE = re.compile(
     r"|lower|raise|increase|decrease|dim|brighten|lock|enable|disable|check|scan"
     r"|find|search|clean|clear|archive|organize|sort|backup|save|export|pause|resume"
     r"|silence|quiet|show|list|install|uninstall|tidy|ping|nudge|notify|prepare|put|place|drop"
-    r"|shift|transfer|sweep|build|alert|schedule|program|tone|adjust|change|sync|update|restart|play|stop)\b"
+    r"|shift|transfer|sweep|build|alert|schedule|program|tone|adjust|change|sync|update|restart|play|stop|send)\b"
     r"|\b(?:cr[ée]e[rz]?|fais|faire|d[ée]place[rz]?|copie[rz]?|renomme[rz]?|supprime[rz]?"
     r"|efface[rz]?|restaure[rz]?|r[ée]cup[èe]re[rz]?|ouvre|ouvrir|lance[rz]?|ferme[rz]?"
     r"|rappelle[rz]?|mets|mettre|r[èe]gle[rz]?|coupe[rz]?|baisse[rz]?|monte[rz]?"
     r"|augmente[rz]?|diminue[rz]?|verrouille[rz]?|active[rz]?|d[ée]sactive[rz]?"
     r"|v[ée]rifie[rz]?|nettoie|nettoyer|organise[rz]?|sauvegarde[rz]?|[ée]teins|allume[rz]?"
-    r"|trouve[rz]?|affiche[rz]?|range[rz]?|trie[rz]?|pr[ée]pare[rz]?|programme[rz]?|pr[ée]vien[st]?|pr[ée]venir|transf[èe]re[rz]?|change[rz]?)\b"
+    r"|trouve[rz]?|affiche[rz]?|range[rz]?|trie[rz]?|pr[ée]pare[rz]?|programme[rz]?|pr[ée]vien[st]?|pr[ée]venir|transf[èe]re[rz]?|change[rz]?|ajoute[rz]?|envoie[rz]?|pose[rz]?|pense[rz]?)\b"
     r"|(?:(?<![а-яА-ЯёЁ])(?:создай|создать|сделай|сделать|перенеси|перенести|перемести|переместить|перекинь|перекинуть"
     r"|скопируй|переименуй|удали|удалить|сотри|восстанови|верни|открой|открыть|запусти|запустить"
     r"|закрой|напомни|напомнить|поставь|установи|запланируй|выключи|отключи|включи|убери|убавь"
@@ -245,8 +245,186 @@ def is_multistep_request(text: str) -> bool:
 
 
 def _canonical_folder(tok: str) -> str:
-    low = tok.strip().strip("\"'.,!?").lower()
-    return _FOLDER_NAME_MAP.get(low, tok.strip().strip("\"'.,!?"))
+    cleaned = tok.strip().strip("\"'.,!?")
+    cleaned = re.sub(
+        r"^(?:the|my|le|la|les|l['’]|mon|ma|mes)\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    low = cleaned.lower()
+    return _FOLDER_NAME_MAP.get(low, cleaned)
+
+
+_LEAD_IN_STRIP_RE = re.compile(
+    r"^(?:(?:could|can|would)\s+you\s+(?:please\s+)?|please\s+|now\s+|then\s+|next\s+|also\s+|finally\s+"
+    r"|(?:peux|pourrais)-tu\s+|s['’]il\s+te\s+pla[îi]t\s+|stp\s+|maintenant\s+|puis\s+|ensuite\s+|apr[èe]s\s+|enfin\s+|aussi\s+"
+    r"|(?:можешь|пожалуйста|теперь|потом|затем|далее|также|ещ[ёе]|а\s+потом|а\s+затем)\s+)+",
+    re.IGNORECASE,
+)
+
+_ANAPHORA_DEST_RE = re.compile(
+    r"^(?:there|into\s+it|in\s+there|to\s+there|to\s+it|into\s+that\s+folder|to\s+that\s+folder|in\s+that\s+folder|that\s+folder"
+    r"|dedans|l[àa]-dedans|dans\s+ce\s+dossier|vers\s+ce\s+dossier|dans\s+ce\s+r[ée]pertoire|vers\s+ce\s+r[ée]pertoire|ce\s+dossier"
+    r"|туда|в\s+эту\s+папку|эту\s+папку|в\s+этот\s+каталог|этот\s+каталог|в\s+не[ёе]|в\s+него)$",
+    re.IGNORECASE,
+)
+
+_FOLDER_TOKEN_PAT = (
+    r"(?:(?:the|my|le|la|les|l['’])\s+)?"
+    r"(?:рабочий\s+стол|рабочем\s+столе|рабочего\s+стола|[\wÀ-ÿа-яА-ЯёЁ./~\-]+)"
+)
+
+
+def _strip_clause_lead_in(clause: str) -> str:
+    c = re.sub(r"\s+", " ", (clause or "").strip().rstrip(".!?"))
+    c = _LEAD_IN_STRIP_RE.sub("", c).strip()
+    return c
+
+
+def _normalize_what_token(raw_what: str) -> str:
+    low = re.sub(r"\s+", " ", (raw_what or "").strip().lower())
+    if not low:
+        return "files"
+    for ext_key, canon in (
+        ("pdf", "pdfs"),
+        ("jpeg", "jpgs"),
+        ("jpg", "jpgs"),
+        ("png", "pngs"),
+        ("webp", "webp"),
+        ("gif", "gif"),
+        ("heic", "heic"),
+        ("zip", "zips"),
+        ("csv", "csv"),
+        ("txt", "txt"),
+    ):
+        if re.search(rf"(?<![a-z0-9]){ext_key}s?(?![a-z0-9])", low):
+            return canon
+    if any(k in low for k in ("photo", "image", "picture", "screenshot", "фото", "картин", "изображ")):
+        return "photos"
+    if any(k in low for k in ("video", "vidéo", "видео")):
+        return "videos"
+    if any(k in low for k in ("audio", "music", "musique", "музык")):
+        return "audio"
+    if any(k in low for k in ("document", "документ")):
+        return "documents"
+    if any(k in low for k in ("archive", "архив")):
+        return "archives"
+    return "files"
+
+
+def _try_normalize_create_folder(c: str) -> str | None:
+    # EN: make/create/mkdir/set up/prepare/build/organize a (new) folder/directory (called/named) X (in/inside/under/on Y)
+    m_en = re.match(
+        rf"^(?:create|make|mkdir|set\s+up|prepare|build|organize|organise)\s+(?:a\s+|me\s+a\s+)?(?:new\s+)?(?:folder|directory|dir)\s+(?:called\s+|named\s+)?([\w.-]+)(?:\s+(?:in|inside|under|on)\s+({_FOLDER_TOKEN_PAT}))?$",
+        c,
+        re.IGNORECASE,
+    )
+    if m_en:
+        name = m_en.group(1).strip()
+        parent = _canonical_folder(m_en.group(2)) if m_en.group(2) else "Documents"
+        return f"create folder {name} in {parent}"
+
+    # FR: crée/fais(-moi)/prépare/ajoute/organise un (nouveau) dossier/répertoire (appelé/nommé) X (dans/sur/sous Y)
+    m_fr = re.match(
+        rf"^(?:cr[ée]e[rz]?|fais(?:-moi)?|faire|pr[ée]pare[rz]?|ajoute[rz]?|organise[rz]?)\s+(?:un\s+)?(?:nouveau\s+)?(?:dossier|r[ée]pertoire)\s+(?:appel[ée]\s+|nomm[ée]\s+)?([\wÀ-ÿ.-]+)(?:\s+(?:dans|sur|sous)\s+({_FOLDER_TOKEN_PAT}))?$",
+        c,
+        re.IGNORECASE,
+    )
+    if m_fr:
+        name = m_fr.group(1).strip()
+        parent = _canonical_folder(m_fr.group(2)) if m_fr.group(2) else "Documents"
+        return f"create folder {name} in {parent}"
+
+    # RU: создай/сделай/организуй/подготовь/добавь (новую/новый) папку/каталог/директорию X (в/на Y)
+    m_ru = re.match(
+        rf"^(?:создай(?:те)?|сделай(?:те)?|организуй(?:те)?|подготовь(?:те)?|добавь(?:те)?)\s+(?:нов(?:ую|ый)\s+)?(?:папку|каталог|директорию)\s+(?:под\s+названием\s+|с\s+именем\s+)?([\wа-яА-ЯёЁ.-]+)(?:\s+(?:в|на)\s+({_FOLDER_TOKEN_PAT}))?$",
+        c,
+        re.IGNORECASE,
+    )
+    if m_ru:
+        name = m_ru.group(1).strip()
+        parent = _canonical_folder(m_ru.group(2)) if m_ru.group(2) else "Documents"
+        return f"create folder {name} in {parent}"
+
+    return None
+
+
+def _format_move_clause(what_raw: str, src_raw: str, dst_raw: str) -> str:
+    what = _normalize_what_token(what_raw)
+    src = _canonical_folder(src_raw) if src_raw else ""
+    dst_clean = (dst_raw or "").strip()
+    if not dst_clean or _ANAPHORA_DEST_RE.match(dst_clean):
+        dst_part = "there"
+    else:
+        dst_part = f"to {_canonical_folder(dst_clean)}"
+    if src:
+        return f"move {what} from {src} {dst_part}"
+    return f"move {what} {dst_part}"
+
+
+def _try_normalize_move_files(c: str) -> str | None:
+    # EN: move/put/transfer/shift/drop/place/send <what> from/out of <src> (over to/into/to/in <dst> | anaphora)
+    m_en = re.match(
+        r"^(?:move|put|transfer|shift|drop|place|send)\s+(.+?)\s+(?:from|out\s+of)\s+(.+?)\s+(?:(?:over\s+to|into|to|in)\s+(.+)|(there|into\s+it|in\s+there|to\s+there|to\s+it))$",
+        c,
+        re.IGNORECASE,
+    )
+    if m_en:
+        what_raw, src_raw = m_en.group(1), m_en.group(2)
+        dst_raw = m_en.group(3) or m_en.group(4) or "there"
+        return _format_move_clause(what_raw, src_raw, dst_raw)
+
+    # FR: déplace/mets/range/transfère/envoie/pose <what> depuis/de/du/des <src> (vers/dans/en <dst> | dedans/là-dedans)
+    m_fr = re.match(
+        r"^(?:d[ée]place[rz]?|mets|mettre|range[rz]?|transf[èe]re[rz]?|envoie[rz]?|pose[rz]?)\s+(.+?)\s+(?:depuis|de|du|des)\s+(.+?)\s+(?:(?:vers|dans|en)\s+(.+)|(dedans|l[àa]-dedans))$",
+        c,
+        re.IGNORECASE,
+    )
+    if m_fr:
+        what_raw, src_raw = m_fr.group(1), m_fr.group(2)
+        dst_raw = m_fr.group(3) or m_fr.group(4) or "there"
+        return _format_move_clause(what_raw, src_raw, dst_raw)
+
+    # RU early-anaphora: перенеси/перемести/перекинь/перетащи/скинь/положи/отправь туда <what> из <src>
+    m_ru_early = re.match(
+        r"^(?:перенеси(?:те)?|перемести(?:те)?|перекинь(?:те)?|перетащи(?:те)?|скинь(?:те)?|положи(?:те)?|отправь(?:те)?)\s+(туда)\s+(.+?)\s+из\s+(.+)$",
+        c,
+        re.IGNORECASE,
+    )
+    if m_ru_early:
+        return _format_move_clause(m_ru_early.group(2), m_ru_early.group(3), "there")
+
+    # RU standard: <verb> <what> из <src> (в/на <dst> | туда)
+    m_ru = re.match(
+        r"^(?:перенеси(?:те)?|перемести(?:те)?|перекинь(?:те)?|перетащи(?:те)?|скинь(?:те)?|положи(?:те)?|отправь(?:те)?)\s+(.+?)\s+из\s+(.+?)\s+(?:(?:в|на)\s+(.+)|(туда))$",
+        c,
+        re.IGNORECASE,
+    )
+    if m_ru:
+        what_raw, src_raw = m_ru.group(1), m_ru.group(2)
+        dst_raw = m_ru.group(3) or m_ru.group(4) or "there"
+        return _format_move_clause(what_raw, src_raw, dst_raw)
+
+    return None
+
+
+def _try_normalize_reminder(c: str) -> str | None:
+    m = re.match(
+        r"^(?:(?:don['’]t\s+forget\s+to\s+)?(?:remind|ping|nudge|alert|notify)\s+me\s+(.+)"
+        r"|(?:set|add|schedule|create)\s+(?:a\s+)?(?:reminder|timer)\s+(.+)"
+        r"|(?:pense\s+[àa]\s+me\s+rappeler|rappelle[- ]moi|pr[ée]viens[- ]moi)\s+(.+)"
+        r"|(?:mets|ajoute|programme|cr[ée]e)\s+un\s+rappel\s+(.+)"
+        r"|(?:не\s+забудь\s+напомнить(?:\s+мне)?|напомни(?:\s+мне)?)\s+(.+)"
+        r"|(?:поставь|добавь|установи|запланируй)\s+напоминание\s+(.+))$",
+        c,
+        re.IGNORECASE,
+    )
+    if m:
+        body = next((g for g in m.groups() if g), "").strip()
+        if body:
+            return f"remind me {body}"
+    return None
 
 
 def _make_chain_plan(raw_text: str, steps: list[Any]) -> Any:
@@ -272,6 +450,7 @@ def try_multilingual_fastpath(
     *,
     base_dir: Path,
     home_dir: Path | str | None = None,
+    context: Any = None,
 ) -> dict[str, Any] | None:
     """Fast deterministic EN/FR/RU route for standard single-step commands.
 
@@ -378,13 +557,16 @@ def try_multilingual_fastpath(
             "data": {"read_only": True, "mutated": False, "action": "duplicate_scan"},
         }
 
-    m_rem = _REMINDER_SINGLE_RE.match(cleaned)
-    if m_rem:
-        body = next((g for g in m_rem.groups() if g), "").strip()
-        if body:
-            from sios.core.task_chain import _parse_single_step, format_chain_plan_reply
+    # Generic single-step create folder, move files, or reminder across EN/FR/RU
+    norm_single = _normalize_multilingual_clause(cleaned)
+    if norm_single and norm_single.startswith(("create folder ", "move ", "remind me ")):
+        from sios.core.assistant_context import sanitize_context
+        from sios.core.task_chain import _parse_single_step, format_chain_plan_reply
 
-            step, _ = _parse_single_step(f"remind me {body}", 1, home=home, ctx=None, last_folder=None)
+        ctx_obj = sanitize_context(context)
+        last_folder = Path(ctx_obj.focused_folder) if ctx_obj.focused_folder else None
+        step, _ = _parse_single_step(norm_single, 1, home=home, ctx=ctx_obj, last_folder=last_folder)
+        if step.action in {"chain_create_folder", "chain_move_files", "chain_reminder"}:
             plan = _make_chain_plan(cleaned, [step])
             return {
                 "reply": format_chain_plan_reply(plan),
@@ -433,6 +615,26 @@ def try_multilingual_fastpath(
     return None
 
 
+def _split_multilingual_clauses(text: str) -> list[str]:
+    """Compositional verb-aware multi-step splitter across EN/FR/RU."""
+    clauses = [text.strip()]
+    for sep in (
+        _SEQUENCER_SPLIT_RE,
+        re.compile(r"\s*,\s+(?:and|et|и)\s+", re.IGNORECASE),
+        re.compile(r"\s+(?:and\s+also|and|et\s+aussi|et|а\s+также|и)\s+", re.IGNORECASE),
+        re.compile(r"\s*,\s+"),
+    ):
+        next_clauses: list[str] = []
+        for clause in clauses:
+            parts = [p.strip(" ,.;!?") for p in sep.split(clause) if p and p.strip(" ,.;!?")]
+            if len(parts) >= 2 and all(_ACTION_VERB_RE.search(p) for p in parts):
+                next_clauses.extend(parts)
+            else:
+                next_clauses.append(clause)
+        clauses = next_clauses
+    return [c for c in clauses if len(c) >= 3]
+
+
 def try_parse_multilingual_chain(
     raw: str,
     *,
@@ -450,17 +652,12 @@ def try_parse_multilingual_chain(
     home = Path(home_dir) if home_dir is not None else Path.home()
     ctx = sanitize_context(context)
 
-    parts = re.split(
-        r"\s*(?:,\s*(?:and\s+(?:also\s+)?|then\s+)?|\band\s+(?:also\s+|then\s+)?|\bet\s+(?:aussi\s+)?|\bи\s+(?:ещ[ёе]\s+)?)\s*",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    clauses = [p.strip(" ,.;!?") for p in parts if p and len(p.strip(" ,.;!?")) >= 3]
+    clauses = _split_multilingual_clauses(cleaned)
     if len(clauses) < 2:
         return None
 
     steps = []
-    last_folder: Path | None = None
+    last_folder: Path | None = Path(ctx.focused_folder) if ctx.focused_folder else None
     for idx, clause in enumerate(clauses[:MAX_CHAIN_STEPS], start=1):
         norm = _normalize_multilingual_clause(clause)
         if norm is None:
@@ -469,58 +666,30 @@ def try_parse_multilingual_chain(
         if step.action == "blocked_path":
             return None
         steps.append(step)
-
     if len(steps) < 2:
         return None
     return _make_chain_plan(cleaned, steps)
 
 
 def _normalize_multilingual_clause(clause: str) -> str | None:
-    """Translate a standard EN/FR/RU clause into canonical English form for _parse_single_step."""
-    c = clause.strip()
+    """Normalize a standard EN/FR/RU clause into canonical English for _parse_single_step."""
+    c = _strip_clause_lead_in(clause)
     if not c:
         return None
 
-    # Create folder (standard EN / FR / RU)
-    m_cf = re.search(
-        r"(?:(?:create|make)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory)\s+(?:called\s+|named\s+)?([A-Za-z0-9_-]{2,48})\s+(?:in|inside)\s+([A-Za-zÀ-ÿа-яА-ЯёЁ0-9_-]+)"
-        r"|(?:cr[ée]e|cr[ée]er)\s+(?:un\s+)?(?:nouveau\s+)?(?:dossier|r[ée]pertoire)\s+(?:appel[ée]\s+|nomm[ée]\s+)?([A-Za-z0-9_-]{2,48})\s+(?:dans|en)\s+([A-Za-zÀ-ÿ0-9_-]+)"
-        r"|(?:создай|сделай)\s+(?:новую\s+)?(?:папку|каталог)\s+([A-Za-zÀ-ÿа-яА-ЯёЁ0-9_-]{2,48})\s+в\s+([A-Za-zа-яА-ЯёЁ0-9_-]+))",
-        c,
-        re.IGNORECASE,
-    )
-    if m_cf:
-        groups = [g for g in m_cf.groups() if g]
-        if len(groups) >= 2:
-            return f"create folder {groups[0]} in {_canonical_folder(groups[1])}"
+    cf = _try_normalize_create_folder(c)
+    if cf is not None:
+        return cf
 
-    # Move files (standard EN / FR / RU)
-    m_mv = re.search(
-        r"(?:move\s+(?:all\s+)?(?:my\s+)?(pdfs?|photos?|images?|screenshots?|files?|documents?)\s+from\s+([A-Za-zÀ-ÿ0-9_-]+)\s+(?:there|into\s+it|to\s+it|into\s+([A-Za-z0-9_-]+)|to\s+([A-Za-z0-9_-]+))"
-        r"|d[ée]place\s+(?:tous\s+)?(?:mes\s+|les\s+)?(?:fichiers\s+)?(pdfs?|photos?|images?|fichiers?)\s+(?:depuis|de)\s+([A-Za-zÀ-ÿ0-9_-]+)\s+(?:dedans|dans\s+([A-Za-z0-9_-]+))"
-        r"|(?:перенеси|перемести)\s+(?:туда\s+)?(?:все\s+)?(?:мои\s+)?(pdfs?|фото|файлы|документы)\s+из\s+([A-Za-zа-яА-ЯёЁ0-9_-]+)(?:\s+(?:туда|в\s+([A-Za-z0-9_-]+)))?)",
-        c,
-        re.IGNORECASE,
-    )
-    if m_mv:
-        groups = [g for g in m_mv.groups() if g]
-        if len(groups) >= 2:
-            what_raw = groups[0].lower()
-            what_map = {"фото": "photos", "файлы": "files", "документы": "documents", "fichiers": "files"}
-            what = what_map.get(what_raw, what_raw)
-            src = _canonical_folder(groups[1])
-            dst = _canonical_folder(groups[2]) if len(groups) >= 3 else "there"
-            return f"move {what} from {src} {'there' if dst == 'there' else 'to ' + dst}"
+    mv = _try_normalize_move_files(c)
+    if mv is not None:
+        return mv
 
-    # Reminder (standard EN / FR / RU)
-    m_rem = _REMINDER_SINGLE_RE.match(c)
-    if m_rem:
-        body = next((g for g in m_rem.groups() if g), "").strip()
-        if body:
-            return f"remind me {body}"
+    rem = _try_normalize_reminder(c)
+    if rem is not None:
+        return rem
 
-    # Standard setting clause -> chain_router_step
-    if _FOCUS_RE.search(c) or _MUTE_RE.search(c) or _THEME_RE.search(c) or _WIFI_BT_RE.search(c):
+    if _FOCUS_RE.search(c) or _MUTE_RE.search(c) or _THEME_RE.search(c) or _WIFI_BT_RE.search(c) or _BRIGHTNESS_RE.search(c) or _LOCK_SCREEN_RE.search(c):
         return c
 
     return None
