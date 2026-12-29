@@ -17,6 +17,7 @@ import hashlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import asdict, dataclass, field
@@ -317,6 +318,21 @@ def run_script_in_sandbox(
             cmd.extend(["--ro-bind", "/bin", "/bin"])
         if Path("/etc").exists():
             cmd.extend(["--ro-bind", "/etc", "/etc"])
+        # If Python lives outside /usr (e.g. /opt/sios/venvs or hostedtoolcache),
+        # bind its read-only interpreter prefix so sys.executable resolves inside bwrap.
+        extra_lib_dirs: list[str] = []
+        for py_root in dict.fromkeys((Path(sys.base_prefix).resolve(), Path(sys.prefix).resolve())):
+            s_root = str(py_root)
+            if (
+                py_root.is_dir()
+                and s_root not in ("/", "/usr", "/bin", "/lib", "/lib64", "/etc")
+                and not s_root.startswith("/usr/")
+            ):
+                cmd.extend(["--ro-bind", s_root, s_root])
+                if (py_root / "lib").is_dir():
+                    extra_lib_dirs.append(str(py_root / "lib"))
+        if extra_lib_dirs:
+            cmd.extend(["--setenv", "LD_LIBRARY_PATH", ":".join(extra_lib_dirs)])
         cmd.extend([
             "--dev", "/dev",
             "--proc", "/proc",

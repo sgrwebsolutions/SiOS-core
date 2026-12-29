@@ -122,6 +122,10 @@ def _hook_run(self, *args, **kwargs):
                 clicked = True
                 break
         if not clicked:
+            attempts[0] += 1
+            if attempts[0] < 12:
+                GLib.timeout_add(250, _inspect)
+                return False
             result["error"] = "Settings button not found"
             self.quit()
             return False
@@ -175,6 +179,7 @@ def _hook_run(self, *args, **kwargs):
         GLib.timeout_add(450, _after_layout)
         return False
 
+    attempts = [0]
     GLib.timeout_add(550, _inspect)
     return orig_run(self, *args, **kwargs)
 

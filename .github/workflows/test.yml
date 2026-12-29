@@ -44,7 +44,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e . pyseccomp pycairo PyGObject
+          python -m pip install -e . pyseccomp pycairo PyGObject Pillow
 
       - name: Run SiOS unit test suite
         run: bash scripts/test.sh
