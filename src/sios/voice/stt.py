@@ -323,6 +323,20 @@ def select_stt_plan(
     )
 
 
+_INITIAL_PROMPT_BY_LANG: dict[str, str] = {
+    "en": "Hey SiOS",
+    "fr": "Salut SiOS",
+    "ru": "Привет СиОС",
+}
+
+
+def initial_prompt_for_language(language: str | None) -> str | None:
+    """Return a single-language wake prompt so Whisper never code-switches across EN/FR/RU."""
+    if not language:
+        return None
+    return _INITIAL_PROMPT_BY_LANG.get(language.strip().lower()[:2])
+
+
 def _infer_language_fallback(text: str, detected: str) -> str:
     if detected in ("en", "fr", "ru"):
         return detected
@@ -383,13 +397,34 @@ for line in sys.stdin:
         sys.stdout.write(json.dumps({"ok": True, "language": lang_d, "language_probability": round(float(prob_d), 4)}) + "\n")
         sys.stdout.flush()
         continue
+    _SUPPORTED = ("en", "fr", "ru")
+    _PROMPTS = {"en": "Hey SiOS", "fr": "Salut SiOS", "ru": "Привет СиОС"}
     lang = req.get("language") or None
+    lid_prob = None
+    if lang is None and audio.size > 0:
+        try:
+            dl, dp, all_probs = model.detect_language(audio)
+            if dl in _SUPPORTED and float(dp) >= 0.5:
+                lang = dl
+                lid_prob = float(dp)
+            elif all_probs:
+                best_l, best_p = "", 0.0
+                for cand_l, cand_p in all_probs:
+                    if cand_l in _SUPPORTED and float(cand_p) > best_p:
+                        best_l, best_p = cand_l, float(cand_p)
+                if best_l and best_p >= 0.2:
+                    lang = best_l
+                    lid_prob = best_p
+        except Exception:
+            pass
+    prompt = req.get("initial_prompt") or (_PROMPTS.get(lang) if lang else None)
     segs, info = model.transcribe(
         audio,
         language=lang,
         beam_size=int(req.get("beam_size", 3)),
         vad_filter=False,
-        initial_prompt=req.get("initial_prompt") or None,
+        condition_on_previous_text=False,
+        initial_prompt=prompt,
     )
     text = " ".join(s.text.strip() for s in segs).strip()
     if not text and audio.size > 0 and float(np.sqrt(np.mean(audio * audio))) > 0.005:
@@ -406,7 +441,7 @@ for line in sys.stdin:
             text = text2
             info = info2
     det_lang = getattr(info, "language", "") or (lang or "en")
-    det_prob = float(getattr(info, "language_probability", 0.0) or 0.0)
+    det_prob = lid_prob if lid_prob is not None else float(getattr(info, "language_probability", 0.0) or 0.0)
     sys.stdout.write(json.dumps({
         "ok": True,
         "text": text,
@@ -487,11 +522,12 @@ class STTWorker:
             try:
                 self._ensure_started()
                 assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
+                eff_lang = language if language is not None else self.plan.language
                 req = {
                     "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii"),
-                    "language": language if language is not None else self.plan.language,
+                    "language": eff_lang,
                     "beam_size": 3,
-                    "initial_prompt": "Hey SiOS. Salut SiOS. Привет СиОС.",
+                    "initial_prompt": initial_prompt_for_language(eff_lang),
                 }
                 self._proc.stdin.write(json.dumps(req) + "\n")
                 self._proc.stdin.flush()
@@ -568,7 +604,9 @@ class STTWorker:
         if self.plan.language or self.plan.model in ("tiny", "") or not pcm_bytes:
             return self.transcribe_pcm(pcm_bytes)
         lang, prob = self.detect_language_pcm(pcm_bytes)
-        if lang in ("en", "fr", "ru") and prob >= 0.5:
+        # tiny LID frequently misclassifies short FR clips as EN (~0.55-0.85),
+        # so only trust tiny when highly confident; otherwise let the primary model LID.
+        if lang in ("en", "fr", "ru") and prob >= 0.90:
             res = self.transcribe_pcm(pcm_bytes, language=lang)
             if res.ok and res.text:
                 return res

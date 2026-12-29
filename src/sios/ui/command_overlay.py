@@ -67,6 +67,27 @@ COMMAND_OVERLAY_CSS = """
     font-weight: 600;
     color: #2e3d6b;
 }
+.sios-cmd-listening-pill {
+    font-size: 12px;
+    font-weight: 600;
+    color: #3b4b7a;
+    background: rgba(110, 128, 200, 0.14);
+    border-radius: 999px;
+    padding: 3px 10px;
+}
+.sios-cmd-listening-active {
+    color: #8f2338;
+    background: rgba(255, 118, 136, 0.22);
+    border: 1px solid rgba(220, 74, 102, 0.42);
+}
+.sios-cmd-transcript {
+    font-size: 13px;
+    font-style: italic;
+    color: #324066;
+    background: rgba(235, 240, 255, 0.65);
+    border-radius: 10px;
+    padding: 6px 10px;
+}
 button.sios-cmd-orb-btn {
     border-radius: 999px;
     padding: 4px 12px;
@@ -93,6 +114,9 @@ COMMAND_OVERLAY_DARK_CSS = """
 .sios-cmd-entry { background: rgba(16, 20, 32, 0.94); color: #eef2ff; border-color: rgba(154, 174, 232, 0.34); }
 .sios-cmd-reply-scroll, .sios-cmd-progress-box { background: rgba(18, 24, 38, 0.86); border-color: rgba(154, 174, 232, 0.26); }
 .sios-cmd-progress-lbl { color: #d6e0ff; }
+.sios-cmd-listening-pill { background: rgba(140, 162, 232, 0.22); color: #dce5ff; }
+.sios-cmd-listening-active { background: rgba(232, 86, 114, 0.30); color: #ffd9e0; border-color: rgba(255, 130, 152, 0.50); }
+.sios-cmd-transcript { background: rgba(20, 28, 46, 0.88); color: #dbe4ff; }
 button.sios-cmd-orb-btn { color: #eef2ff; border-color: rgba(160, 180, 235, 0.45); }
 """
 
@@ -101,7 +125,7 @@ COMMAND_OVERLAY_HC_CSS = """
 .sios-cmd-card, .sios-cmd-entry, .sios-cmd-reply-scroll, .sios-cmd-progress-box {
     background: #000000; color: #ffffff; border: 2px solid #ffffff;
 }
-.sios-cmd-title, .sios-cmd-reply-text, .sios-cmd-progress-lbl, .sios-cmd-ctx-badge { color: #ffffff; }
+.sios-cmd-title, .sios-cmd-reply-text, .sios-cmd-progress-lbl, .sios-cmd-ctx-badge, .sios-cmd-listening-pill, .sios-cmd-transcript { color: #ffffff; }
 button.sios-cmd-orb-btn { background: #000000; color: #ffffff; border: 2px solid #ffffff; }
 """
 
@@ -114,22 +138,36 @@ def summon_signal_path() -> Path:
     return Path(f"/tmp/sios-summon-{os.getuid()}")
 
 
-def write_summon_signal() -> Path:
+def write_summon_signal(*, voice: bool = False) -> Path:
     """Signal a running BreathApp instance to raise its window and open the command overlay."""
     p = summon_signal_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
+    mode = "voice" if voice else "text"
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.write(fd, f"{time.time():.6f}\n".encode("utf-8"))
+        os.write(fd, f"{time.time():.6f} {mode}\n".encode("utf-8"))
     finally:
         os.close(fd)
     os.replace(tmp, p)
     return p
 
 
+def read_summon_signal(path: Path | None = None) -> tuple[float, bool]:
+    """Read summon signal mtime and whether voice listening was requested."""
+    p = path or summon_signal_path()
+    try:
+        if not p.is_file():
+            return 0.0, False
+        mtime = p.stat().st_mtime
+        txt = p.read_text(encoding="utf-8", errors="ignore").strip()
+        return mtime, ("voice" in txt.split())
+    except OSError:
+        return 0.0, False
+
+
 def build_labwc_rc_xml() -> str:
-    """Return a clean minimal labwc rc.xml binding Super+Space to summon SiOS."""
+    """Return a clean minimal labwc rc.xml binding Super+Space to summon and raise SiOS over any app."""
     return (
         '<?xml version="1.0"?>\n'
         '<labwc_config>\n'
@@ -137,6 +175,23 @@ def build_labwc_rc_xml() -> str:
         '    <default />\n'
         '    <keybind key="W-space">\n'
         '      <action name="Execute" command="sios ui --summon" />\n'
+        '      <action name="ForEach">\n'
+        '        <query identifier="org.sios.BreathShell" />\n'
+        '        <then>\n'
+        '          <action name="Focus" />\n'
+        '          <action name="Raise" />\n'
+        '        </then>\n'
+        '      </action>\n'
+        '    </keybind>\n'
+        '    <keybind key="W-S-space">\n'
+        '      <action name="Execute" command="sios ui --summon --voice" />\n'
+        '      <action name="ForEach">\n'
+        '        <query identifier="org.sios.BreathShell" />\n'
+        '        <then>\n'
+        '          <action name="Focus" />\n'
+        '          <action name="Raise" />\n'
+        '        </then>\n'
+        '      </action>\n'
         '    </keybind>\n'
         '  </keyboard>\n'
         '</labwc_config>\n'
@@ -161,6 +216,8 @@ class CommandOverlayHandles:
     no_btn: Any
     undo_btn: Any
     close_btn: Any
+    voice_status_lbl: Any = None
+    live_transcript_lbl: Any = None
     prior_focus: Any = None
 
 
@@ -224,6 +281,11 @@ def build_command_overlay(
     ctx_badge.set_halign(Gtk.Align.START)
     hdr.append(ctx_badge)
 
+    voice_status_lbl = Gtk.Label(label="")
+    voice_status_lbl.add_css_class("sios-cmd-listening-pill")
+    voice_status_lbl.set_visible(False)
+    hdr.append(voice_status_lbl)
+
     close_btn = Gtk.Button(label="Esc")
     close_btn.add_css_class("sios-subtle-pill")
     close_btn.set_tooltip_text("Dismiss overlay (Esc)")
@@ -262,6 +324,13 @@ def build_command_overlay(
     ask_btn.connect("clicked", lambda _b: _activate(entry))
     input_row.append(ask_btn)
     card.append(input_row)
+
+    live_transcript_lbl = Gtk.Label(label="")
+    live_transcript_lbl.add_css_class("sios-cmd-transcript")
+    live_transcript_lbl.set_xalign(0.0)
+    live_transcript_lbl.set_wrap(True)
+    live_transcript_lbl.set_visible(False)
+    card.append(live_transcript_lbl)
 
     # Live multi-step progress row (hidden when idle)
     progress_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -326,4 +395,6 @@ def build_command_overlay(
         no_btn=no_btn,
         undo_btn=undo_btn,
         close_btn=close_btn,
+        voice_status_lbl=voice_status_lbl,
+        live_transcript_lbl=live_transcript_lbl,
     )

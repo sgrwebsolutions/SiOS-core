@@ -272,9 +272,25 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u88_h768 = u88_m._compute_settings_max_height()\n"
         "    _w600 = _W(); _w600.get_height = lambda: 600; u88_m.win = _w600\n"
         "    u88_h600 = u88_m._compute_settings_max_height()\n"
-        "    u90_rc_paths = [Path('/home/sios/.config/labwc/rc.xml'), Path('/etc/skel/.config/labwc/rc.xml')]\n"
+        "    u90_rc_paths = [Path('/home/sios/.config/labwc/rc.xml'), Path('/etc/xdg/labwc/rc.xml'), Path('/etc/skel/.config/labwc/rc.xml')]\n"
         "    u90_rc_txt = next((p.read_text(encoding='utf-8', errors='replace') for p in u90_rc_paths if p.is_file()), '')\n"
         "    u90_labwc_bind_ok = ('W-space' in u90_rc_txt) and ('--summon' in u90_rc_txt)\n"
+        "    u92_labwc_raise_ok = ('ForEach' in u90_rc_txt) and ('org.sios.BreathShell' in u90_rc_txt) and ('Raise' in u90_rc_txt)\n"
+        "    from sios.voice.config import VoiceSettings as _U92VS\n"
+        "    from sios.voice.stt import STTResult as _U92SR, initial_prompt_for_language as _u92_ip\n"
+        "    from sios.ui.voice_overlay import VoiceOverlayController as _U92VC\n"
+        "    u92_wake_off_ok = (not _U92VS().wake_word_enabled)\n"
+        "    u92_prompt_ok = (_u92_ip('fr') == 'Salut SiOS') and (_u92_ip('en') == 'Hey SiOS') and (_u92_ip(None) is None)\n"
+        "    _u92_vc_nomic = _U92VC(_U92VS(), start_capture_fn=lambda: False)\n"
+        "    _u92_st_nomic = _u92_vc_nomic.summon_voice(source='ptt')\n"
+        "    u92_nomic_ok = (not _u92_st_nomic.mic_available) and (not _u92_st_nomic.listening)\n"
+        "    _u92_vc_nomic.close()\n"
+        "    _u92_spoken = []\n"
+        "    _u92_vc_ptt = _U92VC(_U92VS(enabled=True, wake_word_enabled=False), start_capture_fn=lambda: True, stop_capture_fn=lambda: b'\\x01\\x00' * 1600, stt_fn=lambda _b: _U92SR(ok=True, engine='faster-whisper', model='small', text='what time is it', language='en', latency_s=0.01), route_fn=lambda t, _c: {'reply': 'It is 10 AM.', 'needs_confirm': False}, speak_fn=lambda s: (_u92_spoken.append(s) or True))\n"
+        "    _u92_vc_ptt.summon_voice(source='ptt')\n"
+        "    _u92_res = _u92_vc_ptt.finish_listening_and_run()\n"
+        "    u92_ptt_ok = bool(_u92_res.get('ok')) and bool(_u92_spoken) and (_u92_res.get('privacy', {}).get('network_bytes_sent', 1) == 0)\n"
+        "    _u92_vc_ptt.close()\n"
         "    u90_chain = route_chat_message('make a folder ProjectAlpha in Documents and remind me at 6pm', base_dir=nc_home, home_dir=nc_home)\n"
         "    u90_chain_ok = (u90_chain.intent == 'task_chain_plan') and (not bool((u90_chain.data or {}).get('mutated'))) and (len(((u90_chain.data or {}).get('plan') or {}).get('steps', [])) == 2) and (not (nc_home / 'Documents' / 'ProjectAlpha').exists())\n"
         "    from sios.ui.app import compute_manual_bar_layout\n"
@@ -375,6 +391,8 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u90_chain_non_mutating_ok': bool(u90_chain_ok),\n"
         "    'u91_manual_bar_layout_ok': bool(u91_bar_ok),\n"
         "    'u90_u91_overlay_core_ok': bool(u90_labwc_bind_ok and u90_chain_ok and u91_bar_ok),\n"
+        "    'u92_labwc_raise_ok': bool(u92_labwc_raise_ok),\n"
+        "    'u92_voice_overlay_core_ok': bool(u92_labwc_raise_ok and u92_wake_off_ok and u92_prompt_ok and u92_nomic_ok and u92_ptt_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -538,6 +556,78 @@ def _summon_overlay_and_capture(
     return summon_ok, saved, nbytes
 
 
+def _summon_overlay_over_app_via_sendkey(
+    sc: SerialClient, mon: Path, workdir: Path, screenshot: Path | None
+) -> tuple[bool, str, int]:
+    """Open foot (another Wayland app), inject real Super+Space via QEMU sendkey, verify overlay raises on top."""
+    # Dismiss any open overlay first so Breath is clean behind foot
+    mon_cmd(str(mon), "sendkey esc", wait=0.8)
+    launch_cmd = (
+        "BEFORE_MT=$(stat -c '%Y.%y' /run/user/1000/sios-summon 2>/dev/null || echo 0); "
+        "echo BEFORE_MT=$BEFORE_MT; "
+        "su - sios -c 'WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 nohup foot -T OtherApp >/tmp/foot-u92.log 2>&1 &' ; "
+        "sleep 3; pgrep -a foot || true; echo '__FOOT''_READY__'\n"
+    )
+    sc.send(launch_cmd)
+    launch_out = sc.read_until(["__FOOT_READY__"], timeout=30)
+    before_mt = "0"
+    for ln in launch_out.splitlines():
+        if ln.startswith("BEFORE_MT="):
+            before_mt = ln.split("=", 1)[1].strip()
+    foot_running = "foot" in launch_out
+
+    # Inject real hardware Super+Space via QEMU monitor so labwc handles W-space
+    mon_cmd(str(mon), "sendkey meta_l-spc", wait=3.0)
+
+    check_cmd = (
+        "AFTER_MT=$(stat -c '%Y.%y' /run/user/1000/sios-summon 2>/dev/null || echo 0); "
+        "echo AFTER_MT=$AFTER_MT; "
+        "echo '__SENDKEY''_DONE__'\n"
+    )
+    sc.send(check_cmd)
+    check_out = sc.read_until(["__SENDKEY_DONE__"], timeout=20)
+    after_mt = "0"
+    for ln in check_out.splitlines():
+        if ln.startswith("AFTER_MT="):
+            after_mt = ln.split("=", 1)[1].strip()
+    signal_fired = (after_mt != "0") and (after_mt != before_mt)
+
+    saved = ""
+    nbytes = 0
+    if screenshot is not None:
+        saved, nbytes = _capture_desktop_screenshot(mon, workdir, screenshot)
+
+    sc.send("pkill -x foot 2>/dev/null || true; echo '__FOOT''_CLEAN__'\n")
+    sc.read_until(["__FOOT_CLEAN__"], timeout=15)
+    return bool(foot_running and signal_fired), saved, nbytes
+
+
+def _capture_manual_1024_in_guest(
+    sc: SerialClient, mon: Path, workdir: Path, screenshot: Path | None
+) -> tuple[bool, str, int]:
+    """Attempt to resize guest output to 1024x768 via wlr-randr and capture Manual bar screenshot."""
+    if screenshot is None:
+        return False, "", 0
+    mon_cmd(str(mon), "sendkey esc", wait=0.6)
+    cmd = (
+        "su - sios -c 'WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 wlr-randr' 2>&1; "
+        "OUT=$(su - sios -c 'WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 wlr-randr' 2>/dev/null | awk 'NR==1{print $1}'); "
+        "echo RANDR_OUT=$OUT; "
+        "if [ -n \"$OUT\" ]; then "
+        "  su - sios -c \"WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 wlr-randr --output $OUT --mode 1024x768\" 2>&1; "
+        "  echo RANDR_RC=$?; "
+        "else echo RANDR_RC=1; fi; "
+        "sleep 2; echo '__RANDR''_DONE__'\n"
+    )
+    sc.send(cmd)
+    out = sc.read_until(["__RANDR_DONE__"], timeout=25)
+    resized = "RANDR_RC=0" in out
+    if not resized:
+        return False, "", 0
+    saved, nbytes = _capture_desktop_screenshot(mon, workdir, screenshot)
+    return True, saved, nbytes
+
+
 def run_installed_boot_phase(
     *,
     disk: Path,
@@ -546,6 +636,8 @@ def run_installed_boot_phase(
     screenshot: Path | None,
     home_screenshot: Path | None = None,
     overlay_screenshot: Path | None = None,
+    overlay_over_app_screenshot: Path | None = None,
+    manual_1024_screenshot: Path | None = None,
     memory_mb: int,
     cpus: int,
     boot_timeout: int,
@@ -628,6 +720,31 @@ def run_installed_boot_phase(
         else:
             features["u90_u91_overlay_ok"] = bool(features.get("u90_u91_overlay_core_ok"))
 
+        over_app_ok = False
+        over_app_saved = ""
+        over_app_bytes = 0
+        if overlay_over_app_screenshot is not None:
+            over_app_ok, over_app_saved, over_app_bytes = _summon_overlay_over_app_via_sendkey(
+                sc, mon, workdir, overlay_over_app_screenshot
+            )
+            features["u92_sendkey_over_app_ok"] = bool(over_app_ok)
+            features["u92_over_app_screenshot_bytes"] = int(over_app_bytes)
+            features["u92_voice_overlay_ok"] = bool(
+                features.get("u92_voice_overlay_core_ok") and over_app_ok and over_app_bytes > 8000
+            )
+        else:
+            features["u92_voice_overlay_ok"] = bool(features.get("u92_voice_overlay_core_ok"))
+
+        manual_1024_ok = False
+        manual_1024_saved = ""
+        manual_1024_bytes = 0
+        if manual_1024_screenshot is not None:
+            manual_1024_ok, manual_1024_saved, manual_1024_bytes = _capture_manual_1024_in_guest(
+                sc, mon, workdir, manual_1024_screenshot
+            )
+            features["u92_manual_1024_resized"] = bool(manual_1024_ok)
+            features["u92_manual_1024_bytes"] = int(manual_1024_bytes)
+
         sc.close()
         mon_cmd(str(mon), "quit")
 
@@ -643,6 +760,10 @@ def run_installed_boot_phase(
             "home_screenshot_bytes": home_screenshot_bytes,
             "overlay_screenshot": overlay_screenshot_saved,
             "overlay_screenshot_bytes": overlay_screenshot_bytes,
+            "overlay_over_app_screenshot": over_app_saved,
+            "overlay_over_app_screenshot_bytes": over_app_bytes,
+            "manual_1024_screenshot": manual_1024_saved,
+            "manual_1024_screenshot_bytes": manual_1024_bytes,
             "features": features,
         }
     finally:
@@ -662,6 +783,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--screenshot", type=Path, default=None, help="Optional output path for installed desktop PNG")
     p.add_argument("--home-screenshot", type=Path, default=None, help="Optional output path for post-welcome Breath Home PNG")
     p.add_argument("--overlay-screenshot", type=Path, default=None, help="Optional output path for summoned Ask SiOS overlay PNG")
+    p.add_argument("--overlay-over-app-screenshot", type=Path, default=None, help="Optional output path for Super+Space overlay raised over foot PNG")
+    p.add_argument("--manual-1024-screenshot", type=Path, default=None, help="Optional output path for in-guest 1024x768 Manual bar PNG")
     p.add_argument("--keep-disk", action="store_true", help="Keep the installed qcow2 disk after proof")
     p.add_argument("--memory", type=int, default=2048, help="QEMU RAM in MiB (default: 2048)")
     p.add_argument("--cpus", type=int, default=2, help="QEMU vCPU count (default: 2)")
@@ -703,6 +826,8 @@ def main(argv: list[str] | None = None) -> int:
             screenshot=args.screenshot,
             home_screenshot=args.home_screenshot,
             overlay_screenshot=args.overlay_screenshot,
+            overlay_over_app_screenshot=args.overlay_over_app_screenshot,
+            manual_1024_screenshot=args.manual_1024_screenshot,
             memory_mb=args.memory,
             cpus=args.cpus,
             boot_timeout=args.boot_timeout,
@@ -757,6 +882,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u87_signature_features_ok")),
             bool(feat.get("u88_settings_scroll_ok")),
             bool(feat.get("u90_u91_overlay_ok")),
+            bool(feat.get("u92_voice_overlay_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)

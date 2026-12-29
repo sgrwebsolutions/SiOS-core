@@ -695,7 +695,7 @@ class _BreathAppMixin:
         win.add_controller(key_ctrl)
 
         # Lightweight poll for labwc 'sios ui --summon' signal
-        self._GLib.timeout_add(300, self._poll_summon_signal)
+        self._GLib.timeout_add(150, self._poll_summon_signal)
 
         # Apply initial demo screen if requested, or auto-resume a post-reboot goal
         if self._demo_screen:
@@ -1965,8 +1965,25 @@ class _BreathAppMixin:
                 self._command_shortcuts.append((accel, sc))
             except Exception:
                 pass
+        for accel in ("<Super><Shift>space", "<Control><Shift>space"):
+            try:
+                trig = self._Gtk.ShortcutTrigger.parse_string(accel)
+                act = self._Gtk.CallbackAction.new(
+                    lambda _w, _d: (self.open_command_overlay(start_listening=True), True)[1]
+                )
+                sc = self._Gtk.Shortcut.new(trig, act)
+                sc_ctrl.add_shortcut(sc)
+                self._command_shortcuts.append((accel, sc))
+            except Exception:
+                pass
+        try:
+            self._cmd_overlay.entry.connect("changed", self._on_prompt_entry_changed)
+        except Exception:
+            pass
         win.add_controller(sc_ctrl)
         self._command_shortcut_ctrl = sc_ctrl
+        self._wake_listener = None
+        self._sync_wake_listener()
 
     def is_command_overlay_open(self) -> bool:
         ov = getattr(self, "_cmd_overlay", None)
@@ -2120,7 +2137,7 @@ class _BreathAppMixin:
         finally:
             self._syncing_file_checks = False
 
-    def open_command_overlay(self) -> None:
+    def open_command_overlay(self, *, start_listening: bool = False, initial_transcript: str = "") -> None:
         ov = getattr(self, "_cmd_overlay", None)
         if ov is None:
             return
@@ -2133,10 +2150,82 @@ class _BreathAppMixin:
 
         ov.ctx_badge.set_label(context_badge_text(self.get_assistant_context()))
         ov.backdrop.set_visible(True)
+        self._sync_overlay_voice_ui()
+        if initial_transcript.strip():
+            self._set_overlay_transcript(initial_transcript.strip())
+            self._submit_voice_text(initial_transcript.strip())
+            return
+        if start_listening:
+            self._on_overlay_mic_clicked()
+            return
         try:
             ov.entry.grab_focus()
         except Exception:
             pass
+
+    def _set_overlay_transcript(self, text: str) -> None:
+        ov = getattr(self, "_cmd_overlay", None)
+        if ov is None or getattr(ov, "live_transcript_lbl", None) is None:
+            return
+        cleaned = (text or "").strip()
+        ov.live_transcript_lbl.set_label(cleaned)
+        ov.live_transcript_lbl.set_visible(bool(cleaned))
+
+    def _sync_overlay_voice_ui(self) -> None:
+        ov = getattr(self, "_cmd_overlay", None)
+        if ov is None or getattr(ov, "voice_status_lbl", None) is None:
+            return
+        vstate = getattr(self, "_voice_visual_state", "idle")
+        lbl = ov.voice_status_lbl
+        if vstate == "listening":
+            lbl.set_label("● Listening…")
+            lbl.add_css_class("sios-cmd-listening-active")
+            lbl.set_visible(True)
+        elif vstate == "thinking":
+            lbl.set_label("Thinking…")
+            lbl.remove_css_class("sios-cmd-listening-active")
+            lbl.set_visible(True)
+        elif vstate == "speaking":
+            lbl.set_label("Speaking…")
+            lbl.remove_css_class("sios-cmd-listening-active")
+            lbl.set_visible(True)
+        elif getattr(self, "_voice_cfg", None) is not None and self._voice_cfg.wake_word_enabled:
+            lbl.set_label("Wake armed (local)")
+            lbl.remove_css_class("sios-cmd-listening-active")
+            lbl.set_visible(True)
+        else:
+            lbl.remove_css_class("sios-cmd-listening-active")
+            lbl.set_visible(False)
+
+    def _sync_wake_listener(self) -> None:
+        from sios.ui.voice_overlay import WakeOverlayListener
+
+        enabled = bool(getattr(self, "_voice_cfg", None) is not None and self._voice_cfg.wake_word_enabled)
+        existing = getattr(self, "_wake_listener", None)
+        if not enabled:
+            if existing is not None:
+                existing.set_enabled(False)
+            self._sync_overlay_voice_ui()
+            return
+        if existing is None:
+            existing = WakeOverlayListener(
+                enabled=True,
+                phrase=self._voice_cfg.wake_word_phrase,
+                on_wake=lambda trailing: self._GLib.idle_add(
+                    lambda: (
+                        self.win.present() if getattr(self, "win", None) is not None else None,
+                        self.open_command_overlay(
+                            start_listening=not bool(trailing.strip()),
+                            initial_transcript=trailing.strip(),
+                        ),
+                        False,
+                    )[-1]
+                ),
+            )
+            self._wake_listener = existing
+        else:
+            existing.set_enabled(True)
+        self._sync_overlay_voice_ui()
 
     def close_command_overlay(self) -> None:
         ov = getattr(self, "_cmd_overlay", None)
@@ -2203,19 +2292,14 @@ class _BreathAppMixin:
         self._GLib.idle_add(_apply)
 
     def _poll_summon_signal(self) -> bool:
-        from sios.ui.command_overlay import summon_signal_path
+        from sios.ui.command_overlay import read_summon_signal
 
-        p = summon_signal_path()
-        try:
-            if p.is_file():
-                mtime = p.stat().st_mtime
-                if mtime > self._last_summon_mtime:
-                    self._last_summon_mtime = mtime
-                    if getattr(self, "win", None) is not None:
-                        self.win.present()
-                    self.open_command_overlay()
-        except OSError:
-            pass
+        mtime, voice_mode = read_summon_signal()
+        if mtime > self._last_summon_mtime:
+            self._last_summon_mtime = mtime
+            if getattr(self, "win", None) is not None:
+                self.win.present()
+            self.open_command_overlay(start_listening=voice_mode)
         return True
 
     def _on_key_pressed(self, _ctrl: Any, keyval: int, _keycode: int, state: Any) -> bool:
@@ -3208,6 +3292,7 @@ class _BreathAppMixin:
             self._update_voice_indicator(
                 ListeningState.WAKE_ARMED if self._voice_cfg.wake_word_enabled else ListeningState.IDLE_PTT
             )
+            self._sync_wake_listener()
 
         w_btn.connect("clicked", _toggle_wake)
         w_row.append(w_btn)
@@ -4489,6 +4574,7 @@ class _BreathAppMixin:
         stop_btn = getattr(self, "stop_speaking_btn", None)
         if stop_btn is not None:
             stop_btn.set_visible(norm == "speaking")
+        self._sync_overlay_voice_ui()
         for da in getattr(self, "draw_areas", {}).values():
             da.queue_draw()
 
@@ -4518,9 +4604,13 @@ class _BreathAppMixin:
         gen = self._speak_ui_gen
         self._set_voice_visual_state("speaking")
 
+        from sios.ui.voice_overlay import short_spoken_summary
+
+        concise = short_spoken_summary(spoken) or spoken
+
         def _worker() -> None:
             try:
-                self._active_synth.speak(spoken, blocking=True)
+                self._active_synth.speak(concise, blocking=True)
             except Exception:
                 pass
             finally:
@@ -4551,17 +4641,20 @@ class _BreathAppMixin:
             self._set_voice_visual_state("thinking" if pcm else "idle")
             self._sync_ui()
             if pcm:
+                self._set_overlay_transcript("Transcribing locally…")
                 def _stt() -> None:
                     res = transcribe_pcm(pcm, settings=self._voice_cfg, comfort_mode=self._comfort_mode)
                     if res.ok and res.text:
+                        self._GLib.idle_add(self._set_overlay_transcript, f"Heard: {res.text}")
                         self._GLib.idle_add(self._submit_voice_text, res.text)
                     else:
-                        self._GLib.idle_add(lambda: (self._set_voice_visual_state("idle"), False)[1])
+                        self._GLib.idle_add(lambda: (self._set_overlay_transcript(""), self._set_voice_visual_state("idle"), False)[-1])
                 threading.Thread(target=_stt, daemon=True).start()
         else:
             if self._recorder.start():
                 self._ctrl.start_listening()
                 self._set_voice_visual_state("listening")
+                self._set_overlay_transcript("Listening…")
                 self._sync_ui()
             else:
                 self._ctrl.voice_mic_available = False

@@ -124,7 +124,7 @@ chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   network-manager wpasupplicant firmware-linux-free firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211   polkitd pkexec nftables rsync sudo zstd squashfs-tools util-linux udev kmod procps \
-  labwc gir1.2-gtk-4.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot alsa-utils wireplumber pipewire-pulse brightnessctl grim swaylock libdrm2
+  labwc gir1.2-gtk-4.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils wireplumber pipewire-pulse brightnessctl grim swaylock libdrm2
 
 # Enable NetworkManager so ethernet and Wi-Fi work on live ISO and installed system
 systemctl enable NetworkManager.service || ln -sf /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
@@ -407,6 +407,23 @@ cat > "$ROOTFS/etc/xdg/labwc/rc.xml" <<'EOF'
     <default />
     <keybind key="W-space">
       <action name="Execute" command="sios ui --summon" />
+      <action name="ForEach">
+        <query identifier="org.sios.BreathShell" />
+        <then>
+          <action name="Focus" />
+          <action name="Raise" />
+        </then>
+      </action>
+    </keybind>
+    <keybind key="W-S-space">
+      <action name="Execute" command="sios ui --summon --voice" />
+      <action name="ForEach">
+        <query identifier="org.sios.BreathShell" />
+        <then>
+          <action name="Focus" />
+          <action name="Raise" />
+        </then>
+      </action>
     </keybind>
   </keyboard>
 </labwc_config>
