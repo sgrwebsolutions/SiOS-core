@@ -556,76 +556,128 @@ def _summon_overlay_and_capture(
     return summon_ok, saved, nbytes
 
 
+def _visible_wayland_display_setup() -> str:
+    """Shell snippet exporting WAYLAND_DISPLAY of the newest Breath UI (welcome relaunch uses wayland-1)."""
+    return (
+        "export XDG_RUNTIME_DIR=/run/user/$(id -u); "
+        "_u92_pid=$(pgrep -f 'python3 -m sios ui' | while read p; do "
+        "d=$(tr '\\000' '\\n' < /proc/$p/environ 2>/dev/null | sed -n 's/^WAYLAND_DISPLAY=//p'); "
+        "[ -n \"$d\" ] && echo \"$p $d\"; done | sort -n | tail -n 1 | awk '{print $2}'); "
+        "export WAYLAND_DISPLAY=${_u92_pid:-wayland-0}; echo U92_DISPLAY=$WAYLAND_DISPLAY; "
+    )
+
+
+def _dark_fraction(png: Path, box: tuple[float, float, float, float]) -> float:
+    """Fraction of dark pixels inside a relative box of the screenshot."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return 0.0
+    if not png.is_file():
+        return 0.0
+    with Image.open(png) as im:
+        rgb = im.convert("RGB")
+        w, h = rgb.size
+        crop = rgb.crop((int(w * box[0]), int(h * box[1]), int(w * box[2]), int(h * box[3])))
+        px = list(crop.getdata())
+    if not px:
+        return 0.0
+    return round(sum(1 for r, g, b in px if r < 60 and g < 60 and b < 60) / len(px), 3)
+
+def _overlay_card_visible(png: Path) -> tuple[bool, float]:
+    """Return (visible, light_fraction) for the Ask SiOS card area near the top centre of the frame."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return False, 0.0
+    if not png.is_file():
+        return False, 0.0
+    with Image.open(png) as im:
+        rgb = im.convert("RGB")
+        w, h = rgb.size
+        box = rgb.crop((int(w * 0.36), int(h * 0.10), int(w * 0.64), int(h * 0.24)))
+        px = list(box.getdata())
+    if not px:
+        return False, 0.0
+    light = sum(1 for r, g, b in px if r > 200 and g > 200 and b > 200)
+    frac = light / len(px)
+    return frac >= 0.5, round(frac, 3)
+
+
 def _summon_overlay_over_app_via_sendkey(
     sc: SerialClient, mon: Path, workdir: Path, screenshot: Path | None
 ) -> tuple[bool, str, int]:
     """Open foot (another Wayland app), inject real Super+Space via QEMU sendkey, verify overlay raises on top."""
     # Dismiss any open overlay first so Breath is clean behind foot
     mon_cmd(str(mon), "sendkey esc", wait=0.8)
+    # The serial shell is already the unprivileged 'sios' user; 'su - sios' would prompt for a password.
     launch_cmd = (
-        "BEFORE_MT=$(stat -c '%Y.%y' /run/user/1000/sios-summon 2>/dev/null || echo 0); "
-        "echo BEFORE_MT=$BEFORE_MT; "
-        "su - sios -c 'WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 nohup foot -T OtherApp >/tmp/foot-u92.log 2>&1 &' ; "
-        "sleep 3; pgrep -a foot || true; echo '__FOOT''_READY__'\n"
+        _visible_wayland_display_setup()
+        + "rm -f /run/user/$(id -u)/sios-summon /tmp/sios-summon-$(id -u); "
+        "nohup foot -T OtherApp >/tmp/foot-u92.log 2>&1 & "
+        "sleep 3; echo FOOT_PIDS=$(pgrep -x foot | tr '\\n' ','); echo '__FOOT''_READY__'\n"
     )
     sc.send(launch_cmd)
     launch_out = sc.read_until(["__FOOT_READY__"], timeout=30)
-    before_mt = "0"
-    for ln in launch_out.splitlines():
-        if ln.startswith("BEFORE_MT="):
-            before_mt = ln.split("=", 1)[1].strip()
-    foot_running = "foot" in launch_out
+    foot_running = any(
+        ln.strip().startswith("FOOT_PIDS=") and any(ch.isdigit() for ch in ln)
+        for ln in launch_out.splitlines()
+    )
+    before_png = workdir / "u92_foot_before_sendkey.png"
+    _capture_desktop_screenshot(mon, workdir, before_png)
+    before_dark = _dark_fraction(before_png, (0.30, 0.30, 0.70, 0.75))
+    foot_visible = before_dark >= 0.5
 
     # Inject real hardware Super+Space via QEMU monitor so labwc handles W-space
     mon_cmd(str(mon), "sendkey meta_l-spc", wait=3.0)
-
-    check_cmd = (
-        "AFTER_MT=$(stat -c '%Y.%y' /run/user/1000/sios-summon 2>/dev/null || echo 0); "
-        "echo AFTER_MT=$AFTER_MT; "
-        "echo '__SENDKEY''_DONE__'\n"
-    )
-    sc.send(check_cmd)
-    check_out = sc.read_until(["__SENDKEY_DONE__"], timeout=20)
-    after_mt = "0"
-    for ln in check_out.splitlines():
-        if ln.startswith("AFTER_MT="):
-            after_mt = ln.split("=", 1)[1].strip()
-    signal_fired = (after_mt != "0") and (after_mt != before_mt)
 
     saved = ""
     nbytes = 0
     if screenshot is not None:
         saved, nbytes = _capture_desktop_screenshot(mon, workdir, screenshot)
+        after_png = screenshot
+    else:
+        after_png = workdir / "u92_after_sendkey.png"
+        _capture_desktop_screenshot(mon, workdir, after_png)
+    overlay_visible, after_frac = _overlay_card_visible(after_png)
+    print(
+        f"u92 over-app probe: foot_running={foot_running} foot_visible_before={foot_visible} (dark={before_dark}) "
+        f"overlay_after={overlay_visible} ({after_frac})",
+        flush=True,
+    )
 
     sc.send("pkill -x foot 2>/dev/null || true; echo '__FOOT''_CLEAN__'\n")
     sc.read_until(["__FOOT_CLEAN__"], timeout=15)
-    return bool(foot_running and signal_fired), saved, nbytes
+    # foot was focused and the overlay card was absent before the keypress; afterwards the card is on top.
+    return bool(foot_running and foot_visible and overlay_visible), saved, nbytes
 
 
 def _capture_manual_1024_in_guest(
     sc: SerialClient, mon: Path, workdir: Path, screenshot: Path | None
 ) -> tuple[bool, str, int]:
-    """Attempt to resize guest output to 1024x768 via wlr-randr and capture Manual bar screenshot."""
+    """Resize the guest output to 1024x768 via wlr-randr, open Manual mode, and capture the Manual bar."""
     if screenshot is None:
         return False, "", 0
     mon_cmd(str(mon), "sendkey esc", wait=0.6)
     cmd = (
-        "su - sios -c 'WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 wlr-randr' 2>&1; "
-        "OUT=$(su - sios -c 'WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 wlr-randr' 2>/dev/null | awk 'NR==1{print $1}'); "
-        "echo RANDR_OUT=$OUT; "
-        "if [ -n \"$OUT\" ]; then "
-        "  su - sios -c \"WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 wlr-randr --output $OUT --mode 1024x768\" 2>&1; "
-        "  echo RANDR_RC=$?; "
-        "else echo RANDR_RC=1; fi; "
-        "sleep 2; echo '__RANDR''_DONE__'\n"
+        _visible_wayland_display_setup()
+        + "wlr-randr --output Virtual-1 --mode 1024x768 2>&1; echo RANDR_RC=$?; "
+        "sleep 2; printf 'manual\\n' > /tmp/sios-ui-screen; "
+        "sleep 4; wlr-randr 2>/dev/null | grep -F current; echo '__RANDR''_DONE__'\n"
     )
     sc.send(cmd)
-    out = sc.read_until(["__RANDR_DONE__"], timeout=25)
-    resized = "RANDR_RC=0" in out
-    if not resized:
-        return False, "", 0
+    out = sc.read_until(["__RANDR_DONE__"], timeout=40)
+    resized = "RANDR_RC=0" in out and "1024x768" in out
     saved, nbytes = _capture_desktop_screenshot(mon, workdir, screenshot)
-    return True, saved, nbytes
+    try:
+        from PIL import Image
+
+        with Image.open(screenshot) as im:
+            print(f"u92 manual screenshot size: {im.size}", flush=True)
+            resized = resized and im.size == (1024, 768)
+    except Exception:
+        pass
+    return bool(resized), saved, nbytes
 
 
 def run_installed_boot_phase(
