@@ -676,6 +676,23 @@ for line in sys.stdin:
     )
     segs_list = list(segs_iter)
     text = " ".join(s.text.strip() for s in segs_list).strip()
+    if not text and audio.size > 0 and rms > 0.005 and not bool(req.get("vad_filter", False)):
+        # Non-silent audio decoded to nothing: retry once with VAD trimming (deterministic).
+        segs2_iter, info2 = model.transcribe(
+            audio,
+            language=lang,
+            beam_size=int(req.get("beam_size", 3)),
+            temperature=0.0,
+            vad_filter=True,
+            condition_on_previous_text=False,
+            no_speech_threshold=float(req.get("no_speech_threshold", 0.75)),
+            initial_prompt=None,
+            hotwords=eff_hw,
+        )
+        segs2_list = list(segs2_iter)
+        text2 = " ".join(s.text.strip() for s in segs2_list).strip()
+        if text2:
+            segs_list, text, info = segs2_list, text2, info2
     avg_lp, max_cr, mean_nsp = _seg_metrics(segs_list)
     det_lang = getattr(info, "language", "") or (lang or "en")
     det_prob = lid_prob if lid_prob is not None else float(getattr(info, "language_probability", 0.0) or 0.0)
