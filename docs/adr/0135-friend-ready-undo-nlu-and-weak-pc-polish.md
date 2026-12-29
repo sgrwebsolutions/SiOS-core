@@ -18,7 +18,7 @@ Audit 5 confirmed that SiOS's strongest differentiator for ordinary, non-technic
    - Registered `file_snapshots` as the 21st source in `rewind_hub.py` and unified general undo requests (`"undo what I just did"`, `"revert my last change"`, `"put everything back how it was"`) to preview the most recent reversible file or OS change with a single-use `confirm_token`.
 2. **Broad Offline NLU Accuracy (`src/sios/core/nlu_intent.py`, `chat_router.py`):**
    - Added cached fuzzy typo matching (`@lru_cache`), short typo normalization, and expanded synonym families covering overwritten-file recovery, general undo, casual network/performance complaints, comfort/readability requests, app/game launching, backup, self-repair, and `"switch to normal desktop mode"`.
-   - Verified 43/43 (100%) routing accuracy offline at < 1 ms median latency.
+   - Verified 43/43 on the author-written unit-test NLU prompt set offline at < 1 ms median latency (unit-test coverage, not a blind generalization benchmark).
 3. **Linux App Launcher Fix (`scripts/install_linux_app.sh`):**
    - Escaped `$@` and `PYTHONPATH` fallback inside the installer heredoc so `sios-app` forwards arguments cleanly to `python3 -m sios web`.
 4. **5-Journey Non-Technical Friend E2E & Weak-PC Budgets (`tests/test_friend_usability_e2e.py`):**

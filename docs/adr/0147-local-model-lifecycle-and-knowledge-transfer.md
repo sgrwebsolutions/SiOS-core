@@ -20,5 +20,5 @@ SiOS runs locally across Ultra-Light, Weak, Standard, and Strong hardware. A loc
    - Wired into NLU, `chat_router`, Command Palette, `human_orchestrator`, lazy CLI (`sios model-fit`), authenticated Web API (`/api/model/lifecycle`, `/api/model/swap-plan`, `/api/model/knowledge-bundle`, `/api/model/knowledge-bundle/verify`), and lazy pure-DOM Breath UI card (`#cc-model-lifecycle-card` inside Models & Voice; 12 tabs unchanged, 0 eager fetches).
 
 ## Consequences
-- Users on weak PCs get guaranteed RAM headroom and zero glitching; users on strong PCs get larger local models automatically.
+- Users on modest PCs get conservative RAM-headroom budgets designed to reduce glitching (bare-metal weak-PC validation is still pending); users on strong PCs get larger local models automatically.
 - Upgrading local models preserves 100% of safe local knowledge with cryptographic tamper detection and zero secret leakage.

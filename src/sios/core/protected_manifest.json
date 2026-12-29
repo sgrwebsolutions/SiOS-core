@@ -42,7 +42,7 @@
     "src/sios/core/image_helper.py": "1ef48681c2f2f74b0c7445019486e9479268e3dd4f266066603af1972fbee722",
     "src/sios/core/live_explainer.py": "af0186ebad181ac019b9c8e3d084234be398398eace5523cd55ce5d7cd735f57",
     "src/sios/core/local_ai_advisor.py": "0369b492b24788d6284afda0a33a9376d129b25eb00e38399c47b1cfd02d8664",
-    "src/sios/core/local_planner.py": "f9c52a2f31611fd3a17be96bdb6aaa947608f9847c2d543113c52287b6d0ccb2",
+    "src/sios/core/local_planner.py": "98244844da5c163cd2d6b17ef218ca9b93c0b6380b6d6d8e8aa293e5920af9d0",
     "src/sios/core/maintenance_actions.py": "052fc09f33e283c259f58e3d9ee3beff2086c473ed1f7e302a0a2c038279231d",
     "src/sios/core/mini_tool_forge.py": "8bd95a0818eca3c3fa8895b8e6344a8cbb2b282481e34cb765f1d37fd7aadb19",
     "src/sios/core/mode_bridge.py": "1c9e3eb9977d56395e90b76ae6b69d3279fb88dda416d7e43787c34daa9503c2",

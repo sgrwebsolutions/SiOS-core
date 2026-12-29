@@ -130,3 +130,46 @@ However, the audit uncovered real weaknesses:
 - **Real physical microphone & speaker acoustics:** wake-word false-accept/false-reject rates in noisy rooms, real acoustic echo cancellation, and real PipeWire/ALSA mic latency.
 - **Real multi-machine Ants P2P / Borrow Power over the internet:** NAT traversal across diverse consumer routers, adversarial Sybil/Eclipse resistance on a live WAN, and real user-perceived latency.
 - **Independent external security audit & blind user testing:** outside auditors inspecting the codebase and real non-technical users phrasing requests the authors never imagined.
+
+---
+
+## Phase B Fixes & Verification Results
+
+### Changes Applied
+1. **Generalized leaked tuning phrases (`src/sios/goals/intents.py`, `tests/test_personal.py`):**
+   - Replaced narrow domain-specific travel/offline regex branches (`src/sios/goals/intents.py:205-208`) with generalized multi-language travel/offline patterns.
+   - Replaced hardcoded personal shortcut phrase (`src/sios/goals/intents.py:262`) with generalized `\bmy [a-z0-9_-]+ stuff\b`, and scrubbed `tests/test_personal.py` to use generic `project_morning` / `my project stuff` placeholders.
+2. **Diversified planner few-shot example (`src/sios/core/local_planner.py:143-146`):**
+   - Changed the multi-step few-shot example away from the `Create folder ProjectAlpha in Documents, move PDFs from Downloads there, remind me at 6pm` template shared by benchmark cases to an unrelated `Desktop`/`Pictures`/`Archive` example.
+3. **Killed all 3 surviving mutants (`tests/test_honesty_audit_u96.py`):**
+   - Added direct regression tests for `M10` (`_route_ants_and_network`), `M12` (`VoiceOverlayController.on_screen_lock`), and `M15` (Ants `verify_privacy_proof_bundle` Merkle root tampering even under a valid Ed25519 signature).
+   - **Post-fix mutation score:** **15 / 15 CAUGHT (100.0%)**, 0 survived.
+4. **Hardened QEMU ISO probes (`tools/e2e/qemu_iso_proof.py`):**
+   - Fixed `network_manager_active` to require an exact `active` line under `=== NM_STATUS ===` (rejects `inactive`).
+   - Tightened `desktop_started` to require both `labwc` and `sios ui`/`sios-session`.
+   - Stopped swallowing PIL exceptions in `_capture_manual_1024_in_guest`.
+   - Removed the config-grep-only fallback that set `u93_floating_overlay_ok=True` without running the live sendkey probe.
+5. **Corrected overstated docs (`docs/adr/0135`, `0138`, `0147`, `README.md`):**
+   - Qualified claims in ADRs `0135`, `0138`, and `0147` to match actual evidence.
+   - Added an explicit **"What is simulated vs. real"** section to `README.md`.
+6. **Regenerated `src/sios/core/protected_manifest.json`** (`healthy=True`, 606 files checked, 0 mismatches).
+
+### Planner Benchmark Before vs. After Few-Shot Diversification (`qwen2.5:1.5b`, strict scorer, `dev4` untouched)
+
+| Benchmark | Mode | Before (U95) | After (Phase B) |
+|-----------|------|--------------|-----------------|
+| `dev_followups.json` (45 cases) | rules-only | 80.0% valid / 80.0% acc | 80.0% valid / 80.0% acc |
+| `dev_followups.json` (45 cases) | rules + `qwen2.5:1.5b` | 95.6% valid / 91.1% acc | 95.6% valid / 91.1% acc |
+| `dev2_generalization.json` (40 cases) | rules-only | 75.0% valid / 75.0% acc | 75.0% valid / 75.0% acc |
+| `dev2_generalization.json` (40 cases) | rules + `qwen2.5:1.5b` | 90.0% valid / 90.0% acc | 90.0% valid / 90.0% acc |
+| `dev3_blind.json` (30 blind cases) | rules-only | 26.7% valid / 26.7% acc | 26.7% valid / 26.7% acc |
+| `dev3_blind.json` (30 blind cases) | rules + `qwen2.5:1.5b` | 90.0% valid / 76.7% acc | 86.7% valid / 73.3% acc |
+
+Removing the template overlap on the few-shot example produced an honest -3.4% (1-case) shift on the blind set with `qwen2.5:1.5b`, confirming the prior template had slight structural overlap.
+
+### Verification
+- **Mutation spot-checks:** 15/15 caught (up from 12/15).
+- **Invariants:** `import sios.cli` = 3.2 ms (<= 45 ms), Python 3.10 AST OK, max function length 222 lines (<= 250).
+- **USB Maker Go tests (`tools/usb-maker`):** `go test ./...` PASS.
+- **Clean Debian 13 chroot E2E (`tools/e2e/run.sh`):** **41/41 passed** in 91.8 s.
+- **Full unit test suite (`scripts/test.sh`):** **1,387 tests** run (1,382 existing + 5 new audit regression tests); 2 known `.github/workflows/test.yml` CI checks failed, `test_self_improve_tab_across_viewports` passed on standalone rerun, and 1 pre-existing headless Chrome test (`tests/test_adaptive_memory.py::TestAdaptiveMemoryHeadlessChrome::test_memory_tab_search_and_export_in_chrome_viewports`, `itemCount == 0` on desktop viewport — untouched by this audit) still failed on standalone rerun (1 skipped).

@@ -202,10 +202,10 @@ def _parse_system_and_impossible_intent(raw: str, lower: str, lang: str) -> Goal
 
 def _parse_media_and_archive_intent(raw: str, lower: str, lang: str) -> GoalIntent | None:
     if re.search(
-        r"(?:going to sea|prepare for offline|offline readiness|catch up (?:now|updates)|"
-        r"i have \d+\s*(?:gb|mb) this week|data budget|ship lan|" 
-        r"pars en mer|pr[ée]parer le mode hors ligne|rattraper les mises [àa] jour|j'ai \d+\s*(?:go|gb|mo) cette semaine|" 
-        r"ухожу в (?:рейс|море)|подготовиться к офлайну|догнать обновления|у меня \d+\s*(?:гб|gb|мб) на неделю)",
+        r"(?:(?:going|heading)\s+(?:offline|away|to\s+\w+)\s+for\s+\d+|prepare for offline|offline readiness|catch up (?:now|updates)|"
+        r"i have \d+\s*(?:gb|mb) this week|data budget|(?:local|offline) lan|"
+        r"pars\s+(?:en\s+\w+|hors\s+ligne)\s+pour\s+\d+|pr[ée]parer le mode hors ligne|rattraper les mises [àa] jour|j'ai \d+\s*(?:go|gb|mo) cette semaine|"
+        r"ухожу\s+в\s+\S+\s+на\s+\d+|подготовиться к офлайну|догнать обновления|у меня \d+\s*(?:гб|gb|мб) на неделю)",
         lower,
     ):
         if re.search(r"catch up|rattraper|догнать", lower):
@@ -259,7 +259,7 @@ def _parse_media_and_archive_intent(raw: str, lower: str, lang: str) -> GoalInte
         )
     # 0a7. Week-One Learning / Personal Shortcuts (EN / FR / RU)
     if re.search(
-        r"(?:what do you know about me|forget what you learned|reset my profile|\bthe usual\b|my thesis stuff|" 
+        r"(?:what do you know about me|forget what you learned|reset my profile|\bthe usual\b|\bmy [a-z0-9_-]+ stuff\b|"
         r"qu'est-ce que tu sais sur moi|oublie ce que tu as appris|comme d'habitude|" 
         r"что ты знаешь обо мне|забудь что ты выучил|как обычно)",
         lower,

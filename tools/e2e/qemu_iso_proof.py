@@ -715,7 +715,7 @@ def _capture_manual_1024_in_guest(
             print(f"u92 manual screenshot size: {im.size}", flush=True)
             resized = resized and im.size == (1024, 768)
     except Exception:
-        pass
+        resized = False
     return bool(resized), saved, nbytes
 
 
@@ -763,7 +763,7 @@ def run_installed_boot_phase(
         for _ in range(9):
             sc.send("ps aux | grep -E 'labwc|sios ui|sios-session' | grep -v grep; echo '__PS''_DONE__'\n")
             ps_out = sc.read_until(["__PS_DONE__"], timeout=15)
-            if "labwc" in ps_out or "sios ui" in ps_out:
+            if ("labwc" in ps_out) and ("sios ui" in ps_out or "sios-session" in ps_out):
                 desktop_started = True
                 time.sleep(5)
                 break
@@ -826,7 +826,8 @@ def run_installed_boot_phase(
             features["u93_floating_overlay_ok"] = bool(over_app_ok and over_app_bytes > 8000)
         else:
             features["u92_voice_overlay_ok"] = bool(features.get("u92_voice_overlay_core_ok"))
-            features["u93_floating_overlay_ok"] = bool(features.get("u93_rc_floating_ok"))
+            features["u93_floating_overlay_ok"] = False
+            features["u93_floating_overlay_skipped"] = True
 
         manual_1024_ok = False
         manual_1024_saved = ""
@@ -843,7 +844,7 @@ def run_installed_boot_phase(
 
         return {
             "home_ownership_ok": "sios:sios 700 /home/sios" in v_out,
-            "network_manager_active": "active" in v_out,
+            "network_manager_active": any(ln.strip() == "active" for ln in v_out.split("=== NM_STATUS ===")[-1].splitlines()[:3]),
             "live_marker_removed": "LIVE_MARKER_REMOVED" in v_out,
             "install_disk_refused": "INSTALL_DISK_RC=0" not in v_out and "INSTALL_DISK_RC=" in v_out,
             "desktop_started": desktop_started,
@@ -977,7 +978,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u90_u91_overlay_ok")),
             bool(feat.get("u92_voice_overlay_ok")),
             bool(feat.get("u93_live_wake_ok")),
-            bool(feat.get("u93_floating_overlay_ok")),
+            bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)

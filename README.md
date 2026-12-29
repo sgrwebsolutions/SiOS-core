@@ -221,6 +221,25 @@ change SiOS makes to your files, settings, or software is journaled, and
 `sios undo` reverses it where possible. The recovery core is not an
 improvement target.
 
+## What is simulated vs. real
+
+We keep an explicit boundary between what has been verified on real runtimes and what is only simulated or unit-tested:
+
+- **Verified on real runtimes:**
+  - **Fresh ISO install & desktop boot in QEMU/KVM:** real Debian-based ISO built, installed to a virtual disk, booted into `labwc` + GTK4 Breath shell, with real QEMU `sendkey meta_l-spc` raising the floating Ask SiOS overlay over another Wayland app (`foot`) and `Esc` returning focus.
+  - **Clean Debian 13 chroot E2E (`tools/e2e/run.sh`):** 38 of 41 scenarios execute real filesystem, sandbox (`bwrap`), and CLI operations inside a fresh chroot (3 scenarios use dry-run/simulate for external game stores or GUI apps).
+  - **Local LLM planner benches (`tests/bench/dev_followups_bench.py`):** run against real local Ollama models (`qwen2.5:1.5b`, `qwen2.5:3b`) including blind slang/typo sets (`dev3_blind.json`, ADR 0171).
+  - **Headless Chrome UI tests:** real Chromium rendering and DOM/CSP/XSS checks against the live local web shell.
+- **Simulated or mocked in tests:**
+  - **Unit test suite (`scripts/test.sh`):** runs with `SIOS_LLM=mock` by default; 6 voice test files stub STT/wake spotters, 23 test files pass synthetic `HardwareProfile` specs, and 13 test files use `simulate=True`/`dry_run=True`.
+  - **In-VM voice/wake probes (`qemu_iso_proof.py`):** QEMU has no physical microphone, so the installed-VM wake probe feeds a synthetic audio stream to verify packaging and wiring, not real acoustics.
+- **Not yet verified (requires real hardware or outside testers):**
+  - Bare-metal USB booting (UEFI/Secure Boot/CSM), live dual-boot resizing of real Windows/Linux partitions, real NVIDIA/AMD/Intel GPU and Wi-Fi/Bluetooth drivers, and weak-PC thermal/RAM behavior under local AI load.
+  - Real microphone acoustics and wake-word false-accept/false-reject rates in noisy rooms.
+  - Multi-machine Ants P2P / Borrow Power over the public internet and independent external security audits.
+
+See [docs/audit/self-audit-u96.md](docs/audit/self-audit-u96.md) for the full evidence-based self-audit.
+
 ## Docs
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit

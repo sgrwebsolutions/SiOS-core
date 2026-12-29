@@ -4,7 +4,7 @@
 - **Status:** Accepted
 
 ## Context
-Everything in SiOS is thoroughly proven in QEMU and automated tests, but the single biggest step toward everyday reliability on real laptops is giving anyone a calm, plain-English, zero-`sudo` readiness check before they try SiOS as a Linux app, dual-boot alongside Windows, or install it directly.
+Core SiOS flows are verified in QEMU virtual machines, clean Debian chroots, and automated unit tests (bare-metal hardware remains untested), but the single biggest step toward everyday reliability on real laptops is giving anyone a calm, plain-English, zero-`sudo` readiness check before they try SiOS as a Linux app, dual-boot alongside Windows, or install it directly.
 
 ## Decision
 1. **Real-Hardware & Dual-Boot Pre-Flight Engine (`src/sios/core/hardware_preflight.py`)**:
