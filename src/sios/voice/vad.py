@@ -94,6 +94,9 @@ class VoiceActivityDetector:
     def vad_backend(self) -> str:
         return self._backend
 
+    def reset(self) -> None:
+        self._noise_floor = self.energy_threshold * 0.5
+
     def process_frame(self, pcm_frame: bytes) -> VADFrameResult:
         rms, zcr = frame_rms_and_zcr(pcm_frame)
         # Dynamic threshold stays above background hum while catching normal speech
@@ -131,7 +134,7 @@ class EndpointingStateMachine:
         self,
         *,
         frame_ms: int = 30,
-        pre_roll_ms: int = 300,
+        pre_roll_ms: int = 600,
         min_speech_ms: int = 180,
         silence_timeout_ms: int = 450,
         adaptive: bool = True,
@@ -184,6 +187,7 @@ class EndpointingStateMachine:
         self._buffer.clear()
         self._speech_frames = 0
         self._silence_frames = 0
+        self.vad.reset()
 
     def feed(self, pcm_frame: bytes) -> tuple[VADFrameResult, bytes | None]:
         """Feed one PCM frame; returns (vad_result, complete_utterance_pcm_or_None)."""

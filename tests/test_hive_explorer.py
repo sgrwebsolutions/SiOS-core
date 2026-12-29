@@ -331,7 +331,7 @@ class TestHiveChainChrome(unittest.TestCase):
                     cdp.call("Page.navigate", {"url": srv.launch_url()})
                     ready = cdp.eval_js(_wait_js('document.readyState === "complete" && window.__siosControlCenter', "true"))
                     self.assertTrue(ready, f"{label}: shell did not load")
-                    time.sleep(0.5)
+                    cdp.wait_for_layout_frame()
                     initial = cdp.eval_js(
                         '(() => ({hidden: Boolean(document.getElementById("control-center-drawer").hidden),'
                         ' fetches: (window.__ccFetchLog || []).slice(), ' + _OVERFLOW + '}))()'

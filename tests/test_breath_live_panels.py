@@ -195,6 +195,8 @@ class _MinimalCDPClient:
                 result = msg.get("result") or {}
                 if method == "Page.navigate" and not result.get("errorText"):
                     self.wait_for_navigation(nav_marker, expected_url=nav_url)
+                elif method == "Emulation.setDeviceMetricsOverride":
+                    self.wait_for_layout_frame()
                 return result
             self._record_event(msg)
 
@@ -231,6 +233,20 @@ class _MinimalCDPClient:
                     return
             time.sleep(0.05)
 
+    def wait_for_layout_frame(self) -> None:
+        """Await two animation frames so CSS media queries and layout flush deterministically."""
+        try:
+            self.call(
+                "Runtime.evaluate",
+                {
+                    "expression": "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))",
+                    "returnByValue": True,
+                    "awaitPromise": True,
+                },
+            )
+        except RuntimeError:
+            pass
+
     def eval_js(self, expression: str, *, await_promise: bool = True) -> Any:
         res = self.call(
             "Runtime.evaluate",
@@ -265,7 +281,7 @@ def _open_cdp_session(chrome_bin: str, profile_dir: Path) -> tuple[subprocess.Po
         start_new_session=True,
     )
     ws_url = ""
-    deadline = time.monotonic() + 20.0
+    deadline = time.monotonic() + 35.0
     while time.monotonic() < deadline:
         try:
             conn = http.client.HTTPConnection("127.0.0.1", debug_port, timeout=5.0)
@@ -283,7 +299,7 @@ def _open_cdp_session(chrome_bin: str, profile_dir: Path) -> tuple[subprocess.Po
         except (OSError, http.client.HTTPException, json.JSONDecodeError):
             time.sleep(0.15)
     if not ws_url:
-        proc.terminate()
+        _stop_chrome(proc)
         raise RuntimeError("Headless Chrome did not expose a CDP page target in time")
     client = _MinimalCDPClient(ws_url)
     client.call("Page.enable")

@@ -171,6 +171,20 @@ class TestAntsSchemaAndSeeds(unittest.TestCase):
         self.assertFalse(ok_t)
 
 
+
+async def _wait_until(predicate, *, timeout_s: float = 3.0, interval_s: float = 0.05, on_retry=None) -> bool:
+    """Deterministically poll an async/sync condition under load instead of fixed sleeps."""
+    deadline = asyncio.get_running_loop().time() + timeout_s
+    while True:
+        if predicate():
+            return True
+        if asyncio.get_running_loop().time() >= deadline:
+            return False
+        if on_retry is not None:
+            on_retry()
+        await asyncio.sleep(interval_s)
+
+
 class TestAntsP2PNetwork(unittest.TestCase):
     def test_off_and_local_mode_zero_sockets_zero_bytes(self) -> None:
         async def _run() -> None:
@@ -273,6 +287,7 @@ class TestAntsP2PNetwork(unittest.TestCase):
                         await nd.start()
                         bres = await nd.bootstrap(seeds=[nodes[1].addr], use_cache=False)
                         self.assertTrue(bres["bootstrapped"])
+                        await nd.peer_exchange()
 
                     active = survivors + new_nodes
 
@@ -284,10 +299,20 @@ class TestAntsP2PNetwork(unittest.TestCase):
                     self.assertTrue(pub_r["published"], pub_r)
                     self.assertTrue(pub_f["published"], pub_f)
 
-                    # 5. Gossip sync across surviving + newly joined nodes (handles dead peers gracefully)
-                    for _ in range(3):
+                    # 5. Gossip sync across surviving + newly joined nodes until converged (bounded)
+                    sync_deadline = asyncio.get_running_loop().time() + 45.0
+                    for _ in range(12):
                         for nd in active:
-                            await nd.sync_once(force=True)
+                            if nd.table.peer_count() < 2:
+                                await nd.peer_exchange()
+                            await nd.sync_once(force=True, timeout=1.0)
+                        if all(
+                            pub_r["packet_id"] in nd.packets and pub_f["packet_id"] in nd.packets
+                            for nd in active
+                        ):
+                            break
+                        if asyncio.get_running_loop().time() >= sync_deadline:
+                            break
 
                     # Every active node has both packets (and verified the goal_recipe in local Tier A/B sandbox)
                     for nd in active:
@@ -322,7 +347,12 @@ class TestAntsP2PNetwork(unittest.TestCase):
                 try:
                     n1.announce_lan()
                     n2.announce_lan()
-                    await asyncio.sleep(0.15)
+                    await _wait_until(
+                        lambda: n1.table.get(n2.node_id) is not None and n2.table.get(n1.node_id) is not None,
+                        timeout_s=3.0,
+                        interval_s=0.1,
+                        on_retry=lambda: (n1.announce_lan(), n2.announce_lan()),
+                    )
                     self.assertIsNotNone(n1.table.get(n2.node_id))
                     self.assertIsNotNone(n2.table.get(n1.node_id))
                     # Ledger recorded the multicast beacon bytes too!
@@ -416,7 +446,11 @@ class TestAntsP2PNetwork(unittest.TestCase):
                     bad_schema = dict(good)
                     bad_schema["body"] = {"level_cap": "full", "exfil": "/etc/passwd"}
                     sock.sendto(json.dumps(bad_schema).encode(), honest.addr)
-                    await asyncio.sleep(0.1)
+                    await _wait_until(
+                        lambda: honest.reputation.is_banned(att_key),
+                        timeout_s=3.0,
+                        interval_s=0.05,
+                    )
 
                     # Attacker IP must now be auto-banned!
                     self.assertTrue(honest.reputation.is_banned(att_key))

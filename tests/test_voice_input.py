@@ -334,6 +334,7 @@ class TestRealSynthesizedAudioENFRRUEndToEnd(unittest.TestCase):
         cfg = VoiceSettings(enabled=True, wake_word_enabled=True, stt_language="auto", store_audio_opt_in=False)
         plan = select_stt_plan(cfg, ram_gb=16.0, comfort_mode="balanced")
         worker = STTWorker(plan, local_files_only=True)
+        worker._ensure_started()
         spoken_replies: list[str] = []
 
         # Track /tmp wav files before & after to prove zero audio files are persisted by the voice pipeline
@@ -341,8 +342,9 @@ class TestRealSynthesizedAudioENFRRUEndToEnd(unittest.TestCase):
         before_sios_wavs = set(tmp_dir.glob("sios-ptt-*.wav"))
 
         try:
+            fixture_cache = Path("/workspace/sios-voice/fixtures")
             with tempfile.TemporaryDirectory() as synth_dir:
-                # Synthesize EN/FR/RU test audio fixtures (input fixtures only)
+                # Use deterministic Piper-synthesized EN/FR/RU fixtures (input fixtures only)
                 pcm_fixtures: list[tuple[str, bytes]] = []
                 synth_code = (
                     "import sys, wave\n"
@@ -352,8 +354,12 @@ class TestRealSynthesizedAudioENFRRUEndToEnd(unittest.TestCase):
                     "    v.synthesize_wav(sys.argv[3], wf)\n"
                 )
                 for expected_lang, model_path, sentence in cases:
-                    wav_path = Path(synth_dir) / f"fixture_{expected_lang}.wav"
-                    subprocess.run([piper_py, "-c", synth_code, str(model_path), str(wav_path), sentence], check=True)
+                    cached_wav = fixture_cache / f"fixture_{expected_lang}.wav"
+                    if cached_wav.is_file():
+                        wav_path = cached_wav
+                    else:
+                        wav_path = Path(synth_dir) / f"fixture_{expected_lang}.wav"
+                        subprocess.run([piper_py, "-c", synth_code, str(model_path), str(wav_path), sentence], check=True)
                     pcm = wav_to_pcm16_mono_16k(wav_path)
                     # Pad with 0.85s trailing silence so VAD endpointing closes the utterance naturally
                     pcm_padded = b"\x00" * (16000 // 10 * 2) + pcm + b"\x00" * (int(0.85 * 16000) * 2)

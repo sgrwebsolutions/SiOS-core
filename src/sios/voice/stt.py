@@ -427,6 +427,7 @@ for line in sys.stdin:
         audio,
         language=lang,
         beam_size=int(req.get("beam_size", 3)),
+        temperature=(0.0, 0.2),
         vad_filter=False,
         condition_on_previous_text=False,
         initial_prompt=prompt,
@@ -492,6 +493,9 @@ class STTWorker:
         )
         env = dict(os.environ)
         env["OMP_NUM_THREADS"] = str(self.plan.threads)
+        env["OPENBLAS_NUM_THREADS"] = str(self.plan.threads)
+        env["MKL_NUM_THREADS"] = str(self.plan.threads)
+        env["CT2_NUM_THREADS"] = str(self.plan.threads)
         if use_hf_cache or self.local_files_only:
             env["HF_HUB_OFFLINE"] = "1"
         self._proc = subprocess.Popen(
