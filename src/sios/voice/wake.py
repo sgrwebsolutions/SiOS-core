@@ -76,6 +76,9 @@ WAKE_PHRASE_VARIANTS: tuple[str, ...] = (
     "эй сиаэс",
     "хэй сиос",
     "хей сиос",
+    "привет сяэ",
+    "привет сиэ",
+    "привет сяэс",
 )
 
 
@@ -159,7 +162,7 @@ def match_wake_phrase(text: str, custom_phrase: str = "hey sios") -> tuple[bool,
     # Fuzzy fallback: greeting + phonetic "sios" token
     m = re.search(
         r"\b(?:hey|hi|ok|salut|bonjour|привет|эй|хей|хэй)\s+"
-        r"(?:sios|syos|ceos|seos|cyos|see\s*os|c\s*os|si\s*os|сиос|си\s*ос|сиас|си\s*ас)\b(.*)",
+        r"(?:sios|syos|ceos|seos|cyos|see\s*os|c\s*os|si\s*os|сиос|си\s*ос|сиас|си\s*ас|сяэ|сяэс|сиэ|с\s*яс|ся\s*эс)\b(.*)",
         norm,
     )
     if m:

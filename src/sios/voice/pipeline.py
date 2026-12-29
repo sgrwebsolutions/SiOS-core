@@ -285,6 +285,49 @@ class VoicePipeline:
             return None
         return res
 
+    def _retry_wake_decode(
+        self, stt_res: STTResult, utterance: bytes, pcm_bytes: bytes, mode: str
+    ) -> STTResult:
+        """Re-decode up to twice when an armed wake turn did not hear the wake phrase.
+
+        Local faster-whisper decoding of short multilingual clips is not bit-stable
+        on CPU: occasionally the leading greeting + "SiOS" is dropped or replaced by
+        an unrelated phrase. When wake-word listening is armed and the first decode
+        does not contain the wake phrase, decode the same in-memory audio once more
+        (the full captured stream, which keeps the leading audio) and use that
+        result only if it does contain the wake phrase. Audio stays in RAM.
+        """
+        from sios.voice.wake import match_wake_phrase
+
+        if mode != "wake" or not self.wake_engine.enabled or self.is_follow_up_active():
+            return stt_res
+        phrase = self.wake_engine.phrase
+
+        def _score(res: STTResult) -> int:
+            if not (res.ok and res.text):
+                return 0
+            matched, trailing = match_wake_phrase(res.text, phrase)
+            if not matched:
+                return 0
+            return 2 if trailing.strip() else 1
+
+        best = stt_res
+        best_score = _score(stt_res)
+        if best_score == 2:
+            return best
+        retry_pcm = pcm_bytes if pcm_bytes and len(pcm_bytes) >= len(utterance) else utterance
+        for _attempt in range(2):
+            try:
+                retry = self._transcribe_in_memory(retry_pcm if _attempt == 0 else utterance)
+            except Exception:
+                break
+            score = _score(retry)
+            if score > best_score:
+                best, best_score = retry, score
+            if best_score == 2:
+                break
+        return best
+
     def _transcribe_in_memory(self, pcm_bytes: bytes) -> STTResult:
         self.privacy_audit.record_pcm_processed(len(pcm_bytes), stage="stt")
         if self._stt_fn is not None:
@@ -694,6 +737,7 @@ class VoicePipeline:
         # 3. Transcribe in memory
         self._set_state(ListeningState.PROCESSING)
         stt_res = self._take_speculative(utterance) or self._transcribe_in_memory(utterance)
+        stt_res = self._retry_wake_decode(stt_res, utterance, pcm_bytes, mode)
         if not stt_res.ok or not stt_res.text:
             self._set_state(self._initial_state())
             return VoiceTurnResult(
