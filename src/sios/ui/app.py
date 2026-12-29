@@ -2020,6 +2020,8 @@ class _BreathAppMixin:
         self._command_shortcut_ctrl = sc_ctrl
         self._wake_listener = None
         self._sync_wake_listener()
+        self._global_htt_monitor = None
+        self._sync_global_htt_monitor()
         self._setup_power_lock_watcher()
 
     def _active_command_overlays(self) -> list[Any]:
@@ -2309,14 +2311,86 @@ class _BreathAppMixin:
         return True
 
     def _on_power_state_change(self, paused: bool, *, reason: str = "locked") -> None:
+        self._screen_locked = bool(paused)
         wl = getattr(self, "_wake_listener", None)
-        if wl is None:
-            return
-        if paused:
-            wl.pause_for_lock_or_suspend(reason)
-        else:
-            wl.resume_after_unlock()
+        if wl is not None:
+            if paused:
+                wl.pause_for_lock_or_suspend(reason)
+            else:
+                wl.resume_after_unlock()
+        htt_mon = getattr(self, "_global_htt_monitor", None)
+        if htt_mon is not None:
+            if reason == "suspended":
+                htt_mon.on_system_suspend(paused)
+            else:
+                htt_mon.on_screen_lock(paused)
         self._GLib.idle_add(lambda: (self._sync_overlay_voice_ui(), False)[-1])
+
+    def _sync_global_htt_monitor(self) -> None:
+        from sios.ui.global_hold_to_talk import GlobalHoldToTalkMonitor
+
+        vcfg = getattr(self, "_voice_cfg", None)
+        enabled = True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
+        key = "RightAlt" if vcfg is None else str(getattr(vcfg, "global_hold_to_talk_key", "RightAlt") or "RightAlt")
+        mon = getattr(self, "_global_htt_monitor", None)
+        if mon is None:
+            mon = GlobalHoldToTalkMonitor(
+                enabled=enabled,
+                key=key,
+                on_press=lambda: self._GLib.idle_add(self._handle_global_htt_press_event),
+                on_release=lambda: self._GLib.idle_add(self._handle_global_htt_release_event),
+                on_cancel=lambda: self._GLib.idle_add(self._handle_global_htt_cancel_event),
+            )
+            self._global_htt_monitor = mon
+        else:
+            mon.set_key(key)
+            mon.set_enabled(enabled)
+        if enabled:
+            mon.start()
+
+    def _reload_htt_enabled(self) -> bool:
+        try:
+            from sios.voice.config import load_voice_settings
+
+            self._voice_cfg = load_voice_settings()
+        except Exception:
+            pass
+        vcfg = getattr(self, "_voice_cfg", None)
+        return True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
+
+    def _handle_global_htt_press_event(self) -> bool:
+        htt_enabled = self._reload_htt_enabled()
+        locked = bool(getattr(self, "_screen_locked", False))
+        acted = False
+        if htt_enabled and not locked:
+            acted = True
+            self.open_floating_command_overlay(start_listening=False)
+            self._on_hold_talk_press()
+            if getattr(self, "_voice_visual_state", "idle") != "listening":
+                self._set_voice_visual_state("listening")
+        self._write_htt_runtime_status("htt_press", htt_enabled=htt_enabled, acted=acted)
+        return False
+
+    def _handle_global_htt_release_event(self) -> bool:
+        htt_enabled = self._reload_htt_enabled()
+        acted = False
+        if htt_enabled:
+            acted = True
+            if getattr(self, "_hold_to_talk", None) is not None:
+                self._on_hold_talk_release()
+            if not getattr(self._recorder, "recording", False):
+                self._set_voice_visual_state("idle")
+        self._write_htt_runtime_status("htt_release", htt_enabled=htt_enabled, acted=acted)
+        return False
+
+    def _handle_global_htt_cancel_event(self) -> bool:
+        htt_enabled = self._reload_htt_enabled()
+        if getattr(self, "_hold_to_talk", None) is not None:
+            self._hold_to_talk.on_cancel()
+        if not getattr(self._recorder, "recording", False):
+            self._set_voice_visual_state("idle")
+        self._write_htt_runtime_status("htt_cancel", htt_enabled=htt_enabled, acted=True)
+        return False
 
     def _sync_wake_listener(self) -> None:
         from sios.ui.voice_overlay import WakeOverlayListener
@@ -2461,35 +2535,11 @@ class _BreathAppMixin:
         if mtime > self._last_summon_mtime:
             self._last_summon_mtime = mtime
             if mode == "htt_press":
-                try:
-                    from sios.voice.config import load_voice_settings
-
-                    self._voice_cfg = load_voice_settings()
-                except Exception:
-                    pass
-                vcfg = getattr(self, "_voice_cfg", None)
-                htt_enabled = True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
-                locked = bool(getattr(self, "_screen_locked", False))
-                acted = False
-                if htt_enabled and not locked:
-                    acted = True
-                    self.open_floating_command_overlay(start_listening=False)
-                    self._on_hold_talk_press()
-                self._write_htt_runtime_status("htt_press", htt_enabled=htt_enabled, acted=acted)
+                self._handle_global_htt_press_event()
             elif mode == "htt_release":
-                vcfg = getattr(self, "_voice_cfg", None)
-                htt_enabled = True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
-                acted = False
-                if getattr(self, "_hold_to_talk", None) is not None and htt_enabled:
-                    acted = True
-                    self._on_hold_talk_release()
-                self._write_htt_runtime_status("htt_release", htt_enabled=htt_enabled, acted=acted)
+                self._handle_global_htt_release_event()
             elif mode == "htt_cancel":
-                vcfg = getattr(self, "_voice_cfg", None)
-                htt_enabled = True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
-                if getattr(self, "_hold_to_talk", None) is not None:
-                    self._hold_to_talk.on_cancel()
-                self._write_htt_runtime_status("htt_cancel", htt_enabled=htt_enabled, acted=True)
+                self._handle_global_htt_cancel_event()
             else:
                 self.open_floating_command_overlay(start_listening=(mode == "voice"))
         return True

@@ -233,6 +233,67 @@ def _u97_field_kit_probe_snippet() -> str:
         "        _u97_td.cleanup()\n"
     )
 
+def _u100_hybrid_modes_and_opener_probe_snippet() -> str:
+    """Return the installed-guest Python snippet verifying U100 Hybrid clarify+execute, Talk/Hybrid/Manual modes, and Open Anything hardening."""
+    return (
+        "u100_hybrid_clarify_ok = False\n"
+        "u100_modes_ok = False\n"
+        "u100_open_anything_ok = False\n"
+        "if True:\n"
+        "    import os as _u100os, tempfile as _u100tf\n"
+        "    from pathlib import Path as _u100P\n"
+        "    from sios.core.mode_bridge import switch_mode as _u100_sw, get_mode_state as _u100_gm\n"
+        "    from sios.local_ai_planner import propose_local_ai_plan as _u100_plan\n"
+        "    from sios.core.chat_router import route_chat as _u100_route\n"
+        "    from sios.opener.resolve import open_anything as _u100_open\n"
+        "    _u100_td = _u100tf.TemporaryDirectory(prefix='sios-u100-probe-')\n"
+        "    try:\n"
+        "        _u100_root = _u100P(_u100_td.name)\n"
+        "        _u100_home = _u100_root / 'home'\n"
+        "        (_u100_home / 'Documents').mkdir(parents=True, exist_ok=True)\n"
+        "        (_u100_home / 'Documents' / 'notes.txt').write_text('hello from u100', encoding='utf-8')\n"
+        "        _u100_base = _u100_root / 'sios'\n"
+        "        _u100_base.mkdir(parents=True, exist_ok=True)\n"
+        "        _u100_sw('hybrid', reason='u100_probe', sios_home=_u100_base)\n"
+        "        _u100_m_hyb = _u100_gm(sios_home=_u100_base).get('mode')\n"
+        "        _u100_pres = _u100_plan('open something useful', base_dir=_u100_base, home_dir=_u100_home, llm_fn=lambda _p: '{\"s\":[{\"a\":\"open\",\"t\":\"something\"}]}', allow_escalation=False)\n"
+        "        _u100_opts = list(_u100_pres.clarify_options or [])\n"
+        "        _u100_exec_ok = False\n"
+        "        if _u100_opts and _u100_opts[0].get('prompt'):\n"
+        "            _u100_er = _u100_route(str(_u100_opts[0]['prompt']), base_dir=_u100_base)\n"
+        "            _u100_exec_ok = bool(_u100_er.handled and str(_u100_er.reply or '').strip())\n"
+        "        _u100_idx_html = _u100P('/opt/sios/src/sios/ui/web/index.html').read_text(encoding='utf-8', errors='replace')\n"
+        "        _u100_dom_ok = ('id=\"hybrid-clarify-choices\"' in _u100_idx_html) and ('renderHybridClarifyChoices' in _u100_idx_html)\n"
+        "        u100_hybrid_clarify_ok = bool(_u100_m_hyb == 'hybrid' and _u100_pres.needs_clarification and (1 <= len(_u100_opts) <= 2) and all(o.get('label') and o.get('prompt') for o in _u100_opts) and _u100_exec_ok and _u100_dom_ok)\n"
+        "        _u100_sw('talk', reason='u100_probe', sios_home=_u100_base)\n"
+        "        _m1 = _u100_gm(sios_home=_u100_base).get('mode')\n"
+        "        _talk_r = _u100_route('how much ram do I have', base_dir=_u100_base)\n"
+        "        _u100_sw('hybrid', reason='u100_probe', sios_home=_u100_base)\n"
+        "        _m2 = _u100_gm(sios_home=_u100_base).get('mode')\n"
+        "        _u100_sw('manual', reason='u100_probe', sios_home=_u100_base)\n"
+        "        _m3 = _u100_gm(sios_home=_u100_base).get('mode')\n"
+        "        _u100_sw('talk', reason='u100_probe', sios_home=_u100_base)\n"
+        "        u100_modes_ok = bool(_m1 == 'talk' and _m2 == 'hybrid' and _m3 == 'manual' and _talk_r.handled and ('ram' in str(_talk_r.reply).lower() or 'gb' in str(_talk_r.reply).lower() or 'mb' in str(_talk_r.reply).lower()))\n"
+        "        _old_sim = _u100os.environ.get('SIOS_OPEN')\n"
+        "        _u100os.environ['SIOS_OPEN'] = 'simulate'\n"
+        "        try:\n"
+        "            _f_empty = _u100_root / 'empty.exe'; _f_empty.write_bytes(b'')\n"
+        "            _r_empty = _u100_open(str(_f_empty), assume_yes=True)\n"
+        "            _f_html = _u100_root / 'broken.AppImage'; _f_html.write_bytes(b'<!DOCTYPE html><html>404</html>')\n"
+        "            _r_html = _u100_open(str(_f_html), assume_yes=True)\n"
+        "            _f_dmg = _u100_root / 'MacTool.dmg'; _f_dmg.write_bytes(bytes(2048) + b'koly' + bytes(508))\n"
+        "            _r_dmg = _u100_open(str(_f_dmg), assume_yes=True)\n"
+        "            _f_unk = _u100_root / 'mystery.qzx'; _f_unk.write_bytes(bytes([0x99, 0x88, 0x77, 0x66, 0x00, 0x01]) + b'bin')\n"
+        "            _r_unk = _u100_open(str(_f_unk), assume_yes=True)\n"
+        "            u100_open_anything_ok = bool((not _r_empty.ok) and _r_empty.strategy == 'broken_file' and ('next step:' in _r_empty.reply.lower()) and (not _r_html.ok) and _r_html.strategy == 'broken_file' and (not _r_dmg.ok) and ('mac' in _r_dmg.reply.lower()) and (not _r_unk.ok) and ('next step:' in _r_unk.reply.lower()))\n"
+        "        finally:\n"
+        "            if _old_sim is None: _u100os.environ.pop('SIOS_OPEN', None)\n"
+        "            else: _u100os.environ['SIOS_OPEN'] = _old_sim\n"
+        "    finally:\n"
+        "        _u100_td.cleanup()\n"
+    )
+
+
 def _u92_u93_voice_overlay_probe_snippet() -> str:
     """Return the installed-guest Python snippet verifying U92/U93 voice overlay & live wake."""
     return (
@@ -373,6 +434,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         + _u92_u93_voice_overlay_probe_snippet()
         + _u94_u96_dialogue_planner_probe_snippet()
         + _u97_field_kit_probe_snippet()
+        + _u100_hybrid_modes_and_opener_probe_snippet()
         +
         "    u90_chain = route_chat_message('make a folder ProjectAlpha in Documents and remind me at 6pm', base_dir=nc_home, home_dir=nc_home)\n"
         "    u90_chain_ok = (u90_chain.intent == 'task_chain_plan') and (not bool((u90_chain.data or {}).get('mutated'))) and (len(((u90_chain.data or {}).get('plan') or {}).get('steps', [])) == 2) and (not (nc_home / 'Documents' / 'ProjectAlpha').exists())\n"
@@ -480,6 +542,9 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u93_rc_floating_ok': bool(u93_rc_floating_ok),\n"
         "    'u94_u96_dialogue_planner_ok': bool(u94_u96_dialogue_planner_ok),\n"
         "    'u97_field_kit_ok': bool(u97_field_kit_ok),\n"
+        "    'u100_hybrid_clarify_ok': bool(u100_hybrid_clarify_ok),\n"
+        "    'u100_modes_ok': bool(u100_modes_ok),\n"
+        "    'u100_open_anything_ok': bool(u100_open_anything_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -798,6 +863,120 @@ def _capture_manual_1024_in_guest(
     return bool(resized), saved, nbytes
 
 
+def _u100_global_htt_sendkey_and_modes_probe(
+    sc: SerialClient, mon: Path, workdir: Path
+) -> dict[str, Any]:
+    """Prove real QEMU sendkey RightAlt hold-to-talk (press->overlay, release->idle, disabled->no-op) & Talk/Manual UI transitions."""
+    mon_cmd(str(mon), "sendkey esc", wait=0.8)
+    prep_cmd = (
+        _visible_wayland_display_setup()
+        + "PYTHONPATH=/opt/sios/src python3 -c \"from sios.voice.config import load_voice_settings, save_voice_settings; "
+        "c = load_voice_settings(); c.global_hold_to_talk_enabled = True; c.global_hold_to_talk_key = 'RightAlt'; save_voice_settings(c)\"; "
+        "rm -f /run/user/$(id -u)/sios-htt-state.json /run/user/$(id -u)/sios-summon; "
+        "nohup foot -T HttBase >/tmp/foot-u100.log 2>&1 & "
+        "sleep 2.5; echo '__U100_HTT''_PREP__'\n"
+    )
+    sc.send(prep_cmd)
+    sc.read_until(["__U100_HTT_PREP__"], timeout=30)
+
+    mon_cmd(str(mon), "sendkey alt_r 1800", wait=1.0)
+    held_png = workdir / "u100_htt_held.png"
+    _capture_desktop_screenshot(mon, workdir, held_png)
+    held_overlay_vis, held_light = _overlay_card_visible(held_png)
+
+    sc.send("cat /run/user/$(id -u)/sios-htt-state.json 2>/dev/null || echo '{}'; echo '__U100_HELD''_END__'\n")
+    held_out = sc.read_until(["__U100_HELD_END__"], timeout=15)
+    held_state: dict[str, Any] = {}
+    for ln in held_out.splitlines():
+        if ln.strip().startswith("{") and ln.strip().endswith("}"):
+            try:
+                held_state = json.loads(ln.strip())
+            except json.JSONDecodeError:
+                pass
+
+    time.sleep(1.8)
+    sc.send("cat /run/user/$(id -u)/sios-htt-state.json 2>/dev/null || echo '{}'; echo '__U100_REL''_END__'\n")
+    rel_out = sc.read_until(["__U100_REL_END__"], timeout=15)
+    rel_state: dict[str, Any] = {}
+    for ln in rel_out.splitlines():
+        if ln.strip().startswith("{") and ln.strip().endswith("}"):
+            try:
+                rel_state = json.loads(ln.strip())
+            except json.JSONDecodeError:
+                pass
+
+    mon_cmd(str(mon), "sendkey esc", wait=1.0)
+    dis_cmd = (
+        "PYTHONPATH=/opt/sios/src python3 -c \"from sios.voice.config import load_voice_settings, save_voice_settings; "
+        "c = load_voice_settings(); c.global_hold_to_talk_enabled = False; save_voice_settings(c)\"; "
+        "rm -f /run/user/$(id -u)/sios-htt-state.json /run/user/$(id -u)/sios-summon; "
+        "sleep 0.5; echo '__U100_DIS''_READY__'\n"
+    )
+    sc.send(dis_cmd)
+    sc.read_until(["__U100_DIS_READY__"], timeout=20)
+
+    mon_cmd(str(mon), "sendkey alt_r 600", wait=1.6)
+    dis_png = workdir / "u100_htt_disabled.png"
+    _capture_desktop_screenshot(mon, workdir, dis_png)
+    dis_overlay_vis, dis_light = _overlay_card_visible(dis_png)
+
+    sc.send("cat /run/user/$(id -u)/sios-htt-state.json 2>/dev/null || echo '{}'; echo '__U100_DIS''_END__'\n")
+    dis_out = sc.read_until(["__U100_DIS_END__"], timeout=15)
+    dis_state: dict[str, Any] = {}
+    for ln in dis_out.splitlines():
+        if ln.strip().startswith("{") and ln.strip().endswith("}"):
+            try:
+                dis_state = json.loads(ln.strip())
+            except json.JSONDecodeError:
+                pass
+
+    cleanup_cmd = (
+        "PYTHONPATH=/opt/sios/src python3 -c \"from sios.voice.config import load_voice_settings, save_voice_settings; "
+        "c = load_voice_settings(); c.global_hold_to_talk_enabled = True; save_voice_settings(c)\"; "
+        "pkill -x foot 2>/dev/null || true; "
+        "printf 'manual\n' > /tmp/sios-ui-screen; sleep 2; M_DONE=$(cat /tmp/sios-ui-screen-done 2>/dev/null || true); "
+        "printf 'home\n' > /tmp/sios-ui-screen; sleep 2; H_DONE=$(cat /tmp/sios-ui-screen-done 2>/dev/null || true); "
+        "echo UI_TRANSITIONS=$M_DONE:$H_DONE; echo '__U100_CLEAN''_DONE__'\n"
+    )
+    sc.send(cleanup_cmd)
+    clean_out = sc.read_until(["__U100_CLEAN_DONE__"], timeout=30)
+    ui_transitions_ok = "UI_TRANSITIONS=manual:home" in clean_out
+
+    press_ok = bool(
+        held_state.get("event") == "htt_press"
+        and held_state.get("acted") is True
+        and held_state.get("htt_enabled") is True
+        and held_state.get("overlay_open") is True
+        and held_state.get("listening") is True
+        and held_overlay_vis
+    )
+    release_ok = bool(
+        rel_state.get("event") == "htt_release"
+        and rel_state.get("acted") is True
+        and rel_state.get("listening") is False
+        and rel_state.get("htt_state") == "idle"
+    )
+    disabled_noop_ok = bool(
+        (not dis_overlay_vis)
+        and (dis_state.get("acted") in (False, None))
+        and (dis_state.get("overlay_open") in (False, None))
+        and (dis_state.get("htt_enabled") in (False, None))
+    )
+    print(
+        f"u100 global HTT sendkey probe: press_ok={press_ok} (held_vis={held_overlay_vis}, light={held_light}, state={held_state}) "
+        f"release_ok={release_ok} (state={rel_state}) disabled_noop_ok={disabled_noop_ok} "
+        f"(dis_vis={dis_overlay_vis}, light={dis_light}, state={dis_state}) ui_transitions_ok={ui_transitions_ok}",
+        flush=True,
+    )
+    return {
+        "u100_htt_press_ok": press_ok,
+        "u100_htt_release_ok": release_ok,
+        "u100_htt_disabled_noop_ok": disabled_noop_ok,
+        "u100_global_htt_sendkey_ok": bool(press_ok and release_ok and disabled_noop_ok),
+        "u100_ui_transitions_ok": ui_transitions_ok,
+    }
+
+
 def run_installed_boot_phase(
     *,
     disk: Path,
@@ -907,6 +1086,9 @@ def run_installed_boot_phase(
             features["u92_voice_overlay_ok"] = bool(features.get("u92_voice_overlay_core_ok"))
             features["u93_floating_overlay_ok"] = False
             features["u93_floating_overlay_skipped"] = True
+
+        u100_htt_res = _u100_global_htt_sendkey_and_modes_probe(sc, mon, workdir)
+        features.update(u100_htt_res)
 
         manual_1024_ok = False
         manual_1024_saved = ""
@@ -1059,6 +1241,11 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u93_live_wake_ok")),
             bool(feat.get("u94_u96_dialogue_planner_ok")),
             bool(feat.get("u97_field_kit_ok")),
+            bool(feat.get("u100_hybrid_clarify_ok")),
+            bool(feat.get("u100_modes_ok")),
+            bool(feat.get("u100_open_anything_ok")),
+            bool(feat.get("u100_global_htt_sendkey_ok")),
+            bool(feat.get("u100_ui_transitions_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])
