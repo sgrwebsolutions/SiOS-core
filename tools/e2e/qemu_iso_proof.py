@@ -243,8 +243,8 @@ def _u100_hybrid_modes_and_opener_probe_snippet() -> str:
         "    import os as _u100os, tempfile as _u100tf\n"
         "    from pathlib import Path as _u100P\n"
         "    from sios.core.mode_bridge import switch_mode as _u100_sw, get_mode_state as _u100_gm\n"
-        "    from sios.local_ai_planner import propose_local_ai_plan as _u100_plan\n"
-        "    from sios.core.chat_router import route_chat as _u100_route\n"
+        "    from sios.core.local_planner import propose_local_ai_plan as _u100_plan\n"
+        "    from sios.core.chat_router import route_chat_message as _u100_route\n"
         "    from sios.opener.resolve import open_anything as _u100_open\n"
         "    _u100_td = _u100tf.TemporaryDirectory(prefix='sios-u100-probe-')\n"
         "    try:\n"
@@ -879,11 +879,7 @@ def _u100_global_htt_sendkey_and_modes_probe(
     sc.send(prep_cmd)
     sc.read_until(["__U100_HTT_PREP__"], timeout=30)
 
-    mon_cmd(str(mon), "sendkey alt_r 1800", wait=1.0)
-    held_png = workdir / "u100_htt_held.png"
-    _capture_desktop_screenshot(mon, workdir, held_png)
-    held_overlay_vis, held_light = _overlay_card_visible(held_png)
-
+    mon_cmd(str(mon), "sendkey alt_r 3500", wait=0.7)
     sc.send("cat /run/user/$(id -u)/sios-htt-state.json 2>/dev/null || echo '{}'; echo '__U100_HELD''_END__'\n")
     held_out = sc.read_until(["__U100_HELD_END__"], timeout=15)
     held_state: dict[str, Any] = {}
@@ -894,7 +890,11 @@ def _u100_global_htt_sendkey_and_modes_probe(
             except json.JSONDecodeError:
                 pass
 
-    time.sleep(1.8)
+    held_png = workdir / "u100_htt_held.png"
+    _capture_desktop_screenshot(mon, workdir, held_png)
+    held_overlay_vis, held_light = _overlay_card_visible(held_png)
+
+    time.sleep(1.0)
     sc.send("cat /run/user/$(id -u)/sios-htt-state.json 2>/dev/null || echo '{}'; echo '__U100_REL''_END__'\n")
     rel_out = sc.read_until(["__U100_REL_END__"], timeout=15)
     rel_state: dict[str, Any] = {}
