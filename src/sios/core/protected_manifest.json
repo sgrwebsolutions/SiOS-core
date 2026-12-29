@@ -602,12 +602,12 @@
     "src/sios/voice/confirm.py": "9b1b72377a08c8097413a9692e0258bf8ac72532f7a7b9259eb9da9eb229aa94",
     "src/sios/voice/earcon.py": "5c96929db5382aa9e14414549d2c482338c1f498b85854748997b360c117c872",
     "src/sios/voice/lang.py": "0a5d64ed698cbf6a6ecb581e5024dd7f6bda9754ec0679d6c51a1a3b9095326e",
-    "src/sios/voice/pipeline.py": "7df07e1ba237aadfbae2d730ff07a5e6a416bca3483e19cb31f016de7371a741",
+    "src/sios/voice/pipeline.py": "4eb36df4b1adeb9639c6125c773f7d27f30c93da1327569406165f5126eeecb8",
     "src/sios/voice/progress.py": "f00aaedf03e18164262da6b71b529b30e52b8596c3fbc0c2bfb52f5fa7d52d08",
     "src/sios/voice/resident_tts.py": "61c0ccf4b9d85809a8c8f2526bb164fffc31887a5d6d17f98df014acd00a6ce8",
-    "src/sios/voice/stt.py": "b0ca1de01599107a378c36c884c136a041c34f1b7eb6cbc4129b5cfc1e231a14",
+    "src/sios/voice/stt.py": "88185e47c92a93df927d588b751b006b3404946d5ecd97558f5f4bae8095dd5a",
     "src/sios/voice/tts.py": "f0da24a5d4ebf29e48be27f592e06dad179a91223961b9ad5c23c1a3be7cb976",
     "src/sios/voice/vad.py": "d10bb7375527691692113703ab1a45b2446132fd83620be06301a6eaf1b6e87b",
-    "src/sios/voice/wake.py": "80b49afd30124b8a4e1228c96e1a479119de582923c003cfb743ca1c156ac642"
+    "src/sios/voice/wake.py": "0b02c6a8a73573a13b83756bd6659a430588dcdf06d3e48ba9469819f6009e13"
   }
 }

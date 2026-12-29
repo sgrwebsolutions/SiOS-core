@@ -47,9 +47,134 @@ class STTResult:
     language_probability: float = 0.0
     device: str = "cpu"
     in_memory: bool = True
+    avg_logprob: float = 0.0
+    compression_ratio: float = 0.0
+    no_speech_prob: float = 0.0
+    hallucination_rejected: bool = False
+    rejection_reason: str = ""
+    retry_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass
+class WakeSpotResult:
+    ok: bool
+    matched: bool
+    likely_wake: bool
+    text: str
+    trailing_text: str
+    language: str
+    language_probability: float
+    wake_end_s: float
+    avg_logprob: float = 0.0
+    compression_ratio: float = 0.0
+    no_speech_prob: float = 0.0
+    latency_s: float = 0.0
+    hallucination_rejected: bool = False
+    rejection_reason: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+_SUPPORTED_LANGS_DEFAULT: tuple[str, ...] = ("en", "fr", "ru")
+_QUALITY_TOKEN_RE = re.compile(r"[a-zA-Z0-9àâçéèêëîïôûùüÿœæа-яА-ЯёЁ]+")
+
+_REPEAT_PROMPTS: dict[str, str] = {
+    "en": "Sorry, say that again?",
+    "fr": "Désolé, peux-tu répéter ?",
+    "ru": "Извини, повтори, пожалуйста?",
+}
+
+
+def repeat_prompt_for_language(language: str | None) -> str:
+    """Short localized prompt when STT is empty or rejected by hallucination guards."""
+    code = (language or "en").strip().lower()[:2]
+    return _REPEAT_PROMPTS.get(code, _REPEAT_PROMPTS["en"])
+
+
+def detect_repetition_loop(text: str) -> bool:
+    """Detect Whisper hallucination repetition loops (repeated words or n-grams)."""
+    tokens = [t.lower() for t in _QUALITY_TOKEN_RE.findall(text or "")]
+    n = len(tokens)
+    if n < 3:
+        return False
+    # 1. Three or more identical consecutive words ("merci merci merci")
+    run = 1
+    for i in range(1, n):
+        if tokens[i] == tokens[i - 1]:
+            run += 1
+            if run >= 3:
+                return True
+        else:
+            run = 1
+    # 2. Single word dominates a multi-word utterance (>60% of >=6 tokens)
+    if n >= 6:
+        counts: dict[str, int] = {}
+        for tok in tokens:
+            counts[tok] = counts.get(tok, 0) + 1
+        if max(counts.values()) / n > 0.60:
+            return True
+    # 3. Repeated 2/3/4-gram loops
+    for k in (2, 3, 4):
+        if n < k * 2:
+            continue
+        ng_counts: dict[tuple[str, ...], int] = {}
+        for i in range(n - k + 1):
+            ng = tuple(tokens[i : i + k])
+            ng_counts[ng] = ng_counts.get(ng, 0) + 1
+            if ng_counts[ng] >= 3:
+                return True
+        # Two back-to-back copies of a >=3-word phrase (e.g. "salut sios joue salut sios joue")
+        if k >= 3:
+            for i in range(n - 2 * k + 1):
+                if tokens[i : i + k] == tokens[i + k : i + 2 * k]:
+                    return True
+    return False
+
+
+def check_stt_quality(
+    text: str,
+    *,
+    avg_logprob: float = 0.0,
+    compression_ratio: float = 1.0,
+    no_speech_prob: float = 0.0,
+) -> tuple[bool, str]:
+    """Return (ok, rejection_reason) applying Whisper hallucination & empty-text guards."""
+    cleaned = (text or "").strip()
+    if not cleaned or not _QUALITY_TOKEN_RE.search(cleaned):
+        return False, "empty"
+    if compression_ratio > 2.2:
+        return False, "compression_ratio"
+    if no_speech_prob > 0.75 or (no_speech_prob > 0.60 and avg_logprob < -0.90):
+        return False, "no_speech"
+    if avg_logprob < -1.25:
+        return False, "low_logprob"
+    if detect_repetition_loop(cleaned):
+        return False, "repetition_loop"
+    return True, ""
+
+
+def _pcm_rms(pcm_bytes: bytes) -> float:
+    """Compute normalized RMS amplitude (0.0..1.0) of 16-bit signed PCM strictly in RAM."""
+    if not pcm_bytes or len(pcm_bytes) < 2:
+        return 0.0
+    import array
+
+    samples = array.array("h")
+    samples.frombytes(pcm_bytes[: len(pcm_bytes) - (len(pcm_bytes) % 2)])
+    if not samples:
+        return 0.0
+    step = max(1, len(samples) // 4000)
+    acc = 0.0
+    cnt = 0
+    for i in range(0, len(samples), step):
+        v = samples[i] / 32768.0
+        acc += v * v
+        cnt += 1
+    return (acc / cnt) ** 0.5 if cnt else 0.0
 
 
 @dataclass(frozen=True)
@@ -372,87 +497,197 @@ if init_cfg.get("local_files_only"):
 try:
     model = WhisperModel(init_cfg["model"], **model_kwargs)
 except Exception:
-    # Fallback to default HF cache if download_root didn't have it
     model_kwargs.pop("download_root", None)
     model = WhisperModel(init_cfg["model"], **model_kwargs)
 
 sys.stdout.write(json.dumps({"ready": True}) + "\n")
 sys.stdout.flush()
 
+
+def _detect_lang_voted(mdl, audio_arr, supported, preferred=""):
+    if audio_arr.size == 0:
+        return (preferred if preferred in supported else supported[0]), 0.0
+    dl, dp, all_probs = mdl.detect_language(audio_arr)
+    dp_f = float(dp or 0.0)
+    if dl in supported and dp_f >= 0.85:
+        return dl, dp_f
+    windows = [(audio_arr, 1.0, dl, dp_f, all_probs)]
+    n = int(audio_arr.size)
+    if n > int(1.25 * 16000):
+        start = min(int(n * 0.35), 16000)
+        if n - start >= int(0.50 * 16000):
+            t_dl, t_dp, t_probs = mdl.detect_language(audio_arr[start:])
+            windows.append((audio_arr[start:], 1.25, t_dl, float(t_dp or 0.0), t_probs))
+    if n > int(2.8 * 16000):
+        m_start = int(n * 0.20)
+        m_end = int(n * 0.80)
+        if m_end - m_start >= int(0.60 * 16000):
+            m_dl, m_dp, m_probs = mdl.detect_language(audio_arr[m_start:m_end])
+            windows.append((audio_arr[m_start:m_end], 1.0, m_dl, float(m_dp or 0.0), m_probs))
+    scores = {l: 0.0 for l in supported}
+    wsum = 0.0
+    for _win, w, w_dl, w_dp, w_probs in windows:
+        pmap = {l: float(p) for l, p in (w_probs or [])}
+        if w_dl in supported and w_dl not in pmap:
+            pmap[w_dl] = w_dp
+        for l in supported:
+            scores[l] += w * pmap.get(l, 0.0)
+        wsum += w
+    if wsum <= 0.0:
+        return (preferred if preferred in supported else supported[0]), 0.0
+    avg = {l: scores[l] / wsum for l in supported}
+    if preferred in avg:
+        avg_tie = dict(avg)
+        avg_tie[preferred] = avg_tie[preferred] + 0.03
+        best_l = max(supported, key=lambda l: avg_tie[l])
+    else:
+        best_l = max(supported, key=lambda l: avg[l])
+    return best_l, avg[best_l]
+
+
+def _seg_metrics(segs_list):
+    if not segs_list:
+        return 0.0, 0.0, 0.0
+    avg_lp = min(float(getattr(s, "avg_logprob", 0.0) or 0.0) for s in segs_list)
+    max_cr = max(float(getattr(s, "compression_ratio", 0.0) or 0.0) for s in segs_list)
+    mean_nsp = sum(float(getattr(s, "no_speech_prob", 0.0) or 0.0) for s in segs_list) / len(segs_list)
+    return round(avg_lp, 4), round(max_cr, 4), round(mean_nsp, 4)
+
+
 for line in sys.stdin:
     line = line.strip()
     if not line:
         continue
     req = json.loads(line)
-    if req.get("cmd") == "quit":
+    cmd = req.get("cmd", "transcribe")
+    if cmd == "quit":
         break
     pcm = base64.b64decode(req["pcm_b64"])
     audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-    if req.get("cmd") == "detect_language":
+    supported = tuple(req.get("configured_languages") or ("en", "fr", "ru"))
+    preferred = str(req.get("preferred_language") or "")
+    rms = float(np.sqrt(np.mean(audio * audio))) if audio.size > 0 else 0.0
+
+    if cmd == "detect_language":
         lid_model = model
         if init_cfg.get("lid_model"):
             if "lid" not in globals():
                 try:
-                    globals()["lid"] = WhisperModel(init_cfg["lid_model"], device="cpu", compute_type="int8", cpu_threads=init_cfg["threads"], download_root=init_cfg.get("lid_root") or None, local_files_only=True)
+                    globals()["lid"] = WhisperModel(
+                        init_cfg["lid_model"],
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=init_cfg["threads"],
+                        download_root=init_cfg.get("lid_root") or None,
+                        local_files_only=True,
+                    )
                 except Exception:
                     globals()["lid"] = model
             lid_model = globals()["lid"]
-        audio_d = np.frombuffer(base64.b64decode(req["pcm_b64"]), dtype=np.int16).astype(np.float32) / 32768.0
-        lang_d, prob_d, _all = lid_model.detect_language(audio_d)
+        lang_d, prob_d = _detect_lang_voted(lid_model, audio, supported, preferred)
         sys.stdout.write(json.dumps({"ok": True, "language": lang_d, "language_probability": round(float(prob_d), 4)}) + "\n")
         sys.stdout.flush()
         continue
-    _SUPPORTED = ("en", "fr", "ru")
-    _PROMPTS = {"en": "Hey SiOS", "fr": "Salut SiOS", "ru": "Привет СиОС"}
+
+    if cmd == "spot_wake":
+        max_wake_s = float(req.get("max_wake_s", 1.8) or 1.8)
+        max_samples = int(max(0.6, max_wake_s) * 16000)
+        win = audio[:max_samples] if audio.size > max_samples else audio
+        # Pad with 0.3s trailing silence so words at the window edge are never hard-clipped
+        win_padded = np.concatenate([win, np.zeros(int(0.30 * 16000), dtype=np.float32)]) if win.size > 0 else win
+        lang = req.get("language") or None
+        lid_prob = None
+        if lang is None and audio.size > 0:
+            try:
+                lang, lid_prob = _detect_lang_voted(model, audio, supported, preferred)
+            except Exception:
+                pass
+        hw_map = req.get("hotwords_by_lang") or {}
+        eff_hw = (hw_map.get(lang) if (lang and isinstance(hw_map, dict)) else None) or req.get("hotwords") or None
+        segs_iter, info = model.transcribe(
+            win_padded,
+            language=lang,
+            beam_size=int(req.get("beam_size", 2)),
+            temperature=0.0,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            repetition_penalty=1.1,
+            no_repeat_ngram_size=3,
+            compression_ratio_threshold=2.2,
+            log_prob_threshold=None,
+            no_speech_threshold=float(req.get("no_speech_threshold", 0.75)),
+            hotwords=eff_hw,
+            word_timestamps=True,
+            max_new_tokens=int(req.get("max_new_tokens", 24)),
+        )
+        segs_list = list(segs_iter)
+        text = " ".join(s.text.strip() for s in segs_list).strip()
+        avg_lp, max_cr, mean_nsp = _seg_metrics(segs_list)
+        words_out = []
+        for s in segs_list:
+            for w in (getattr(s, "words", None) or []):
+                words_out.append({
+                    "word": str(getattr(w, "word", "")).strip(),
+                    "start": round(float(getattr(w, "start", 0.0) or 0.0), 3),
+                    "end": round(float(getattr(w, "end", 0.0) or 0.0), 3),
+                    "prob": round(float(getattr(w, "probability", 0.0) or 0.0), 3),
+                })
+        det_lang = getattr(info, "language", "") or (lang or "en")
+        det_prob = lid_prob if lid_prob is not None else float(getattr(info, "language_probability", 0.0) or 0.0)
+        sys.stdout.write(json.dumps({
+            "ok": True,
+            "text": text,
+            "language": det_lang,
+            "language_probability": round(float(det_prob), 4),
+            "words": words_out,
+            "avg_logprob": avg_lp,
+            "compression_ratio": max_cr,
+            "no_speech_prob": mean_nsp,
+            "rms": round(rms, 5),
+        }) + "\n")
+        sys.stdout.flush()
+        continue
+
     lang = req.get("language") or None
     lid_prob = None
     if lang is None and audio.size > 0:
         try:
-            dl, dp, all_probs = model.detect_language(audio)
-            if dl in _SUPPORTED and float(dp) >= 0.5:
-                lang = dl
-                lid_prob = float(dp)
-            elif all_probs:
-                best_l, best_p = "", 0.0
-                for cand_l, cand_p in all_probs:
-                    if cand_l in _SUPPORTED and float(cand_p) > best_p:
-                        best_l, best_p = cand_l, float(cand_p)
-                if best_l and best_p >= 0.2:
-                    lang = best_l
-                    lid_prob = best_p
+            lang, lid_prob = _detect_lang_voted(model, audio, supported, preferred)
         except Exception:
             pass
-    prompt = req.get("initial_prompt") or (_PROMPTS.get(lang) if lang else None)
-    segs, info = model.transcribe(
+    hw_map = req.get("hotwords_by_lang") or {}
+    eff_hw = (hw_map.get(lang) if (lang and isinstance(hw_map, dict)) else None) or req.get("hotwords") or None
+    short_clip = audio.size <= int(20.0 * 16000)
+    segs_iter, info = model.transcribe(
         audio,
         language=lang,
         beam_size=int(req.get("beam_size", 3)),
-        temperature=(0.0, 0.2),
-        vad_filter=False,
+        temperature=0.0,
+        vad_filter=bool(req.get("vad_filter", False)),
+        without_timestamps=bool(req.get("without_timestamps", short_clip)),
         condition_on_previous_text=False,
-        initial_prompt=prompt,
+        repetition_penalty=1.1,
+        no_repeat_ngram_size=3,
+        compression_ratio_threshold=2.2,
+        log_prob_threshold=None,
+        no_speech_threshold=float(req.get("no_speech_threshold", 0.75)),
+        initial_prompt=req.get("initial_prompt") or None,
+        hotwords=eff_hw,
     )
-    text = " ".join(s.text.strip() for s in segs).strip()
-    if not text and audio.size > 0 and float(np.sqrt(np.mean(audio * audio))) > 0.005:
-        segs2, info2 = model.transcribe(
-            audio,
-            language=lang,
-            beam_size=int(req.get("beam_size", 3)),
-            vad_filter=True,
-            condition_on_previous_text=False,
-            initial_prompt=None,
-        )
-        text2 = " ".join(s.text.strip() for s in segs2).strip()
-        if text2:
-            text = text2
-            info = info2
+    segs_list = list(segs_iter)
+    text = " ".join(s.text.strip() for s in segs_list).strip()
+    avg_lp, max_cr, mean_nsp = _seg_metrics(segs_list)
     det_lang = getattr(info, "language", "") or (lang or "en")
     det_prob = lid_prob if lid_prob is not None else float(getattr(info, "language_probability", 0.0) or 0.0)
     sys.stdout.write(json.dumps({
         "ok": True,
         "text": text,
         "language": det_lang,
-        "language_probability": round(det_prob, 4),
+        "language_probability": round(float(det_prob), 4),
+        "avg_logprob": avg_lp,
+        "compression_ratio": max_cr,
+        "no_speech_prob": mean_nsp,
+        "rms": round(rms, 5),
     }) + "\n")
     sys.stdout.flush()
 """
@@ -479,12 +714,19 @@ class STTWorker:
         # from download_root, offline when they are already present there.
         use_hf_cache = self.plan.model in hf_cache
         in_local = (not use_hf_cache) and self.plan.model in local_cache
+        eff_compute = self.plan.compute_type
+        eff_threads = self.plan.threads
+        if self.plan.device == "cpu" and eff_compute == "int8":
+            if self.plan.hardware_class == "strong" and self.plan.model == "small":
+                eff_compute = "float32"
+            else:
+                eff_threads = max(1, min(2, eff_threads))
         init_payload = json.dumps(
             {
                 "model": self.plan.model,
                 "device": self.plan.device,
-                "compute_type": self.plan.compute_type,
-                "threads": self.plan.threads,
+                "compute_type": eff_compute,
+                "threads": eff_threads,
                 "download_root": "" if use_hf_cache else str(stt_models_dir()),
                 "local_files_only": self.local_files_only or use_hf_cache or in_local,
                 "lid_model": "tiny" if (self.plan.model != "tiny" and "tiny" in (hf_cache | local_cache)) else "",
@@ -492,10 +734,10 @@ class STTWorker:
             }
         )
         env = dict(os.environ)
-        env["OMP_NUM_THREADS"] = str(self.plan.threads)
-        env["OPENBLAS_NUM_THREADS"] = str(self.plan.threads)
-        env["MKL_NUM_THREADS"] = str(self.plan.threads)
-        env["CT2_NUM_THREADS"] = str(self.plan.threads)
+        env["OMP_NUM_THREADS"] = str(eff_threads)
+        env["OPENBLAS_NUM_THREADS"] = str(eff_threads)
+        env["MKL_NUM_THREADS"] = str(eff_threads)
+        env["CT2_NUM_THREADS"] = str(eff_threads)
         if use_hf_cache or self.local_files_only:
             env["HF_HUB_OFFLINE"] = "1"
         self._proc = subprocess.Popen(
@@ -513,7 +755,48 @@ class STTWorker:
             self.close()
             raise RuntimeError(f"STT worker failed to start: {err.strip()}")
 
-    def transcribe_pcm(self, pcm_bytes: bytes, *, language: str | None = None) -> STTResult:
+    def _transcribe_once(
+        self,
+        pcm_bytes: bytes,
+        *,
+        language: str | None,
+        beam_size: int,
+        vad_filter: bool,
+        initial_prompt: str | None,
+        hotwords: str | None,
+        hotwords_by_lang: dict[str, str] | None,
+        configured_languages: tuple[str, ...],
+        preferred_language: str,
+        no_speech_threshold: float = 0.75,
+    ) -> dict[str, Any]:
+        req: dict[str, Any] = {
+            "cmd": "transcribe",
+            "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii"),
+            "language": language,
+            "beam_size": beam_size,
+            "vad_filter": vad_filter,
+            "initial_prompt": initial_prompt,
+            "hotwords": hotwords,
+            "hotwords_by_lang": hotwords_by_lang or {},
+            "no_speech_threshold": no_speech_threshold,
+            "configured_languages": list(configured_languages),
+            "preferred_language": preferred_language,
+        }
+        return self._request(req)
+
+    def transcribe_pcm(
+        self,
+        pcm_bytes: bytes,
+        *,
+        language: str | None = None,
+        hotwords: str | None = None,
+        initial_prompt: str | None = None,
+        use_wake_hotwords: bool = True,
+        allow_retry: bool = True,
+        configured_languages: tuple[str, ...] = _SUPPORTED_LANGS_DEFAULT,
+        preferred_language: str = "",
+        wake_phrase: str = "hey sios",
+    ) -> STTResult:
         t0 = time.perf_counter()
         if not pcm_bytes:
             return STTResult(
@@ -527,48 +810,116 @@ class STTWorker:
                 device=self.plan.device,
                 in_memory=True,
             )
+        from sios.voice.wake import wake_hotwords_for_phrase
+
+        eff_lang = language if language is not None else self.plan.language
+        eff_hotwords = hotwords
+        hw_by_lang: dict[str, str] = {}
+        if eff_hotwords is None and use_wake_hotwords:
+            hw_langs = (eff_lang,) if eff_lang else configured_languages
+            hw_by_lang = {lg: wake_hotwords_for_phrase(wake_phrase, languages=(lg,)) for lg in hw_langs}
+            if eff_lang:
+                eff_hotwords = hw_by_lang.get(eff_lang)
+
         with self._lock:
             try:
-                self._ensure_started()
-                assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
-                eff_lang = language if language is not None else self.plan.language
-                req = {
-                    "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii"),
-                    "language": eff_lang,
-                    "beam_size": 3,
-                    "initial_prompt": initial_prompt_for_language(eff_lang),
-                }
-                self._proc.stdin.write(json.dumps(req) + "\n")
-                self._proc.stdin.flush()
-                resp_line = self._proc.stdout.readline()
-                if not resp_line:
-                    err = self._proc.stderr.read() if self._proc.stderr else ""
-                    self.close()
+                data = self._transcribe_once(
+                    pcm_bytes,
+                    language=eff_lang,
+                    beam_size=3,
+                    vad_filter=False,
+                    initial_prompt=initial_prompt,
+                    hotwords=eff_hotwords,
+                    hotwords_by_lang=hw_by_lang,
+                    configured_languages=configured_languages,
+                    preferred_language=preferred_language,
+                    no_speech_threshold=0.75,
+                )
+                text = str(data.get("text", "")).strip()
+                avg_lp = float(data.get("avg_logprob", 0.0) or 0.0)
+                max_cr = float(data.get("compression_ratio", 0.0) or 0.0)
+                mean_nsp = float(data.get("no_speech_prob", 0.0) or 0.0)
+                rms = float(data.get("rms", 0.0) or 0.0)
+                det_lang = _infer_language_fallback(text, str(data.get("language", "")))
+                det_prob = float(data.get("language_probability", 0.0) or 0.0)
+                q_ok, q_reason = check_stt_quality(
+                    text,
+                    avg_logprob=avg_lp,
+                    compression_ratio=max_cr,
+                    no_speech_prob=mean_nsp,
+                )
+                retries = 0
+                # At most ONE targeted retry when hallucination-guarded or empty on energetic speech
+                if not q_ok and allow_retry and rms > 0.005:
+                    retries = 1
+                    retry_lang = eff_lang or (det_lang if det_prob >= 0.4 else None)
+                    data2 = self._transcribe_once(
+                        pcm_bytes,
+                        language=retry_lang,
+                        beam_size=5,
+                        vad_filter=False,
+                        initial_prompt=None,
+                        hotwords=eff_hotwords if q_reason == "empty" else None,
+                        hotwords_by_lang=hw_by_lang if q_reason == "empty" else None,
+                        configured_languages=configured_languages,
+                        preferred_language=preferred_language,
+                        no_speech_threshold=0.85,
+                    )
+                    text2 = str(data2.get("text", "")).strip()
+                    lp2 = float(data2.get("avg_logprob", 0.0) or 0.0)
+                    cr2 = float(data2.get("compression_ratio", 0.0) or 0.0)
+                    nsp2 = float(data2.get("no_speech_prob", 0.0) or 0.0)
+                    q2_ok, q2_reason = check_stt_quality(
+                        text2,
+                        avg_logprob=lp2,
+                        compression_ratio=cr2,
+                        no_speech_prob=nsp2,
+                    )
+                    if q2_ok:
+                        text, avg_lp, max_cr, mean_nsp = text2, lp2, cr2, nsp2
+                        det_lang = _infer_language_fallback(text, str(data2.get("language", det_lang)))
+                        det_prob = float(data2.get("language_probability", det_prob) or det_prob)
+                        q_ok, q_reason = True, ""
+                    else:
+                        q_reason = q2_reason or q_reason
+
+                if not q_ok:
                     return STTResult(
                         ok=False,
                         engine=self.plan.engine,
                         model=self.plan.model,
                         text="",
-                        language=language or "en",
+                        language=det_lang,
+                        language_probability=det_prob,
                         latency_s=round(time.perf_counter() - t0, 3),
-                        message=f"STT worker exited: {err.strip()}",
+                        message=f"Rejected by STT quality guard: {q_reason}",
                         device=self.plan.device,
                         in_memory=True,
+                        avg_logprob=avg_lp,
+                        compression_ratio=max_cr,
+                        no_speech_prob=mean_nsp,
+                        hallucination_rejected=True,
+                        rejection_reason=q_reason,
+                        retry_count=retries,
                     )
-                data = json.loads(resp_line)
-                text = str(data.get("text", "")).strip()
-                det_lang = _infer_language_fallback(text, str(data.get("language", "")))
+
                 return STTResult(
                     ok=True,
                     engine=self.plan.engine,
                     model=self.plan.model,
                     text=text,
                     language=det_lang,
-                    language_probability=float(data.get("language_probability", 0.0)),
+                    language_probability=det_prob,
                     latency_s=round(time.perf_counter() - t0, 3),
                     message="Transcribed offline in memory with faster-whisper",
                     device=self.plan.device,
                     in_memory=True,
+                    avg_logprob=avg_lp,
+                    compression_ratio=max_cr,
+                    no_speech_prob=mean_nsp,
+                    hallucination_rejected=False,
+                    rejection_reason="",
+                    retry_count=retries,
                 )
             except Exception as exc:
                 self.close()
@@ -584,6 +935,193 @@ class STTWorker:
                     in_memory=True,
                 )
 
+    def spot_wake_pcm(
+        self,
+        pcm_bytes: bytes,
+        *,
+        wake_phrase: str = "hey sios",
+        languages: tuple[str, ...] = _SUPPORTED_LANGS_DEFAULT,
+        preferred_language: str = "",
+        max_wake_s: float = 1.8,
+        language: str | None = None,
+    ) -> WakeSpotResult:
+        """Dedicated wake-window check with scoped hotwords & word timestamps."""
+        t0 = time.perf_counter()
+        if not pcm_bytes:
+            return WakeSpotResult(
+                ok=False,
+                matched=False,
+                likely_wake=False,
+                text="",
+                trailing_text="",
+                language=language or "en",
+                language_probability=0.0,
+                wake_end_s=0.0,
+                latency_s=0.0,
+            )
+        from sios.voice.wake import (
+            estimate_wake_end_s,
+            has_partial_wake_signal,
+            match_wake_phrase,
+            wake_hotwords_for_phrase,
+        )
+
+        eff_lang = language if language is not None else self.plan.language
+        hw_langs = (eff_lang,) if eff_lang else languages
+        hw_by_lang = {lg: wake_hotwords_for_phrase(wake_phrase, languages=(lg,)) for lg in hw_langs}
+        hw = hw_by_lang.get(eff_lang) if eff_lang else None
+        with self._lock:
+            try:
+                data = self._request(
+                    {
+                        "cmd": "spot_wake",
+                        "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii"),
+                        "language": eff_lang,
+                        "hotwords": hw,
+                        "hotwords_by_lang": hw_by_lang,
+                        "max_wake_s": max_wake_s,
+                        "beam_size": 2,
+                        "max_new_tokens": 24,
+                        "configured_languages": list(languages),
+                        "preferred_language": preferred_language,
+                    }
+                )
+            except Exception:
+                self.close()
+                return WakeSpotResult(
+                    ok=False,
+                    matched=False,
+                    likely_wake=False,
+                    text="",
+                    trailing_text="",
+                    language=eff_lang or "en",
+                    language_probability=0.0,
+                    wake_end_s=0.0,
+                    latency_s=round(time.perf_counter() - t0, 3),
+                )
+
+        text = str(data.get("text", "")).strip()
+        avg_lp = float(data.get("avg_logprob", 0.0) or 0.0)
+        max_cr = float(data.get("compression_ratio", 0.0) or 0.0)
+        mean_nsp = float(data.get("no_speech_prob", 0.0) or 0.0)
+        rms = float(data.get("rms", 0.0) or 0.0)
+        det_lang = _infer_language_fallback(text, str(data.get("language", "")))
+        det_prob = float(data.get("language_probability", 0.0) or 0.0)
+        words = list(data.get("words") or [])
+        q_ok, q_reason = check_stt_quality(
+            text,
+            avg_logprob=avg_lp,
+            compression_ratio=max_cr,
+            no_speech_prob=mean_nsp,
+        )
+        matched, trailing = (False, "")
+        wake_end_s = 0.0
+        if q_ok:
+            matched, trailing = match_wake_phrase(text, custom_phrase=wake_phrase)
+            if matched:
+                wake_end_s = estimate_wake_end_s(words, custom_phrase=wake_phrase)
+        likely = matched or (q_ok and has_partial_wake_signal(text, custom_phrase=wake_phrase)) or (not q_ok and rms > 0.015 and q_reason == "empty")
+        return WakeSpotResult(
+            ok=q_ok,
+            matched=matched,
+            likely_wake=likely,
+            text=text if q_ok else "",
+            trailing_text=trailing if q_ok else "",
+            language=det_lang,
+            language_probability=det_prob,
+            wake_end_s=wake_end_s,
+            avg_logprob=avg_lp,
+            compression_ratio=max_cr,
+            no_speech_prob=mean_nsp,
+            latency_s=round(time.perf_counter() - t0, 3),
+            hallucination_rejected=not q_ok,
+            rejection_reason=q_reason,
+        )
+
+    def transcribe_command_pcm(
+        self,
+        pcm_bytes: bytes,
+        *,
+        language: str,
+        wake_end_s: float = 0.0,
+        wake_phrase: str = "hey sios",
+        fallback_text: str = "",
+        configured_languages: tuple[str, ...] = _SUPPORTED_LANGS_DEFAULT,
+    ) -> STTResult:
+        """Decode the command portion after the wake phrase with locked language and no wake hotwords."""
+        from sios.voice.wake import match_wake_phrase
+
+        t0 = time.perf_counter()
+        total_s = len(pcm_bytes) / 32000.0
+        # Slice after wake_end_s (with a small 80ms pre-pad so the first command consonant is kept)
+        if wake_end_s > 0.25 and (total_s - wake_end_s) >= 0.30:
+            start_s = max(0.0, wake_end_s - 0.08)
+            start_byte = int(start_s * 16000) * 2
+            cmd_pcm = pcm_bytes[start_byte:]
+            if _pcm_rms(cmd_pcm) > 0.005:
+                # Re-verify language on the pure post-wake command slice when not user-locked
+                cmd_lang = language
+                if not self.plan.language and len(cmd_pcm) >= int(0.55 * 32000):
+                    d_lang, d_prob = self.detect_language_pcm(
+                        cmd_pcm,
+                        configured_languages=configured_languages,
+                        preferred_language=language,
+                    )
+                    if d_lang in configured_languages and d_prob >= 0.65:
+                        cmd_lang = d_lang
+                res = self.transcribe_pcm(
+                    cmd_pcm,
+                    language=cmd_lang,
+                    hotwords=None,
+                    initial_prompt=None,
+                    use_wake_hotwords=False,
+                    allow_retry=True,
+                    configured_languages=configured_languages,
+                    preferred_language=cmd_lang,
+                )
+                if res.ok and res.text:
+                    # Strip any leaked wake prefix from the 80ms pre-pad
+                    m_dup, tr_dup = match_wake_phrase(res.text, custom_phrase=wake_phrase)
+                    if m_dup and tr_dup:
+                        res.text = tr_dup
+                    res.latency_s = round(time.perf_counter() - t0, 3)
+                    return res
+
+        # If the whole clip was short and wake spotter already captured clean trailing text
+        fb_clean = (fallback_text or "").strip()
+        if fb_clean and total_s <= 2.2:
+            fb_ok, _ = check_stt_quality(fb_clean)
+            if fb_ok:
+                return STTResult(
+                    ok=True,
+                    engine=self.plan.engine,
+                    model=self.plan.model,
+                    text=fb_clean,
+                    language=language,
+                    latency_s=round(time.perf_counter() - t0, 3),
+                    message="Command taken from wake window",
+                    device=self.plan.device,
+                    in_memory=True,
+                )
+
+        # Fallback: one locked-language decode of the full utterance, then strip wake phrase
+        full_res = self.transcribe_pcm(
+            pcm_bytes,
+            language=language,
+            hotwords=None,
+            initial_prompt=None,
+            use_wake_hotwords=False,
+            allow_retry=False,
+            configured_languages=configured_languages,
+            preferred_language=language,
+        )
+        if full_res.ok and full_res.text:
+            m_full, tr_full = match_wake_phrase(full_res.text, custom_phrase=wake_phrase)
+            if m_full:
+                full_res.text = tr_full
+        full_res.latency_s = round(time.perf_counter() - t0, 3)
+        return full_res
+
     def _request(self, req: dict[str, Any]) -> dict[str, Any]:
         self._ensure_started()
         assert self._proc is not None and self._proc.stdin is not None and self._proc.stdout is not None
@@ -595,31 +1133,63 @@ class STTWorker:
             raise RuntimeError("STT worker exited")
         return json.loads(line)
 
-    def detect_language_pcm(self, pcm_bytes: bytes) -> tuple[str, float]:
-        """Cheap language ID (tiny model when cached) inside the warm worker."""
+    def detect_language_pcm(
+        self,
+        pcm_bytes: bytes,
+        *,
+        configured_languages: tuple[str, ...] = _SUPPORTED_LANGS_DEFAULT,
+        preferred_language: str = "",
+    ) -> tuple[str, float]:
+        """Cheap voted language ID (tiny model when cached) inside the warm worker."""
         with self._lock:
             try:
-                data = self._request({"cmd": "detect_language", "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii")})
+                data = self._request(
+                    {
+                        "cmd": "detect_language",
+                        "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii"),
+                        "configured_languages": list(configured_languages),
+                        "preferred_language": preferred_language,
+                    }
+                )
                 return str(data.get("language", "")), float(data.get("language_probability", 0.0))
             except Exception:
                 return "", 0.0
 
-    def transcribe_low_latency(self, pcm_bytes: bytes) -> STTResult:
-        """Language-conditioned decode (ADR 0058): tiny LID, then decode with that language.
-
-        Skipping Whisper's internal language detection on the larger model cuts
-        ~0.6 s while keeping EN/FR/RU accuracy (measured 14/14 wake, 3/3 music goals).
-        """
+    def transcribe_low_latency(
+        self,
+        pcm_bytes: bytes,
+        *,
+        configured_languages: tuple[str, ...] = _SUPPORTED_LANGS_DEFAULT,
+        preferred_language: str = "",
+    ) -> STTResult:
+        """Language-conditioned decode (ADR 0058): voted LID, then deterministic decode."""
         if self.plan.language or self.plan.model in ("tiny", "") or not pcm_bytes:
-            return self.transcribe_pcm(pcm_bytes)
-        lang, prob = self.detect_language_pcm(pcm_bytes)
-        # tiny LID frequently misclassifies short FR clips as EN (~0.55-0.85),
-        # so only trust tiny when highly confident; otherwise let the primary model LID.
-        if lang in ("en", "fr", "ru") and prob >= 0.90:
-            res = self.transcribe_pcm(pcm_bytes, language=lang)
+            return self.transcribe_pcm(
+                pcm_bytes,
+                configured_languages=configured_languages,
+                preferred_language=preferred_language,
+            )
+        lang, prob = self.detect_language_pcm(
+            pcm_bytes,
+            configured_languages=configured_languages,
+            preferred_language=preferred_language,
+        )
+        # tiny LID can still misclassify short FR clips as EN (~0.55-0.85),
+        # so only trust tiny when highly confident; otherwise let primary model LID vote.
+        if lang in configured_languages and prob >= 0.90:
+            res = self.transcribe_pcm(
+                pcm_bytes,
+                language=lang,
+                configured_languages=configured_languages,
+                preferred_language=preferred_language,
+            )
             if res.ok and res.text:
                 return res
-        return self.transcribe_pcm(pcm_bytes)
+        return self.transcribe_pcm(
+            pcm_bytes,
+            configured_languages=configured_languages,
+            preferred_language=preferred_language,
+        )
 
     def close(self) -> None:
         proc = self._proc

@@ -39,11 +39,27 @@ from sios.voice.config import VoiceSettings, load_voice_settings
 from sios.voice.confirm import ConfirmationOutcome, VoiceConfirmationGate
 from sios.voice.lang import detect_spoken_language, tts_language_support
 from sios.voice.progress import SpokenProgressEvent, SpokenProgressReporter
-from sios.voice.stt import STTResult, STTPlan, STTWorker, select_stt_plan, transcribe_pcm
-from sios.voice.stt import _cached_faster_whisper_models
+from sios.voice.stt import (
+    STTPlan,
+    STTResult,
+    STTWorker,
+    _cached_faster_whisper_models,
+    check_stt_quality,
+    repeat_prompt_for_language,
+    select_stt_plan,
+    transcribe_pcm,
+)
 from sios.voice.tts import VoiceSynthesizer
 from sios.voice.vad import EndpointingStateMachine, EndpointState, VoiceActivityDetector
-from sios.voice.wake import ListeningState, VoicePrivacyAudit, WakeTierPolicy, WakeWordEngine, select_wake_policy
+from sios.voice.wake import (
+    ListeningState,
+    VoicePrivacyAudit,
+    WakeTierPolicy,
+    WakeWordEngine,
+    has_partial_wake_signal,
+    match_wake_phrase,
+    select_wake_policy,
+)
 
 
 def latency_stt_plan(plan: STTPlan) -> STTPlan:
@@ -285,66 +301,183 @@ class VoicePipeline:
             return None
         return res
 
-    def _retry_wake_decode(
-        self, stt_res: STTResult, utterance: bytes, pcm_bytes: bytes, mode: str
-    ) -> STTResult:
-        """Re-decode up to twice when an armed wake turn did not hear the wake phrase.
+    def _configured_languages(self) -> tuple[str, ...]:
+        if self.settings.stt_language and self.settings.stt_language != "auto":
+            return (self.settings.stt_language,)
+        return ("en", "fr", "ru")
 
-        Local faster-whisper decoding of short multilingual clips is not bit-stable
-        on CPU: occasionally the leading greeting + "SiOS" is dropped or replaced by
-        an unrelated phrase. When wake-word listening is armed and the first decode
-        does not contain the wake phrase, decode the same in-memory audio once more
-        (the full captured stream, which keeps the leading audio) and use that
-        result only if it does contain the wake phrase. Audio stays in RAM.
-        """
-        from sios.voice.wake import match_wake_phrase
-
-        if mode != "wake" or not self.wake_engine.enabled or self.is_follow_up_active():
-            return stt_res
-        phrase = self.wake_engine.phrase
-
-        def _score(res: STTResult) -> int:
-            if not (res.ok and res.text):
-                return 0
-            matched, trailing = match_wake_phrase(res.text, phrase)
-            if not matched:
-                return 0
-            return 2 if trailing.strip() else 1
-
-        best = stt_res
-        best_score = _score(stt_res)
-        if best_score == 2:
-            return best
-        retry_pcm = pcm_bytes if pcm_bytes and len(pcm_bytes) >= len(utterance) else utterance
-        for _attempt in range(2):
-            try:
-                retry = self._transcribe_in_memory(retry_pcm if _attempt == 0 else utterance)
-            except Exception:
-                break
-            score = _score(retry)
-            if score > best_score:
-                best, best_score = retry, score
-            if best_score == 2:
-                break
-        return best
-
-    def _transcribe_in_memory(self, pcm_bytes: bytes) -> STTResult:
-        self.privacy_audit.record_pcm_processed(len(pcm_bytes), stage="stt")
+    def _ensure_worker(self) -> STTWorker | None:
         if self._stt_fn is not None:
-            return self._stt_fn(pcm_bytes)
+            return None
         if self._worker is None:
             plan = select_stt_plan(self.settings, hw=self.hw, comfort_mode=self.comfort_mode)
             if plan.engine == "faster-whisper":
                 plan = latency_stt_plan(plan)
                 self._worker = STTWorker(plan)
-        if self._worker is not None and self.settings.stt_language == "auto":
-            return self._worker.transcribe_low_latency(pcm_bytes)
+        return self._worker
+
+    def _apply_quality_guard(self, stt_res: STTResult) -> STTResult:
+        if not stt_res.ok or not stt_res.text:
+            return stt_res
+        q_ok, q_reason = check_stt_quality(
+            stt_res.text,
+            avg_logprob=stt_res.avg_logprob,
+            compression_ratio=stt_res.compression_ratio or 1.0,
+            no_speech_prob=stt_res.no_speech_prob,
+        )
+        if q_ok:
+            return stt_res
+        from dataclasses import replace
+
+        return replace(
+            stt_res,
+            ok=False,
+            text="",
+            hallucination_rejected=True,
+            rejection_reason=q_reason,
+            message=f"Rejected by STT quality guard: {q_reason}",
+        )
+
+    def _retry_wake_decode(
+        self, stt_res: STTResult, utterance: bytes, pcm_bytes: bytes, mode: str
+    ) -> STTResult:
+        """Bounded single targeted retry for hallucinated/empty or likely-wake turns.
+
+        Never retries ordinary non-wake speech (bounding weak-PC cost to 0 extra decodes).
+        """
+        stt_res = self._apply_quality_guard(stt_res)
+        phrase = self.wake_engine.phrase
+        retry_pcm = pcm_bytes if pcm_bytes and len(pcm_bytes) >= len(utterance) else utterance
+
+        # Case 1: hallucination-rejected or empty on energetic speech -> at most 1 retry
+        if stt_res.hallucination_rejected or (not stt_res.text and _has_speech(utterance)):
+            if stt_res.retry_count >= 1:
+                return stt_res
+            try:
+                retry = self._apply_quality_guard(self._transcribe_in_memory(retry_pcm))
+            except Exception:
+                return stt_res
+            if retry.ok and retry.text:
+                return retry
+            return stt_res
+
+        if mode != "wake" or not self.wake_engine.enabled:
+            return stt_res
+
+        matched, trailing = match_wake_phrase(stt_res.text, phrase)
+        if matched and trailing.strip():
+            return stt_res
+
+        # Case 2: wake matched with empty trailing, yet audio continues with speech -> 1 retry
+        # Case 3: wake not matched, ONLY retry when leading tokens show a likely-wake signal
+        need_retry = False
+        if matched and not trailing.strip():
+            if len(utterance) > int(1.6 * 32000) and _has_speech(utterance[int(1.1 * 32000) :]):
+                need_retry = True
+        elif has_partial_wake_signal(stt_res.text, phrase):
+            need_retry = True
+
+        if not need_retry:
+            return stt_res
+
+        try:
+            retry = self._apply_quality_guard(self._transcribe_in_memory(retry_pcm))
+        except Exception:
+            return stt_res
+        if retry.ok and retry.text:
+            r_matched, r_trailing = match_wake_phrase(retry.text, phrase)
+            if r_matched and (not matched or (r_trailing.strip() and not trailing.strip())):
+                return retry
+        return stt_res
+
+    def _decode_wake_turn_worker(
+        self,
+        worker: STTWorker,
+        utterance: bytes,
+        pcm_bytes: bytes,
+    ) -> tuple[bool, str, str, float, str, bool]:
+        """Dedicated wake-window spot + separate language-locked command decode.
+
+        Returns (wake_triggered, command_text, language, lang_prob, full_transcript, needs_repeat).
+        """
+        langs = self._configured_languages()
+        pref = self.settings.language if self.settings.stt_language == "auto" else self.settings.stt_language
+        phrase = self.wake_engine.phrase
+        self.privacy_audit.record_pcm_processed(len(utterance), stage="wake_spot")
+        spot = worker.spot_wake_pcm(
+            utterance,
+            wake_phrase=phrase,
+            languages=langs,
+            preferred_language=pref,
+        )
+        if not spot.matched and not spot.likely_wake:
+            return False, "", spot.language, spot.language_probability, spot.text, False
+
+        if not spot.matched and spot.likely_wake:
+            retry_pcm = pcm_bytes if pcm_bytes and len(pcm_bytes) > len(utterance) else utterance
+            self.privacy_audit.record_pcm_processed(len(retry_pcm), stage="wake_spot_retry")
+            spot2 = worker.spot_wake_pcm(
+                retry_pcm,
+                wake_phrase=phrase,
+                languages=langs,
+                preferred_language=pref,
+                max_wake_s=2.4,
+            )
+            if spot2.matched:
+                spot = spot2
+            else:
+                return False, "", spot.language, spot.language_probability, spot.text, False
+
+        # Wake confirmed: check whether there is a command spoken after the wake phrase
+        tail_has_speech = False
+        if spot.wake_end_s > 0.25:
+            tail_start = int(max(0.0, spot.wake_end_s - 0.05) * 16000) * 2
+            if tail_start < len(utterance):
+                tail_has_speech = _has_speech(utterance[tail_start:])
+        elif len(utterance) > int(1.6 * 32000):
+            tail_has_speech = _has_speech(utterance[int(1.1 * 32000) :])
+
+        if not tail_has_speech and not spot.trailing_text.strip():
+            self.wake_engine._fire("")
+            return True, "", spot.language, spot.language_probability, spot.text, False
+
+        self.privacy_audit.record_pcm_processed(len(utterance), stage="stt_command")
+        cmd_res = worker.transcribe_command_pcm(
+            utterance,
+            language=spot.language,
+            wake_end_s=spot.wake_end_s,
+            wake_phrase=phrase,
+            fallback_text=spot.trailing_text,
+            configured_languages=langs,
+        )
+        if not cmd_res.ok or not cmd_res.text.strip():
+            self.wake_engine._fire("")
+            return True, "", cmd_res.language or spot.language, spot.language_probability, "", True
+
+        cmd_text = cmd_res.text.strip()
+        self.wake_engine._fire(cmd_text)
+        full_tx = spot.text if (spot.trailing_text and spot.trailing_text.strip().lower() == cmd_text.lower()) else f"{phrase}, {cmd_text}"
+        return True, cmd_text, cmd_res.language or spot.language, cmd_res.language_probability or spot.language_probability, full_tx, False
+
+    def _transcribe_in_memory(self, pcm_bytes: bytes) -> STTResult:
+        self.privacy_audit.record_pcm_processed(len(pcm_bytes), stage="stt")
+        if self._stt_fn is not None:
+            return self._stt_fn(pcm_bytes)
+        worker = self._ensure_worker()
+        langs = self._configured_languages()
+        pref = self.settings.language if self.settings.stt_language == "auto" else self.settings.stt_language
+        if worker is not None and self.settings.stt_language == "auto":
+            return worker.transcribe_low_latency(
+                pcm_bytes,
+                configured_languages=langs,
+                preferred_language=pref,
+            )
         return transcribe_pcm(
             pcm_bytes,
             settings=self.settings,
             hw=self.hw,
             comfort_mode=self.comfort_mode,
-            worker=self._worker,
+            worker=worker,
         )
 
     def _spot_pcm(self, pcm_bytes: bytes) -> str:
@@ -703,6 +836,7 @@ class VoicePipeline:
             if (
                 self.speculative_stt
                 and self._stt_fn is None
+                and (mode != "wake" or not self.wake_engine.enabled or self.is_follow_up_active())
                 and self.endpointer.state == EndpointState.SPEECH_ACTIVE
                 and self.endpointer.silence_frames == SPECULATIVE_SILENCE_FRAMES
                 and self._spec_thread is None
@@ -734,27 +868,44 @@ class VoicePipeline:
                 privacy=self.privacy_audit.to_dict(),
             )
 
-        # 3. Transcribe in memory
+        # 3. Transcribe in memory (dedicated wake-window + command split when worker is active)
         self._set_state(ListeningState.PROCESSING)
-        stt_res = self._take_speculative(utterance) or self._transcribe_in_memory(utterance)
-        stt_res = self._retry_wake_decode(stt_res, utterance, pcm_bytes, mode)
-        if not stt_res.ok or not stt_res.text:
-            self._set_state(self._initial_state())
-            return VoiceTurnResult(
-                ok=False,
-                mode=mode,
-                listening_state=self.state.value,
-                transcript=stt_res.text,
-                language=stt_res.language,
-                barge_in_triggered=barge_in,
-                route="none",
-                privacy=self.privacy_audit.to_dict(),
-            )
-
-        command_text = stt_res.text
+        follow_up_open = mode == "wake" and self.is_follow_up_active()
+        worker_wake_handled = False
         wake_triggered = False
         used_follow_up = False
-        follow_up_open = (mode == "wake" and self.is_follow_up_active())
+        command_text = ""
+
+        if mode == "wake" and not follow_up_open and self.wake_engine.enabled and self._stt_fn is None:
+            worker = self._ensure_worker()
+            if worker is not None:
+                worker_wake_handled = True
+                self._spec_thread = None
+                self._spec_result = None
+                early, wake_triggered, command_text, stt_res = self._handle_worker_wake_turn(
+                    worker, utterance, pcm_bytes, barge_in=barge_in, barge_in_latency_ms=barge_in_latency_ms
+                )
+                if early is not None:
+                    return early
+
+        if not worker_wake_handled:
+            stt_res = self._take_speculative(utterance) or self._transcribe_in_memory(utterance)
+            stt_res = self._retry_wake_decode(stt_res, utterance, pcm_bytes, mode)
+            if not stt_res.ok or not stt_res.text:
+                self._set_state(self._initial_state())
+                ask_repeat = (mode == "ptt" or follow_up_open) and (stt_res.hallucination_rejected or _has_speech(utterance))
+                return VoiceTurnResult(
+                    ok=False,
+                    mode=mode,
+                    listening_state=self.state.value,
+                    transcript=stt_res.text,
+                    language=stt_res.language,
+                    barge_in_triggered=barge_in,
+                    route="none",
+                    reply_text=repeat_prompt_for_language(stt_res.language) if ask_repeat else "",
+                    privacy=self.privacy_audit.to_dict(),
+                )
+            command_text = stt_res.text
 
         # 4. Wake-word gate (bypassed cleanly during active follow-up window,
         #    while still recognizing an explicit wake phrase if spoken again)
@@ -781,7 +932,7 @@ class VoicePipeline:
                     latency_ms=round((self._clock() - t_turn_start) * 1000.0, 2),
                     privacy=self.privacy_audit.to_dict(),
                 )
-        elif mode == "wake":
+        elif mode == "wake" and not worker_wake_handled:
             if not self.wake_engine.enabled:
                 self._set_state(ListeningState.IDLE_PTT)
                 return VoiceTurnResult(
@@ -851,42 +1002,109 @@ class VoicePipeline:
             turn.listening_state = self.state.value
         turn.privacy = self.privacy_audit.to_dict()
         turn.earcon_played = self._earcon_this_turn
-        # Follow-up after a short pause: the endpointer may split the stream into
-        # several utterances. Keep processing audio that follows this endpoint
-        # while the follow-up window is open, instead of dropping it.
+        # Follow-up after a short pause: process remaining audio while follow-up window is open.
         remaining = pcm_bytes[consumed:] if utterance is not None else b""
+        self._append_trailing_follow_up(
+            turn, remaining, mode=mode, suppression=suppression,
+            confirm_listen_fn=confirm_listen_fn, force_risky_confirm=force_risky_confirm,
+            speak_reply=speak_reply,
+        )
+        return turn
+
+    def _handle_worker_wake_turn(
+        self,
+        worker: STTWorker,
+        utterance: bytes,
+        pcm_bytes: bytes,
+        *,
+        barge_in: bool,
+        barge_in_latency_ms: float,
+    ) -> tuple[VoiceTurnResult | None, bool, str, STTResult]:
+        w_hit, w_cmd, w_lang, w_prob, w_tx, w_repeat = self._decode_wake_turn_worker(
+            worker, utterance, pcm_bytes
+        )
+        dummy = STTResult(False, worker.plan.engine, worker.plan.model, w_tx, w_lang, 0.0, language_probability=w_prob)
+        if not w_hit:
+            self._set_state(ListeningState.WAKE_ARMED)
+            return (
+                VoiceTurnResult(
+                    ok=False, mode="wake", listening_state=ListeningState.WAKE_ARMED.value,
+                    transcript=w_tx, language=w_lang, wake_triggered=False,
+                    barge_in_triggered=barge_in, barge_in_latency_ms=barge_in_latency_ms,
+                    route="none", privacy=self.privacy_audit.to_dict(),
+                ),
+                False, "", dummy,
+            )
+        if w_repeat:
+            self._set_state(self._initial_state())
+            return (
+                VoiceTurnResult(
+                    ok=False, mode="wake", listening_state=self.state.value,
+                    transcript="", language=w_lang, wake_triggered=True,
+                    barge_in_triggered=barge_in, barge_in_latency_ms=barge_in_latency_ms,
+                    route="none", reply_text=repeat_prompt_for_language(w_lang),
+                    privacy=self.privacy_audit.to_dict(),
+                ),
+                True, "", dummy,
+            )
+        stt_ok = STTResult(True, worker.plan.engine, worker.plan.model, w_tx, w_lang, 0.0, language_probability=w_prob)
+        if not w_cmd:
+            self.open_follow_up_window()
+            self._set_state(ListeningState.LISTENING)
+            return (
+                VoiceTurnResult(
+                    ok=True, mode="wake", listening_state=ListeningState.LISTENING.value,
+                    transcript=w_tx, language=w_lang, wake_triggered=True,
+                    barge_in_triggered=barge_in, barge_in_latency_ms=barge_in_latency_ms,
+                    route="none", reply_text="I'm listening.", privacy=self.privacy_audit.to_dict(),
+                ),
+                True, "", stt_ok,
+            )
+        return None, True, w_cmd, stt_ok
+
+    def _append_trailing_follow_up(
+        self,
+        turn: VoiceTurnResult,
+        remaining: bytes,
+        *,
+        mode: str,
+        suppression: SuppressionContext | None,
+        confirm_listen_fn: Callable[[], str] | None,
+        force_risky_confirm: str | None,
+        speak_reply: bool,
+    ) -> None:
         depth = getattr(self, "_follow_up_depth", 0)
-        if (
+        if not (
             mode == "wake"
             and remaining
             and depth < 3
             and self.is_follow_up_active()
             and _has_speech(remaining)
         ):
-            self._follow_up_depth = depth + 1
-            try:
-                nxt = self.process_pcm_stream(
-                    remaining,
-                    mode="wake",
-                    suppression=suppression,
-                    confirm_listen_fn=confirm_listen_fn,
-                    force_risky_confirm=force_risky_confirm,
-                    speak_reply=speak_reply,
-                )
-            finally:
-                self._follow_up_depth = depth
-            if nxt.route != "none" or nxt.used_follow_up or nxt.wake_triggered:
-                turn.follow_up_turns.append(
-                    {
-                        "transcript": nxt.transcript,
-                        "route": nxt.route,
-                        "goal_id": nxt.goal_id,
-                        "reply_text": nxt.reply_text,
-                        "used_follow_up": nxt.used_follow_up,
-                    }
-                )
-                turn.follow_up_turns.extend(nxt.follow_up_turns)
-        return turn
+            return
+        self._follow_up_depth = depth + 1
+        try:
+            nxt = self.process_pcm_stream(
+                remaining,
+                mode="wake",
+                suppression=suppression,
+                confirm_listen_fn=confirm_listen_fn,
+                force_risky_confirm=force_risky_confirm,
+                speak_reply=speak_reply,
+            )
+        finally:
+            self._follow_up_depth = depth
+        if nxt.route != "none" or nxt.used_follow_up or nxt.wake_triggered:
+            turn.follow_up_turns.append(
+                {
+                    "transcript": nxt.transcript,
+                    "route": nxt.route,
+                    "goal_id": nxt.goal_id,
+                    "reply_text": nxt.reply_text,
+                    "used_follow_up": nxt.used_follow_up,
+                }
+            )
+            turn.follow_up_turns.extend(nxt.follow_up_turns)
 
     def close(self) -> None:
         if self._prewarm_timer is not None:

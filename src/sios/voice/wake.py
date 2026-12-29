@@ -70,7 +70,9 @@ WAKE_PHRASE_VARIANTS: tuple[str, ...] = (
     "hé sios",
     "hey sios",
     "привет сиос",
+    "привет sios",
     "эй сиос",
+    "эй sios",
     "привет си ос",
     "привет сиаэс",
     "эй сиаэс",
@@ -174,6 +176,93 @@ def match_wake_phrase(text: str, custom_phrase: str = "hey sios") -> tuple[bool,
         return True, (m_lead.group(1) or "").strip()
 
     return False, ""
+
+
+_PARTIAL_WAKE_GREETINGS: frozenset[str] = frozenset({
+    "hey", "hi", "ok", "okay", "salut", "bonjour", "hé", "he",
+    "привет", "эй", "хей", "хэй",
+})
+
+_PARTIAL_WAKE_NAME_TOKENS: frozenset[str] = frozenset({
+    "sios", "cios", "cos", "syos", "ceos", "seos", "cyos", "silos", "acos",
+    "сиос", "сиаэс", "сиас", "сяэ", "сяэс", "сиэ",
+})
+
+
+def has_partial_wake_signal(text: str, custom_phrase: str = "hey sios") -> bool:
+    """Return True when the leading tokens look like a likely (possibly garbled) wake phrase.
+
+    Used to bound retry cost: ordinary non-wake speech returns False so the
+    pipeline never wastes extra STT decodes on ambient conversation.
+    """
+    matched, _ = match_wake_phrase(text, custom_phrase=custom_phrase)
+    if matched:
+        return True
+    norm = _normalize_text(text)
+    if not norm:
+        return False
+    tokens = norm.split()[:3]
+    if not tokens:
+        return False
+    cp_tokens = set(_normalize_text(custom_phrase).split())
+    if tokens[0] in _PARTIAL_WAKE_GREETINGS or tokens[0] in _PARTIAL_WAKE_NAME_TOKENS:
+        return True
+    if len(tokens) >= 2 and tokens[1] in _PARTIAL_WAKE_NAME_TOKENS:
+        return True
+    if cp_tokens and len(cp_tokens.intersection(tokens)) >= 1 and len(cp_tokens) <= 3:
+        # Require the distinctive (non-trivial) token from a custom wake phrase
+        non_trivial = {t for t in cp_tokens if len(t) >= 3}
+        if non_trivial.intersection(tokens):
+            return True
+    return False
+
+
+def wake_hotwords_for_phrase(
+    custom_phrase: str = "hey sios",
+    languages: tuple[str, ...] = ("en", "fr", "ru"),
+) -> str:
+    """Build a concise hotwords hint scoped strictly to the product's wake phrases."""
+    lang_set = {l.strip().lower()[:2] for l in languages if l}
+    parts: list[str] = []
+    if not lang_set or "en" in lang_set:
+        parts.append("Hey SiOS")
+    if not lang_set or "fr" in lang_set:
+        parts.extend(["Salut SiOS", "Bonjour SiOS"])
+    if not lang_set or "ru" in lang_set:
+        parts.append("Привет СиОС")
+    cp = (custom_phrase or "").strip()
+    if cp and cp.lower() not in {p.lower() for p in parts}:
+        parts.insert(0, cp)
+    return ", ".join(parts)
+
+
+def estimate_wake_end_s(
+    words: list[dict[str, Any]],
+    custom_phrase: str = "hey sios",
+) -> float:
+    """Find the end timestamp (seconds) of the wake phrase in word-timestamped output."""
+    if not words:
+        return 0.0
+    max_prefix = min(len(words), 6)
+    prefix_tokens: list[str] = []
+    for idx in range(max_prefix):
+        w_text = str(words[idx].get("word", "") or "")
+        prefix_tokens.append(w_text)
+        joined = " ".join(prefix_tokens)
+        matched, trailing = match_wake_phrase(joined, custom_phrase=custom_phrase)
+        if matched:
+            if not trailing.strip():
+                try:
+                    return max(0.0, float(words[idx].get("end", 0.0) or 0.0))
+                except (TypeError, ValueError):
+                    return 0.0
+            # Matched before this token (e.g. this token is already part of trailing)
+            if idx > 0:
+                try:
+                    return max(0.0, float(words[idx - 1].get("end", 0.0) or 0.0))
+                except (TypeError, ValueError):
+                    return 0.0
+    return 0.0
 
 
 class WakeWordEngine:
