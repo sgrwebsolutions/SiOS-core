@@ -2426,6 +2426,34 @@ class _BreathAppMixin:
 
         self._GLib.idle_add(_apply)
 
+    def _write_htt_runtime_status(self, event: str, *, htt_enabled: bool, acted: bool) -> None:
+        import json as _json
+
+        rt_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        try:
+            rt_dir.mkdir(parents=True, exist_ok=True)
+            htt = getattr(self, "_hold_to_talk", None)
+            payload = {
+                "event": event,
+                "htt_enabled": bool(htt_enabled),
+                "acted": bool(acted),
+                "overlay_open": bool(self.is_command_overlay_open()),
+                "listening": bool(getattr(self, "_voice_visual_state", "idle") == "listening"),
+                "htt_state": str(getattr(htt, "state", "idle")) if htt is not None else "idle",
+                "mic_available": bool(getattr(self._ctrl, "voice_mic_available", True)),
+                "ts": time.time(),
+            }
+            p = rt_dir / "sios-htt-state.json"
+            tmp = p.with_suffix(".tmp")
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, (_json.dumps(payload) + "\n").encode("utf-8"))
+            finally:
+                os.close(fd)
+            os.replace(tmp, p)
+        except OSError:
+            pass
+
     def _poll_summon_signal(self) -> bool:
         from sios.ui.command_overlay import read_summon_signal_mode
 
@@ -2433,18 +2461,35 @@ class _BreathAppMixin:
         if mtime > self._last_summon_mtime:
             self._last_summon_mtime = mtime
             if mode == "htt_press":
+                try:
+                    from sios.voice.config import load_voice_settings
+
+                    self._voice_cfg = load_voice_settings()
+                except Exception:
+                    pass
                 vcfg = getattr(self, "_voice_cfg", None)
                 htt_enabled = True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
                 locked = bool(getattr(self, "_screen_locked", False))
+                acted = False
                 if htt_enabled and not locked:
+                    acted = True
                     self.open_floating_command_overlay(start_listening=False)
                     self._on_hold_talk_press()
+                self._write_htt_runtime_status("htt_press", htt_enabled=htt_enabled, acted=acted)
             elif mode == "htt_release":
-                if getattr(self, "_hold_to_talk", None) is not None:
+                vcfg = getattr(self, "_voice_cfg", None)
+                htt_enabled = True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
+                acted = False
+                if getattr(self, "_hold_to_talk", None) is not None and htt_enabled:
+                    acted = True
                     self._on_hold_talk_release()
+                self._write_htt_runtime_status("htt_release", htt_enabled=htt_enabled, acted=acted)
             elif mode == "htt_cancel":
+                vcfg = getattr(self, "_voice_cfg", None)
+                htt_enabled = True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
                 if getattr(self, "_hold_to_talk", None) is not None:
                     self._hold_to_talk.on_cancel()
+                self._write_htt_runtime_status("htt_cancel", htt_enabled=htt_enabled, acted=True)
             else:
                 self.open_floating_command_overlay(start_listening=(mode == "voice"))
         return True

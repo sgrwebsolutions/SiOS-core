@@ -138,7 +138,7 @@ touch /etc/sios-live-iso
 
 # Lock root account; create unprivileged sios user in sudo group (password set during first-boot setup)
 passwd -l root
-useradd -m -s /bin/bash -G sudo sios || true
+useradd -m -s /bin/bash -G sudo,input sios || true
 passwd -l sios
 
 # Narrow allowlisted privilege helper (strict command allowlist + live-ISO guard)
