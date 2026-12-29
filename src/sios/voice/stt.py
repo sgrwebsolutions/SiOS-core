@@ -72,9 +72,14 @@ def stt_models_dir() -> Path:
     """Return local on-demand STT model directory (never inside the git repo)."""
     env_dir = os.environ.get("SIOS_MODELS_DIR")
     if env_dir:
-        return Path(env_dir) / "stt"
-    if Path("/workspace/sios-models").is_dir():
-        return Path("/workspace/sios-models/stt")
+        return Path(env_dir).expanduser() / "stt"
+    for cand in (
+        Path("/opt/sios/models/stt"),
+        Path.home() / ".sios" / "models" / "stt",
+        Path("/workspace/sios-models/stt"),
+    ):
+        if cand.is_dir():
+            return cand
     return Path.home() / ".sios" / "models" / "stt"
 
 

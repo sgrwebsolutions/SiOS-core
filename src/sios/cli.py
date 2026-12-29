@@ -3638,13 +3638,17 @@ def _register_core_subparsers(sub: argparse._SubParsersAction[argparse.ArgumentP
     p_habit.set_defaults(func=cmd_habit)
 
     p_catch = sub.add_parser("catchup", help="Offline catch-up queue and welcome-back briefing")
-    p_catch.add_argument("catchup_action", nargs="?", default="status", help="status | plan | add | run | clear")
-    p_catch.add_argument("catchup_args", nargs="*", help="Item text for 'add'")
-    p_catch.add_argument("--kind", default=None, help="Deferred item kind (app_install|model_refresh|improvement_check|hive_sync|custom)")
-    p_catch.add_argument("--target", default="", help="Optional safe target path or package")
-    p_catch.add_argument("--hint", default="", help="Optional plain-English action hint")
     p_catch.add_argument("--json", action="store_true", help="Output JSON")
-    p_catch.set_defaults(func=cmd_catchup)
+    p_catch.set_defaults(func=cmd_catchup, catchup_action="status", catchup_args=[], kind=None, target="", hint="")
+    catch_sub = p_catch.add_subparsers(dest="catchup_action")
+    for _cact in ("status", "plan", "add", "run", "clear"):
+        _cp = catch_sub.add_parser(_cact, help=f"Offline catch-up '{_cact}' action")
+        _cp.add_argument("catchup_args", nargs="*", help="Item text for 'add'")
+        _cp.add_argument("--kind", default=None, help="Deferred item kind (app_install|model_refresh|improvement_check|hive_sync|custom)")
+        _cp.add_argument("--target", default="", help="Optional safe target path or package")
+        _cp.add_argument("--hint", default="", help="Optional plain-English action hint")
+        _cp.add_argument("--json", action="store_true", help="Output JSON")
+        _cp.set_defaults(func=cmd_catchup)
 
     p_rh = sub.add_parser("rewind-hub", help="Unified Rewind Anything timeline & one-click undo hub")
     p_rh.add_argument("rewind_action", nargs="?", default="list", choices=("list", "undo"), help="list | undo")

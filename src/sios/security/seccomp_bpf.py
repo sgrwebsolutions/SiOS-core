@@ -15,8 +15,12 @@ try:
     import seccomp as _seccomp  # type: ignore
     HAVE_SECCOMP = True
 except Exception:
-    _seccomp = None
-    HAVE_SECCOMP = False
+    try:
+        import pyseccomp as _seccomp  # type: ignore
+        HAVE_SECCOMP = True
+    except Exception:
+        _seccomp = None
+        HAVE_SECCOMP = False
 
 DENIED_SYSCALLS: tuple[str, ...] = (
     "ptrace",

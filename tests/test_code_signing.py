@@ -43,6 +43,30 @@ class TestCodeSigningPipeline(unittest.TestCase):
             ok2, _ = verify_module_cms(mod, sig_p, mok)
             self.assertFalse(ok2)
 
+            # Also verify Linux kmodsign/sign-file appended-trailer format explicitly
+            import struct
+            mod_inline = base / "nvidia-inline.ko"
+            payload = b"ELF_INLINE_KERNEL_MODULE_v1"
+            mod_inline.write_bytes(payload)
+            detached_sig = base / "nvidia-inline.p7s"
+            import subprocess
+            subprocess.run(
+                [
+                    "openssl", "cms", "-sign", "-binary", "-noattr",
+                    "-in", str(mod_inline), "-signer", str(mok.cert_pem_path),
+                    "-inkey", str(mok.key_path), "-outform", "DER", "-out", str(detached_sig),
+                ],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            cms_der = detached_sig.read_bytes()
+            trailer = struct.pack(">BBBBBxxxI", 0, 0, 2, 0, 0, len(cms_der)) + b"~Module signature appended~\n"
+            mod_inline.write_bytes(payload + cms_der + trailer)
+            ok_in, msg_in = verify_module_cms(mod_inline, mod_inline, mok)
+            self.assertTrue(ok_in, msg_in)
+            mod_inline.write_bytes(b"ELF_TAMPERED_INLINE_MOD_v1!" + cms_der + trailer)
+            ok_in_tamper, _ = verify_module_cms(mod_inline, mod_inline, mok)
+            self.assertFalse(ok_in_tamper)
+
     def test_02_slsa_provenance_and_reproducible_compare(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

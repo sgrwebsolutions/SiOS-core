@@ -10,7 +10,9 @@ from __future__ import annotations
 import os
 import secrets
 import shutil
+import struct
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -104,12 +106,32 @@ def sign_module_cms(module_path: Path, mok: MokKeyPair, *, out_sig_path: Path | 
     return sig_path, "openssl-cms"
 
 
-def verify_module_cms(module_path: Path, sig_path: Path, mok: MokKeyPair) -> tuple[bool, str]:
-    """Verify a CMS-signed module against the per-device MOK certificate."""
+_KMOD_SIG_MAGIC = b"~Module signature appended~\n"
+_KMOD_SIG_STRUCT = struct.Struct(">BBBBBxxxI")
+
+
+def _extract_kmod_appended_cms(module_path: Path) -> tuple[bytes, bytes] | None:
+    """Extract (signed_content, cms_der) from a kmodsign/sign-file appended .ko signature."""
+    raw = module_path.read_bytes()
+    magic_len = len(_KMOD_SIG_MAGIC)
+    hdr_len = _KMOD_SIG_STRUCT.size
+    if not raw.endswith(_KMOD_SIG_MAGIC) or len(raw) <= magic_len + hdr_len:
+        return None
+    hdr_start = len(raw) - magic_len - hdr_len
+    _algo, _hash, _id_type, _signer_len, _key_id_len, sig_len = _KMOD_SIG_STRUCT.unpack(
+        raw[hdr_start : hdr_start + hdr_len]
+    )
+    if sig_len <= 0 or sig_len >= hdr_start:
+        return None
+    sig_start = hdr_start - sig_len
+    return raw[:sig_start], raw[sig_start:hdr_start]
+
+
+def _openssl_cms_verify(content_path: Path, sig_path: Path, mok: MokKeyPair) -> tuple[bool, str]:
     proc = subprocess.run(
         [
             "openssl", "cms", "-verify", "-binary", "-inform", "DER",
-            "-in", str(sig_path), "-content", str(module_path),
+            "-in", str(sig_path), "-content", str(content_path),
             "-certfile", str(mok.cert_pem_path), "-CAfile", str(mok.cert_pem_path),
             "-purpose", "any", "-out", os.devnull,
         ],
@@ -119,6 +141,22 @@ def verify_module_cms(module_path: Path, sig_path: Path, mok: MokKeyPair) -> tup
         return True, f"Verified against per-device MOK ({mok.fingerprint_sha256[:23]}...)"
     err = proc.stderr.strip() or "signature mismatch"
     return False, f"MOK verification failed: {err}"
+
+
+def verify_module_cms(module_path: Path, sig_path: Path, mok: MokKeyPair) -> tuple[bool, str]:
+    """Verify a CMS-signed module (detached .p7s or kmodsign/sign-file appended trailer) against the per-device MOK."""
+    if sig_path.resolve() == module_path.resolve():
+        extracted = _extract_kmod_appended_cms(module_path)
+        if extracted is None:
+            return False, "MOK verification failed: missing or malformed appended kernel module signature"
+        content_bytes, sig_der = extracted
+        with tempfile.TemporaryDirectory(prefix="sios-mok-verify-") as td:
+            c_path = Path(td) / "module.bin"
+            s_path = Path(td) / "module.p7s"
+            c_path.write_bytes(content_bytes)
+            s_path.write_bytes(sig_der)
+            return _openssl_cms_verify(c_path, s_path, mok)
+    return _openssl_cms_verify(module_path, sig_path, mok)
 
 
 def verify_efi_binary(efi_path: Path, cert_pem_path: Path) -> tuple[bool, str]:

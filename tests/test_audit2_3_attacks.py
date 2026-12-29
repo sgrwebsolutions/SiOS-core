@@ -257,24 +257,28 @@ class TestAudit2And3Attacks(unittest.TestCase):
             except SyntaxError as exc:
                 failures.append(f"{py.relative_to(REPO_ROOT)}:{exc.lineno}: {exc.msg}")
                 continue
-            # Also reject PEP 701 nested same-quote f-strings (Python 3.12+ only) using tokenize
+            # Also reject PEP 701 nested same-quote f-strings (Python 3.12+ only) using tokenize;
+            # on Python 3.10/3.11 ast.parse above already rejects PEP 701 syntax natively.
             import io
             import tokenize
 
-            fstack: list[tuple[str, int]] = []
-            for tok in tokenize.generate_tokens(io.StringIO(text).readline):
-                if tok.type == tokenize.FSTRING_START:
-                    q = tok.string.lstrip("fFrRuUbB")
-                    fstack.append((q, tok.start[0]))
-                elif tok.type == tokenize.FSTRING_END and fstack:
-                    fstack.pop()
-                elif tok.type == tokenize.STRING and fstack:
-                    outer_q, outer_line = fstack[-1]
-                    inner_q = tok.string.lstrip("fFrRuUbB")
-                    if outer_q in ('"', "'") and inner_q.startswith(outer_q):
-                        failures.append(
-                            f"{py.relative_to(REPO_ROOT)}:{tok.start[0]}: PEP 701 nested {outer_q} quote inside f-string (started line {outer_line})"
-                        )
+            fstring_start = getattr(tokenize, "FSTRING_START", None)
+            fstring_end = getattr(tokenize, "FSTRING_END", None)
+            if fstring_start is not None and fstring_end is not None:
+                fstack: list[tuple[str, int]] = []
+                for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+                    if tok.type == fstring_start:
+                        q = tok.string.lstrip("fFrRuUbB")
+                        fstack.append((q, tok.start[0]))
+                    elif tok.type == fstring_end and fstack:
+                        fstack.pop()
+                    elif tok.type == tokenize.STRING and fstack:
+                        outer_q, outer_line = fstack[-1]
+                        inner_q = tok.string.lstrip("fFrRuUbB")
+                        if outer_q in ('"', "'") and inner_q.startswith(outer_q):
+                            failures.append(
+                                f"{py.relative_to(REPO_ROOT)}:{tok.start[0]}: PEP 701 nested {outer_q} quote inside f-string (started line {outer_line})"
+                            )
         self.assertGreater(count, 50)
         self.assertEqual(failures, [], f"Python 3.10 syntax incompatibilities:\n" + "\n".join(failures))
 

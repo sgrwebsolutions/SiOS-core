@@ -287,8 +287,12 @@ def _default_models_dirs() -> list[Path]:
     env_dir = os.environ.get("SIOS_MODELS_DIR", "").strip()
     if env_dir:
         candidates.append(Path(env_dir).expanduser())
-    candidates.append(Path("/workspace/sios-models"))
+    candidates.append(Path("/opt/sios/models"))
+    candidates.append(Path.home() / ".sios" / "models")
     candidates.append(Path.home() / ".ollama" / "models")
+    dev_models = Path("/workspace/sios-models")
+    if dev_models.is_dir():
+        candidates.append(dev_models)
     seen: set[str] = set()
     unique: list[Path] = []
     for p in candidates:

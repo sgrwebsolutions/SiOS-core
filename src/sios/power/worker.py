@@ -40,11 +40,20 @@ def attest_model_hash(model_name: str, *, model_path: Path | str | None = None) 
     if model_path is not None:
         candidates.append(Path(model_path))
     else:
-        models_dir = Path("/workspace/sios-models")
-        if model_name == "qwen2.5:3b":
-            candidates.append(models_dir / "qwen2.5-3b-instruct-q4_k_m.gguf")
+        model_dirs: list[Path] = []
+        env_models = os.environ.get("SIOS_MODELS_DIR", "").strip()
+        if env_models:
+            model_dirs.append(Path(env_models).expanduser())
+        model_dirs.extend([
+            Path("/opt/sios/models"),
+            Path.home() / ".sios" / "models",
+            Path("/workspace/sios-models"),
+        ])
         safe_name = model_name.replace(":", "-").replace("/", "_")
-        candidates.append(models_dir / f"{safe_name}.gguf")
+        for models_dir in model_dirs:
+            if model_name == "qwen2.5:3b":
+                candidates.append(models_dir / "qwen2.5-3b-instruct-q4_k_m.gguf")
+            candidates.append(models_dir / f"{safe_name}.gguf")
     target = next((p for p in candidates if p.is_file()), None)
     if target is None:
         return ""

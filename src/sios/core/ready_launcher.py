@@ -210,6 +210,9 @@ def check_ready(
     rec_profile = _recommended_profile(hw, compat.kind, compat.hardware_fit)
 
     missing_runtimes = list(compat.missing_runtimes)
+    if not ext and binary_found and compat.kind == "unknown":
+        # Already-installed native binary does not require Flatpak or Wine.
+        missing_runtimes = []
     missing_reasons: list[str] = []
     next_steps: list[str] = []
 
