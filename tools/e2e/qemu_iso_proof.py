@@ -205,7 +205,7 @@ def _u92_u93_voice_overlay_probe_snippet() -> str:
         "    _u93_htt = _U93HTT(hold_threshold_s=0.25)\n"
         "    _u93_htt_ok = (_u93_htt.on_press(now=1.0) == 'start') and (_u93_htt.on_release(now=1.4) == 'stop_send')\n"
         "    _u93_parts = []; _u93_pe = _u93th.Event()\n"
-        "    _u93_sw = _U93STW(snapshot_pcm_fn=lambda _m: b'\x01\x00'*4000, stt_fn=lambda _b: _U92SR(ok=True, engine='faster-whisper', model='small', text='open notes', language='en', latency_s=0.01), on_partial=lambda t: (_u93_parts.append(t), _u93_pe.set()), interval_s=0.03, min_new_bytes=1000)\n"
+        "    _u93_sw = _U93STW(snapshot_pcm_fn=lambda _m: bytes([1, 0]) * 4000, stt_fn=lambda _b: _U92SR(ok=True, engine='faster-whisper', model='small', text='open notes', language='en', latency_s=0.01), on_partial=lambda t: (_u93_parts.append(t), _u93_pe.set()), interval_s=0.03, min_new_bytes=1000)\n"
         "    _u93_sw.start(); _u93_pe.wait(timeout=1.5); _u93_sw.stop()\n"
         "    u93_rc_floating_ok = ('title=\"Ask SiOS\"' in u90_rc_txt) and ('ToggleAlwaysOnTop' in u90_rc_txt)\n"
         "    u93_live_wake_ok = bool(_u93_woke and (_u93_cmds == ['open notes']) and (_u93_wl.privacy_audit.network_bytes_sent == 0) and (_u93_wl.privacy_audit.audio_files_written == 0) and _u93_htt_ok and ('open notes' in _u93_parts) and u93_rc_floating_ok)\n"
@@ -620,7 +620,7 @@ def _overlay_card_visible(png: Path) -> tuple[bool, float]:
     with Image.open(png) as im:
         rgb = im.convert("RGB")
         w, h = rgb.size
-        box = rgb.crop((int(w * 0.36), int(h * 0.10), int(w * 0.64), int(h * 0.24)))
+        box = rgb.crop((int(w * 0.36), int(h * 0.42), int(w * 0.64), int(h * 0.55)))
         px = list(box.getdata())
     if not px:
         return False, 0.0
@@ -666,22 +666,22 @@ def _summon_overlay_over_app_via_sendkey(
         _capture_desktop_screenshot(mon, workdir, after_png)
     overlay_visible, after_frac = _overlay_card_visible(after_png)
     # Verify foot remains visible AROUND the compact floating card (lower/side regions still dark)
-    around_bottom_dark = _dark_fraction(after_png, (0.20, 0.72, 0.80, 0.94))
-    around_left_dark = _dark_fraction(after_png, (0.04, 0.25, 0.18, 0.75))
-    foot_visible_around = (around_bottom_dark >= 0.45) or (around_left_dark >= 0.45)
+    around_above_dark = _dark_fraction(after_png, (0.40, 0.26, 0.60, 0.36))
+    around_below_dark = _dark_fraction(after_png, (0.40, 0.60, 0.60, 0.78))
+    foot_visible_around = around_above_dark >= 0.5 and around_below_dark >= 0.5
 
     # Press Esc and confirm the overlay card is dismissed and foot is back in front
     mon_cmd(str(mon), "sendkey esc", wait=1.5)
     after_esc_png = workdir / "u93_foot_after_esc.png"
     _capture_desktop_screenshot(mon, workdir, after_esc_png)
     esc_card_still_visible, esc_light = _overlay_card_visible(after_esc_png)
-    esc_foot_dark = _dark_fraction(after_esc_png, (0.30, 0.30, 0.70, 0.75))
+    esc_foot_dark = _dark_fraction(after_esc_png, (0.36, 0.42, 0.64, 0.55))
     esc_returned_foot = (not esc_card_still_visible) and (esc_foot_dark >= 0.5)
 
     print(
         f"u93 floating-overlay probe: foot_running={foot_running} foot_visible_before={foot_visible} (dark={before_dark}) "
         f"overlay_after={overlay_visible} ({after_frac}) foot_visible_around={foot_visible_around} "
-        f"(bottom={around_bottom_dark}, left={around_left_dark}) esc_returned_foot={esc_returned_foot} "
+        f"(above={around_above_dark}, below={around_below_dark}) esc_returned_foot={esc_returned_foot} "
         f"(esc_light={esc_light}, esc_dark={esc_foot_dark})",
         flush=True,
     )
