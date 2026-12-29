@@ -175,6 +175,36 @@ def login_ttyS0(sc: SerialClient, mon: Path, password: str) -> None:
     raise RuntimeError("Failed to log in on ttyS0 as sios")
 
 
+def _u94_u96_dialogue_planner_probe_snippet() -> str:
+    """Return installed-guest Python snippet verifying U94-U96 dialogue follow-ups, multi-step safety & 0600 state."""
+    return (
+        "    import stat as _u96stat, tempfile as _u96tf\n"
+        "    from sios.core.chat_router import route_chat_message as _u96_route\n"
+        "    from sios.core.dialogue_state import dialogue_state_path as _u96_dspath\n"
+        "    from sios.core.local_planner import propose_local_ai_plan as _u96_plan\n"
+        "    _u96_td = _u96tf.TemporaryDirectory()\n"
+        "    try:\n"
+        "        _u96_base = Path(_u96_td.name) / 'sios_home'\n"
+        "        _u96_home = Path(_u96_td.name) / 'user_home'\n"
+        "        (_u96_home / 'Documents').mkdir(parents=True, exist_ok=True)\n"
+        "        (_u96_home / 'Downloads').mkdir(parents=True, exist_ok=True)\n"
+        "        _u96_base.mkdir(parents=True, exist_ok=True)\n"
+        "        _u96_t1 = _u96_route('mute audio', base_dir=_u96_base, home_dir=_u96_home, record_continuity=True)\n"
+        "        _u96_t2 = _u96_route('do that again', base_dir=_u96_base, home_dir=_u96_home, record_continuity=True)\n"
+        "        _u96_followup_ok = bool(_u96_t1.handled) and bool(_u96_t2.handled) and ((_u96_t2.data or {}).get('resolved_command') == 'mute audio')\n"
+        "        _u96_ms = _u96_route('create folder ProbeAlpha in Documents then remind me at 6pm', base_dir=_u96_base, home_dir=_u96_home, record_continuity=True)\n"
+        "        _u96_steps = ((_u96_ms.data or {}).get('plan') or {}).get('steps') or []\n"
+        "        _u96_multistep_ok = bool(_u96_ms.handled) and (len(_u96_steps) >= 2) and (not bool((_u96_ms.data or {}).get('mutated'))) and (not (_u96_home / 'Documents' / 'ProbeAlpha').exists())\n"
+        "        _u96_nomodel = _u96_plan('organize my workspace', base_dir=_u96_base, home_dir=_u96_home, ai_backend_factory=lambda: type('_NoModel', (), {'name': 'mock'})(), use_cache=False)\n"
+        "        _u96_nomodel_ok = (not _u96_nomodel.valid) and (_u96_nomodel.rejection_reason == 'no_local_backend') and ('1.' in _u96_nomodel.fallback_reply) and ('2.' in _u96_nomodel.fallback_reply) and ('3.' in _u96_nomodel.fallback_reply)\n"
+        "        _u96_ds_path = _u96_dspath(_u96_base)\n"
+        "        _u96_perm_ok = _u96_ds_path.is_file() and (_u96stat.S_IMODE(_u96_ds_path.stat().st_mode) == 0o600)\n"
+        "        u94_u96_dialogue_planner_ok = bool(_u96_followup_ok and _u96_multistep_ok and _u96_nomodel_ok and _u96_perm_ok)\n"
+        "    finally:\n"
+        "        _u96_td.cleanup()\n"
+    )
+
+
 def _u92_u93_voice_overlay_probe_snippet() -> str:
     """Return the installed-guest Python snippet verifying U92/U93 voice overlay & live wake."""
     return (
@@ -313,6 +343,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u90_rc_txt = next((p.read_text(encoding='utf-8', errors='replace') for p in u90_rc_paths if p.is_file()), '')\n"
         "    u90_labwc_bind_ok = ('W-space' in u90_rc_txt) and ('--summon' in u90_rc_txt)\n"
         + _u92_u93_voice_overlay_probe_snippet()
+        + _u94_u96_dialogue_planner_probe_snippet()
         +
         "    u90_chain = route_chat_message('make a folder ProjectAlpha in Documents and remind me at 6pm', base_dir=nc_home, home_dir=nc_home)\n"
         "    u90_chain_ok = (u90_chain.intent == 'task_chain_plan') and (not bool((u90_chain.data or {}).get('mutated'))) and (len(((u90_chain.data or {}).get('plan') or {}).get('steps', [])) == 2) and (not (nc_home / 'Documents' / 'ProjectAlpha').exists())\n"
@@ -418,6 +449,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u92_voice_overlay_core_ok': bool(u92_labwc_raise_ok and u92_wake_off_ok and u92_prompt_ok and u92_nomic_ok and u92_ptt_ok),\n"
         "    'u93_live_wake_ok': bool(u93_live_wake_ok),\n"
         "    'u93_rc_floating_ok': bool(u93_rc_floating_ok),\n"
+        "    'u94_u96_dialogue_planner_ok': bool(u94_u96_dialogue_planner_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -978,6 +1010,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u90_u91_overlay_ok")),
             bool(feat.get("u92_voice_overlay_ok")),
             bool(feat.get("u93_live_wake_ok")),
+            bool(feat.get("u94_u96_dialogue_planner_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}

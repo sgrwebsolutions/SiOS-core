@@ -74,4 +74,15 @@ Full raw JSON: `tests/bench/results/planner_u96_bench.json`.
 
 ## ISO & QEMU Fresh-Install Proof
 
-*(Updated after Phase 3 Stage-5 ISO rebuild and QEMU proof onto `installed-u96.qcow2`.)*
+- **ISO path:** `/workspace/sios-iso/sios-0.2.0-stage5-amd64.iso` (not committed)
+- **ISO size:** `1,186,861,056` bytes (`1,131 MiB`, < 2 GB cap)
+- **ISO SHA-256:** `049d30368c67bfaa3385c5c567a73b77eba71977aa04786b4961367fa2263c18`
+- **Installed VM disk:** `/workspace/sios-proof/installed-u96.qcow2` (previous `installed-u93.qcow2` deleted after pass)
+- **Screenshots:** `installed_planner_u96.png` (104,861 B), `installed_overlay_floating_u96.png` (59,696 B), `installed_manual_1024_u96.png` (90,843 B), `installed_desktop_u96.png` (123,429 B), `installed_home_u96.png` (114,825 B)
+- **Hardened QEMU proof (`tools/e2e/qemu_iso_proof.py`):** `"ok": true` (all live + installed checks passed, `core_files_checked: 606`, `core_mismatches: 0`, `core_missing: 0`).
+- **New `u94_u96_dialogue_planner_ok` guest probe:** `true` — verified live inside the installed guest that:
+  1. `"do that again"` resolves to the prior turn (`resolved_command == "mute audio"`);
+  2. a multi-step request returns a non-mutating 2-step plan and creates nothing on disk;
+  3. the no-model path returns the graceful 3-option fallback (`rejection_reason == "no_local_backend"`);
+  4. the persisted dialogue state file has `0o600` permissions.
+- **Note on simulation:** The QEMU proof runs on a virtual machine without a physical microphone or GPU; voice/mic probes use recorded/synthetic PCM and the guest no-model planner probe exercises the offline fallback path.
