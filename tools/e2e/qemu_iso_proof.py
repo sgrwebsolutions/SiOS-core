@@ -221,7 +221,7 @@ def _u97_field_kit_probe_snippet() -> str:
         "        _u97_saved = _u97_save(_u97_rep, output_dir=_u97_td.name)\n"
         "        _u97_md = _u97P(_u97_saved['md_path'])\n"
         "        _u97_js = _u97P(_u97_saved['json_path'])\n"
-        "        _u97_txt = _u97_md.read_text(encoding='utf-8') + '\n' + _u97_js.read_text(encoding='utf-8')\n"
+        "        _u97_txt = _u97_md.read_text(encoding='utf-8') + chr(10) + _u97_js.read_text(encoding='utf-8')\n"
         "        _u97_no_mac = _u97re.search(r'\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b', _u97_txt) is None\n"
         "        _u97_no_uuid = _u97re.search(r'\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b', _u97_txt) is None\n"
         "        _u97_perm = (_u97stat.S_IMODE(_u97_md.stat().st_mode) == 0o600) and (_u97stat.S_IMODE(_u97_js.stat().st_mode) == 0o600)\n"

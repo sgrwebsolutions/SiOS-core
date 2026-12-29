@@ -38,3 +38,12 @@ The Upgrade 96 honesty self-audit (`docs/audit/self-audit-u96.md`) established t
 - `tests/test_field_kit_u97.py`: fixture `/sys`, `/proc`, and `dmesg` trees covering a weak old laptop, a modern NVIDIA desktop, an AMD laptop with BitLocker, a QEMU/KVM VM, and a missing Wi-Fi firmware case; full identifier scrubbing assertions; read-only disk assertions; confirmation-gated mic test; GRUB safe-graphics + 2-failure sentinel auto-offer; CLI/chat/Web API wiring; Python 3.10 AST & `import sios.cli` <= 45 ms.
 - Full unit suite (`scripts/test.sh`), Go USB Maker (`go test ./...`), and E2E suite (`tools/e2e/run.sh`).
 - Stage-5 ISO rebuild & QEMU/KVM proof onto `installed-u97.qcow2` with `u97_field_kit_ok` probe and `installed_fieldkit_u97.png` (honestly noted as virtual hardware until run on bare metal).
+
+## ISO & QEMU Proof Results (2026-12-29)
+- **ISO:** `sios-0.2.0-stage5-amd64.iso` — `1,186,885,632` bytes (`1,131 MiB`, `< 2 GB`)
+- **ISO SHA-256:** `7f03ada9f3aa55b07ec1e37ac426fd8089e439d48b9f7ade0b8c57b3f62b098b`
+- **Disk image:** `/workspace/sios-proof/installed-u97.qcow2` (old `installed-u96.qcow2` removed after proof passed)
+- **Screenshot:** `/workspace/sios-proof/installed_fieldkit_u97.png` (123,429 bytes, verified internally)
+- **Live-session probe (`live_field_kit_ok`):** `true` — field kit ran in live USB session, wrote scrubbed `.md` + `.json` (`0600`) with 0 MAC/UUID regex matches.
+- **Installed-guest probe (`u97_field_kit_ok`):** `true` — 10-pillar read-only scan succeeded as non-root user (gracefully handling `0700` `/boot/efi`), wrote scrubbed `.md` + `.json` (`0600`) with 0 MAC/UUID matches, and verified `/boot/grub/grub.cfg` keeps top-level `["SiOS"]` while exposing `"SiOS (safe graphics)"` with `nomodeset sios.safe_graphics=1` and `--hotkey=s`.
+- **Honesty note:** QEMU/KVM hardware is virtual (`is_virtual_machine=true`, virtual GPU/NIC, no physical battery/Wi-Fi/microphone). Bare-metal USB boot, real GPU/Wi-Fi/Bluetooth drivers, and physical dual-boot partition resizing still require running `sios field-report` on real PCs.

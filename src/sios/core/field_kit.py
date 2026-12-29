@@ -129,6 +129,13 @@ def _read_text(path: Path) -> str:
         return ""
 
 
+def _is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _read_bytes(path: Path) -> bytes:
     try:
         return path.read_bytes()
@@ -250,7 +257,7 @@ def _check_firmware(roots: FieldKitRoots) -> dict[str, Any]:
     ]
     for mroot in roots.usb_mount_roots:
         signed_candidates.append(mroot / "EFI" / "BOOT" / "BOOTX64.EFI")
-    signed_paths = [str(p) for p in signed_candidates if p.is_file()]
+    signed_paths = [str(p) for p in signed_candidates if _is_file(p)]
     shim_signed = len(signed_paths) > 0
 
     if arch in {"arm64", "aarch64"}:
