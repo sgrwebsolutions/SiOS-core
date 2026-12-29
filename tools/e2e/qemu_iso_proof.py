@@ -175,6 +175,43 @@ def login_ttyS0(sc: SerialClient, mon: Path, password: str) -> None:
     raise RuntimeError("Failed to log in on ttyS0 as sios")
 
 
+def _u92_u93_voice_overlay_probe_snippet() -> str:
+    """Return the installed-guest Python snippet verifying U92/U93 voice overlay & live wake."""
+    return (
+        "    u92_labwc_raise_ok = ('ForEach' in u90_rc_txt) and ('org.sios.BreathShell' in u90_rc_txt) and ('Raise' in u90_rc_txt)\n"
+        "    from sios.voice.config import VoiceSettings as _U92VS\n"
+        "    from sios.voice.stt import STTResult as _U92SR, initial_prompt_for_language as _u92_ip\n"
+        "    from sios.ui.voice_overlay import VoiceOverlayController as _U92VC\n"
+        "    u92_wake_off_ok = (not _U92VS().wake_word_enabled)\n"
+        "    u92_prompt_ok = (_u92_ip('fr') == 'Salut SiOS') and (_u92_ip('en') == 'Hey SiOS') and (_u92_ip(None) is None)\n"
+        "    _u92_vc_nomic = _U92VC(_U92VS(), start_capture_fn=lambda: False)\n"
+        "    _u92_st_nomic = _u92_vc_nomic.summon_voice(source='ptt')\n"
+        "    u92_nomic_ok = (not _u92_st_nomic.mic_available) and (not _u92_st_nomic.listening)\n"
+        "    _u92_vc_nomic.close()\n"
+        "    _u92_spoken = []\n"
+        "    _u92_vc_ptt = _U92VC(_U92VS(enabled=True, wake_word_enabled=False), start_capture_fn=lambda: True, stop_capture_fn=lambda: b'\\x01\\x00' * 1600, stt_fn=lambda _b: _U92SR(ok=True, engine='faster-whisper', model='small', text='what time is it', language='en', latency_s=0.01), route_fn=lambda t, _c: {'reply': 'It is 10 AM.', 'needs_confirm': False}, speak_fn=lambda s: (_u92_spoken.append(s) or True))\n"
+        "    _u92_vc_ptt.summon_voice(source='ptt')\n"
+        "    _u92_res = _u92_vc_ptt.finish_listening_and_run()\n"
+        "    u92_ptt_ok = bool(_u92_res.get('ok')) and bool(_u92_spoken) and (_u92_res.get('privacy', {}).get('network_bytes_sent', 1) == 0)\n"
+        "    _u92_vc_ptt.close()\n"
+        "    from sios.voice.capture import LiveWakeFrameSource as _U93LWS\n"
+        "    from sios.ui.voice_overlay import HoldToTalkStateMachine as _U93HTT, StreamingTranscriptWorker as _U93STW, WakeOverlayListener as _U93WOL\n"
+        "    import math as _u93m, struct as _u93s, threading as _u93th, sys as _u93sys\n"
+        "    _u93_feeder = \"import sys, math, struct, time; n=8000; s=bytes(9600)+struct.pack('<8000h',*[int(9000*math.sin(2*math.pi*440*i/16000)) for i in range(n)])+bytes(28800); [sys.stdout.buffer.write(s[i:i+960]) or sys.stdout.buffer.flush() or time.sleep(0.004) for i in range(0,len(s),960)]\"\n"
+        "    _u93_ev = _u93th.Event(); _u93_cmds = []\n"
+        "    _u93_src = _U93LWS(command=[_u93sys.executable, '-c', _u93_feeder], backend_name='u93-stub')\n"
+        "    _u93_wl = _U93WOL(enabled=True, phrase='Hey SiOS', live_source=_u93_src, spotter_fn=lambda _u: 'Hey SiOS open notes', on_wake=lambda c: (_u93_cmds.append(c), _u93_ev.set()))\n"
+        "    _u93_wl.start(); _u93_woke = _u93_ev.wait(timeout=4.0); _u93_wl.stop()\n"
+        "    _u93_htt = _U93HTT(hold_threshold_s=0.25)\n"
+        "    _u93_htt_ok = (_u93_htt.on_press(now=1.0) == 'start') and (_u93_htt.on_release(now=1.4) == 'stop_send')\n"
+        "    _u93_parts = []; _u93_pe = _u93th.Event()\n"
+        "    _u93_sw = _U93STW(snapshot_pcm_fn=lambda _m: b'\x01\x00'*4000, stt_fn=lambda _b: _U92SR(ok=True, engine='faster-whisper', model='small', text='open notes', language='en', latency_s=0.01), on_partial=lambda t: (_u93_parts.append(t), _u93_pe.set()), interval_s=0.03, min_new_bytes=1000)\n"
+        "    _u93_sw.start(); _u93_pe.wait(timeout=1.5); _u93_sw.stop()\n"
+        "    u93_rc_floating_ok = ('title=\"Ask SiOS\"' in u90_rc_txt) and ('ToggleAlwaysOnTop' in u90_rc_txt)\n"
+        "    u93_live_wake_ok = bool(_u93_woke and (_u93_cmds == ['open notes']) and (_u93_wl.privacy_audit.network_bytes_sent == 0) and (_u93_wl.privacy_audit.audio_files_written == 0) and _u93_htt_ok and ('open notes' in _u93_parts) and u93_rc_floating_ok)\n"
+    )
+
+
 def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
     """Verify protected core manifest, core CLI features, and Audit 5 security/NLU checks on the installed OS."""
     import base64
@@ -275,22 +312,8 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u90_rc_paths = [Path('/home/sios/.config/labwc/rc.xml'), Path('/etc/xdg/labwc/rc.xml'), Path('/etc/skel/.config/labwc/rc.xml')]\n"
         "    u90_rc_txt = next((p.read_text(encoding='utf-8', errors='replace') for p in u90_rc_paths if p.is_file()), '')\n"
         "    u90_labwc_bind_ok = ('W-space' in u90_rc_txt) and ('--summon' in u90_rc_txt)\n"
-        "    u92_labwc_raise_ok = ('ForEach' in u90_rc_txt) and ('org.sios.BreathShell' in u90_rc_txt) and ('Raise' in u90_rc_txt)\n"
-        "    from sios.voice.config import VoiceSettings as _U92VS\n"
-        "    from sios.voice.stt import STTResult as _U92SR, initial_prompt_for_language as _u92_ip\n"
-        "    from sios.ui.voice_overlay import VoiceOverlayController as _U92VC\n"
-        "    u92_wake_off_ok = (not _U92VS().wake_word_enabled)\n"
-        "    u92_prompt_ok = (_u92_ip('fr') == 'Salut SiOS') and (_u92_ip('en') == 'Hey SiOS') and (_u92_ip(None) is None)\n"
-        "    _u92_vc_nomic = _U92VC(_U92VS(), start_capture_fn=lambda: False)\n"
-        "    _u92_st_nomic = _u92_vc_nomic.summon_voice(source='ptt')\n"
-        "    u92_nomic_ok = (not _u92_st_nomic.mic_available) and (not _u92_st_nomic.listening)\n"
-        "    _u92_vc_nomic.close()\n"
-        "    _u92_spoken = []\n"
-        "    _u92_vc_ptt = _U92VC(_U92VS(enabled=True, wake_word_enabled=False), start_capture_fn=lambda: True, stop_capture_fn=lambda: b'\\x01\\x00' * 1600, stt_fn=lambda _b: _U92SR(ok=True, engine='faster-whisper', model='small', text='what time is it', language='en', latency_s=0.01), route_fn=lambda t, _c: {'reply': 'It is 10 AM.', 'needs_confirm': False}, speak_fn=lambda s: (_u92_spoken.append(s) or True))\n"
-        "    _u92_vc_ptt.summon_voice(source='ptt')\n"
-        "    _u92_res = _u92_vc_ptt.finish_listening_and_run()\n"
-        "    u92_ptt_ok = bool(_u92_res.get('ok')) and bool(_u92_spoken) and (_u92_res.get('privacy', {}).get('network_bytes_sent', 1) == 0)\n"
-        "    _u92_vc_ptt.close()\n"
+        + _u92_u93_voice_overlay_probe_snippet()
+        +
         "    u90_chain = route_chat_message('make a folder ProjectAlpha in Documents and remind me at 6pm', base_dir=nc_home, home_dir=nc_home)\n"
         "    u90_chain_ok = (u90_chain.intent == 'task_chain_plan') and (not bool((u90_chain.data or {}).get('mutated'))) and (len(((u90_chain.data or {}).get('plan') or {}).get('steps', [])) == 2) and (not (nc_home / 'Documents' / 'ProjectAlpha').exists())\n"
         "    from sios.ui.app import compute_manual_bar_layout\n"
@@ -393,6 +416,8 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u90_u91_overlay_core_ok': bool(u90_labwc_bind_ok and u90_chain_ok and u91_bar_ok),\n"
         "    'u92_labwc_raise_ok': bool(u92_labwc_raise_ok),\n"
         "    'u92_voice_overlay_core_ok': bool(u92_labwc_raise_ok and u92_wake_off_ok and u92_prompt_ok and u92_nomic_ok and u92_ptt_ok),\n"
+        "    'u93_live_wake_ok': bool(u93_live_wake_ok),\n"
+        "    'u93_rc_floating_ok': bool(u93_rc_floating_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -640,16 +665,30 @@ def _summon_overlay_over_app_via_sendkey(
         after_png = workdir / "u92_after_sendkey.png"
         _capture_desktop_screenshot(mon, workdir, after_png)
     overlay_visible, after_frac = _overlay_card_visible(after_png)
+    # Verify foot remains visible AROUND the compact floating card (lower/side regions still dark)
+    around_bottom_dark = _dark_fraction(after_png, (0.20, 0.72, 0.80, 0.94))
+    around_left_dark = _dark_fraction(after_png, (0.04, 0.25, 0.18, 0.75))
+    foot_visible_around = (around_bottom_dark >= 0.45) or (around_left_dark >= 0.45)
+
+    # Press Esc and confirm the overlay card is dismissed and foot is back in front
+    mon_cmd(str(mon), "sendkey esc", wait=1.5)
+    after_esc_png = workdir / "u93_foot_after_esc.png"
+    _capture_desktop_screenshot(mon, workdir, after_esc_png)
+    esc_card_still_visible, esc_light = _overlay_card_visible(after_esc_png)
+    esc_foot_dark = _dark_fraction(after_esc_png, (0.30, 0.30, 0.70, 0.75))
+    esc_returned_foot = (not esc_card_still_visible) and (esc_foot_dark >= 0.5)
+
     print(
-        f"u92 over-app probe: foot_running={foot_running} foot_visible_before={foot_visible} (dark={before_dark}) "
-        f"overlay_after={overlay_visible} ({after_frac})",
+        f"u93 floating-overlay probe: foot_running={foot_running} foot_visible_before={foot_visible} (dark={before_dark}) "
+        f"overlay_after={overlay_visible} ({after_frac}) foot_visible_around={foot_visible_around} "
+        f"(bottom={around_bottom_dark}, left={around_left_dark}) esc_returned_foot={esc_returned_foot} "
+        f"(esc_light={esc_light}, esc_dark={esc_foot_dark})",
         flush=True,
     )
 
     sc.send("pkill -x foot 2>/dev/null || true; echo '__FOOT''_CLEAN__'\n")
     sc.read_until(["__FOOT_CLEAN__"], timeout=15)
-    # foot was focused and the overlay card was absent before the keypress; afterwards the card is on top.
-    return bool(foot_running and foot_visible and overlay_visible), saved, nbytes
+    return bool(foot_running and foot_visible and overlay_visible and foot_visible_around and esc_returned_foot), saved, nbytes
 
 
 def _capture_manual_1024_in_guest(
@@ -784,8 +823,10 @@ def run_installed_boot_phase(
             features["u92_voice_overlay_ok"] = bool(
                 features.get("u92_voice_overlay_core_ok") and over_app_ok and over_app_bytes > 8000
             )
+            features["u93_floating_overlay_ok"] = bool(over_app_ok and over_app_bytes > 8000)
         else:
             features["u92_voice_overlay_ok"] = bool(features.get("u92_voice_overlay_core_ok"))
+            features["u93_floating_overlay_ok"] = bool(features.get("u93_rc_floating_ok"))
 
         manual_1024_ok = False
         manual_1024_saved = ""
@@ -935,6 +976,8 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u88_settings_scroll_ok")),
             bool(feat.get("u90_u91_overlay_ok")),
             bool(feat.get("u92_voice_overlay_ok")),
+            bool(feat.get("u93_live_wake_ok")),
+            bool(feat.get("u93_floating_overlay_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}
         print(json.dumps(report, indent=2), flush=True)

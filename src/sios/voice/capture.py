@@ -9,8 +9,11 @@ Privacy invariant:
 
 from __future__ import annotations
 
+import collections
 import io
+import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -256,9 +259,11 @@ def build_capture_command(
     device: AudioDevice,
     *,
     sample_rate: int = DEFAULT_SAMPLE_RATE,
+    which_fn: Callable[[str], str | None] | None = None,
 ) -> list[str] | None:
     """Return a raw 16-bit mono PCM capture command streaming to stdout."""
-    if device.backend == "pipewire" and shutil.which("pw-record"):
+    which = which_fn or shutil.which
+    if device.backend == "pipewire" and which("pw-record"):
         return [
             "pw-record",
             "--target",
@@ -271,16 +276,26 @@ def build_capture_command(
             "s16",
             "-",
         ]
-    if device.backend in ("pipewire", "pulseaudio") and shutil.which("parecord"):
-        return [
-            "parecord",
-            f"--device={device.id}",
-            f"--rate={sample_rate}",
-            "--channels=1",
-            "--format=s16le",
-            "--raw",
-        ]
-    if shutil.which("arecord"):
+    if device.backend in ("pipewire", "pulseaudio"):
+        if which("parec"):
+            return [
+                "parec",
+                f"--device={device.id}",
+                f"--rate={sample_rate}",
+                "--channels=1",
+                "--format=s16le",
+                "--raw",
+            ]
+        if which("parecord"):
+            return [
+                "parecord",
+                f"--device={device.id}",
+                f"--rate={sample_rate}",
+                "--channels=1",
+                "--format=s16le",
+                "--raw",
+            ]
+    if which("arecord"):
         cmd = [
             "arecord",
             "-q",
@@ -297,6 +312,60 @@ def build_capture_command(
             cmd.extend(["-D", device.id])
         return cmd
     return None
+
+
+def detect_capture_backend(
+    preferred_mic: str = "",
+    *,
+    sample_rate: int = DEFAULT_SAMPLE_RATE,
+    devices: list[AudioDevice] | None = None,
+    probe_fn: Callable[[list[str]], tuple[int, str]] | None = None,
+    which_fn: Callable[[str], str | None] | None = None,
+    sounddevice_mod: Any = None,
+) -> tuple[str, list[str] | None, MicrophoneStatus]:
+    """Select the best live audio capture backend without starting capture yet.
+
+    Order: PipeWire (pw-record) -> PulseAudio (parec / parecord) -> ALSA (arecord)
+    -> Python sounddevice (if installed) -> graceful text-only fallback.
+    """
+    st = pick_best_input_device(preferred_mic, devices=devices, probe_fn=probe_fn)
+    if st.available and st.device is not None:
+        cmd = build_capture_command(st.device, sample_rate=sample_rate, which_fn=which_fn)
+        if cmd:
+            return cmd[0], cmd, st
+
+    sd = sounddevice_mod
+    if sd is None and sounddevice_mod is not False:
+        try:
+            import sounddevice as _sd  # type: ignore[import-not-found]
+            sd = _sd
+        except Exception:
+            sd = None
+    if sd is not None:
+        try:
+            info = sd.query_devices(kind="input")
+            name = str(info.get("name", "Default Input")) if isinstance(info, dict) else "Default Input"
+            dev = AudioDevice(id="sounddevice:default", name=name, backend="sounddevice", is_default=True)
+            return (
+                "sounddevice",
+                None,
+                MicrophoneStatus(available=True, device=dev, fallback="none", reason=f"Using sounddevice: {name}"),
+            )
+        except Exception:
+            pass
+
+    if st.available and st.device is not None:
+        return (
+            "none",
+            None,
+            MicrophoneStatus(
+                available=False,
+                device=None,
+                fallback="text",
+                reason="No audio capture tool found — install pipewire, pulseaudio-utils, or alsa-utils.",
+            ),
+        )
+    return ("none", None, st)
 
 
 def wav_to_pcm16_mono_16k(wav_path: Path | str) -> bytes:
@@ -427,5 +496,247 @@ class MicrophoneStream:
             except Exception:
                 try:
                     proc.kill()
+                except Exception:
+                    pass
+
+
+class LiveWakeFrameSource:
+    """In-memory live microphone frame source for WakeOverlayListener (Upgrade 93 / ADR 0169).
+
+    Captures 16 kHz mono S16_LE 30 ms frames strictly in RAM via pw-record, parec/parecord,
+    arecord, sounddevice, or an injected command (for tests). Never writes audio to disk
+    and never sends audio over the network.
+    """
+
+    def __init__(
+        self,
+        *,
+        preferred_mic: str = "",
+        sample_rate: int = DEFAULT_SAMPLE_RATE,
+        frame_ms: int = DEFAULT_FRAME_MS,
+        command: list[str] | None = None,
+        backend_name: str = "",
+        probe_fn: Callable[[list[str]], tuple[int, str]] | None = None,
+        which_fn: Callable[[str], str | None] | None = None,
+        sounddevice_mod: Any = None,
+    ) -> None:
+        self.preferred_mic = preferred_mic
+        self.sample_rate = int(sample_rate)
+        self.frame_ms = int(frame_ms)
+        self.frame_bytes = int(self.sample_rate * (self.frame_ms / 1000.0)) * 2
+        self._custom_command = list(command) if command else None
+        self._custom_backend = backend_name
+        self._probe_fn = probe_fn
+        self._which_fn = which_fn
+        self._sounddevice_mod = sounddevice_mod
+
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._sd_stream: Any = None
+        self._sd_queue: collections.deque[bytes] = collections.deque(maxlen=64)
+        self._sd_evt = threading.Event()
+        self._pending = bytearray()
+        self._running = False
+        self.backend: str = "none"
+        self.available: bool = False
+        self.status_text: str = "Wake word off"
+        self.frames_read: int = 0
+        self.bytes_read: int = 0
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    def start(self) -> bool:
+        """Start live in-memory capture. Returns False cleanly if no mic/tool exists."""
+        with self._lock:
+            if self._running:
+                return True
+            self._pending.clear()
+            self._sd_queue.clear()
+            self._sd_evt.clear()
+
+            if self._custom_command is not None:
+                backend = self._custom_backend or os.path.basename(self._custom_command[0])
+                cmd: list[str] | None = list(self._custom_command)
+                status = MicrophoneStatus(
+                    available=True,
+                    device=AudioDevice(id="custom", name=backend, backend=backend, is_default=True),
+                    fallback="none",
+                    reason=f"Live capture via {backend}",
+                )
+            else:
+                backend, cmd, status = detect_capture_backend(
+                    self.preferred_mic,
+                    sample_rate=self.sample_rate,
+                    probe_fn=self._probe_fn,
+                    which_fn=self._which_fn,
+                    sounddevice_mod=self._sounddevice_mod,
+                )
+
+            self.backend = backend
+            if not status.available:
+                self.available = False
+                self.status_text = status.reason
+                return False
+
+            if backend == "sounddevice":
+                return self._start_sounddevice()
+
+            if not cmd:
+                self.available = False
+                self.status_text = "No audio capture tool found — type your request instead."
+                return False
+
+            try:
+                self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError as exc:
+                self._proc = None
+                self.available = False
+                self.status_text = f"Could not start microphone capture ({backend}): {exc}"
+                return False
+
+            self._running = True
+            self.available = True
+            self.status_text = f"Listening locally via {backend}"
+            return True
+
+    def _start_sounddevice(self) -> bool:
+        sd = self._sounddevice_mod
+        if sd is None:
+            try:
+                import sounddevice as _sd  # type: ignore[import-not-found]
+                sd = _sd
+            except Exception:
+                self.available = False
+                self.status_text = "sounddevice is not installed."
+                return False
+        frame_samples = self.frame_bytes // 2
+
+        def _cb(indata: Any, _frames: int, _time_info: Any, _status: Any) -> None:
+            if not self._running:
+                return
+            self._sd_queue.append(bytes(indata))
+            self._sd_evt.set()
+
+        try:
+            self._sd_stream = sd.RawInputStream(
+                samplerate=self.sample_rate,
+                channels=1,
+                dtype="int16",
+                blocksize=frame_samples,
+                callback=_cb,
+            )
+            self._running = True
+            self._sd_stream.start()
+            self.available = True
+            self.status_text = "Listening locally via sounddevice"
+            return True
+        except Exception as exc:
+            self._running = False
+            self._sd_stream = None
+            self.available = False
+            self.status_text = f"Could not open microphone via sounddevice: {exc}"
+            return False
+
+    def read_frame(self, timeout_s: float = 0.05) -> bytes | None:
+        """Read one 30 ms PCM frame in memory, waking promptly on stop()."""
+        if not self._running:
+            return None
+        if self.backend == "sounddevice":
+            if not self._sd_queue:
+                self._sd_evt.wait(timeout=max(0.005, float(timeout_s)))
+                self._sd_evt.clear()
+            if not self._running or not self._sd_queue:
+                return None
+            chunk = self._sd_queue.popleft()
+            if len(chunk) < self.frame_bytes:
+                chunk = chunk + b"\x00" * (self.frame_bytes - len(chunk))
+            self.frames_read += 1
+            self.bytes_read += len(chunk)
+            return chunk[: self.frame_bytes]
+
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return None
+        fd = proc.stdout.fileno()
+        while self._running and len(self._pending) < self.frame_bytes:
+            try:
+                ready, _, _ = select.select([fd], [], [], max(0.005, float(timeout_s)))
+            except (OSError, ValueError):
+                return None
+            if not ready:
+                return None
+            try:
+                chunk = os.read(fd, self.frame_bytes - len(self._pending))
+            except OSError:
+                return None
+            if not chunk:
+                # EOF from subprocess — reap process and close pipe cleanly
+                self._running = False
+                try:
+                    proc.wait(timeout=0.3)
+                except Exception:
+                    pass
+                if proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except Exception:
+                        pass
+                if self._pending:
+                    pad = bytes(self._pending) + b"\x00" * (self.frame_bytes - len(self._pending))
+                    self._pending.clear()
+                    self.frames_read += 1
+                    self.bytes_read += len(pad)
+                    return pad
+                return None
+            self._pending.extend(chunk)
+        if len(self._pending) >= self.frame_bytes:
+            out = bytes(self._pending[: self.frame_bytes])
+            del self._pending[: self.frame_bytes]
+            self.frames_read += 1
+            self.bytes_read += len(out)
+            return out
+        return None
+
+    def stop(self) -> None:
+        """Stop live capture immediately and release all OS handles."""
+        with self._lock:
+            self._running = False
+            self._sd_evt.set()
+            proc = self._proc
+            self._proc = None
+            sd_stream = self._sd_stream
+            self._sd_stream = None
+            self._pending.clear()
+            self._sd_queue.clear()
+
+        if sd_stream is not None:
+            try:
+                sd_stream.stop()
+                sd_stream.close()
+            except Exception:
+                pass
+
+        if proc is not None:
+            if proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=0.3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                else:
+                    proc.wait(timeout=0.2)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=0.5)
                 except Exception:
                     pass

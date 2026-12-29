@@ -3,7 +3,9 @@
 from sios.voice.capture import (
     AudioDevice,
     HotPlugMonitor,
+    LiveWakeFrameSource,
     MicrophoneStatus,
+    detect_capture_backend,
     MicrophoneStream,
     list_input_devices,
     pick_best_input_device,
@@ -81,6 +83,8 @@ __all__ = [
     "FEMALE_PRESET",
     "HotPlugMonitor",
     "ListeningState",
+    "LiveWakeFrameSource",
+    "detect_capture_backend",
     "MALE_PRESET",
     "MicrophoneStatus",
     "MicrophoneStream",

@@ -748,6 +748,7 @@ class PushToTalkRecorder:
         self.preferred_mic = preferred_mic
         self.store_audio_opt_in = bool(store_audio_opt_in)
         self._proc: subprocess.Popen[bytes] | None = None
+        self._lock = threading.Lock()
         self._buf = bytearray()
         self._reader_thread: threading.Thread | None = None
         self._wav_path: Path | None = None
@@ -781,7 +782,8 @@ class PushToTalkRecorder:
                 chunk = proc.stdout.read(960)
                 if not chunk:
                     break
-                self._buf.extend(chunk)
+                with self._lock:
+                    self._buf.extend(chunk)
 
         self._reader_thread = threading.Thread(target=_drain, daemon=True, name="sios-ptt-read")
         self._reader_thread.start()
@@ -803,9 +805,19 @@ class PushToTalkRecorder:
         if self._reader_thread is not None:
             self._reader_thread.join(timeout=1.0)
             self._reader_thread = None
-        pcm = bytes(self._buf)
-        self._buf.clear()
+        with self._lock:
+            pcm = bytes(self._buf)
+            self._buf.clear()
         return pcm
+
+    def snapshot_pcm(self, max_bytes: int | None = None) -> bytes:
+        """Thread-safely copy current in-memory PCM bytes for streaming partial transcripts."""
+        with self._lock:
+            if not self._buf:
+                return b""
+            if max_bytes is not None and max_bytes > 0 and len(self._buf) > max_bytes:
+                return bytes(self._buf[-max_bytes:])
+            return bytes(self._buf)
 
     def stop(self) -> Path | None:
         """Backward-compatible stop(); only writes WAV if store_audio_opt_in=True."""

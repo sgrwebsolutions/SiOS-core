@@ -8,6 +8,7 @@ inline replies, natural Yes/No confirmation buttons, and Undo.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import time
 from dataclasses import dataclass
@@ -17,6 +18,13 @@ from typing import Any, Callable
 COMMAND_OVERLAY_CSS = """
 .sios-cmd-backdrop {
     background: rgba(15, 23, 42, 0.20);
+}
+window.sios-floating-overlay-win {
+    background: transparent;
+    background-color: transparent;
+}
+.sios-floating-backdrop {
+    background: rgba(15, 23, 42, 0.12);
 }
 .sios-cmd-card {
     background: rgba(255, 255, 255, 0.92);
@@ -166,17 +174,52 @@ def read_summon_signal(path: Path | None = None) -> tuple[float, bool]:
         return 0.0, False
 
 
+def try_preload_gtk4_layer_shell() -> bool:
+    """Preload libgtk4-layer-shell.so.0 with RTLD_GLOBAL before GTK imports Wayland."""
+    for lib_name in ("libgtk4-layer-shell.so.0", "/usr/lib/x86_64-linux-gnu/libgtk4-layer-shell.so.0"):
+        try:
+            ctypes.CDLL(lib_name, mode=ctypes.RTLD_GLOBAL)
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def detect_layer_shell() -> Any | None:
+    """Return the Gtk4LayerShell GI module if installed and supported on this Wayland compositor."""
+    try:
+        import gi
+
+        gi.require_version("Gtk4LayerShell", "1.0")
+        from gi.repository import Gtk4LayerShell
+
+        if hasattr(Gtk4LayerShell, "is_supported") and not Gtk4LayerShell.is_supported():
+            return None
+        return Gtk4LayerShell
+    except Exception:
+        return None
+
+
 def build_labwc_rc_xml() -> str:
-    """Return a clean minimal labwc rc.xml binding Super+Space to summon and raise SiOS over any app."""
+    """Return a clean minimal labwc rc.xml binding Super+Space to summon the floating Ask SiOS card.
+
+    Targets only the compact floating 'Ask SiOS' window (never raising the fullscreen Breath shell
+    over other apps) and marks it undecorated + always-on-top when layer-shell is unavailable.
+    """
     return (
         '<?xml version="1.0"?>\n'
         '<labwc_config>\n'
+        '  <windowRules>\n'
+        '    <windowRule identifier="org.sios.BreathShell" title="Ask SiOS" serverDecoration="no">\n'
+        '      <action name="ToggleAlwaysOnTop" />\n'
+        '    </windowRule>\n'
+        '  </windowRules>\n'
         '  <keyboard>\n'
         '    <default />\n'
         '    <keybind key="W-space">\n'
         '      <action name="Execute" command="sios ui --summon" />\n'
         '      <action name="ForEach">\n'
-        '        <query identifier="org.sios.BreathShell" />\n'
+        '        <query identifier="org.sios.BreathShell" title="Ask SiOS" />\n'
         '        <then>\n'
         '          <action name="Focus" />\n'
         '          <action name="Raise" />\n'
@@ -186,7 +229,7 @@ def build_labwc_rc_xml() -> str:
         '    <keybind key="W-S-space">\n'
         '      <action name="Execute" command="sios ui --summon --voice" />\n'
         '      <action name="ForEach">\n'
-        '        <query identifier="org.sios.BreathShell" />\n'
+        '        <query identifier="org.sios.BreathShell" title="Ask SiOS" />\n'
         '        <then>\n'
         '          <action name="Focus" />\n'
         '          <action name="Raise" />\n'
@@ -230,6 +273,8 @@ def build_command_overlay(
     on_close: Callable[[], None],
     on_confirm: Callable[[bool], None],
     on_undo: Callable[[], None],
+    on_mic_press: Callable[[], None] | None = None,
+    on_mic_release: Callable[[], None] | None = None,
 ) -> CommandOverlayHandles:
     """Construct the frosted-glass command overlay widget tree."""
     backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -314,9 +359,20 @@ def build_command_overlay(
 
     mic_btn = Gtk.Button(label="Mic")
     mic_btn.add_css_class("sios-pill-btn")
-    mic_btn.set_tooltip_text("Push to talk")
-    mic_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Push to talk microphone"])
-    mic_btn.connect("clicked", lambda _b: on_mic())
+    mic_btn.set_tooltip_text("Hold to talk (or tap to toggle)")
+    mic_btn.update_property([Gtk.AccessibleProperty.LABEL], ["Hold to talk microphone"])
+    if on_mic_press is not None and on_mic_release is not None:
+        mic_click = Gtk.GestureClick()
+        mic_click.set_button(1)
+        try:
+            mic_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        except Exception:
+            pass
+        mic_click.connect("pressed", lambda _g, _n, _x, _y: on_mic_press())
+        mic_click.connect("released", lambda _g, _n, _x, _y: on_mic_release())
+        mic_btn.add_controller(mic_click)
+    else:
+        mic_btn.connect("clicked", lambda _b: on_mic())
     input_row.append(mic_btn)
 
     ask_btn = Gtk.Button(label="Ask")
@@ -398,3 +454,122 @@ def build_command_overlay(
         voice_status_lbl=voice_status_lbl,
         live_transcript_lbl=live_transcript_lbl,
     )
+
+
+@dataclass
+class FloatingOverlayHandles:
+    """Dedicated compact floating Ask SiOS window (layer-shell OVERLAY or undecorated always-on-top)."""
+
+    window: Any
+    handles: CommandOverlayHandles
+    backend: str  # "gtk4-layer-shell" | "floating-window"
+    layer_shell: Any = None
+
+    def show(self) -> None:
+        self.handles.backdrop.set_visible(True)
+        if self.layer_shell is not None:
+            try:
+                self.layer_shell.set_keyboard_mode(self.window, self.layer_shell.KeyboardMode.EXCLUSIVE)
+            except Exception:
+                pass
+        self.window.set_visible(True)
+        try:
+            self.window.present()
+        except Exception:
+            pass
+
+    def hide(self) -> None:
+        if self.layer_shell is not None:
+            try:
+                self.layer_shell.set_keyboard_mode(self.window, self.layer_shell.KeyboardMode.NONE)
+            except Exception:
+                pass
+        self.handles.backdrop.set_visible(False)
+        self.window.set_visible(False)
+
+    def is_visible(self) -> bool:
+        try:
+            return bool(self.window.get_visible())
+        except Exception:
+            return False
+
+
+def build_floating_command_overlay(
+    Gtk: Any,
+    *,
+    app: Any,
+    orb_widget: Any,
+    on_submit: Callable[[str], None],
+    on_mic: Callable[[], None],
+    on_close: Callable[[], None],
+    on_confirm: Callable[[bool], None],
+    on_undo: Callable[[], None],
+    on_mic_press: Callable[[], None] | None = None,
+    on_mic_release: Callable[[], None] | None = None,
+    on_key_pressed: Callable[..., bool] | None = None,
+    on_key_released: Callable[..., None] | None = None,
+    layer_shell: Any | None = None,
+) -> FloatingOverlayHandles:
+    """Build a compact floating Ask SiOS window that leaves the app underneath visible."""
+    win = Gtk.Window(application=app, title="Ask SiOS")
+    win.add_css_class("sios-floating-overlay-win")
+    win.set_decorated(False)
+    try:
+        win.set_hide_on_close(True)
+    except Exception:
+        pass
+
+    handles = build_command_overlay(
+        Gtk,
+        orb_widget=orb_widget,
+        on_submit=on_submit,
+        on_mic=on_mic,
+        on_close=on_close,
+        on_confirm=on_confirm,
+        on_undo=on_undo,
+        on_mic_press=on_mic_press,
+        on_mic_release=on_mic_release,
+    )
+    handles.backdrop.remove_css_class("sios-cmd-backdrop")
+    handles.backdrop.add_css_class("sios-floating-backdrop")
+
+    ls = layer_shell if layer_shell is not None else detect_layer_shell()
+    backend = "floating-window"
+    if ls is not None:
+        try:
+            ls.init_for_window(win)
+            ls.set_layer(win, ls.Layer.OVERLAY)
+            ls.set_namespace(win, "sios-ask-overlay")
+            for edge in (ls.Edge.TOP, ls.Edge.BOTTOM, ls.Edge.LEFT, ls.Edge.RIGHT):
+                ls.set_anchor(win, edge, True)
+            ls.set_keyboard_mode(win, ls.KeyboardMode.NONE)
+            backend = "gtk4-layer-shell"
+        except Exception:
+            ls = None
+            backend = "floating-window"
+
+    if backend == "floating-window":
+        try:
+            win.set_resizable(False)
+            win.set_default_size(580, -1)
+            handles.card.set_margin_top(0)
+        except Exception:
+            pass
+
+    win.set_child(handles.backdrop)
+
+    if on_key_pressed is not None or on_key_released is not None:
+        key_ctrl = Gtk.EventControllerKey()
+        if on_key_pressed is not None:
+            key_ctrl.connect("key-pressed", on_key_pressed)
+        if on_key_released is not None:
+            key_ctrl.connect("key-released", on_key_released)
+        win.add_controller(key_ctrl)
+
+    try:
+        win.connect("close-request", lambda _w: (on_close(), True)[1])
+    except Exception:
+        pass
+
+    win.set_visible(False)
+    return FloatingOverlayHandles(window=win, handles=handles, backend=backend, layer_shell=ls)
