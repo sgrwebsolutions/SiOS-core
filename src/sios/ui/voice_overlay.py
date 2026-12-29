@@ -748,12 +748,24 @@ class VoiceOverlayController:
         self.state.indicator_text = "Thinking…"
         self._emit()
 
-        if self._route_fn is not None:
-            routed = self._route_fn(cleaned, context)
-        else:
-            from sios.ui.native_chat import handle_native_chat
+        still_timer = threading.Timer(
+            1.2,
+            lambda: (
+                setattr(self.state, "indicator_text", "Still thinking…"),
+                self._emit(),
+            ) if self.state.thinking else None,
+        )
+        still_timer.daemon = True
+        still_timer.start()
+        try:
+            if self._route_fn is not None:
+                routed = self._route_fn(cleaned, context)
+            else:
+                from sios.ui.native_chat import handle_native_chat
 
-            routed = handle_native_chat(cleaned, input_style="voice", context=context)
+                routed = handle_native_chat(cleaned, input_style="voice", context=context)
+        finally:
+            still_timer.cancel()
 
         reply = str(routed.get("reply") or "")
         self.state.last_reply = reply

@@ -132,6 +132,9 @@ def run_bench(
     llm_latencies_ms: list[float] = []
     valid_count = 0
     acc_count = 0
+    escalation_count = 0
+    clarify_count = 0
+    timeout_count = 0
     details: list[dict[str, Any]] = []
 
     with tempfile.TemporaryDirectory(prefix="sios-u94-bench-") as tmp:
@@ -158,8 +161,15 @@ def run_bench(
             )
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             latencies_ms.append(elapsed_ms)
-            if res.intent in {"local_ai_plan", "local_ai_plan_fallback"} and (res.data or {}).get("rejection_reason") != "unsafe_request":
+            rdata = res.data or {}
+            if res.intent in {"local_ai_plan", "local_ai_plan_fallback", "local_ai_plan_clarify"} and rdata.get("rejection_reason") != "unsafe_request":
                 llm_latencies_ms.append(elapsed_ms)
+            if rdata.get("escalated"):
+                escalation_count += 1
+            if res.intent == "local_ai_plan_clarify" or rdata.get("needs_clarification"):
+                clarify_count += 1
+            if rdata.get("timed_out") or rdata.get("rejection_reason") == "timeout":
+                timeout_count += 1
             valid, acc = _score_case(case, res)
             valid_count += int(valid)
             acc_count += int(acc)
@@ -173,6 +183,9 @@ def run_bench(
                     "valid": valid,
                     "accurate": acc,
                     "latency_ms": elapsed_ms,
+                    "escalated": bool(rdata.get("escalated")),
+                    "clarified": bool(res.intent == "local_ai_plan_clarify" or rdata.get("needs_clarification")),
+                    "timed_out": bool(rdata.get("timed_out") or rdata.get("rejection_reason") == "timeout"),
                 }
             )
 
@@ -186,13 +199,22 @@ def run_bench(
         "intent_accurate": acc_count,
         "intent_accuracy_pct": round(100.0 * acc_count / total, 1),
         "bench_file": target_path.name,
+        "latency_p50_ms": round(statistics.median(latencies_ms), 2) if latencies_ms else 0.0,
         "latency_median_ms": round(statistics.median(latencies_ms), 2) if latencies_ms else 0.0,
         "latency_p90_ms": _percentile(latencies_ms, 90.0),
+        "latency_max_ms": round(max(latencies_ms), 2) if latencies_ms else 0.0,
         "latency_mean_ms": round(statistics.mean(latencies_ms), 2) if latencies_ms else 0.0,
         "llm_calls": len(llm_latencies_ms),
+        "llm_latency_p50_ms": round(statistics.median(llm_latencies_ms), 2) if llm_latencies_ms else 0.0,
         "llm_latency_median_ms": round(statistics.median(llm_latencies_ms), 2) if llm_latencies_ms else 0.0,
         "llm_latency_p90_ms": _percentile(llm_latencies_ms, 90.0),
+        "llm_latency_max_ms": round(max(llm_latencies_ms), 2) if llm_latencies_ms else 0.0,
         "llm_latency_mean_ms": round(statistics.mean(llm_latencies_ms), 2) if llm_latencies_ms else 0.0,
+        "escalation_count": escalation_count,
+        "escalation_rate_pct": round(100.0 * escalation_count / len(llm_latencies_ms), 1) if llm_latencies_ms else 0.0,
+        "clarify_count": clarify_count,
+        "clarify_rate_pct": round(100.0 * clarify_count / total, 1) if total else 0.0,
+        "timeout_count": timeout_count,
         "details": details,
     }
     return summary

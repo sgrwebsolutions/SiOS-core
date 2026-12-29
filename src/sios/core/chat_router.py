@@ -4830,6 +4830,21 @@ def route_chat_message(
                 },
             )
             return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
+        from sios.core.multilingual_fastpath import is_multistep_request
+
+        planner_enabled = bool(enable_ai_planner or ai_backend_factory is not None or llm_planner_fn is not None)
+        if planner_enabled and is_multistep_request(raw):
+            multi_res = _route_local_ai_planner(
+                raw,
+                base=base,
+                home_dir=home_dir,
+                context=context,
+                ai_backend_factory=ai_backend_factory,
+                llm_planner_fn=llm_planner_fn,
+                on_progress=on_progress,
+            )
+            if multi_res is not None:
+                return _record_chat_continuity_safe(raw, multi_res, base, force_record=record_continuity, input_style=style)
         phone = _route_phone(raw, low, base, lan_url)
         if phone is not None:
             return _record_chat_continuity_safe(raw, phone, base, force_record=record_continuity, input_style=style)
@@ -4868,60 +4883,18 @@ def route_chat_message(
         sem = _route_semantic_fallback(raw, base)
         if sem is not None:
             return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity, input_style=style)
-        if enable_ai_planner or ai_backend_factory is not None or llm_planner_fn is not None:
-            from sios.core.local_planner import propose_local_ai_plan
-            from sios.core.pending_confirm import set_pending_proposal
-            from sios.core.task_chain import format_chain_plan_reply
-
-            plan_res = propose_local_ai_plan(
+        if planner_enabled:
+            ai_res = _route_local_ai_planner(
                 raw,
-                base_dir=base,
+                base=base,
                 home_dir=home_dir,
                 context=context,
                 ai_backend_factory=ai_backend_factory,
-                llm_fn=llm_planner_fn,
+                llm_planner_fn=llm_planner_fn,
+                on_progress=on_progress,
             )
-            if plan_res.valid and plan_res.plan is not None:
-                set_pending_proposal(
-                    base,
-                    action="task_chain_execute",
-                    target_id=plan_res.plan.chain_id,
-                    summary=f"run all {len(plan_res.plan.steps)} steps in this plan",
-                    meta={
-                        "plan": plan_res.plan.to_dict(),
-                        "home_dir": str(home_dir) if home_dir is not None else "",
-                    },
-                )
-                res = _result(
-                    format_chain_plan_reply(plan_res.plan),
-                    "local_ai_plan",
-                    "files",
-                    {
-                        "read_only": True,
-                        "mutated": False,
-                        "pending_proposal": True,
-                        "plan": plan_res.plan.to_dict(),
-                        "backend": plan_res.backend_name,
-                        "model": plan_res.model_name,
-                        "latency_ms": plan_res.latency_ms,
-                    },
-                )
-                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
-            if plan_res.rejection_reason not in {"no_local_backend", "disabled", "skipped_in_pytest"}:
-                res = _result(
-                    plan_res.fallback_reply,
-                    "local_ai_plan_fallback",
-                    "",
-                    {
-                        "read_only": True,
-                        "mutated": False,
-                        "rejection_reason": plan_res.rejection_reason,
-                        "backend": plan_res.backend_name,
-                        "model": plan_res.model_name,
-                        "latency_ms": plan_res.latency_ms,
-                    },
-                )
-                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
+            if ai_res is not None:
+                return _record_chat_continuity_safe(raw, ai_res, base, force_record=record_continuity, input_style=style)
     except _ROUTER_ERRORS as exc:
         from sios.core.human_errors import record_friendly_error
 
@@ -4991,3 +4964,98 @@ def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
     }
     tab = tab_map.get(cap_id, "health")
     return _result(str(step.get("summary") or res.get("combined_reply") or ""), cap_id, tab, step.get("data") or {})
+
+
+def _route_local_ai_planner(
+    raw: str,
+    *,
+    base: Path,
+    home_dir: Path | str | None = None,
+    context: Any = None,
+    ai_backend_factory: Any = None,
+    llm_planner_fn: Any = None,
+    on_progress: Any = None,
+) -> ChatRouteResult | None:
+    """Invoke the bounded local-AI planner and return plan, clarify, or fallback result."""
+    from sios.core.local_planner import propose_local_ai_plan
+    from sios.core.pending_confirm import set_pending_proposal
+    from sios.core.task_chain import format_chain_plan_reply
+
+    slow_cb = None
+    if callable(on_progress):
+        slow_cb = lambda msg: on_progress({"stage": "planner", "message": msg})
+
+    plan_res = propose_local_ai_plan(
+        raw,
+        base_dir=base,
+        home_dir=home_dir,
+        context=context,
+        ai_backend_factory=ai_backend_factory,
+        llm_fn=llm_planner_fn,
+        on_slow=slow_cb,
+    )
+    if plan_res.valid and plan_res.plan is not None:
+        set_pending_proposal(
+            base,
+            action="task_chain_execute",
+            target_id=plan_res.plan.chain_id,
+            summary=f"run all {len(plan_res.plan.steps)} steps in this plan",
+            meta={
+                "plan": plan_res.plan.to_dict(),
+                "home_dir": str(home_dir) if home_dir is not None else "",
+            },
+        )
+        return _result(
+            format_chain_plan_reply(plan_res.plan),
+            "local_ai_plan",
+            "files",
+            {
+                "read_only": True,
+                "mutated": False,
+                "pending_proposal": True,
+                "plan": plan_res.plan.to_dict(),
+                "backend": plan_res.backend_name,
+                "model": plan_res.model_name,
+                "latency_ms": plan_res.latency_ms,
+                "confidence": plan_res.confidence,
+                "escalated": plan_res.escalated,
+                "repaired": plan_res.repaired,
+                "budget_s": plan_res.budget_s,
+            },
+        )
+    if plan_res.needs_clarification:
+        return _result(
+            plan_res.clarify_reply,
+            "local_ai_plan_clarify",
+            "",
+            {
+                "read_only": True,
+                "mutated": False,
+                "needs_clarification": True,
+                "confidence": plan_res.confidence,
+                "confidence_reasons": list(plan_res.confidence_reasons),
+                "escalated": plan_res.escalated,
+                "backend": plan_res.backend_name,
+                "model": plan_res.model_name,
+                "latency_ms": plan_res.latency_ms,
+                "budget_s": plan_res.budget_s,
+            },
+        )
+    if plan_res.rejection_reason not in {"no_local_backend", "disabled"}:
+        return _result(
+            plan_res.fallback_reply,
+            "local_ai_plan_fallback",
+            "",
+            {
+                "read_only": True,
+                "mutated": False,
+                "rejection_reason": plan_res.rejection_reason,
+                "timed_out": plan_res.timed_out,
+                "escalated": plan_res.escalated,
+                "backend": plan_res.backend_name,
+                "model": plan_res.model_name,
+                "latency_ms": plan_res.latency_ms,
+                "budget_s": plan_res.budget_s,
+            },
+        )
+    return None

@@ -305,7 +305,11 @@ class TestHTTPInterfaceAndLiveSetup(unittest.TestCase):
                 self.assertTrue(dpl["dry_run"])
 
                 # Installed system refuses /api/setup/install/run with 403
-                with mock.patch.dict(os.environ, {"SIOS_TEST_LIVE_ISO": "0"}):
+                from sios.ui import live_setup_api as _lsa
+                with (
+                    mock.patch.object(_lsa, "LIVE_ISO_MARKER", Path(td) / "no-live-marker"),
+                    mock.patch.object(_lsa, "LIVE_MEDIUM_DIR", Path(td) / "no-live-medium"),
+                ):
                     st_ref, dref = _request(
                         host, port, "POST", "/api/setup/install/run",
                         {"choice": "replace", "target_disk": "/dev/vda", "confirmed": True},

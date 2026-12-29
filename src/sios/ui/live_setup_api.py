@@ -54,9 +54,6 @@ def is_live_iso(
     live_medium_path: Path | None = None,
 ) -> bool:
     """Return True only when running inside the live SiOS ISO environment."""
-    env_override = os.environ.get("SIOS_TEST_LIVE_ISO")
-    if env_override is not None:
-        return env_override.strip() == "1"
     marker = marker_path or LIVE_ISO_MARKER
     medium = live_medium_path or LIVE_MEDIUM_DIR
     return marker.is_file() or medium.is_dir()

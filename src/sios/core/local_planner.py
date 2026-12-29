@@ -45,10 +45,27 @@ from sios.core.task_chain import (
     _run_with_timeout,
 )
 from sios.core.task_planner import PlanStep, _sanitize_project_name
-from sios.core.multilingual_fastpath import _canonical_folder, has_unsafe_or_secret_tokens
+from sios.core.multilingual_fastpath import _canonical_folder, has_unsafe_or_secret_tokens, is_multistep_request
 from sios.security.guard import is_secret_path
 
-DEFAULT_LOCAL_PLANNER_TIMEOUT_S = 25.0
+DEFAULT_LOCAL_PLANNER_TIMEOUT_S = 6.0
+PLANNER_TIER_BUDGETS_S: dict[str, float] = {
+    "nano": 4.0,
+    "lite": 4.0,
+    "standard": 6.0,
+    "performance": 7.0,
+}
+PLANNER_TIER_MAX_TOKENS: dict[str, int] = {
+    "nano": 140,
+    "lite": 150,
+    "standard": 220,
+    "performance": 220,
+}
+MIN_REPAIR_BUDGET_S = 1.2
+MIN_ESCALATION_BUDGET_S = 1.8
+STILL_THINKING_DELAY_S = 1.2
+LOW_CONFIDENCE_THRESHOLD = 0.65
+ESCALATION_MIN_RAM_MB = 6144
 
 _UNSAFE_CLAUSE_RE = re.compile(
     r"(?:\bsudo\b|\beval\b|\bexec\b|&&|\|\||;|\x60|\$\(|/etc/shadow|/etc/passwd|\.\./)",
@@ -101,7 +118,6 @@ _NON_REPAIRABLE_REASONS = frozenset({
     "timeout",
     "no_local_backend",
     "disabled",
-    "skipped_in_pytest",
 })
 
 # Ollama structured-output JSON Schema so plans are always parseable JSON.
@@ -255,10 +271,38 @@ def schedule_planner_idle_unload(
         _IDLE_UNLOAD_TIMER = timer
 
 
+_HW_TIER_CACHE: tuple[str, int] | None = None
+
+
+def planner_budget_for_tier(
+    tier: str | None = None,
+    ram_mb: int | None = None,
+) -> tuple[float, int, str, int]:
+    """Return (budget_s, max_tokens, resolved_tier, resolved_ram_mb) for the current hardware."""
+    global _HW_TIER_CACHE
+    resolved_tier = (tier or "").strip().lower()
+    resolved_ram = int(ram_mb) if ram_mb is not None else -1
+    if not resolved_tier or resolved_ram < 0:
+        if _HW_TIER_CACHE is None:
+            try:
+                from sios.hardware import adapt, detect_hardware
+
+                prof = detect_hardware()
+                cfg = adapt(prof)
+                _HW_TIER_CACHE = (str(cfg.tier or "standard").lower(), int(getattr(prof, "ram_mb", 8192) or 8192))
+            except Exception:
+                _HW_TIER_CACHE = ("standard", 8192)
+        if not resolved_tier:
+            resolved_tier = _HW_TIER_CACHE[0]
+        if resolved_ram < 0:
+            resolved_ram = _HW_TIER_CACHE[1]
+    budget = PLANNER_TIER_BUDGETS_S.get(resolved_tier, DEFAULT_LOCAL_PLANNER_TIMEOUT_S)
+    max_tok = PLANNER_TIER_MAX_TOKENS.get(resolved_tier, DEFAULT_PLANNER_NUM_PREDICT)
+    return budget, max_tok, resolved_tier, resolved_ram
+
+
 @dataclass
 class LocalPlanResult:
-    """Outcome of a free-form local-AI planning attempt."""
-
     plan: TaskChainPlan | None
     valid: bool
     rejection_reason: str = ""
@@ -268,18 +312,212 @@ class LocalPlanResult:
     fallback_reply: str = ""
     cache_hit: bool = False
     repaired: bool = False
+    confidence: float = 0.0
+    confidence_reasons: tuple[str, ...] = ()
+    escalated: bool = False
+    needs_clarification: bool = False
+    clarify_reply: str = ""
+    budget_s: float = 0.0
+    timed_out: bool = False
 
 
 def format_planner_fallback_reply() -> str:
-    """Plain-English fallback when no valid local plan can be built."""
+    """Plain-English fallback with concrete options when no valid local plan can be built."""
     return (
-        "I couldn't turn that into a safe step-by-step plan. Here's what I can do: "
-        "create or organize folders, move or rename files, set reminders and timers, "
-        "open apps or files, adjust settings like Wi-Fi, volume, or dark mode, "
-        "check your PC's health and storage, or undo my last action. "
-        "Try asking in one or two short steps."
+        "I couldn't turn that into a safe step-by-step plan in time, so nothing was changed. Here's what I can do — "
+        "Here are 3 things you can try:\n"
+        "1. Ask for one short step (for example, 'create folder Notes in Documents' or 'turn on dark mode').\n"
+        "2. Check your PC with 'check disk space' or 'find duplicate files'.\n"
+        "3. Open the Control Center to pick the action directly."
     )
 
+
+def format_planner_timeout_fallback_reply(raw_request: str = "") -> str:
+    """Graceful plain-English fallback with 3 concrete options when the latency budget runs out."""
+    _ = raw_request
+    return (
+        "That took too long to plan safely on this PC, so I stopped before changing anything. "
+        "Pick one of these options:\n"
+        "1. Break it into one short step at a time (for example, 'create folder Work in Documents').\n"
+        "2. Run a quick setting or check (for example, 'mute audio', 'dark mode', or 'check disk space').\n"
+        "3. Open the Control Center to do it manually."
+    )
+
+
+def format_planner_clarify_reply(
+    raw_request: str,
+    plan: TaskChainPlan | None = None,
+    reasons: list[str] | None = None,
+) -> str:
+    """Ask ONE short clarifying question with 2-3 concrete options instead of guessing."""
+    reason_set = set(reasons or ())
+    if "multistep_collapsed_to_single" in reason_set:
+        return (
+            "I spotted more than one step in your request, so I want to be sure before doing anything. "
+            "Which one do you want?\n"
+            "1. Organize files or folders first, then set a reminder or open an app.\n"
+            "2. Change a PC setting (volume, theme, Wi-Fi, focus mode) first.\n"
+            "3. Tell me just the first step to start with."
+        )
+    if "unrequested_delete_step" in reason_set:
+        return (
+            "Before I touch any files, did you actually want to delete something? "
+            "Reply with:\n"
+            "1. Keep my files — just organize or move them.\n"
+            "2. Check free disk space or find duplicates instead.\n"
+            "3. Yes, delete a specific file or folder (name it clearly)."
+        )
+    if plan is not None and plan.steps:
+        preview = "; ".join(s.title for s in plan.steps[:2])
+        return (
+            f"I'm not fully sure I understood '{raw_request[:60]}'. Which did you mean?\n"
+            f"1. Run this: {preview}.\n"
+            "2. Adjust a PC setting or check system status.\n"
+            "3. Rephrase in one or two short steps."
+        )
+    return (
+        "I'm not completely sure what you want me to do, so I haven't changed anything. "
+        "Which fits best?\n"
+        "1. Organize files or folders in Documents, Downloads, or Desktop.\n"
+        "2. Change a quick setting (audio, theme, Wi-Fi, brightness, focus mode).\n"
+        "3. Set a reminder or open a specific app."
+    )
+
+
+_ROUTER_CLAUSE_CUE_RE = re.compile(
+    r"(?:\b(?:mute|unmute|volume|sound|audio|dark|light|theme|mode|bright|dim|lock"
+    r"|wifi|wi-fi|bluetooth|focus|disturb|disk|space|storage|duplicate|health|status"
+    r"|privacy|battery|power|update|backup|rewind|undo|quiet|silent|sleep)\b"
+    r"|\b(?:son|volume|sombre|clair|luminosit[ée]|verrouill|concentration|disque|doublon)\b"
+    r"|(?:звук|громкост|темн|тёмн|светл|яркость|экран|вай|блютуз|диск|дубликат|фокус|тихо))",
+    re.IGNORECASE,
+)
+
+_DELETE_INTENT_RE = re.compile(
+    r"(?:\b(?:delete|remove|trash|erase|wipe|purge|rm)\b"
+    r"|\b(?:supprime[rz]?|efface[rz]?|corbeille)\b"
+    r"|(?:удали|сотри|корзин|убери\s+файл))",
+    re.IGNORECASE,
+)
+
+_REMINDER_INTENT_RE = re.compile(
+    r"(?:\b(?:remind|reminder|timer|alarm|alert|ping\s+me|notify|nudge|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)|in\s+\d+\s*(?:min|mins|minute|minutes|hour|hours|hr|hrs|h|m))\b"
+    r"|\b(?:rappelle|rappel|minuteur|alarme)\b"
+    r"|(?:напомни|напоминан|таймер|будильник))",
+    re.IGNORECASE,
+)
+
+_VAGUE_TARGETS = frozenset({"it", "that", "this", "app", "file", "folder", "something", "thing", "stuff"})
+
+
+def score_plan_confidence(
+    raw_request: str,
+    plan: TaskChainPlan,
+    *,
+    repaired: bool = False,
+    is_multistep: bool = False,
+) -> tuple[float, list[str]]:
+    """Cheap structural confidence signal (< 0.1 ms, zero extra LLM calls)."""
+    score = 1.0
+    reasons: list[str] = []
+    raw_clean = (raw_request or "").strip()
+
+    if repaired:
+        score -= 0.20
+        reasons.append("repaired_once")
+
+    if is_multistep and len(plan.steps) < 2:
+        score -= 0.45
+        reasons.append("multistep_collapsed_to_single")
+
+    seen_pairs: set[tuple[str, str]] = set()
+    for step in plan.steps:
+        pair = (step.action, (step.target or "").strip().lower())
+        if pair in seen_pairs:
+            score -= 0.30
+            reasons.append("duplicate_steps")
+        seen_pairs.add(pair)
+
+        if step.action == "chain_router_step":
+            clause = str((step.params or {}).get("raw") or step.target or "").strip()
+            if len(clause) > 65 or (is_multistep and clause.lower() == raw_clean.lower()):
+                score -= 0.35
+                reasons.append("router_step_echoes_raw")
+            elif not _ROUTER_CLAUSE_CUE_RE.search(clause):
+                score -= 0.30
+                reasons.append("router_step_unrecognized_clause")
+
+        elif step.action == "chain_delete_target":
+            if not _DELETE_INTENT_RE.search(raw_clean):
+                score -= 0.50
+                reasons.append("unrequested_delete_step")
+
+        elif step.action == "chain_reminder":
+            if not _REMINDER_INTENT_RE.search(raw_clean):
+                score -= 0.40
+                reasons.append("unrequested_reminder_step")
+
+        elif step.action == "chain_open_target":
+            tgt = str((step.params or {}).get("target") or step.target or "").strip().lower()
+            if tgt in _VAGUE_TARGETS:
+                score -= 0.40
+                reasons.append("vague_open_target")
+
+        elif step.action == "chain_move_files":
+            src = str((step.params or {}).get("src") or "").strip()
+            dst = str((step.params or {}).get("dst") or "").strip()
+            if src and dst and src == dst:
+                score -= 0.35
+                reasons.append("move_same_src_dst")
+
+    return round(max(0.0, min(1.0, score)), 2), reasons
+
+
+def _is_small_planner_model(model_name: str) -> bool:
+    low = (model_name or "").strip().lower()
+    if not low:
+        return False
+    return bool(re.search(r"(?:^|[:_-])(?:0\.5b|1b|1\.5b|1\.7b|2b|tiny)(?:$|[:_-])", low))
+
+
+def can_escalate_planner_model(
+    current_model: str,
+    *,
+    tier: str,
+    ram_mb: int,
+    remaining_budget_s: float,
+    installed_models: list[str] | None = None,
+    has_escalation_fn: bool = False,
+) -> tuple[bool, str]:
+    """Return (allowed, target_model) for 1.5b -> 3b escalation when tier, RAM and budget permit."""
+    if tier == "nano" or ram_mb < ESCALATION_MIN_RAM_MB:
+        return False, ""
+    if remaining_budget_s < MIN_ESCALATION_BUDGET_S:
+        return False, ""
+    if has_escalation_fn:
+        if not current_model or current_model == "stub" or _is_small_planner_model(current_model):
+            return True, "escalation_stub"
+        return False, ""
+    if not _is_small_planner_model(current_model):
+        return False, ""
+    models = list(installed_models or [])
+    if not models:
+        try:
+            from sios.llm import ollama_models
+
+            models = ollama_models() or []
+        except Exception:
+            models = []
+    cur_low = current_model.strip().lower()
+    candidates = [m for m in models if "3b" in m.lower() and m.strip().lower() != cur_low]
+    if not candidates:
+        return False, ""
+    # Prefer qwen2.5:3b if present, otherwise first 3b model.
+    for pref in ("qwen2.5:3b", "qwen", "llama"):
+        for c in candidates:
+            if pref in c.lower():
+                return True, c
+    return True, candidates[0]
 
 def _extract_json_object(raw_text: str) -> Any:
     text = (raw_text or "").strip()
@@ -540,8 +778,9 @@ def _invoke_backend_planner(
     *,
     keep_alive: str = DEFAULT_PLANNER_KEEP_ALIVE,
     max_tokens: int = DEFAULT_PLANNER_NUM_PREDICT,
+    timeout: float | None = None,
 ) -> str:
-    """Call backend.complete with structured JSON schema, capped tokens, and keep_alive when supported."""
+    """Call backend.complete with structured JSON schema, capped tokens, timeout & keep_alive."""
     try:
         resp = backend.complete(
             messages,
@@ -551,10 +790,150 @@ def _invoke_backend_planner(
             max_tokens=max_tokens,
             keep_alive=keep_alive,
             temperature=0.0,
+            timeout=timeout,
         )
     except TypeError:
-        resp = backend.complete(messages, [])
+        try:
+            resp = backend.complete(
+                messages,
+                [],
+                json_mode=True,
+                json_schema=PLANNER_OUTPUT_JSON_SCHEMA,
+                max_tokens=max_tokens,
+                keep_alive=keep_alive,
+                temperature=0.0,
+            )
+        except TypeError:
+            resp = backend.complete(messages, [])
     return str(getattr(resp, "text", "") or "")
+
+
+def _start_still_thinking_timer(
+    on_slow: Callable[[str], None] | None,
+    delay_s: float,
+) -> threading.Timer | None:
+    if on_slow is None or delay_s <= 0:
+        return None
+
+    def _fire() -> None:
+        try:
+            on_slow("Still thinking…")
+        except Exception:
+            pass
+
+    t = threading.Timer(delay_s, _fire)
+    t.daemon = True
+    t.start()
+    return t
+
+
+def _check_planner_preconditions(
+    raw: str,
+    *,
+    llm_fn: Callable[[str], Any] | None,
+    ai_backend_factory: Callable[[], Any] | None,
+    budget_s: float,
+) -> LocalPlanResult | None:
+    """Fast precondition & safety gate before invoking any model."""
+    if not raw:
+        return LocalPlanResult(
+            plan=None, valid=False, rejection_reason="empty_request",
+            fallback_reply=format_planner_fallback_reply(), budget_s=budget_s,
+        )
+    if llm_fn is None and ai_backend_factory is None:
+        if os.environ.get("SIOS_LOCAL_PLANNER", "1").strip().lower() in {"0", "false", "no", "off"}:
+            return LocalPlanResult(
+                plan=None, valid=False, rejection_reason="disabled",
+                fallback_reply=format_planner_fallback_reply(), budget_s=budget_s,
+            )
+    if has_unsafe_or_secret_tokens(raw):
+        if llm_fn is None:
+            cand = ai_backend_factory() if ai_backend_factory is not None else None
+            if cand is None:
+                from sios.llm import select_backend
+
+                cand = select_backend()
+            if not _is_local_ai_backend(cand):
+                return LocalPlanResult(
+                    plan=None, valid=False, rejection_reason="no_local_backend",
+                    backend_name=str(getattr(cand, "name", "none") or "none"),
+                    fallback_reply=format_planner_fallback_reply(), budget_s=budget_s,
+                )
+        return LocalPlanResult(
+            plan=None, valid=False, rejection_reason="unsafe_request",
+            fallback_reply=format_planner_fallback_reply(), budget_s=budget_s,
+        )
+    return None
+
+
+def _try_escalate_plan(
+    *,
+    raw: str,
+    user_prompt: str,
+    home_dir: Path | str | None,
+    context: AssistantContext | dict[str, Any] | None,
+    current_model: str,
+    tier: str,
+    ram_mb: int,
+    deadline: float,
+    keep_alive: str,
+    max_tokens: int,
+    is_multistep: bool,
+    escalation_backend_factory: Callable[[], Any] | None,
+    escalation_llm_fn: Callable[[str], Any] | None,
+    installed_models: list[str] | None,
+) -> tuple[TaskChainPlan | None, float, list[str], str, bool]:
+    """Attempt bounded 1.5b -> 3b escalation when tier, RAM and remaining budget allow it."""
+    remaining = deadline - time.perf_counter()
+    has_hook = escalation_llm_fn is not None or escalation_backend_factory is not None
+    allowed, target_model = can_escalate_planner_model(
+        current_model,
+        tier=tier,
+        ram_mb=ram_mb,
+        remaining_budget_s=remaining,
+        installed_models=installed_models,
+        has_escalation_fn=has_hook,
+    )
+    if not allowed:
+        return None, 0.0, [], "", False
+
+    def _call_esc() -> Any:
+        if escalation_llm_fn is not None:
+            return escalation_llm_fn(user_prompt)
+        if escalation_backend_factory is not None:
+            esc_backend = escalation_backend_factory()
+        else:
+            from sios.llm import OllamaLLM
+
+            esc_backend = OllamaLLM(model=target_model, timeout=max(1.0, remaining))
+        if not _is_local_ai_backend(esc_backend):
+            return None
+        eff_rem = max(0.8, deadline - time.perf_counter())
+        out = _invoke_backend_planner(
+            esc_backend,
+            [
+                {"role": "system", "content": _PLANNER_SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            keep_alive=keep_alive,
+            max_tokens=max_tokens,
+            timeout=eff_rem,
+        )
+        esc_model = str(getattr(esc_backend, "model", target_model) or target_model)
+        if str(getattr(esc_backend, "name", "") or "") == "ollama" and esc_model:
+            schedule_planner_idle_unload(esc_model, base=getattr(esc_backend, "base", None))
+        return out
+
+    esc_ok, esc_out = _run_with_timeout(_call_esc, max(0.5, deadline - time.perf_counter()))
+    if not esc_ok or esc_out is None:
+        return None, 0.0, [], target_model, True
+    esc_plan, _esc_reason = validate_proposed_chain(
+        esc_out, raw_request=raw, home_dir=home_dir, context=context,
+    )
+    if esc_plan is None:
+        return None, 0.0, [], target_model, True
+    esc_conf, esc_reasons = score_plan_confidence(raw, esc_plan, repaired=False, is_multistep=is_multistep)
+    return esc_plan, esc_conf, esc_reasons, target_model, True
 
 
 def propose_local_ai_plan(
@@ -565,213 +944,180 @@ def propose_local_ai_plan(
     context: AssistantContext | dict[str, Any] | None = None,
     ai_backend_factory: Callable[[], Any] | None = None,
     llm_fn: Callable[[str], Any] | None = None,
-    timeout_s: float = DEFAULT_LOCAL_PLANNER_TIMEOUT_S,
+    timeout_s: float | None = None,
     use_cache: bool = True,
     keep_alive: str = DEFAULT_PLANNER_KEEP_ALIVE,
-    max_tokens: int = DEFAULT_PLANNER_NUM_PREDICT,
+    max_tokens: int | None = None,
     allow_repair: bool = True,
+    tier: str | None = None,
+    ram_mb: int | None = None,
+    on_slow: Callable[[str], None] | None = None,
+    still_thinking_delay_s: float = STILL_THINKING_DELAY_S,
+    allow_escalation: bool = True,
+    escalation_backend_factory: Callable[[], Any] | None = None,
+    escalation_llm_fn: Callable[[str], Any] | None = None,
+    installed_models: list[str] | None = None,
 ) -> LocalPlanResult:
-    """Ask the local model for a free-form TaskChainPlan and strictly validate it."""
-    raw = (text or "").strip()
-    if not raw:
-        return LocalPlanResult(
-            plan=None,
-            valid=False,
-            rejection_reason="empty_request",
-            fallback_reply=format_planner_fallback_reply(),
-        )
+    """Ask the local model for a bounded, validated TaskChainPlan with confidence & escalation."""
+    tier_budget, tier_tokens, resolved_tier, resolved_ram = planner_budget_for_tier(tier=tier, ram_mb=ram_mb)
+    budget_s = float(timeout_s) if timeout_s is not None else tier_budget
+    eff_max_tokens = int(max_tokens) if max_tokens is not None else tier_tokens
 
-    if llm_fn is None and ai_backend_factory is None:
-        if os.environ.get("SIOS_LOCAL_PLANNER", "1").strip().lower() in {"0", "false", "no", "off"}:
-            return LocalPlanResult(
-                plan=None,
-                valid=False,
-                rejection_reason="disabled",
-                fallback_reply=format_planner_fallback_reply(),
-            )
-        if os.environ.get("PYTEST_CURRENT_TEST"):
-            return LocalPlanResult(
-                plan=None,
-                valid=False,
-                rejection_reason="skipped_in_pytest",
-                fallback_reply=format_planner_fallback_reply(),
-            )
+    raw = (text or "").strip()
+    pre = _check_planner_preconditions(
+        raw, llm_fn=llm_fn, ai_backend_factory=ai_backend_factory, budget_s=budget_s,
+    )
+    if pre is not None:
+        return pre
 
     t0 = time.perf_counter()
+    deadline = t0 + budget_s
     backend_name = ""
     model_name = ""
     backend_ref: Any = None
-
-    if has_unsafe_or_secret_tokens(raw):
-        if llm_fn is None:
-            cand = ai_backend_factory() if ai_backend_factory is not None else None
-            if cand is None:
-                from sios.llm import select_backend
-
-                cand = select_backend()
-            if not _is_local_ai_backend(cand):
-                return LocalPlanResult(
-                    plan=None,
-                    valid=False,
-                    rejection_reason="no_local_backend",
-                    backend_name=str(getattr(cand, "name", "none") or "none"),
-                    fallback_reply=format_planner_fallback_reply(),
-                )
-        return LocalPlanResult(
-            plan=None,
-            valid=False,
-            rejection_reason="unsafe_request",
-            fallback_reply=format_planner_fallback_reply(),
-        )
+    multistep = is_multistep_request(raw)
 
     home_resolved = str(Path(home_dir).resolve()) if home_dir is not None else str(Path.home().resolve())
     ctx = sanitize_context(context)
     ctx_sig = f"{ctx.focused_folder}|{','.join(ctx.selected_files[:4])}"
     dialogue_ctx = format_recent_dialogue_for_prompt(base_dir) if base_dir is not None else ""
-    user_prompt = raw
-    if dialogue_ctx:
-        user_prompt = f"Recent conversation:\n{dialogue_ctx}\n\nCurrent request: {raw}"
+    user_prompt = f"Recent conversation:\n{dialogue_ctx}\n\nCurrent request: {raw}" if dialogue_ctx else raw
 
-    # Check in-memory LRU cache (only when no active dialogue context changes meaning and not stub llm_fn)
-    cache_key: tuple[str, str, str, str] | None = None
     if use_cache and not dialogue_ctx and llm_fn is None:
         if ai_backend_factory is not None:
             backend_ref = ai_backend_factory()
             if not _is_local_ai_backend(backend_ref):
                 backend_name = str(getattr(backend_ref, "name", "none") or "none")
                 return LocalPlanResult(
-                    plan=None,
-                    valid=False,
-                    rejection_reason="no_local_backend",
-                    backend_name=backend_name,
-                    model_name="",
-                    latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                    fallback_reply=format_planner_fallback_reply(),
+                    plan=None, valid=False, rejection_reason="no_local_backend",
+                    backend_name=backend_name, latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    fallback_reply=format_planner_fallback_reply(), budget_s=budget_s,
                 )
             backend_name = str(getattr(backend_ref, "name", "ollama") or "ollama")
             model_name = str(getattr(backend_ref, "model", "") or "")
-        cache_key = (_normalize_cache_request(raw), home_resolved, ctx_sig, model_name or "default")
-        cached_plan = _cache_get(cache_key)
+        cached_plan = _cache_get((_normalize_cache_request(raw), home_resolved, ctx_sig, model_name or "default"))
         if cached_plan is not None:
+            conf, creasons = score_plan_confidence(raw, cached_plan, is_multistep=multistep)
             return LocalPlanResult(
-                plan=cached_plan,
-                valid=True,
-                rejection_reason="",
-                backend_name=backend_name or "cache",
-                model_name=model_name or "cache",
-                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                cache_hit=True,
+                plan=cached_plan, valid=True, backend_name=backend_name or "cache",
+                model_name=model_name or "cache", latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                cache_hit=True, confidence=conf, confidence_reasons=tuple(creasons), budget_s=budget_s,
             )
 
-    def _resolve_backend() -> Any:
+    def _call_once(prompt_text: str, call_timeout: float) -> Any:
         nonlocal backend_ref, backend_name, model_name
-        if backend_ref is not None:
-            return backend_ref
-        if ai_backend_factory is not None:
-            backend_ref = ai_backend_factory()
-        else:
-            from sios.llm import select_backend
+        if llm_fn is not None:
+            backend_name, model_name = "stub", "stub"
+            return llm_fn(prompt_text)
+        if backend_ref is None:
+            if ai_backend_factory is not None:
+                backend_ref = ai_backend_factory()
+            else:
+                from sios.llm import select_backend
 
-            backend_ref = select_backend()
+                backend_ref = select_backend()
         if not _is_local_ai_backend(backend_ref):
             backend_name = str(getattr(backend_ref, "name", "none") or "none")
             return None
         backend_name = str(getattr(backend_ref, "name", "ollama") or "ollama")
         model_name = str(getattr(backend_ref, "model", "") or "")
-        return backend_ref
-
-    def _call_once(prompt_text: str) -> Any:
-        nonlocal backend_name, model_name
-        if llm_fn is not None:
-            backend_name = "stub"
-            model_name = "stub"
-            return llm_fn(prompt_text)
-        backend = _resolve_backend()
-        if backend is None:
-            return None
         out = _invoke_backend_planner(
-            backend,
-            [
-                {"role": "system", "content": _PLANNER_SYSTEM_PROMPT},
-                {"role": "user", "content": prompt_text},
-            ],
-            keep_alive=keep_alive,
-            max_tokens=max_tokens,
+            backend_ref,
+            [{"role": "system", "content": _PLANNER_SYSTEM_PROMPT}, {"role": "user", "content": prompt_text}],
+            keep_alive=keep_alive, max_tokens=eff_max_tokens, timeout=call_timeout,
         )
         if backend_name == "ollama" and model_name:
-            schedule_planner_idle_unload(model_name, base=getattr(backend, "base", None))
+            schedule_planner_idle_unload(model_name, base=getattr(backend_ref, "base", None))
         return out
 
-    completed, raw_out = _run_with_timeout(lambda: _call_once(user_prompt), timeout_s)
-    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-    if not completed:
-        return LocalPlanResult(
-            plan=None,
-            valid=False,
-            rejection_reason="timeout",
-            backend_name=backend_name,
-            model_name=model_name,
-            latency_ms=elapsed_ms,
-            fallback_reply=format_planner_fallback_reply(),
+    slow_timer = _start_still_thinking_timer(on_slow, still_thinking_delay_s)
+    try:
+        completed, raw_out = _run_with_timeout(
+            lambda: _call_once(user_prompt, max(0.5, deadline - time.perf_counter())),
+            max(0.2, deadline - time.perf_counter()),
         )
-    if raw_out is None:
-        return LocalPlanResult(
-            plan=None,
-            valid=False,
-            rejection_reason="no_local_backend",
-            backend_name=backend_name,
-            model_name=model_name,
-            latency_ms=elapsed_ms,
-            fallback_reply=format_planner_fallback_reply(),
-        )
-
-    plan, reason = validate_proposed_chain(
-        raw_out,
-        raw_request=raw,
-        home_dir=home_dir,
-        context=context,
-    )
-    repaired = False
-    if plan is None and allow_repair and reason not in _NON_REPAIRABLE_REASONS:
-        remaining = max(2.0, timeout_s - (time.perf_counter() - t0))
-        repair_prompt = (
-            f"Previous JSON plan was rejected ({reason}). "
-            f"Fix it and return ONLY valid JSON matching the allowed actions and exact args for: {raw}"
-        )
-        rep_ok, rep_out = _run_with_timeout(lambda: _call_once(repair_prompt), remaining)
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        if rep_ok and rep_out is not None:
-            plan, reason = validate_proposed_chain(
-                rep_out,
-                raw_request=raw,
-                home_dir=home_dir,
-                context=context,
+        if not completed:
+            return LocalPlanResult(
+                plan=None, valid=False, rejection_reason="timeout", backend_name=backend_name,
+                model_name=model_name, latency_ms=elapsed_ms,
+                fallback_reply=format_planner_fallback_reply(), budget_s=budget_s, timed_out=True,
             )
-            if plan is not None:
-                repaired = True
+        if raw_out is None:
+            return LocalPlanResult(
+                plan=None, valid=False, rejection_reason="no_local_backend", backend_name=backend_name,
+                model_name=model_name, latency_ms=elapsed_ms,
+                fallback_reply=format_planner_fallback_reply(), budget_s=budget_s,
+            )
 
-    if plan is None:
-        return LocalPlanResult(
-            plan=None,
-            valid=False,
-            rejection_reason=reason,
-            backend_name=backend_name,
-            model_name=model_name,
-            latency_ms=elapsed_ms,
-            fallback_reply=format_planner_fallback_reply(),
+        plan, reason = validate_proposed_chain(raw_out, raw_request=raw, home_dir=home_dir, context=context)
+        repaired = False
+        if plan is None and allow_repair and reason not in _NON_REPAIRABLE_REASONS:
+            remaining = deadline - time.perf_counter()
+            if remaining >= MIN_REPAIR_BUDGET_S:
+                repair_prompt = (
+                    f"Previous JSON plan was rejected ({reason}). "
+                    f"Fix it and return ONLY valid JSON matching the allowed actions and exact args for: {raw}"
+                )
+                rep_ok, rep_out = _run_with_timeout(
+                    lambda: _call_once(repair_prompt, max(0.5, deadline - time.perf_counter())), remaining,
+                )
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                if rep_ok and rep_out is not None:
+                    plan, reason = validate_proposed_chain(rep_out, raw_request=raw, home_dir=home_dir, context=context)
+                    if plan is not None:
+                        repaired = True
+
+        confidence, conf_reasons = (
+            score_plan_confidence(raw, plan, repaired=repaired, is_multistep=multistep)
+            if plan is not None
+            else (0.0, [])
         )
 
-    if use_cache and not dialogue_ctx and llm_fn is None:
-        eff_key = (_normalize_cache_request(raw), home_resolved, ctx_sig, model_name or "default")
-        _cache_put(eff_key, plan)
+        escalated = False
+        if allow_escalation and (
+            (plan is not None and confidence < LOW_CONFIDENCE_THRESHOLD)
+            or (plan is None and reason not in _NON_REPAIRABLE_REASONS)
+        ):
+            esc_plan, esc_conf, esc_reasons, esc_model, did_esc = _try_escalate_plan(
+                raw=raw, user_prompt=user_prompt, home_dir=home_dir, context=context,
+                current_model=model_name, tier=resolved_tier, ram_mb=resolved_ram, deadline=deadline,
+                keep_alive=keep_alive, max_tokens=eff_max_tokens, is_multistep=multistep,
+                escalation_backend_factory=escalation_backend_factory,
+                escalation_llm_fn=escalation_llm_fn, installed_models=installed_models,
+            )
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            if did_esc:
+                escalated = True
+                if esc_plan is not None and (plan is None or esc_conf >= confidence):
+                    plan, confidence, conf_reasons, model_name, reason = esc_plan, esc_conf, esc_reasons, esc_model or model_name, "ok"
 
-    return LocalPlanResult(
-        plan=plan,
-        valid=True,
-        rejection_reason="",
-        backend_name=backend_name,
-        model_name=model_name,
-        latency_ms=elapsed_ms,
-        cache_hit=False,
-        repaired=repaired,
-    )
+        if plan is None:
+            timed_out = time.perf_counter() >= deadline and reason not in _NON_REPAIRABLE_REASONS
+            return LocalPlanResult(
+                plan=None, valid=False, rejection_reason="timeout" if timed_out else reason,
+                backend_name=backend_name, model_name=model_name, latency_ms=elapsed_ms,
+                fallback_reply=format_planner_fallback_reply() if timed_out else format_planner_fallback_reply(),
+                escalated=escalated, budget_s=budget_s, timed_out=timed_out,
+            )
+
+        if confidence < LOW_CONFIDENCE_THRESHOLD:
+            clarify_msg = format_planner_clarify_reply(raw, plan=plan, reasons=conf_reasons)
+            return LocalPlanResult(
+                plan=None, valid=False, rejection_reason="low_confidence", backend_name=backend_name,
+                model_name=model_name, latency_ms=elapsed_ms, confidence=confidence,
+                confidence_reasons=tuple(conf_reasons), escalated=escalated, needs_clarification=True,
+                clarify_reply=clarify_msg, fallback_reply=clarify_msg, budget_s=budget_s,
+            )
+
+        if use_cache and not dialogue_ctx and llm_fn is None:
+            _cache_put((_normalize_cache_request(raw), home_resolved, ctx_sig, model_name or "default"), plan)
+
+        return LocalPlanResult(
+            plan=plan, valid=True, backend_name=backend_name, model_name=model_name,
+            latency_ms=elapsed_ms, repaired=repaired, confidence=confidence,
+            confidence_reasons=tuple(conf_reasons), escalated=escalated, budget_s=budget_s,
+        )
+    finally:
+        if slow_timer is not None:
+            slow_timer.cancel()

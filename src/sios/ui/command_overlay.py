@@ -575,17 +575,38 @@ def build_floating_command_overlay(
     return FloatingOverlayHandles(window=win, handles=handles, backend=backend, layer_shell=ls)
 
 
-def set_overlay_thinking(handles: Any, thinking: bool) -> bool:
-    """Show or clear a non-blocking 'Thinking…' indicator on the command overlay."""
+def set_overlay_thinking(handles: Any, thinking: bool, *, label: str = "Thinking…") -> bool:
+    """Show or clear a non-blocking thinking indicator on the command overlay."""
     if handles is None:
         return False
     lbl = getattr(handles, "voice_status_lbl", None)
     if lbl is None:
         return False
     if thinking:
-        lbl.set_label("Thinking…")
+        lbl.set_label(label or "Thinking…")
         lbl.set_visible(True)
     else:
         lbl.set_label("")
         lbl.set_visible(False)
     return True
+
+
+def start_overlay_still_thinking_timer(handles: Any, *, delay_s: float = 1.2) -> Any:
+    """After delay_s, update the overlay indicator to 'Still thinking…'; returns a cancel callable."""
+    import threading
+
+    cancelled = threading.Event()
+
+    def _fire() -> None:
+        if not cancelled.is_set():
+            set_overlay_thinking(handles, True, label="Still thinking…")
+
+    timer = threading.Timer(max(0.05, float(delay_s)), _fire)
+    timer.daemon = True
+    timer.start()
+
+    def _cancel() -> None:
+        cancelled.set()
+        timer.cancel()
+
+    return _cancel

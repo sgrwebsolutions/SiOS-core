@@ -543,12 +543,20 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
   const sendChat = async (text) => {
     if (!text.trim()) return;
     $("glass-orb").src = "/assets/glass/work_shell.png";
-    const res = await fetch("/api/chat", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, lang: currentLang })
-    });
-    const d = await res.json();
-    $("glass-orb").src = "/assets/glass/ready.png";
+    const slowTimer = setTimeout(() => {
+      showReply("Still thinking…");
+    }, 1200);
+    let d;
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, lang: currentLang })
+      });
+      d = await res.json();
+    } finally {
+      clearTimeout(slowTimer);
+      $("glass-orb").src = "/assets/glass/ready.png";
+    }
     showChatReply(d.reply || "", d.suggested_tab);
     if (d.action === "switch_manual") applyInterfaceMode("manual");
     if (d.action === "switch_hybrid") applyInterfaceMode("hybrid");
@@ -2596,6 +2604,25 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
   </div>
 </div>
 
-<script src="/web/control_center.js" defer></script>
+<script>
+(() => {
+  if (window.__siosControlCenter) return;
+  window.__siosEarlyCcQueue = window.__siosEarlyCcQueue || [];
+  document.addEventListener("click", (ev) => {
+    if (window.__siosControlCenter) return;
+    const t = ev.target && ev.target.closest ? ev.target : null;
+    if (!t) return;
+    if (t.closest("#btn-control-center")) {
+      window.__siosEarlyCcQueue.push({ type: "toggle" });
+    } else {
+      const tabBtn = t.closest(".cc-tab[data-cc-tab]");
+      if (tabBtn) {
+        window.__siosEarlyCcQueue.push({ type: "tab", tab: tabBtn.getAttribute("data-cc-tab") });
+      }
+    }
+  }, true);
+})();
+</script>
+<script src="/web/control_center.js"></script>
 </body>
 </html>

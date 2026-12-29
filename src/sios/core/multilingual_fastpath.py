@@ -23,11 +23,50 @@ _UNSAFE_OR_SECRET_RE = re.compile(
     re.IGNORECASE,
 )
 
-_MULTI_STEP_CONNECTOR_RE = re.compile(
-    r"(?:\band\s+(?:also\s+)?(?:remind|move|copy|rename|delete|open|launch|create|make)\b"
-    r"|\band\s+then\b"
-    r"|\bet\s+(?:rappelle[- ]moi|d[ée]place|renomme|ouvre|cr[ée]e)\b"
-    r"|\b(?:и\s+(?:напомни|перенеси|перемести|переименуй|открой|создай|удали)|а\s+затем|а\s+потом)\b)",
+# General structural multi-step detection across EN, FR, RU (verbs, conjunctions, sequencers).
+_SINGLE_STEP_IDIOM_RE = re.compile(
+    r"(?:\b(?:copy\s+and\s+paste|cut\s+and\s+paste|save\s+and\s+close|search\s+and\s+replace"
+    r"|drag\s+and\s+drop|do\s+not\s+disturb|turn\s+off\s+and\s+on|back\s+and\s+forth"
+    r"|check\s+(?:system\s+)?health\s+and\s+privacy|health\s+and\s+activity)\b"
+    r"|\bne\s+pas\s+d[ée]ranger\b"
+    r"|не\s+беспокоить)",
+    re.IGNORECASE,
+)
+
+_SEQUENCER_SPLIT_RE = re.compile(
+    r"(?:\s*->\s*|\s*;\s*"
+    r"|\s*,?\s+(?:and\s+then|then|after\s+that|afterwards|next,|finally,)\s+"
+    r"|\s*,?\s+(?:et\s+puis|et\s+ensuite|puis|ensuite|apr[èe]s\s+[çc]a)\s+"
+    r"|\s*,?\s+(?:а\s+затем|а\s+потом|затем|потом|после\s+этого)\s+)",
+    re.IGNORECASE,
+)
+
+_CONJUNCTION_SPLIT_RE = re.compile(
+    r"(?:\s*,\s+(?:and|et|и)\s+"
+    r"|\s+(?:and\s+also|and|also|plus|et\s+aussi|et|а\s+также|и)\s+"
+    r"|\s*,\s+)",
+    re.IGNORECASE,
+)
+
+_NUMBERED_STEPS_RE = re.compile(r"(?:^|\s)(?:1\)|1\.)\s+.+?(?:\s+)(?:2\)|2\.)\s+", re.IGNORECASE)
+
+_ACTION_VERB_RE = re.compile(
+    r"(?:\b(?:create|make|mkdir|move|copy|rename|delete|remove|trash|wipe|restore|recover"
+    r"|open|launch|start|run|close|quit|remind|set|turn|switch|toggle|mute|unmute"
+    r"|lower|raise|increase|decrease|dim|brighten|lock|enable|disable|check|scan"
+    r"|find|search|clean|clear|archive|organize|sort|backup|save|export|pause|resume"
+    r"|silence|quiet|show|list|install|uninstall|tidy|ping|nudge|notify|prepare|put|place|drop|adjust|change|sync|update|restart|play|stop)\b"
+    r"|\b(?:cr[ée]e[rz]?|fais|faire|d[ée]place[rz]?|copie[rz]?|renomme[rz]?|supprime[rz]?"
+    r"|efface[rz]?|restaure[rz]?|r[ée]cup[èe]re[rz]?|ouvre|ouvrir|lance[rz]?|ferme[rz]?"
+    r"|rappelle[rz]?|mets|mettre|r[èe]gle[rz]?|coupe[rz]?|baisse[rz]?|monte[rz]?"
+    r"|augmente[rz]?|diminue[rz]?|verrouille[rz]?|active[rz]?|d[ée]sactive[rz]?"
+    r"|v[ée]rifie[rz]?|nettoie|nettoyer|organise[rz]?|sauvegarde[rz]?|[ée]teins|allume[rz]?"
+    r"|trouve[rz]?|affiche[rz]?|range[rz]?|trie[rz]?|pr[ée]pare[rz]?|change[rz]?)\b"
+    r"|(?:(?<![а-яА-ЯёЁ])(?:создай|создать|сделай|сделать|перенеси|перенести|перемести|переместить"
+    r"|скопируй|переименуй|удали|удалить|сотри|восстанови|верни|открой|открыть|запусти|запустить"
+    r"|закрой|напомни|напомнить|поставь|установи|выключи|отключи|включи|убери|убавь"
+    r"|уменьши|увеличь|подними|снизь|заблокируй|проверь|найди|почисти|очисти|организуй"
+    r"|сохрани|покажи|приглуши|прибери|положи|измени|настрой)(?![а-яА-ЯёЁ])))",
     re.IGNORECASE,
 )
 
@@ -162,8 +201,35 @@ def has_unsafe_or_secret_tokens(text: str) -> bool:
 
 
 def is_multistep_request(text: str) -> bool:
-    """Return True when the request clearly combines multiple distinct actions."""
-    return bool(_MULTI_STEP_CONNECTOR_RE.search(text or ""))
+    """Structural multi-step detector covering multiple verbs, conjunctions & sequencers (EN/FR/RU)."""
+    s = (text or "").strip()
+    if len(s) < 8:
+        return False
+    if _SINGLE_STEP_IDIOM_RE.search(s):
+        # Strip the single-step idiom before checking whether additional steps remain.
+        stripped = _SINGLE_STEP_IDIOM_RE.sub(" ", s).strip()
+        if not _SEQUENCER_SPLIT_RE.search(stripped) and not _NUMBERED_STEPS_RE.search(stripped):
+            return False
+        s = stripped
+
+    if _NUMBERED_STEPS_RE.search(s):
+        return True
+
+    # 1. Explicit sequencer (then / puis / ensuite / затем / потом / -> / ;)
+    seq_parts = [p.strip() for p in _SEQUENCER_SPLIT_RE.split(s) if p and p.strip()]
+    if len(seq_parts) >= 2:
+        verb_clauses = sum(1 for p in seq_parts if _ACTION_VERB_RE.search(p))
+        if verb_clauses >= 2:
+            return True
+
+    # 2. Conjunction or comma separating >= 2 clauses that each contain an action verb
+    conj_parts = [p.strip() for p in _CONJUNCTION_SPLIT_RE.split(s) if p and p.strip()]
+    if len(conj_parts) >= 2:
+        verb_clauses = sum(1 for p in conj_parts if _ACTION_VERB_RE.search(p))
+        if verb_clauses >= 2:
+            return True
+
+    return False
 
 
 def _canonical_folder(tok: str) -> str:

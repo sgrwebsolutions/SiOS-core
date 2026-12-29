@@ -26,14 +26,8 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 
 
 def enabled() -> bool:
-    import sys
-
     if os.environ.get("SIOS_COMFORT") == "off":
         return False
-    # The unit test suite must not depend on live sensors or slow jobs down.
-    if os.environ.get("SIOS_LLM") == "mock" and not os.environ.get("SIOS_COMFORT_IN_TESTS"):
-        return False
-    del sys
     return True
 
 

@@ -217,10 +217,9 @@ class ToolPickTests(unittest.TestCase):
 class JobTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
-        self.old = {k: os.environ.get(k) for k in ("SIOS_HOME", "SIOS_COMFORT_IN_TESTS", "SIOS_COMFORT_FAKE", "SIOS_COMFORT")}
+        self.old = {k: os.environ.get(k) for k in ("SIOS_HOME", "SIOS_COMFORT_FAKE", "SIOS_COMFORT")}
         os.environ["SIOS_HOME"] = str(self.tmp)
-        os.environ["SIOS_COMFORT_IN_TESTS"] = "1"
-        os.environ.pop("SIOS_COMFORT", None)
+        os.environ["SIOS_COMFORT"] = "on"
         self.fake = self.tmp / "fake.json"
         os.environ["SIOS_COMFORT_FAKE"] = str(self.fake)
 

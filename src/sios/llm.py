@@ -830,6 +830,7 @@ class OllamaLLM:
         max_tokens: int | None = None,
         keep_alive: str | int | None = None,
         temperature: float | None = None,
+        timeout: float | None = None,
     ) -> LLMResponse:
         caller_system = next((m.get("content") or "" for m in messages if m.get("role") == "system"), None)
         if caller_system is not None and not tools:
@@ -882,14 +883,16 @@ class OllamaLLM:
                 headers={"Content-Type": "application/json"},
             )
 
+        eff_timeout = self.timeout if timeout is None else max(0.5, float(timeout))
+
         def _open_chat() -> Any:
             try:
-                return urllib.request.urlopen(_make_req(body), timeout=self.timeout)
+                return urllib.request.urlopen(_make_req(body), timeout=eff_timeout)
             except urllib.error.HTTPError as exc:
                 if exc.code == 400 and json_schema is not None:
                     fallback_body = dict(body)
                     fallback_body["format"] = "json"
-                    return urllib.request.urlopen(_make_req(fallback_body), timeout=self.timeout)
+                    return urllib.request.urlopen(_make_req(fallback_body), timeout=eff_timeout)
                 raise
 
         try:

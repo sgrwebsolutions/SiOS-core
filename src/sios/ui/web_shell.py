@@ -44,6 +44,7 @@ class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     """ThreadingHTTPServer that does not print tracebacks for client disconnects."""
 
     daemon_threads = True
+    request_queue_size = 128
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         exc = sys.exc_info()[1]

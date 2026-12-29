@@ -306,8 +306,6 @@ def _invoke_local_ai_splitter(
 
     if os.environ.get("SIOS_CHAIN_AI_FALLBACK", "1").strip().lower() in {"0", "false", "no", "off"}:
         return None
-    if ai_backend_factory is None and os.environ.get("PYTEST_CURRENT_TEST"):
-        return None
 
     def _call_backend() -> Any:
         if ai_backend_factory is not None:

@@ -44,7 +44,18 @@
     const tok = getSessionToken();
     if (tok && !hdrs["X-SiOS-Token"]) hdrs["X-SiOS-Token"] = tok;
     mergedOpts.headers = hdrs;
-    const res = await fetch(url, mergedOpts);
+    const method = String(mergedOpts.method || "GET").toUpperCase();
+    let res;
+    try {
+      res = await fetch(url, mergedOpts);
+    } catch (err) {
+      if (method === "GET") {
+        await new Promise((r) => setTimeout(r, 100));
+        res = await fetch(url, mergedOpts);
+      } else {
+        throw err;
+      }
+    }
     let data = null;
     try {
       data = await res.json();
@@ -3464,9 +3475,20 @@
     profiles: () => [loadProfilesLive(), loadAccessibilityLive()],
   };
 
-  const loadActiveTab = () => {
+  let pendingTabLoadTimer = null;
+  const runActiveTabLoad = () => {
     const factory = TAB_LOADERS[activeTab] || TAB_LOADERS.health;
     return Promise.allSettled(factory());
+  };
+  const loadActiveTab = () => {
+    if (pendingTabLoadTimer !== null) clearTimeout(pendingTabLoadTimer);
+    return new Promise((resolve) => {
+      pendingTabLoadTimer = setTimeout(() => {
+        pendingTabLoadTimer = null;
+        if (isOpen) runActiveTabLoad().then(resolve);
+        else resolve([]);
+      }, 0);
+    });
   };
 
   // Manual Refresh reloads only the currently active tab.
@@ -12158,4 +12180,11 @@
   }
 
   window.__siosControlCenter = { open: () => setOpen(true), close: () => setOpen(false), openPalette, closePalette, openUndoLastPreview, closeUndoLastModal, runHardwarePreflightCheck, switchBridgeMode, planOpenAnythingTarget, loadLivingContinuityLive, loadOfflineCatchupPlanLive, loadWeeklyPrivacyReceiptLive, loadBootSafetySentinelLive, loadAppGoalConciergeLive, loadModelLifecycleLive, loadOldOsMigrationLive, setTab, openTab, refreshAll, refreshActiveTab: refreshAll, refreshHeaderProfiles: loadHeaderProfiles, requestConfirmation: requestInteractiveConfirmation, renderPlanCard, previewPlanRequest };
+  if (Array.isArray(window.__siosEarlyCcQueue) && window.__siosEarlyCcQueue.length) {
+    const queued = window.__siosEarlyCcQueue.splice(0);
+    queued.forEach((ev) => {
+      if (ev && ev.type === "toggle") setOpen(!isOpen);
+      else if (ev && ev.type === "tab" && ev.tab) setTab(ev.tab);
+    });
+  }
 })();

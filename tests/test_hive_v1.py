@@ -66,7 +66,7 @@ class HiveV1TestCase(unittest.TestCase):
 
     def tearDown(self) -> None:
         shutil.rmtree(self.log_dir, ignore_errors=True)
-        for k in ("SIOS_HIVE_LOG", "SIOS_HIVE_MIRRORS", "SIOS_HIVE_SUBMIT", "SIOS_COMFORT_FAKE", "SIOS_COMFORT_IN_TESTS"):
+        for k in ("SIOS_HIVE_LOG", "SIOS_HIVE_MIRRORS", "SIOS_HIVE_SUBMIT", "SIOS_COMFORT_FAKE", "SIOS_COMFORT"):
             os.environ.pop(k, None)
 
 
@@ -334,7 +334,7 @@ class TransportAndComfortTests(HiveV1TestCase):
 
         fake = self.log_dir / "comfort.json"
         fake.write_text(json.dumps({"cores": 8, "mem_total_mb": 16000, "mem_available_mb": 12000, "idle_seconds": 1, "user_active": True}))
-        os.environ["SIOS_COMFORT_IN_TESTS"] = "1"
+        os.environ["SIOS_COMFORT"] = "on"
         os.environ["SIOS_COMFORT_FAKE"] = str(fake)
         results = node.verify(respect_comfort=True)
         self.assertEqual(len(results), 1)
