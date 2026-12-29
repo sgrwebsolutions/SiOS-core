@@ -608,6 +608,6 @@
     "src/sios/voice/stt.py": "b0ca1de01599107a378c36c884c136a041c34f1b7eb6cbc4129b5cfc1e231a14",
     "src/sios/voice/tts.py": "f0da24a5d4ebf29e48be27f592e06dad179a91223961b9ad5c23c1a3be7cb976",
     "src/sios/voice/vad.py": "d10bb7375527691692113703ab1a45b2446132fd83620be06301a6eaf1b6e87b",
-    "src/sios/voice/wake.py": "d235a0e3f61cb39227d8052c1cda947146b45d91be76cfd2dba0ccb91e419c80"
+    "src/sios/voice/wake.py": "f644ed896d8988024a9996ce928e1eb8cf95b95e7604d673a41452f2c3714cfc"
   }
 }

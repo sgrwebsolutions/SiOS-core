@@ -165,6 +165,11 @@ def match_wake_phrase(text: str, custom_phrase: str = "hey sios") -> tuple[bool,
     if m:
         return True, (m.group(1) or "").strip()
 
+    # Direct utterance-initial address ("SiOS, play music" / when soft leading greeting is clipped by ASR)
+    m_lead = re.match(r"^(?:sios|сиос)\s+(\S.*)$", norm)
+    if m_lead:
+        return True, (m_lead.group(1) or "").strip()
+
     return False, ""
 
 

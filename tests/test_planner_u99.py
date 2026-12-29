@@ -162,7 +162,7 @@ class TestPlannerU99CompactWireAndHybridClarify(unittest.TestCase):
                 self.assertIn("prompt", opt)
 
     def test_hybrid_clarify_ui_uses_safe_dom_and_no_innerhtml(self) -> None:
-        html = Path("/workspace/sios/src/sios/ui/web/index.html").read_text(encoding="utf-8")
+        html = (Path(__file__).resolve().parent.parent / "src" / "sios" / "ui" / "web" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="hybrid-clarify-choices"', html)
         self.assertIn("renderHybridClarifyChoices", html)
         start = html.index("const renderHybridClarifyChoices")
