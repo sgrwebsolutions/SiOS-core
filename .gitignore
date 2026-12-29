@@ -20,3 +20,6 @@ htmlcov/
 *.iso
 sios-e2e/
 artifacts/
+
+# Local Go build output of tools/usb-maker (never commit binaries)
+tools/usb-maker/sios-usb-maker
