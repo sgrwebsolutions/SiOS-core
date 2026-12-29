@@ -511,9 +511,11 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
 
                 # Open Control Center and switch to Rewind & Focus tab
                 cdp.eval_js('window.__siosControlCenter.openTab("rewind")')
+                # The badge reads "0 saved" before the lazy load, so wait until the
+                # placeholder is replaced by the loaded list.
                 cdp.eval_js(
                     _wait_js(
-                        'document.getElementById("cc-smart-ws-count-badge").textContent.includes("saved")',
+                        '!document.getElementById("cc-smart-ws-list").textContent.includes("Open Rewind")',
                         "true",
                     )
                 )
@@ -576,6 +578,69 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
                 proc.terminate()
                 proc.wait(timeout=5)
                 srv.stop()
+
+    def test_headless_chrome_save_immediately_after_opening_rewind_tab(self) -> None:
+        """Saving right after opening Rewind & Focus, while its lazy GETs are in flight."""
+        from tests.test_hybrid_mode_and_live_setup import _find_chrome, _open_cdp_session
+
+        chrome = _find_chrome()
+        if not chrome:
+            self.skipTest("Headless Chrome not installed")
+
+        failures: list[str] = []
+        iterations = 60
+        for i in range(iterations):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                base = root / "sios_home"
+                base.mkdir(parents=True, exist_ok=True)
+                home = root / "user_home"
+                (home / "Downloads").mkdir(parents=True, exist_ok=True)
+                srv = BreathShellServer(base_dir=base, user_root=home, approval_verifier=StaticApprovalVerifier(approved=True))
+                srv.start()
+                proc, cdp = _open_cdp_session(chrome, root / "chrome_profile")
+                try:
+                    cdp.call("Page.navigate", {"url": srv.launch_url()})
+                    ready = cdp.eval_js(
+                        _wait_js('document.readyState === "complete" && window.__siosControlCenter', "true")
+                    )
+                    self.assertTrue(ready)
+                    time.sleep(0.35)
+                    if i % 2 == 0:
+                        # Same turn as opening the tab: the lazy GET burst is only
+                        # scheduled (setTimeout 0) and has not started yet.
+                        cdp.eval_js(
+                            """(() => {
+                              window.__siosControlCenter.openTab("rewind");
+                              document.getElementById("cc-smart-ws-name").value = "Study";
+                              document.getElementById("cc-smart-ws-save-btn").click();
+                            })()"""
+                        )
+                    else:
+                        # Next turn: opening the tab returns first, so its lazy GETs
+                        # start before Save is clicked and are still in flight.
+                        cdp.eval_js('window.__siosControlCenter.openTab("rewind")')
+                        cdp.eval_js(
+                            """(() => {
+                              document.getElementById("cc-smart-ws-name").value = "Study";
+                              document.getElementById("cc-smart-ws-save-btn").click();
+                            })()"""
+                        )
+                    ws_text = cdp.eval_js(
+                        _wait_js(
+                            'document.getElementById("cc-smart-ws-list").textContent.includes("Study")',
+                            'document.getElementById("cc-smart-ws-list").textContent + " | " + document.getElementById("cc-smart-ws-status").textContent',
+                            8000,
+                        )
+                    )
+                    if "Study" not in str(ws_text):
+                        failures.append(f"iteration {i}: {ws_text}")
+                finally:
+                    cdp.close()
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                    srv.stop()
+        self.assertEqual(failures, [], f"{len(failures)} of {iterations} immediate saves failed: {failures}")
 
     def test_python310_ast_function_length_and_manifest(self) -> None:
         files = [

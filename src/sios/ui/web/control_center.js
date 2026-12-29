@@ -38,6 +38,22 @@
     const m = document.querySelector('meta[name="sios-token"]');
     return m ? (m.getAttribute("content") || "") : "";
   };
+  // Chrome can abort a request that is still waiting to be sent while a burst of
+  // lazy tab GETs is completing (seen with a password-manager extension active):
+  // the POST never reaches the server and fetch rejects with "Failed to fetch".
+  // Mutating requests therefore wait (bounded) until in-flight GETs have settled.
+  let inFlightGets = 0;
+  const GET_SETTLE_MS = 250;
+  const GET_WAIT_LIMIT_MS = 4000;
+  const waitForGetBurstToSettle = async () => {
+    const started = Date.now();
+    while (inFlightGets > 0 && Date.now() - started < GET_WAIT_LIMIT_MS) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    if (Date.now() - started < GET_WAIT_LIMIT_MS) {
+      await new Promise((r) => setTimeout(r, GET_SETTLE_MS));
+    }
+  };
   const fetchJson = async (url, opts) => {
     const mergedOpts = Object.assign({ credentials: "same-origin" }, opts || {});
     const hdrs = Object.assign({}, mergedOpts.headers || {});
@@ -46,15 +62,27 @@
     mergedOpts.headers = hdrs;
     const method = String(mergedOpts.method || "GET").toUpperCase();
     let res;
-    try {
-      res = await fetch(url, mergedOpts);
-    } catch (err) {
-      if (method === "GET") {
-        await new Promise((r) => setTimeout(r, 100));
-        res = await fetch(url, mergedOpts);
-      } else {
-        throw err;
+    if (method === "GET") {
+      inFlightGets += 1;
+      try {
+        try {
+          res = await fetch(url, mergedOpts);
+        } catch (_err) {
+          await new Promise((r) => setTimeout(r, 100));
+          res = await fetch(url, mergedOpts);
+        }
+      } finally {
+        inFlightGets -= 1;
       }
+    } else {
+      // Tab loads are scheduled with setTimeout(0). A save clicked in the same
+      // turn as opening a tab runs before those GETs start, so yield one task
+      // first; otherwise the POST would race the burst it is meant to avoid.
+      await new Promise((r) => setTimeout(r, 0));
+      if (inFlightGets > 0) {
+        await waitForGetBurstToSettle();
+      }
+      res = await fetch(url, mergedOpts);
     }
     let data = null;
     try {
