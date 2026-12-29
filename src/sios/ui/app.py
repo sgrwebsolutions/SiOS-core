@@ -2427,12 +2427,26 @@ class _BreathAppMixin:
         self._GLib.idle_add(_apply)
 
     def _poll_summon_signal(self) -> bool:
-        from sios.ui.command_overlay import read_summon_signal
+        from sios.ui.command_overlay import read_summon_signal_mode
 
-        mtime, voice_mode = read_summon_signal()
+        mtime, mode = read_summon_signal_mode()
         if mtime > self._last_summon_mtime:
             self._last_summon_mtime = mtime
-            self.open_floating_command_overlay(start_listening=voice_mode)
+            if mode == "htt_press":
+                vcfg = getattr(self, "_voice_cfg", None)
+                htt_enabled = True if vcfg is None else bool(getattr(vcfg, "global_hold_to_talk_enabled", True))
+                locked = bool(getattr(self, "_screen_locked", False))
+                if htt_enabled and not locked:
+                    self.open_floating_command_overlay(start_listening=False)
+                    self._on_hold_talk_press()
+            elif mode == "htt_release":
+                if getattr(self, "_hold_to_talk", None) is not None:
+                    self._on_hold_talk_release()
+            elif mode == "htt_cancel":
+                if getattr(self, "_hold_to_talk", None) is not None:
+                    self._hold_to_talk.on_cancel()
+            else:
+                self.open_floating_command_overlay(start_listening=(mode == "voice"))
         return True
 
     def _on_key_pressed(self, _ctrl: Any, keyval: int, _keycode: int, state: Any) -> bool:

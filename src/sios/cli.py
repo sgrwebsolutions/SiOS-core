@@ -3213,6 +3213,14 @@ def cmd_demo(_: argparse.Namespace) -> int:
 
 
 def cmd_ui(args: argparse.Namespace) -> int:
+    if getattr(args, "htt_press", False):
+        from sios.ui.command_overlay import write_summon_signal
+        write_summon_signal(mode="htt_press")
+        return 0
+    if getattr(args, "htt_release", False):
+        from sios.ui.command_overlay import write_summon_signal
+        write_summon_signal(mode="htt_release")
+        return 0
     if getattr(args, "summon", False):
         from sios.ui.command_overlay import write_summon_signal
         write_summon_signal(voice=bool(getattr(args, "voice", False)))
@@ -4136,6 +4144,8 @@ def _register_runtime_subparsers(sub: argparse._SubParsersAction[argparse.Argume
     p_ui.add_argument("--session", action="store_true", help="Run with crash-safe supervisor + TTY chat fallback")
     p_ui.add_argument("--summon", action="store_true", help="Raise SiOS and open the omnipresent command overlay")
     p_ui.add_argument("--voice", action="store_true", help="Start voice listening immediately when used with --summon")
+    p_ui.add_argument("--htt-press", action="store_true", help="Signal global hold-to-talk key press to the Ask SiOS overlay")
+    p_ui.add_argument("--htt-release", action="store_true", help="Signal global hold-to-talk key release to submit transcript")
     p_ui.add_argument("--windowed", action="store_true", help="Run in a window instead of fullscreen")
     p_ui.add_argument(
         "--demo-screen",

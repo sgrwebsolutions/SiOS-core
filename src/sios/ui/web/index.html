@@ -2053,6 +2053,21 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
             <input type="checkbox" id="cc-voice-handsfree-toggle">
             <span>Hands-free wake word (opt-in, local only)</span>
           </label>
+          <label class="cc-toggle-label" for="cc-voice-htt-toggle">
+            <input type="checkbox" id="cc-voice-htt-toggle" checked>
+            <span>Global hold-to-talk (hold key anywhere to stream into Ask SiOS; pauses on lock)</span>
+          </label>
+          <div class="cc-voice-row">
+            <label for="cc-voice-htt-key-select" class="cc-voice-label">Hold-to-talk key</label>
+            <select id="cc-voice-htt-key-select" class="cc-select" aria-label="Global hold-to-talk key">
+              <option value="RightAlt">Right Alt</option>
+              <option value="RightCtrl">Right Ctrl</option>
+              <option value="F8">F8</option>
+              <option value="F9">F9</option>
+              <option value="Pause">Pause</option>
+              <option value="ScrollLock">Scroll Lock</option>
+            </select>
+          </div>
           <div id="cc-voice-meta" class="cc-meta"></div>
           <div id="cc-voice-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         </div>

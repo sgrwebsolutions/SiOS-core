@@ -113,7 +113,17 @@ def ensure_labwc_config(config_dir: Path | None = None) -> Path:
     target_dir.mkdir(parents=True, exist_ok=True)
     rc_path = target_dir / "rc.xml"
     if not rc_path.is_file():
-        rc_path.write_text(build_labwc_rc_xml(), encoding="utf-8")
+        try:
+            from sios.voice.config import load_voice_settings
+
+            vcfg = load_voice_settings()
+            rc_xml = build_labwc_rc_xml(
+                global_htt_enabled=vcfg.global_hold_to_talk_enabled,
+                global_htt_key=vcfg.global_hold_to_talk_key,
+            )
+        except Exception:
+            rc_xml = build_labwc_rc_xml()
+        rc_path.write_text(rc_xml, encoding="utf-8")
     return rc_path
 
 

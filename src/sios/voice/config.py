@@ -69,6 +69,7 @@ PRESETS: dict[str, VoicePreset] = {
 SUPPORTED_LANGUAGES = ("en", "fr", "ru", "auto")
 STT_LANGUAGES = ("auto", "en", "fr", "ru")
 STT_ENGINES = ("auto", "faster-whisper", "whisper-cpp", "vosk", "off")
+GLOBAL_HOLD_TO_TALK_KEYS = ("RightAlt", "RightCtrl", "F8", "F9", "Pause", "ScrollLock")
 
 
 @dataclass
@@ -81,6 +82,8 @@ class VoiceSettings:
     stt_language: str = "auto"  # STT language: "auto" (EN/FR/RU auto-detect) | "en" | "fr" | "ru"
     stt_engine: str = "auto"  # "auto" | "faster-whisper" | "whisper-cpp" | "vosk" | "off"
     push_to_talk_key: str = "Space"
+    global_hold_to_talk_enabled: bool = True  # Session-wide hold-to-talk (off-switchable in Control Center)
+    global_hold_to_talk_key: str = "RightAlt"  # Allow-listed global hold-to-talk key
     wake_word_enabled: bool = False  # Strictly opt-in, off by default
     wake_word_phrase: str = "hey sios"
     preferred_mic: str = ""  # Empty = auto-pick default non-monitor mic
@@ -102,6 +105,11 @@ class VoiceSettings:
         stt_lang = self.stt_language if self.stt_language in STT_LANGUAGES else "auto"
         speed = max(0.6, min(1.5, float(self.speed)))
         phrase = (self.wake_word_phrase or "hey sios").strip().lower() or "hey sios"
+        ghtt_key = (
+            str(self.global_hold_to_talk_key).strip()
+            if str(self.global_hold_to_talk_key or "").strip() in GLOBAL_HOLD_TO_TALK_KEYS
+            else "RightAlt"
+        )
         return VoiceSettings(
             enabled=bool(self.enabled),
             gender=gender,
@@ -111,6 +119,8 @@ class VoiceSettings:
             stt_language=stt_lang,
             stt_engine=stt_engine,
             push_to_talk_key=str(self.push_to_talk_key or "Space"),
+            global_hold_to_talk_enabled=bool(self.global_hold_to_talk_enabled),
+            global_hold_to_talk_key=ghtt_key,
             wake_word_enabled=bool(self.wake_word_enabled),
             wake_word_phrase=phrase,
             preferred_mic=str(self.preferred_mic or "").strip(),

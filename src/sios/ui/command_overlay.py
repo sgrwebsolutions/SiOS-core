@@ -146,32 +146,46 @@ def summon_signal_path() -> Path:
     return Path(f"/tmp/sios-summon-{os.getuid()}")
 
 
-def write_summon_signal(*, voice: bool = False) -> Path:
-    """Signal a running BreathApp instance to raise its window and open the command overlay."""
+_VALID_SUMMON_MODES = frozenset({"text", "voice", "htt_press", "htt_release", "htt_cancel"})
+
+
+def write_summon_signal(*, voice: bool = False, mode: str | None = None) -> Path:
+    """Signal a running BreathApp instance to raise its window or trigger hold-to-talk."""
     p = summon_signal_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    mode = "voice" if voice else "text"
+    if mode is not None and mode in _VALID_SUMMON_MODES:
+        eff_mode = mode
+    else:
+        eff_mode = "voice" if voice else "text"
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.write(fd, f"{time.time():.6f} {mode}\n".encode("utf-8"))
+        os.write(fd, f"{time.time():.6f} {eff_mode}\n".encode("utf-8"))
     finally:
         os.close(fd)
     os.replace(tmp, p)
     return p
 
 
-def read_summon_signal(path: Path | None = None) -> tuple[float, bool]:
-    """Read summon signal mtime and whether voice listening was requested."""
+def read_summon_signal_mode(path: Path | None = None) -> tuple[float, str]:
+    """Read summon signal mtime and mode ('text'|'voice'|'htt_press'|'htt_release'|'htt_cancel')."""
     p = path or summon_signal_path()
     try:
         if not p.is_file():
-            return 0.0, False
+            return 0.0, "text"
         mtime = p.stat().st_mtime
         txt = p.read_text(encoding="utf-8", errors="ignore").strip()
-        return mtime, ("voice" in txt.split())
+        parts = txt.split()
+        mode = parts[1] if len(parts) >= 2 and parts[1] in _VALID_SUMMON_MODES else ("voice" if "voice" in parts else "text")
+        return mtime, mode
     except OSError:
-        return 0.0, False
+        return 0.0, "text"
+
+
+def read_summon_signal(path: Path | None = None) -> tuple[float, bool]:
+    """Read summon signal mtime and whether voice listening was requested."""
+    mtime, mode = read_summon_signal_mode(path)
+    return mtime, (mode == "voice")
 
 
 def try_preload_gtk4_layer_shell() -> bool:
@@ -200,12 +214,36 @@ def detect_layer_shell() -> Any | None:
         return None
 
 
-def build_labwc_rc_xml() -> str:
-    """Return a clean minimal labwc rc.xml binding Super+Space to summon the floating Ask SiOS card.
+def build_labwc_rc_xml(
+    *,
+    global_htt_enabled: bool = True,
+    global_htt_key: str | None = None,
+) -> str:
+    """Return a clean minimal labwc rc.xml binding Super+Space and global hold-to-talk.
 
     Targets only the compact floating 'Ask SiOS' window (never raising the fullscreen Breath shell
     over other apps) and marks it undecorated + always-on-top when layer-shell is unavailable.
     """
+    from sios.ui.global_hold_to_talk import GLOBAL_HTT_KEYS, normalize_global_htt_key
+
+    htt_xml = ""
+    if global_htt_enabled:
+        spec = GLOBAL_HTT_KEYS[normalize_global_htt_key(global_htt_key)]
+        htt_xml = (
+            f'    <keybind key="{spec.xkb_key}">\n'
+            '      <action name="Execute" command="sios ui --htt-press" />\n'
+            '      <action name="ForEach">\n'
+            '        <query identifier="org.sios.BreathShell" title="Ask SiOS" />\n'
+            '        <then>\n'
+            '          <action name="Focus" />\n'
+            '          <action name="Raise" />\n'
+            '        </then>\n'
+            '      </action>\n'
+            '    </keybind>\n'
+            f'    <keybind key="{spec.xkb_key}" onRelease="yes">\n'
+            '      <action name="Execute" command="sios ui --htt-release" />\n'
+            '    </keybind>\n'
+        )
     return (
         '<?xml version="1.0"?>\n'
         '<labwc_config>\n'
@@ -236,7 +274,8 @@ def build_labwc_rc_xml() -> str:
         '        </then>\n'
         '      </action>\n'
         '    </keybind>\n'
-        '  </keyboard>\n'
+        + htt_xml
+        + '  </keyboard>\n'
         '</labwc_config>\n'
     )
 

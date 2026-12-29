@@ -216,6 +216,10 @@ class VoiceOverlayState:
     wake_enabled: bool = False
     wake_listening_active: bool = False
     wake_status_text: str = ""
+    global_htt_enabled: bool = True
+    global_htt_key: str = "RightAlt"
+    global_htt_active: bool = False
+    global_htt_status_text: str = ""
     capture_backend: str = "none"
     mic_available: bool = True
     indicator_text: str = "Mic off"
@@ -500,8 +504,12 @@ class VoiceOverlayController:
             store_audio_opt_in=self.settings.store_audio_opt_in,
             wake_word_enabled=self.settings.wake_word_enabled,
         )
+        from sios.ui.global_hold_to_talk import GlobalHoldToTalkMonitor
+
         self.state = VoiceOverlayState(
             wake_enabled=self.settings.wake_word_enabled,
+            global_htt_enabled=self.settings.global_hold_to_talk_enabled,
+            global_htt_key=self.settings.global_hold_to_talk_key,
             indicator_text="Wake armed (local)" if self.settings.wake_word_enabled else "Mic off",
         )
         self.wake_listener = WakeOverlayListener(
@@ -513,6 +521,14 @@ class VoiceOverlayController:
             live_source=live_wake_source,
             privacy_audit=self.privacy_audit,
         )
+        self.global_htt_monitor = GlobalHoldToTalkMonitor(
+            enabled=self.settings.global_hold_to_talk_enabled,
+            key=self.settings.global_hold_to_talk_key,
+            on_press=self._handle_global_htt_press,
+            on_release=self._handle_global_htt_release,
+            on_cancel=self._handle_global_htt_cancel,
+        )
+        self.state.global_htt_status_text = self.global_htt_monitor.status_text
 
     def _emit(self) -> None:
         if self._on_state_change is not None:
@@ -568,28 +584,79 @@ class VoiceOverlayController:
         self._emit()
         return self.state.wake_enabled
 
+    def _handle_global_htt_press(self) -> None:
+        self.state.global_htt_active = True
+        self.state.global_htt_status_text = self.global_htt_monitor.status_text
+        self.summon_voice(source="global_htt")
+
+    def _handle_global_htt_release(self) -> None:
+        self.state.global_htt_active = False
+        self.state.global_htt_status_text = self.global_htt_monitor.status_text
+        self.finish_listening_and_run()
+
+    def _handle_global_htt_cancel(self) -> None:
+        self.state.global_htt_active = False
+        self.state.global_htt_status_text = self.global_htt_monitor.status_text
+        self._stop_partial_worker()
+        if self._stop_capture_fn is not None and self.state.listening:
+            try:
+                self._stop_capture_fn()
+            except Exception:
+                pass
+        self.state.listening = False
+        self.state.partial_transcript = ""
+        self.state.indicator_text = self._idle_indicator()
+        self._emit()
+
+    def set_global_htt_enabled(self, enabled: bool) -> bool:
+        """Toggle session-wide global hold-to-talk (fail-closed when off)."""
+        self.settings.global_hold_to_talk_enabled = bool(enabled)
+        self.state.global_htt_enabled = bool(enabled)
+        self.global_htt_monitor.set_enabled(bool(enabled))
+        self.state.global_htt_active = self.global_htt_monitor.holding
+        self.state.global_htt_status_text = self.global_htt_monitor.status_text
+        self._emit()
+        return self.state.global_htt_enabled
+
+    def set_global_htt_key(self, key: str) -> str:
+        """Change the configured allow-listed global hold-to-talk key."""
+        norm = self.global_htt_monitor.set_key(key)
+        self.settings.global_hold_to_talk_key = norm
+        self.state.global_htt_key = norm
+        self.state.global_htt_status_text = self.global_htt_monitor.status_text
+        self._emit()
+        return norm
+
     def on_screen_lock(self, locked: bool) -> None:
-        """Stop wake capture on screen lock; resume on unlock only if wake word is still enabled."""
+        """Stop wake & global hold-to-talk on screen lock; resume on unlock only if enabled."""
         if locked:
             self.wake_listener.pause_for_lock_or_suspend("locked")
             self.state.wake_listening_active = False
+            self.global_htt_monitor.on_screen_lock(True)
+            self.state.global_htt_active = False
         else:
             resumed = self.wake_listener.resume_after_unlock()
             self.state.wake_listening_active = bool(resumed)
+            self.global_htt_monitor.on_screen_lock(False)
         self.state.wake_status_text = self.wake_listener.status_text
+        self.state.global_htt_status_text = self.global_htt_monitor.status_text
         if not self.state.listening and not self.state.speaking and not self.state.thinking:
             self.state.indicator_text = self._idle_indicator()
         self._emit()
 
     def on_system_suspend(self, suspending: bool) -> None:
-        """Stop wake capture before suspend; resume after wake only if enabled."""
+        """Stop wake & global hold-to-talk before suspend; resume after wake only if enabled."""
         if suspending:
             self.wake_listener.pause_for_lock_or_suspend("suspended")
             self.state.wake_listening_active = False
+            self.global_htt_monitor.on_system_suspend(True)
+            self.state.global_htt_active = False
         else:
             resumed = self.wake_listener.resume_after_unlock()
             self.state.wake_listening_active = bool(resumed)
+            self.global_htt_monitor.on_system_suspend(False)
         self.state.wake_status_text = self.wake_listener.status_text
+        self.state.global_htt_status_text = self.global_htt_monitor.status_text
         if not self.state.listening and not self.state.speaking and not self.state.thinking:
             self.state.indicator_text = self._idle_indicator()
         self._emit()
@@ -799,6 +866,7 @@ class VoiceOverlayController:
 
     def close(self) -> None:
         self._stop_partial_worker()
+        self.global_htt_monitor.stop()
         self.hold_to_talk.on_cancel()
         self.barge_in()
         self.wake_listener.stop()

@@ -1324,12 +1324,27 @@
     if (hfToggle) {
       hfToggle.checked = Boolean(data.hands_free);
     }
+    const httToggle = $("cc-voice-htt-toggle");
+    if (httToggle && data.global_hold_to_talk_enabled !== undefined) {
+      httToggle.checked = Boolean(data.global_hold_to_talk_enabled);
+    }
+    const httKeySel = $("cc-voice-htt-key-select");
+    if (httKeySel && data.global_hold_to_talk_key) {
+      const kVal = String(data.global_hold_to_talk_key);
+      if (Array.from(httKeySel.options).some((o) => o.value === kVal)) {
+        httKeySel.value = kVal;
+      }
+      httKeySel.disabled = data.global_hold_to_talk_enabled === false;
+    }
     const metaEl = $("cc-voice-meta");
     if (metaEl) {
+      const httOn = data.global_hold_to_talk_enabled !== false;
+      const httKey = String(data.global_hold_to_talk_key || "RightAlt");
       metaEl.textContent =
         "Voice: " + String(data.voice_id || persona) +
         " • Effective speed: " + String(data.effective_supertonic_speed || data.speed || 1.0) + "x" +
-        " • Wake: " + (data.hands_free ? ("ON ('" + String(data.wake_word_phrase || "hey sios") + "')") : "OFF (push-to-talk)");
+        " • Wake: " + (data.hands_free ? ("ON ('" + String(data.wake_word_phrase || "hey sios") + "')") : "OFF (push-to-talk)") +
+        " • Hold-to-talk: " + (httOn ? ("ON (" + httKey + ")") : "OFF");
     }
   };
 
@@ -1380,6 +1395,21 @@
   if (voiceHandsFreeToggle) {
     voiceHandsFreeToggle.addEventListener("change", () => {
       saveVoiceSettings({ hands_free: Boolean(voiceHandsFreeToggle.checked) });
+    });
+  }
+
+  const voiceHttToggle = $("cc-voice-htt-toggle");
+  if (voiceHttToggle) {
+    voiceHttToggle.addEventListener("change", () => {
+      saveVoiceSettings({ global_hold_to_talk_enabled: Boolean(voiceHttToggle.checked) });
+    });
+  }
+
+  const voiceHttKeySelect = $("cc-voice-htt-key-select");
+  if (voiceHttKeySelect) {
+    voiceHttKeySelect.addEventListener("change", () => {
+      const val = String(voiceHttKeySelect.value || "");
+      if (val) saveVoiceSettings({ global_hold_to_talk_key: val });
     });
   }
 

@@ -472,6 +472,12 @@ def switch_model_gated(
     }
 
 
+def _global_htt_key_choices() -> list[dict[str, str]]:
+    from sios.ui.global_hold_to_talk import global_htt_key_choices
+
+    return global_htt_key_choices()
+
+
 def _read_base_config(base_dir: Path) -> dict[str, Any]:
     path = Path(base_dir) / "config.json"
     data = deepcopy(CONFIG_DEFAULTS)
@@ -522,6 +528,9 @@ def get_voice_settings_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
         "effective_piper_length_scale": settings.effective_piper_length_scale(),
         "hands_free": bool(settings.wake_word_enabled),
         "wake_word_phrase": settings.wake_word_phrase,
+        "global_hold_to_talk_enabled": bool(settings.global_hold_to_talk_enabled),
+        "global_hold_to_talk_key": settings.global_hold_to_talk_key,
+        "global_hold_to_talk_keys": _global_htt_key_choices(),
         "language": settings.language,
         "enabled": bool(settings.enabled),
     }
@@ -535,12 +544,12 @@ def update_voice_settings(
     if not isinstance(payload, dict):
         return 400, {"ok": False, "error": "invalid_payload", "reason": "Expected JSON object."}
 
-    updatable = {"persona", "speed", "hands_free"}
+    updatable = {"persona", "speed", "hands_free", "global_hold_to_talk_enabled", "global_hold_to_talk_key"}
     if not any(k in payload for k in updatable):
         return 400, {
             "ok": False,
             "error": "no_fields_to_update",
-            "reason": "Provide at least one of: persona, speed, hands_free.",
+            "reason": "Provide at least one of: persona, speed, hands_free, global_hold_to_talk_enabled, global_hold_to_talk_key.",
         }
 
     cfg = _read_base_config(base_dir)
@@ -583,6 +592,28 @@ def update_voice_settings(
                 "reason": "hands_free must be a boolean (true or false).",
             }
         updated["wake_word_enabled"] = raw_hf
+
+    if "global_hold_to_talk_enabled" in payload:
+        raw_htt = payload.get("global_hold_to_talk_enabled")
+        if not isinstance(raw_htt, bool):
+            return 400, {
+                "ok": False,
+                "error": "invalid_global_hold_to_talk_enabled",
+                "reason": "global_hold_to_talk_enabled must be a boolean (true or false).",
+            }
+        updated["global_hold_to_talk_enabled"] = raw_htt
+
+    if "global_hold_to_talk_key" in payload:
+        from sios.ui.global_hold_to_talk import GLOBAL_HTT_KEYS, is_valid_global_htt_key
+
+        raw_key = payload.get("global_hold_to_talk_key")
+        if not is_valid_global_htt_key(raw_key):
+            return 400, {
+                "ok": False,
+                "error": "invalid_global_hold_to_talk_key",
+                "reason": "global_hold_to_talk_key must be one of: " + ", ".join(GLOBAL_HTT_KEYS.keys()),
+            }
+        updated["global_hold_to_talk_key"] = str(raw_key).strip()
 
     next_settings = VoiceSettings.from_dict(updated)
     cfg["voice"] = next_settings.to_dict()
