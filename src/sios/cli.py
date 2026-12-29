@@ -336,7 +336,23 @@ def cmd_chat(args: argparse.Namespace) -> int:
     streamer = _attach_stream(agent)
     messages = list(args.once or [])
     if messages:
+        from sios.config import sios_home
+        from sios.core.chat_router import route_chat_message
+
+        base = sios_home()
         for message in messages:
+            routed = route_chat_message(
+                message,
+                base_dir=base,
+                confirm_fn=agent.confirm,
+                enable_ai_planner=not args.mock,
+            )
+            if routed.handled:
+                if streamer:
+                    streamer.finish(routed.reply)
+                else:
+                    _print(f"SiOS: {routed.reply}")
+                continue
             turn = agent.handle(message)
             if streamer:
                 streamer.finish(turn.reply)

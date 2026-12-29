@@ -105,6 +105,10 @@ def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
 
 
 def _route_file_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    from sios.core.multilingual_fastpath import is_multistep_request
+
+    if is_multistep_request(text):
+        return None
     from sios.core.maintenance_actions import preview_file_recovery_action
     from sios.core.nlu_intent import classify_semantic_intent
 
@@ -4783,9 +4787,22 @@ def route_chat_message(
                     dict(fu_res.get("data") or {}),
                 )
                 return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
+        from sios.core.multilingual_fastpath import (
+            has_unsafe_or_secret_tokens,
+            try_parse_multilingual_chain,
+        )
         from sios.core.task_chain import build_chain_plan, format_chain_plan_reply
 
-        chain_plan = build_chain_plan(raw, home_dir=home_dir, context=context)
+        chain_plan = None
+        if not has_unsafe_or_secret_tokens(raw):
+            chain_plan = build_chain_plan(
+                raw,
+                home_dir=home_dir,
+                context=context,
+                enable_ai_fallback=False,
+            )
+            if chain_plan is None:
+                chain_plan = try_parse_multilingual_chain(raw, home_dir=home_dir, context=context)
         if chain_plan is not None and _is_existing_readonly_compound(raw, low, chain_plan):
             chain_plan = None
         if chain_plan is not None:
@@ -4823,6 +4840,31 @@ def route_chat_message(
         shortcut = _route_personal_shortcut(raw, low, base)
         if shortcut is not None:
             return _record_chat_continuity_safe(raw, shortcut, base, force_record=record_continuity, input_style=style)
+        from sios.core.multilingual_fastpath import try_multilingual_fastpath
+
+        fp = try_multilingual_fastpath(raw, base_dir=base, home_dir=home_dir)
+        if fp is not None:
+            plan_obj = fp.get("plan_obj")
+            if plan_obj is not None:
+                from sios.core.pending_confirm import set_pending_proposal
+
+                set_pending_proposal(
+                    base,
+                    action="task_chain_execute",
+                    target_id=plan_obj.chain_id,
+                    summary=f"run all {len(plan_obj.steps)} steps in this plan",
+                    meta={
+                        "plan": plan_obj.to_dict(),
+                        "home_dir": str(home_dir) if home_dir is not None else "",
+                    },
+                )
+            fp_res = _result(
+                str(fp.get("reply") or ""),
+                str(fp.get("intent") or "multilingual_fastpath"),
+                str(fp.get("tab") or ""),
+                dict(fp.get("data") or {}),
+            )
+            return _record_chat_continuity_safe(raw, fp_res, base, force_record=record_continuity, input_style=style)
         sem = _route_semantic_fallback(raw, base)
         if sem is not None:
             return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity, input_style=style)
@@ -4904,6 +4946,10 @@ def route_chat_message(
 
 def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
     """Offline semantic NLU fallback for everyday natural phrasings missed by rigid regexes."""
+    from sios.core.multilingual_fastpath import is_multistep_request
+
+    if is_multistep_request(raw):
+        return None
     from sios.core.nlu_intent import classify_semantic_intent
 
     if re.search(r"\bi\s+wanna\s+use\s+(?:the\s+)?(?:pc|computer)\s+manually\b", raw, re.IGNORECASE):

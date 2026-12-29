@@ -6,7 +6,11 @@ files, plans, and results) in process memory only, so read-only chat never write
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,9 +22,11 @@ from sios.security.guard import is_secret_path
 MAX_DIALOGUE_TURNS = 12
 MAX_TURN_FILES = 20
 DIALOGUE_STATE_FILENAME = "dialogue_state.json"
+DIALOGUE_TTL_SECONDS = 600.0
 
 _CLEAR_RE = re.compile(
     r"^(?:clear|reset|forget|wipe)\s+(?:the\s+|our\s+|this\s+)?(?:conversation|dialogue|chat(?:\s+history)?|context)"
+    r"|^(?:forget\s+(?:that|it|all\s+of\s+that)|oublie\s+(?:ça|ca)|забудь\s+это)\s*[.!?]*$"
     r"|^(?:start\s+(?:a\s+)?(?:new|fresh)\s+(?:conversation|chat)|new\s+conversation|start\s+fresh)"
     r"|^(?:efface|réinitialise|oublie)\s+(?:la\s+|notre\s+)?conversation|^nouvelle\s+conversation"
     r"|^(?:сбрось|очисти|забудь)\s+(?:этот\s+)?(?:разговор|диалог|чат)|^новый\s+разговор$",
@@ -238,9 +244,10 @@ class DialogueTurn:
         )
 
 
-# Process-local short-term memory. Read-only chat must not write SIOS_HOME,
-# so dialogue turns stay in memory and are keyed by the resolved base directory.
+# Short-term dialogue memory shared across desktop & one-shot CLI via a private 0600
+# runtime file (in $XDG_RUNTIME_DIR/sios or SIOS_HOME/runtime), expiring after 10 min.
 _MEMORY: dict[str, list[DialogueTurn]] = {}
+_MEMORY_TS: dict[str, float] = {}
 
 
 def _state_key(base_dir: Path | str) -> str:
@@ -250,23 +257,131 @@ def _state_key(base_dir: Path | str) -> str:
         return str(base_dir)
 
 
-def load_dialogue_turns(base_dir: Path | str) -> list[DialogueTurn]:
-    """Load bounded local-only short-term dialogue turns from process memory."""
-    return list(_MEMORY.get(_state_key(base_dir), []))
+def dialogue_state_path(base_dir: Path | str) -> Path:
+    """Return the private runtime file path for shared short-term dialogue state."""
+    key = _state_key(base_dir)
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if xdg:
+        xdg_path = Path(xdg)
+        try:
+            if xdg_path.is_dir() and not xdg_path.is_symlink():
+                st = xdg_path.stat()
+                if st.st_uid == os.getuid():
+                    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+                    return xdg_path / "sios" / f"dialogue-{digest}.json"
+        except OSError:
+            pass
+    return Path(base_dir) / "runtime" / DIALOGUE_STATE_FILENAME
 
 
-def save_dialogue_turns(base_dir: Path | str, turns: list[DialogueTurn]) -> None:
-    """Keep bounded dialogue turns in process memory only (no SIOS_HOME write)."""
-    _MEMORY[_state_key(base_dir)] = list(turns[-MAX_DIALOGUE_TURNS:])
+def _unlink_quiet(path: Path) -> bool:
+    try:
+        if path.exists() or path.is_symlink():
+            path.unlink()
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _read_shared_file(path: Path, now_ts: float) -> tuple[list[DialogueTurn] | None, bool]:
+    """Return (turns_or_none, was_expired). Fail-closed on symlinks or foreign ownership."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None, False
+        st = path.stat()
+        if st.st_uid != os.getuid():
+            return None, False
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None, False
+    if not isinstance(raw, dict):
+        return None, False
+    updated_at = float(raw.get("updated_at") or 0.0)
+    if updated_at <= 0.0 or (now_ts - updated_at) > DIALOGUE_TTL_SECONDS:
+        _unlink_quiet(path)
+        return [], True
+    raw_turns = raw.get("turns")
+    if not isinstance(raw_turns, list):
+        return [], False
+    turns = [DialogueTurn.from_dict(item) for item in raw_turns[-MAX_DIALOGUE_TURNS:] if isinstance(item, dict)]
+    return turns, False
+
+
+def _write_shared_file(path: Path, turns: list[DialogueTurn], now_ts: float) -> None:
+    """Atomically write bounded, sanitized dialogue turns with mode 0600."""
+    try:
+        parent = path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(parent, 0o700)
+        except OSError:
+            pass
+        if path.is_symlink():
+            return
+        safe_turns = [DialogueTurn.from_dict(t.to_dict()).to_dict() for t in turns[-MAX_DIALOGUE_TURNS:]]
+        payload = json.dumps(
+            {"version": 1, "updated_at": now_ts, "turns": safe_turns},
+            ensure_ascii=False,
+        )
+        tmp_path = parent / f".{path.name}.{os.getpid()}.tmp"
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, payload.encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def load_dialogue_turns(base_dir: Path | str, *, now: float | None = None) -> list[DialogueTurn]:
+    """Load bounded short-term dialogue turns from shared 0600 runtime file (10-min TTL)."""
+    key = _state_key(base_dir)
+    now_ts = time.time() if now is None else float(now)
+    path = dialogue_state_path(base_dir)
+    file_turns, expired = _read_shared_file(path, now_ts)
+    if expired:
+        _MEMORY.pop(key, None)
+        _MEMORY_TS.pop(key, None)
+        return []
+    if file_turns is not None:
+        _MEMORY[key] = list(file_turns)
+        _MEMORY_TS[key] = now_ts
+        return list(file_turns)
+    mem_ts = _MEMORY_TS.get(key, 0.0)
+    if mem_ts and (now_ts - mem_ts) > DIALOGUE_TTL_SECONDS:
+        _MEMORY.pop(key, None)
+        _MEMORY_TS.pop(key, None)
+        return []
+    return list(_MEMORY.get(key, []))
+
+
+def save_dialogue_turns(
+    base_dir: Path | str,
+    turns: list[DialogueTurn],
+    *,
+    now: float | None = None,
+) -> None:
+    """Save bounded, sanitized dialogue turns to memory and private 0600 shared runtime file."""
+    key = _state_key(base_dir)
+    now_ts = time.time() if now is None else float(now)
+    bounded = [DialogueTurn.from_dict(t.to_dict()) for t in turns[-MAX_DIALOGUE_TURNS:]]
+    _MEMORY[key] = list(bounded)
+    _MEMORY_TS[key] = now_ts
+    _write_shared_file(dialogue_state_path(base_dir), bounded, now_ts)
 
 
 def clear_dialogue_state(base_dir: Path | str) -> bool:
-    """Clear short-term dialogue state (called on user request and mode reset)."""
+    """Clear short-term dialogue state in memory and remove the shared runtime file."""
     key = _state_key(base_dir)
-    if key not in _MEMORY:
-        return False
-    del _MEMORY[key]
-    return True
+    had_mem = key in _MEMORY
+    _MEMORY.pop(key, None)
+    _MEMORY_TS.pop(key, None)
+    had_file = _unlink_quiet(dialogue_state_path(base_dir))
+    return had_mem or had_file
 
 
 def _extract_targets_from_data(data: dict[str, Any]) -> tuple[list[str], str, list[str], dict[str, Any] | None]:

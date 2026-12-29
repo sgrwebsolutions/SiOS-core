@@ -573,3 +573,19 @@ def build_floating_command_overlay(
 
     win.set_visible(False)
     return FloatingOverlayHandles(window=win, handles=handles, backend=backend, layer_shell=ls)
+
+
+def set_overlay_thinking(handles: Any, thinking: bool) -> bool:
+    """Show or clear a non-blocking 'Thinking…' indicator on the command overlay."""
+    if handles is None:
+        return False
+    lbl = getattr(handles, "voice_status_lbl", None)
+    if lbl is None:
+        return False
+    if thinking:
+        lbl.set_label("Thinking…")
+        lbl.set_visible(True)
+    else:
+        lbl.set_label("")
+        lbl.set_visible(False)
+    return True

@@ -567,6 +567,46 @@ def choose_ollama_model(installed: list[str], size: str | None, override: str | 
     return None
 
 
+def choose_planner_model(
+    installed: list[str],
+    tier_or_size: str | None = None,
+    override: str | None = None,
+) -> str | None:
+    """Pick the best installed local planner model for the hardware tier (1.5b on weak tiers)."""
+    key = (tier_or_size or "small").strip().lower()
+    if key in {"nano", "lite", "weak", "tiny"}:
+        size = "tiny"
+    elif key in {"performance", "strong", "medium"}:
+        size = "medium"
+    else:
+        size = "small"
+    return choose_ollama_model(installed, size, override=override)
+
+
+def unload_ollama_model(
+    model: str,
+    base: str = OLLAMA_BASE,
+    timeout: float = 2.0,
+) -> bool:
+    """Ask Ollama to unload a model immediately (keep_alive=0) when idle."""
+    name = (model or "").strip()
+    if not name:
+        return False
+    body = {"model": name, "messages": [], "keep_alive": 0, "stream": False}
+    req = urllib.request.Request(
+        base.rstrip("/") + "/api/chat",
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp.read()
+        return True
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
 def _tools_payload(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for t in tools:
@@ -786,7 +826,10 @@ class OllamaLLM:
         tools: list[dict[str, Any]],
         *,
         json_mode: bool = False,
+        json_schema: dict[str, Any] | None = None,
         max_tokens: int | None = None,
+        keep_alive: str | int | None = None,
+        temperature: float | None = None,
     ) -> LLMResponse:
         caller_system = next((m.get("content") or "" for m in messages if m.get("role") == "system"), None)
         if caller_system is not None and not tools:
@@ -805,32 +848,52 @@ class OllamaLLM:
                 tools = pick(convo, tools)
             except (ImportError, OSError, ValueError):
                 pass
-        options, keep_alive = self._plan()
-        if max_tokens is not None:
+        options, planned_keep_alive = self._plan()
+        eff_keep_alive = planned_keep_alive if keep_alive is None else keep_alive
+        if max_tokens is not None or temperature is not None:
             options = dict(options)
-            options["num_predict"] = int(max_tokens)
-        stream = (not json_mode) and self.on_token is not None and os.environ.get("SIOS_STREAM", "on") != "off"
+            if max_tokens is not None:
+                options["num_predict"] = int(max_tokens)
+            if temperature is not None:
+                options["temperature"] = float(temperature)
+        structured = bool(json_mode or json_schema is not None)
+        stream = (not structured) and self.on_token is not None and os.environ.get("SIOS_STREAM", "on") != "off"
         body: dict[str, Any] = {
             "model": self.model,
             "messages": _native_messages(convo, system),
             "stream": stream,
-            "keep_alive": keep_alive,
+            "keep_alive": eff_keep_alive,
             "options": options,
         }
         if tools:
             body["tools"] = _tools_payload(tools)
-        if json_mode:
+        if json_schema is not None:
+            body["format"] = json_schema
+        elif json_mode:
             body["format"] = "json"
         started = time.monotonic()
         first_token_s: float | None = None
-        req = urllib.request.Request(
-            self.base + "/api/chat",
-            data=json.dumps(body).encode("utf-8"),
-            method="POST",
-            headers={"Content-Type": "application/json"},
-        )
+
+        def _make_req(payload: dict[str, Any]) -> urllib.request.Request:
+            return urllib.request.Request(
+                self.base + "/api/chat",
+                data=json.dumps(payload).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+
+        def _open_chat() -> Any:
+            try:
+                return urllib.request.urlopen(_make_req(body), timeout=self.timeout)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 400 and json_schema is not None:
+                    fallback_body = dict(body)
+                    fallback_body["format"] = "json"
+                    return urllib.request.urlopen(_make_req(fallback_body), timeout=self.timeout)
+                raise
+
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with _open_chat() as resp:
                 if stream:
                     raw: dict[str, Any] = {"message": {"content": "", "tool_calls": []}}
                     parts: list[str] = []

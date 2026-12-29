@@ -4394,7 +4394,7 @@ class _BreathAppMixin:
             self._barge_in_stop_speaking()
         self._ctrl.history.append({"role": "user", "text": cleaned})
         self._set_voice_visual_state("thinking")
-        self._set_working_hint("Working on that…")
+        self._set_working_hint("Thinking…")
         if getattr(self, "confirm_row", None) is not None:
             self.confirm_row.set_visible(False)
         threading.Thread(

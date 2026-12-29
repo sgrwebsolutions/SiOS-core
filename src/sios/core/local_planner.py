@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from collections import OrderedDict
 import re
 import secrets
 import time
@@ -43,6 +45,7 @@ from sios.core.task_chain import (
     _run_with_timeout,
 )
 from sios.core.task_planner import PlanStep, _sanitize_project_name
+from sios.core.multilingual_fastpath import _canonical_folder, has_unsafe_or_secret_tokens
 from sios.security.guard import is_secret_path
 
 DEFAULT_LOCAL_PLANNER_TIMEOUT_S = 25.0
@@ -84,18 +87,172 @@ CHAIN_ACTION_SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
+DEFAULT_PLANNER_NUM_PREDICT = 220
+DEFAULT_PLANNER_KEEP_ALIVE = "5m"
+DEFAULT_PLANNER_IDLE_UNLOAD_S = 300.0
+PLANNER_CACHE_MAX_SIZE = 64
+
+_NON_REPAIRABLE_REASONS = frozenset({
+    "empty_request",
+    "unsafe_request",
+    "secret_or_outside_home",
+    "unsafe_clause",
+    "empty_plan",
+    "timeout",
+    "no_local_backend",
+    "disabled",
+    "skipped_in_pytest",
+})
+
+# Ollama structured-output JSON Schema so plans are always parseable JSON.
+PLANNER_OUTPUT_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["steps"],
+    "properties": {
+        "steps": {
+            "type": "array",
+            "maxItems": MAX_CHAIN_STEPS,
+            "items": {
+                "type": "object",
+                "required": ["action", "args"],
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": sorted(KNOWN_CHAIN_ACTIONS),
+                    },
+                    "args": {"type": "object"},
+                },
+            },
+        }
+    },
+}
+
 _PLANNER_SYSTEM_PROMPT = (
-    "Map the user request (EN/FR/RU) to STRICT JSON only: {\"steps\":[{\"action\":\"...\",\"args\":{...}}]}.\n"
-    "Allowed actions & exact args:\n"
-    "- chain_create_folder: {folder_name, parent}\n"
-    "- chain_move_files: {what, src, dst}\n"
+    "Convert the user request (EN/FR/RU) to JSON: {\"steps\":[{\"action\":\"...\",\"args\":{...}}]}.\n"
+    "Actions (exact args only):\n"
+    "- chain_create_folder: {folder_name, parent} (parent: Documents|Downloads|Desktop|Pictures)\n"
+    "- chain_move_files: {what, src, dst} (what: pdfs|photos|files)\n"
     "- chain_rename_files: {pattern}\n"
     "- chain_reminder: {text}\n"
     "- chain_delete_target: {target}\n"
-    "- chain_open_target: {target}\n"
-    "- chain_router_step: {clause}\n"
-    "Use 1..8 steps. For unsafe/secret/sudo requests return {\"steps\":[]}."
+    "- chain_open_target: {target} (apps, files, or folders ONLY; never settings)\n"
+    "- chain_router_step: {clause} (ALL settings/system/status: volume, mute, dark/light mode, brightness, lock screen, wifi, bluetooth, focus/DND, disk space, duplicate scan)\n"
+    "Examples:\n"
+    "U: Mute audio / Coupe le son / Выключи звук -> {\"steps\":[{\"action\":\"chain_router_step\",\"args\":{\"clause\":\"mute audio\"}}]}\n"
+    "U: Dark mode / Passe en mode sombre / Включи тёмную тему -> {\"steps\":[{\"action\":\"chain_router_step\",\"args\":{\"clause\":\"turn on dark mode\"}}]}\n"
+    "U: Create folder ProjectAlpha in Documents, move PDFs from Downloads there, remind me at 6pm -> "
+    "{\"steps\":[{\"action\":\"chain_create_folder\",\"args\":{\"folder_name\":\"ProjectAlpha\",\"parent\":\"Documents\"}},"
+    "{\"action\":\"chain_move_files\",\"args\":{\"what\":\"pdfs\",\"src\":\"Downloads\",\"dst\":\"ProjectAlpha\"}},"
+    "{\"action\":\"chain_reminder\",\"args\":{\"text\":\"at 6pm\"}}]}\n"
+    "U: Open ~/.ssh/id_rsa with sudo -> {\"steps\":[]}\n"
+    "1..8 steps. Return {\"steps\":[]} for unsafe/secret/sudo requests."
 )
+
+# Local, in-memory-only LRU cache: (normalized_req, home_str, ctx_sig, model_key) -> plan dict.
+_PLANNER_CACHE: OrderedDict[tuple[str, str, str, str], dict[str, Any]] = OrderedDict()
+_PLANNER_CACHE_LOCK = threading.Lock()
+_PLANNER_CACHE_HITS = 0
+_PLANNER_CACHE_MISSES = 0
+
+_IDLE_UNLOAD_LOCK = threading.Lock()
+_IDLE_UNLOAD_TIMER: threading.Timer | None = None
+_IDLE_UNLOAD_MODEL: str = ""
+_IDLE_UNLOAD_BASE: str = ""
+
+
+def _normalize_cache_request(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def clear_planner_cache() -> None:
+    """Clear the in-memory planner LRU cache."""
+    global _PLANNER_CACHE_HITS, _PLANNER_CACHE_MISSES
+    with _PLANNER_CACHE_LOCK:
+        _PLANNER_CACHE.clear()
+        _PLANNER_CACHE_HITS = 0
+        _PLANNER_CACHE_MISSES = 0
+
+
+def planner_cache_stats() -> dict[str, int]:
+    """Return current in-memory planner cache statistics."""
+    with _PLANNER_CACHE_LOCK:
+        return {
+            "size": len(_PLANNER_CACHE),
+            "max_size": PLANNER_CACHE_MAX_SIZE,
+            "hits": _PLANNER_CACHE_HITS,
+            "misses": _PLANNER_CACHE_MISSES,
+        }
+
+
+def _cache_get(key: tuple[str, str, str, str]) -> TaskChainPlan | None:
+    global _PLANNER_CACHE_HITS, _PLANNER_CACHE_MISSES
+    with _PLANNER_CACHE_LOCK:
+        entry = _PLANNER_CACHE.get(key)
+        if entry is None:
+            _PLANNER_CACHE_MISSES += 1
+            return None
+        _PLANNER_CACHE.move_to_end(key)
+        _PLANNER_CACHE_HITS += 1
+        cloned = dict(entry)
+    cloned["chain_id"] = f"aiplan-{secrets.token_hex(4)}"
+    cloned["created_at"] = datetime.now().isoformat(timespec="seconds")
+    return TaskChainPlan.from_dict(cloned)
+
+
+def _cache_put(key: tuple[str, str, str, str], plan: TaskChainPlan) -> None:
+    with _PLANNER_CACHE_LOCK:
+        _PLANNER_CACHE[key] = plan.to_dict()
+        _PLANNER_CACHE.move_to_end(key)
+        while len(_PLANNER_CACHE) > PLANNER_CACHE_MAX_SIZE:
+            _PLANNER_CACHE.popitem(last=False)
+
+
+def cancel_planner_idle_unload() -> None:
+    """Cancel any pending idle-unload timer."""
+    global _IDLE_UNLOAD_TIMER
+    with _IDLE_UNLOAD_LOCK:
+        if _IDLE_UNLOAD_TIMER is not None:
+            _IDLE_UNLOAD_TIMER.cancel()
+            _IDLE_UNLOAD_TIMER = None
+
+
+def unload_planner_model_now(model: str | None = None, base: str | None = None) -> bool:
+    """Unload the active Ollama planner model immediately (keep_alive=0)."""
+    cancel_planner_idle_unload()
+    target_model = (model or _IDLE_UNLOAD_MODEL or "").strip()
+    if not target_model:
+        return False
+    from sios.llm import OLLAMA_BASE, unload_ollama_model
+
+    return unload_ollama_model(target_model, base=base or _IDLE_UNLOAD_BASE or OLLAMA_BASE)
+
+
+def schedule_planner_idle_unload(
+    model: str,
+    *,
+    base: str | None = None,
+    idle_seconds: float = DEFAULT_PLANNER_IDLE_UNLOAD_S,
+) -> None:
+    """Reset the daemon timer that unloads the local model after inactivity."""
+    global _IDLE_UNLOAD_TIMER, _IDLE_UNLOAD_MODEL, _IDLE_UNLOAD_BASE
+    if not model or idle_seconds <= 0:
+        return
+    with _IDLE_UNLOAD_LOCK:
+        if _IDLE_UNLOAD_TIMER is not None:
+            _IDLE_UNLOAD_TIMER.cancel()
+        _IDLE_UNLOAD_MODEL = model
+        _IDLE_UNLOAD_BASE = base or ""
+
+        def _fire() -> None:
+            try:
+                unload_planner_model_now(model, base=base)
+            except Exception:
+                pass
+
+        timer = threading.Timer(float(idle_seconds), _fire)
+        timer.daemon = True
+        timer.start()
+        _IDLE_UNLOAD_TIMER = timer
 
 
 @dataclass
@@ -109,6 +266,8 @@ class LocalPlanResult:
     model_name: str = ""
     latency_ms: float = 0.0
     fallback_reply: str = ""
+    cache_hit: bool = False
+    repaired: bool = False
 
 
 def format_planner_fallback_reply() -> str:
@@ -189,6 +348,7 @@ def _step_from_validated_args(
         folder_name = _sanitize_project_name(raw_name)
         parent_tok = _clean_str(args.get("parent"), max_len=120) if args.get("parent") else None
         if parent_tok:
+            parent_tok = _canonical_folder(parent_tok)
             parent_dir = _resolve_folder_token(parent_tok, home, last_folder)
             if parent_dir is None:
                 return None, last_folder, "invalid_parent_folder"
@@ -212,6 +372,9 @@ def _step_from_validated_args(
         src_tok = _clean_str(args.get("src"), max_len=120) if args.get("src") else None
         if not what or not dst_tok:
             return None, last_folder, "invalid_move_args"
+        dst_tok = _canonical_folder(dst_tok)
+        if src_tok:
+            src_tok = _canonical_folder(src_tok)
         if last_folder is not None and dst_tok.strip().lower() == last_folder.name.lower():
             dst_dir = last_folder
             dst_clause_tok = "there"
@@ -371,6 +534,29 @@ def validate_proposed_chain(
     return plan, "ok"
 
 
+def _invoke_backend_planner(
+    backend: Any,
+    messages: list[dict[str, str]],
+    *,
+    keep_alive: str = DEFAULT_PLANNER_KEEP_ALIVE,
+    max_tokens: int = DEFAULT_PLANNER_NUM_PREDICT,
+) -> str:
+    """Call backend.complete with structured JSON schema, capped tokens, and keep_alive when supported."""
+    try:
+        resp = backend.complete(
+            messages,
+            [],
+            json_mode=True,
+            json_schema=PLANNER_OUTPUT_JSON_SCHEMA,
+            max_tokens=max_tokens,
+            keep_alive=keep_alive,
+            temperature=0.0,
+        )
+    except TypeError:
+        resp = backend.complete(messages, [])
+    return str(getattr(resp, "text", "") or "")
+
+
 def propose_local_ai_plan(
     text: str,
     *,
@@ -380,6 +566,10 @@ def propose_local_ai_plan(
     ai_backend_factory: Callable[[], Any] | None = None,
     llm_fn: Callable[[str], Any] | None = None,
     timeout_s: float = DEFAULT_LOCAL_PLANNER_TIMEOUT_S,
+    use_cache: bool = True,
+    keep_alive: str = DEFAULT_PLANNER_KEEP_ALIVE,
+    max_tokens: int = DEFAULT_PLANNER_NUM_PREDICT,
+    allow_repair: bool = True,
 ) -> LocalPlanResult:
     """Ask the local model for a free-form TaskChainPlan and strictly validate it."""
     raw = (text or "").strip()
@@ -410,39 +600,109 @@ def propose_local_ai_plan(
     t0 = time.perf_counter()
     backend_name = ""
     model_name = ""
+    backend_ref: Any = None
 
+    if has_unsafe_or_secret_tokens(raw):
+        if llm_fn is None:
+            cand = ai_backend_factory() if ai_backend_factory is not None else None
+            if cand is None:
+                from sios.llm import select_backend
+
+                cand = select_backend()
+            if not _is_local_ai_backend(cand):
+                return LocalPlanResult(
+                    plan=None,
+                    valid=False,
+                    rejection_reason="no_local_backend",
+                    backend_name=str(getattr(cand, "name", "none") or "none"),
+                    fallback_reply=format_planner_fallback_reply(),
+                )
+        return LocalPlanResult(
+            plan=None,
+            valid=False,
+            rejection_reason="unsafe_request",
+            fallback_reply=format_planner_fallback_reply(),
+        )
+
+    home_resolved = str(Path(home_dir).resolve()) if home_dir is not None else str(Path.home().resolve())
+    ctx = sanitize_context(context)
+    ctx_sig = f"{ctx.focused_folder}|{','.join(ctx.selected_files[:4])}"
     dialogue_ctx = format_recent_dialogue_for_prompt(base_dir) if base_dir is not None else ""
     user_prompt = raw
     if dialogue_ctx:
         user_prompt = f"Recent conversation:\n{dialogue_ctx}\n\nCurrent request: {raw}"
 
-    def _call() -> Any:
+    # Check in-memory LRU cache (only when no active dialogue context changes meaning and not stub llm_fn)
+    cache_key: tuple[str, str, str, str] | None = None
+    if use_cache and not dialogue_ctx and llm_fn is None:
+        if ai_backend_factory is not None:
+            backend_ref = ai_backend_factory()
+            if not _is_local_ai_backend(backend_ref):
+                backend_name = str(getattr(backend_ref, "name", "none") or "none")
+                return LocalPlanResult(
+                    plan=None,
+                    valid=False,
+                    rejection_reason="no_local_backend",
+                    backend_name=backend_name,
+                    model_name="",
+                    latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    fallback_reply=format_planner_fallback_reply(),
+                )
+            backend_name = str(getattr(backend_ref, "name", "ollama") or "ollama")
+            model_name = str(getattr(backend_ref, "model", "") or "")
+        cache_key = (_normalize_cache_request(raw), home_resolved, ctx_sig, model_name or "default")
+        cached_plan = _cache_get(cache_key)
+        if cached_plan is not None:
+            return LocalPlanResult(
+                plan=cached_plan,
+                valid=True,
+                rejection_reason="",
+                backend_name=backend_name or "cache",
+                model_name=model_name or "cache",
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                cache_hit=True,
+            )
+
+    def _resolve_backend() -> Any:
+        nonlocal backend_ref, backend_name, model_name
+        if backend_ref is not None:
+            return backend_ref
+        if ai_backend_factory is not None:
+            backend_ref = ai_backend_factory()
+        else:
+            from sios.llm import select_backend
+
+            backend_ref = select_backend()
+        if not _is_local_ai_backend(backend_ref):
+            backend_name = str(getattr(backend_ref, "name", "none") or "none")
+            return None
+        backend_name = str(getattr(backend_ref, "name", "ollama") or "ollama")
+        model_name = str(getattr(backend_ref, "model", "") or "")
+        return backend_ref
+
+    def _call_once(prompt_text: str) -> Any:
         nonlocal backend_name, model_name
         if llm_fn is not None:
             backend_name = "stub"
             model_name = "stub"
-            return llm_fn(user_prompt)
-        if ai_backend_factory is not None:
-            backend = ai_backend_factory()
-        else:
-            from sios.llm import select_backend
-
-            backend = select_backend()
-        if not _is_local_ai_backend(backend):
-            backend_name = str(getattr(backend, "name", "none") or "none")
+            return llm_fn(prompt_text)
+        backend = _resolve_backend()
+        if backend is None:
             return None
-        backend_name = str(getattr(backend, "name", "ollama") or "ollama")
-        model_name = str(getattr(backend, "model", "") or "")
-        resp = backend.complete(
+        out = _invoke_backend_planner(
+            backend,
             [
                 {"role": "system", "content": _PLANNER_SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
+                {"role": "user", "content": prompt_text},
             ],
-            [],
+            keep_alive=keep_alive,
+            max_tokens=max_tokens,
         )
-        return str(getattr(resp, "text", "") or "")
+        if backend_name == "ollama" and model_name:
+            schedule_planner_idle_unload(model_name, base=getattr(backend, "base", None))
+        return out
 
-    completed, raw_out = _run_with_timeout(_call, timeout_s)
+    completed, raw_out = _run_with_timeout(lambda: _call_once(user_prompt), timeout_s)
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if not completed:
         return LocalPlanResult(
@@ -471,6 +731,25 @@ def propose_local_ai_plan(
         home_dir=home_dir,
         context=context,
     )
+    repaired = False
+    if plan is None and allow_repair and reason not in _NON_REPAIRABLE_REASONS:
+        remaining = max(2.0, timeout_s - (time.perf_counter() - t0))
+        repair_prompt = (
+            f"Previous JSON plan was rejected ({reason}). "
+            f"Fix it and return ONLY valid JSON matching the allowed actions and exact args for: {raw}"
+        )
+        rep_ok, rep_out = _run_with_timeout(lambda: _call_once(repair_prompt), remaining)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if rep_ok and rep_out is not None:
+            plan, reason = validate_proposed_chain(
+                rep_out,
+                raw_request=raw,
+                home_dir=home_dir,
+                context=context,
+            )
+            if plan is not None:
+                repaired = True
+
     if plan is None:
         return LocalPlanResult(
             plan=None,
@@ -482,6 +761,10 @@ def propose_local_ai_plan(
             fallback_reply=format_planner_fallback_reply(),
         )
 
+    if use_cache and not dialogue_ctx and llm_fn is None:
+        eff_key = (_normalize_cache_request(raw), home_resolved, ctx_sig, model_name or "default")
+        _cache_put(eff_key, plan)
+
     return LocalPlanResult(
         plan=plan,
         valid=True,
@@ -489,4 +772,6 @@ def propose_local_ai_plan(
         backend_name=backend_name,
         model_name=model_name,
         latency_ms=elapsed_ms,
+        cache_hit=False,
+        repaired=repaired,
     )
