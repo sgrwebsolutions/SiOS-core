@@ -10847,6 +10847,90 @@
     }
   };
 
+  // Lazy Real-Hardware Field Kit in Welcome (ADR 0173 — 0 eager fetches, safe DOM only)
+  const renderFieldKitResults = (data) => {
+    const verdictEl = $("cc-field-kit-verdict");
+    const listEl = $("cc-field-kit-list");
+    const previewEl = $("cc-field-kit-preview");
+    const saveBtn = $("cc-field-kit-save-btn");
+    if (!data || !listEl) return;
+    if (verdictEl) {
+      verdictEl.textContent = String(data.verdict_label || "Checked");
+      verdictEl.className = "badge " + (data.verdict === "ready" ? "on" : "off");
+    }
+    listEl.textContent = "";
+    const checks = Array.isArray(data.checks) ? data.checks : [];
+    for (const chk of checks) {
+      const row = document.createElement("div");
+      row.className = "cc-list-row";
+      const badge = document.createElement("span");
+      const st = String(chk.status || "info");
+      badge.className = "badge " + (st === "green" ? "on" : "off");
+      badge.textContent = st.toUpperCase();
+      const txt = document.createElement("span");
+      txt.textContent = " " + String(chk.title || "") + ": " + String(chk.summary || "");
+      row.appendChild(badge);
+      row.appendChild(txt);
+      listEl.appendChild(row);
+    }
+    const md = (data.preview && data.preview.markdown) || data.markdown_preview || "";
+    if (previewEl && md) {
+      previewEl.textContent = String(md);
+      previewEl.hidden = false;
+    }
+    if (saveBtn) saveBtn.disabled = false;
+  };
+
+  const fkRunBtn = $("cc-field-kit-run-btn");
+  if (fkRunBtn) {
+    fkRunBtn.addEventListener("click", async () => {
+      showStatus("cc-field-kit-status", "Checking this PC (read-only, offline)...", false);
+      try {
+        const data = await fetchJson("/api/field-kit/check");
+        renderFieldKitResults(data);
+        showStatus("cc-field-kit-status", String((data && data.plain_summary) || "Field check complete."), false);
+      } catch (err) {
+        showStatus("cc-field-kit-status", "Field check failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const fkSaveBtn = $("cc-field-kit-save-btn");
+  if (fkSaveBtn) {
+    fkSaveBtn.addEventListener("click", async () => {
+      showStatus("cc-field-kit-status", "Saving privacy-scrubbed report (mode 0600)...", false);
+      try {
+        const res = await fetchJson("/api/field-kit/save", { method: "POST", body: JSON.stringify({}) });
+        showStatus("cc-field-kit-status", "Saved scrubbed report to " + String((res && res.md_path) || "~/Documents"), false);
+      } catch (err) {
+        showStatus("cc-field-kit-status", "Save failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const fkMicBtn = $("cc-field-kit-mic-btn");
+  const fkMicConfirm = $("cc-field-kit-mic-confirm");
+  if (fkMicBtn && fkMicConfirm) {
+    fkMicBtn.addEventListener("click", () => { fkMicConfirm.hidden = false; });
+  }
+  const fkMicNo = $("cc-field-kit-mic-no-btn");
+  if (fkMicNo && fkMicConfirm) {
+    fkMicNo.addEventListener("click", () => { fkMicConfirm.hidden = true; });
+  }
+  const fkMicYes = $("cc-field-kit-mic-yes-btn");
+  if (fkMicYes) {
+    fkMicYes.addEventListener("click", async () => {
+      if (fkMicConfirm) fkMicConfirm.hidden = true;
+      showStatus("cc-field-kit-status", "Listening for 3 seconds (in memory only)...", false);
+      try {
+        const res = await fetchJson("/api/field-kit/mic-test", { method: "POST", body: JSON.stringify({ confirmed: true }) });
+        showStatus("cc-field-kit-status", String((res && res.message) || "Mic check finished."), !(res && res.ok));
+      } catch (err) {
+        showStatus("cc-field-kit-status", "Mic test failed: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
   const hwPreflightBtn = $("cc-hardware-preflight-btn");
   if (hwPreflightBtn) {
     hwPreflightBtn.addEventListener("click", () => { runHardwarePreflightCheck(); });

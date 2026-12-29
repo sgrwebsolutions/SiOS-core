@@ -43,6 +43,7 @@ SENTINEL_STATE_FILENAME = "boot_safety_sentinel.json"
 SENTINEL_SCHEMA_VERSION = 1
 MAX_LEDGER_ENTRIES = 30
 MAX_UNDO_RECORDS = 20
+SAFE_GRAPHICS_FAILURE_THRESHOLD = 2
 GENESIS_HASH = "GENESIS"
 VALID_OUTCOMES: frozenset[str] = frozenset({"applied", "rejected"})
 
@@ -101,6 +102,10 @@ def _default_state() -> dict[str, Any]:
         "chain_anchor": GENESIS_HASH,
         "ledger": [],
         "undo_history": [],
+        "session_start_failures": 0,
+        "safe_graphics_recommended": False,
+        "last_session_failure_reason": "",
+        "last_session_failure_at": "",
         "updated_at": "",
     }
 
@@ -125,6 +130,15 @@ def _read_state(base: Path) -> dict[str, Any]:
     undo = raw.get("undo_history")
     if isinstance(undo, list):
         state["undo_history"] = [u for u in undo if isinstance(u, dict)][:MAX_UNDO_RECORDS]
+    failures = raw.get("session_start_failures")
+    if isinstance(failures, int) and failures >= 0:
+        state["session_start_failures"] = failures
+    if isinstance(raw.get("safe_graphics_recommended"), bool):
+        state["safe_graphics_recommended"] = raw["safe_graphics_recommended"]
+    if isinstance(raw.get("last_session_failure_reason"), str):
+        state["last_session_failure_reason"] = raw["last_session_failure_reason"]
+    if isinstance(raw.get("last_session_failure_at"), str):
+        state["last_session_failure_at"] = raw["last_session_failure_at"]
     updated = raw.get("updated_at")
     if isinstance(updated, str):
         state["updated_at"] = updated
@@ -557,6 +571,8 @@ def run_boot_safety_sentinel(
         "checked_at": _now_iso(),
         "summary": summary,
         "ledger_verification": ledger_check,
+        "session_start_failures": int(_read_state(base).get("session_start_failures", 0)),
+        "safe_graphics_recommended": bool(_read_state(base).get("safe_graphics_recommended", False)),
     }
 
 
@@ -742,3 +758,56 @@ def undo_sentinel_action(
         "remaining_entries": len(ledger),
         "message": f"Removed audit ledger entry '{target.get('title') or target_entry_id}' and kept the SHA-256 chain intact.",
     }
+
+
+def record_session_start_failure(
+    reason: str = "graphical_session_failed",
+    *,
+    sios_home: Path | str | None = None,
+) -> dict[str, Any]:
+    """Record a graphical session start failure; after 2 consecutive failures, offer safe graphics."""
+    base = _resolve_sios_home(sios_home)
+    state = _read_state(base)
+    count = int(state.get("session_start_failures", 0)) + 1
+    recommended = count >= SAFE_GRAPHICS_FAILURE_THRESHOLD
+    state["session_start_failures"] = count
+    state["safe_graphics_recommended"] = recommended
+    state["last_session_failure_reason"] = _scrub_secret_text(str(reason or "graphical_session_failed"))[:200]
+    state["last_session_failure_at"] = _now_iso()
+    _write_state_atomic(base, state)
+    return {
+        "ok": True,
+        "session_start_failures": count,
+        "safe_graphics_recommended": recommended,
+        "threshold": SAFE_GRAPHICS_FAILURE_THRESHOLD,
+        "message": (
+            "Two graphical session starts failed — SiOS will offer safe graphics on the next boot."
+            if recommended
+            else f"Recorded graphical session start failure ({count}/{SAFE_GRAPHICS_FAILURE_THRESHOLD})."
+        ),
+    }
+
+
+def record_session_start_success(*, sios_home: Path | str | None = None) -> dict[str, Any]:
+    """Reset consecutive session-start failure counter after a healthy graphical session."""
+    base = _resolve_sios_home(sios_home)
+    state = _read_state(base)
+    if state.get("session_start_failures", 0) or state.get("safe_graphics_recommended"):
+        state["session_start_failures"] = 0
+        state["safe_graphics_recommended"] = False
+        _write_state_atomic(base, state)
+    return {
+        "ok": True,
+        "session_start_failures": 0,
+        "safe_graphics_recommended": False,
+    }
+
+
+def should_offer_safe_graphics(*, sios_home: Path | str | None = None) -> bool:
+    """Return True when the boot-safety sentinel recommends safe graphics for the next boot."""
+    base = _resolve_sios_home(sios_home)
+    state = _read_state(base)
+    return bool(
+        state.get("safe_graphics_recommended")
+        or int(state.get("session_start_failures", 0)) >= SAFE_GRAPHICS_FAILURE_THRESHOLD
+    )

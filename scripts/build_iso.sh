@@ -549,9 +549,11 @@ menuentry "SiOS Live & Installer" {
   initrd /live/initrd.img
 }
 
-menuentry "SiOS Live (Safe Graphics)" {
-  linux /live/vmlinuz boot=live nomodeset console=tty0 console=ttyS0,115200n8
-  initrd /live/initrd.img
+submenu "Recovery & Safe Graphics" --id sios-live-recovery --hotkey=s {
+  menuentry "SiOS (safe graphics)" --id sios-safe-graphics --hotkey=s {
+    linux /live/vmlinuz boot=live nomodeset sios.safe_graphics=1 console=tty0 console=ttyS0,115200n8
+    initrd /live/initrd.img
+  }
 }
 EOF
 

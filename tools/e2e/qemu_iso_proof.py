@@ -205,6 +205,34 @@ def _u94_u96_dialogue_planner_probe_snippet() -> str:
     )
 
 
+
+def _u97_field_kit_probe_snippet() -> str:
+    """Return the installed-guest Python snippet verifying U97 field kit, scrubbing, and safe-graphics GRUB."""
+    return (
+        "u97_field_kit_ok = False\n"
+        "if True:\n"
+        "    import re as _u97re, stat as _u97stat, tempfile as _u97tf\n"
+        "    from pathlib import Path as _u97P\n"
+        "    from sios.core.field_kit import run_field_kit as _u97_run, save_field_report as _u97_save\n"
+        "    from sios.install.grub import parse_menu_entries as _u97_top, parse_all_menu_entries as _u97_all\n"
+        "    _u97_td = _u97tf.TemporaryDirectory(prefix='sios-u97-probe-')\n"
+        "    try:\n"
+        "        _u97_rep = _u97_run()\n"
+        "        _u97_saved = _u97_save(_u97_rep, output_dir=_u97_td.name)\n"
+        "        _u97_md = _u97P(_u97_saved['md_path'])\n"
+        "        _u97_js = _u97P(_u97_saved['json_path'])\n"
+        "        _u97_txt = _u97_md.read_text(encoding='utf-8') + '\n' + _u97_js.read_text(encoding='utf-8')\n"
+        "        _u97_no_mac = _u97re.search(r'\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b', _u97_txt) is None\n"
+        "        _u97_no_uuid = _u97re.search(r'\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b', _u97_txt) is None\n"
+        "        _u97_perm = (_u97stat.S_IMODE(_u97_md.stat().st_mode) == 0o600) and (_u97stat.S_IMODE(_u97_js.stat().st_mode) == 0o600)\n"
+        "        _u97_grub_p = _u97P('/boot/grub/grub.cfg')\n"
+        "        _u97_grub_txt = _u97_grub_p.read_text(encoding='utf-8', errors='replace') if _u97_grub_p.is_file() else ''\n"
+        "        _u97_grub_ok = ('SiOS (safe graphics)' in _u97_all(_u97_grub_txt)) and ('nomodeset' in _u97_grub_txt) and ('sios.safe_graphics=1' in _u97_grub_txt) and (_u97_top(_u97_grub_txt) == ['SiOS'])\n"
+        "        u97_field_kit_ok = bool((len(_u97_rep.get('checks') or []) == 10) and _u97_rep.get('read_only') and _u97_no_mac and _u97_no_uuid and _u97_perm and _u97_grub_ok)\n"
+        "    finally:\n"
+        "        _u97_td.cleanup()\n"
+    )
+
 def _u92_u93_voice_overlay_probe_snippet() -> str:
     """Return the installed-guest Python snippet verifying U92/U93 voice overlay & live wake."""
     return (
@@ -344,6 +372,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u90_labwc_bind_ok = ('W-space' in u90_rc_txt) and ('--summon' in u90_rc_txt)\n"
         + _u92_u93_voice_overlay_probe_snippet()
         + _u94_u96_dialogue_planner_probe_snippet()
+        + _u97_field_kit_probe_snippet()
         +
         "    u90_chain = route_chat_message('make a folder ProjectAlpha in Documents and remind me at 6pm', base_dir=nc_home, home_dir=nc_home)\n"
         "    u90_chain_ok = (u90_chain.intent == 'task_chain_plan') and (not bool((u90_chain.data or {}).get('mutated'))) and (len(((u90_chain.data or {}).get('plan') or {}).get('steps', [])) == 2) and (not (nc_home / 'Documents' / 'ProjectAlpha').exists())\n"
@@ -450,6 +479,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u93_live_wake_ok': bool(u93_live_wake_ok),\n"
         "    'u93_rc_floating_ok': bool(u93_rc_floating_ok),\n"
         "    'u94_u96_dialogue_planner_ok': bool(u94_u96_dialogue_planner_ok),\n"
+        "    'u97_field_kit_ok': bool(u97_field_kit_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -550,6 +580,22 @@ def run_live_install_phase(
         fw_apply_rejected = ("FW_APPLY_RC=" in net_out) and ("FW_APPLY_RC=0" not in net_out)
         live_firewall_unauth_rejected = fw_clear_rejected and fw_apply_rejected
 
+        fk_cmd = (
+            "PYTHONPATH=/opt/sios/src python3 -c \"import re, stat; from pathlib import Path; "
+            "from sios.core.field_kit import save_field_report; "
+            "r = save_field_report(output_dir='/tmp/sios-live-field-report'); "
+            "md = Path(r['md_path']); js = Path(r['json_path']); "
+            "txt = md.read_text() + js.read_text(); "
+            "no_mac = re.search(r'\\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\\b', txt) is None; "
+            "no_uuid = re.search(r'\\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\\b', txt) is None; "
+            "perm = stat.S_IMODE(md.stat().st_mode) == 0o600 and stat.S_IMODE(js.stat().st_mode) == 0o600; "
+            "print('LIVE_FK_OK' if (no_mac and no_uuid and perm) else 'LIVE_FK_FAIL')\"; "
+            "echo '__LIVE_FK''_DONE__'\n"
+        )
+        sc.send(fk_cmd)
+        fk_out = sc.read_until(["__LIVE_FK_DONE__"], timeout=60)
+        live_field_kit_ok = "LIVE_FK_OK" in fk_out
+
         inst_cmd = (
             f"printf '%s\\n' '{password}' | sudo -S /usr/local/libexec/sios-priv-helper install-disk "
             "--choice replace --target-disk /dev/vda --real "
@@ -569,6 +615,7 @@ def run_live_install_phase(
             "live_nm_active": live_nm_active,
             "live_apt_ok": live_apt_ok,
             "live_firewall_unauth_rejected": live_firewall_unauth_rejected,
+            "live_field_kit_ok": live_field_kit_ok,
             "install_ok": install_ok,
         }
     finally:
@@ -1011,6 +1058,8 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u92_voice_overlay_ok")),
             bool(feat.get("u93_live_wake_ok")),
             bool(feat.get("u94_u96_dialogue_planner_ok")),
+            bool(feat.get("u97_field_kit_ok")),
+            bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])
         report = {"ok": all_ok, "live": live_res, "installed": boot_res}

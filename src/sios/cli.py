@@ -2574,6 +2574,33 @@ def cmd_undo(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def cmd_field_report(args: argparse.Namespace) -> int:
+    from sios.core.field_kit import build_field_report_preview, run_field_kit, save_field_report
+
+    run_mic = bool(getattr(args, "mic_test", False))
+    confirmed = bool(getattr(args, "yes", False))
+    rep = run_field_kit(run_mic_test=run_mic, mic_confirmed=confirmed)
+    out_dir = getattr(args, "output_dir", None) or None
+    if bool(getattr(args, "save", False)):
+        saved = save_field_report(rep, output_dir=out_dir)
+        if bool(getattr(args, "json", False)):
+            _print(json.dumps(saved, indent=2))
+            return 0
+        _print("=== Privacy-scrubbed report saved (mode 0600, zero network) ===")
+        _print(saved["markdown"])
+        _print(f"Saved Markdown: {saved['md_path']}")
+        _print(f"Saved JSON:     {saved['json_path']}")
+        return 0
+    preview = build_field_report_preview(rep, output_dir=out_dir)
+    if bool(getattr(args, "json", False)):
+        _print(preview["json_text"].rstrip())
+        return 0
+    _print(preview["markdown"].rstrip())
+    _print("")
+    _print(f"Preview only (nothing written). To save (mode 0600) to {preview['target_dir']}, run: sios field-report --save")
+    return 0
+
 def cmd_preflight(args: argparse.Namespace) -> int:
     from sios.core.hardware_preflight import run_hardware_preflight
 
@@ -3456,6 +3483,16 @@ def _register_open_any_subparsers(sub: argparse._SubParsersAction[argparse.Argum
     )
     p_preflight.add_argument("--json", action="store_true", help="Output structured JSON")
     p_preflight.set_defaults(func=cmd_preflight)
+    p_field = sub.add_parser(
+        "field-report",
+        help="Run the read-only Real-Hardware Field Kit and preview or save a privacy-scrubbed report (mode 0600)",
+    )
+    p_field.add_argument("--json", action="store_true", help="Output scrubbed report as JSON")
+    p_field.add_argument("--save", action="store_true", help="Save scrubbed .md + .json (mode 0600) to USB or ~/Documents")
+    p_field.add_argument("--mic-test", action="store_true", help="Include optional 3-second in-memory microphone level check (requires --yes)")
+    p_field.add_argument("--yes", action="store_true", help="Explicit Yes confirmation for optional 3-second mic check")
+    p_field.add_argument("--output-dir", default="", help="Optional custom output directory for --save")
+    p_field.set_defaults(func=cmd_field_report)
 
     p_open_any = sub.add_parser(
         "open-any",

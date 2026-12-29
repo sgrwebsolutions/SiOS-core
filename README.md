@@ -235,6 +235,7 @@ We keep an explicit boundary between what has been verified on real runtimes and
   - **In-VM voice/wake probes (`qemu_iso_proof.py`):** QEMU has no physical microphone, so the installed-VM wake probe feeds a synthetic audio stream to verify packaging and wiring, not real acoustics.
 - **Not yet verified (requires real hardware or outside testers):**
   - Bare-metal USB booting (UEFI/Secure Boot/CSM), live dual-boot resizing of real Windows/Linux partitions, real NVIDIA/AMD/Intel GPU and Wi-Fi/Bluetooth drivers, and weak-PC thermal/RAM behavior under local AI load.
+  - **Real-Hardware Field Kit (`sios field-report`, ADR 0173):** now built into the live USB, Welcome UI, and chat (`"check this PC"`) to collect read-only, privacy-scrubbed evidence on firmware, GPU/Wayland, Wi-Fi/Bluetooth, audio/mic, battery/suspend, disks/dual-boot, input/display, and kernel missing-firmware logs. Its results on real bare-metal PCs are what will settle these claims.
   - Real microphone acoustics and wake-word false-accept/false-reject rates in noisy rooms.
   - Multi-machine Ants P2P / Borrow Power over the public internet and independent external security audits.
 

@@ -1732,6 +1732,26 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
           </div>
           <div id="cc-welcome-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
           <div id="cc-welcome-prompts-list"></div>
+          <div id="cc-field-kit-box" style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
+            <div class="cc-section-head">
+              <h5 class="cc-section-title" style="font-size:0.9rem;">Check this PC (Real-Hardware Field Kit)</h5>
+              <span class="badge off" id="cc-field-kit-verdict">read-only</span>
+            </div>
+            <p class="cc-meta">100% read-only, offline check of firmware, GPU, Wi-Fi, audio, battery, disks, and kernel firmware logs. Nothing is sent online.</p>
+            <div class="cc-actions-row" style="margin-top:6px;">
+              <button type="button" id="cc-field-kit-run-btn" class="mini-btn">Check this PC</button>
+              <button type="button" id="cc-field-kit-mic-btn" class="mini-btn">Test mic (3s)</button>
+              <button type="button" id="cc-field-kit-save-btn" class="mini-btn" disabled>Save report</button>
+            </div>
+            <div id="cc-field-kit-mic-confirm" class="cc-actions-row" style="margin-top:6px;" hidden>
+              <span class="cc-meta">Listen for 3 seconds in memory only (never saved)?</span>
+              <button type="button" id="cc-field-kit-mic-yes-btn" class="mini-btn">Yes, test mic</button>
+              <button type="button" id="cc-field-kit-mic-no-btn" class="mini-btn">Cancel</button>
+            </div>
+            <div id="cc-field-kit-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+            <div id="cc-field-kit-list"></div>
+            <pre id="cc-field-kit-preview" class="cc-meta" style="white-space:pre-wrap;max-height:180px;overflow:auto;margin-top:6px;" hidden></pre>
+          </div>
         </div>
       </div>
 

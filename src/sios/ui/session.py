@@ -1,4 +1,4 @@
-"""Crash-safe SiOS graphical session supervisor with guaranteed TTY chat fallback."""
+"""Crash-safe SiOS graphical session supervisor with safe-graphics auto-offer and TTY chat fallback."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 
 @dataclass
@@ -16,6 +16,46 @@ class SessionDecision:
     mode: str  # "ui_exited_clean" | "fallback_tty_chat"
     crashes: int
     reason: str
+    safe_graphics_armed: bool = False
+
+
+def is_safe_graphics_requested(
+    *,
+    proc_cmdline_path: Path = Path("/proc/cmdline"),
+    env: Mapping[str, str] | None = None,
+    sios_home: Path | str | None = None,
+) -> tuple[bool, str]:
+    """Check whether safe graphics (software rendering + minimal session) should be used."""
+    env_map = env if env is not None else os.environ
+    if str(env_map.get("SIOS_SAFE_GRAPHICS") or "").strip() == "1":
+        return (True, "env")
+    try:
+        cmdline = proc_cmdline_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        cmdline = ""
+    tokens = cmdline.split()
+    if "sios.safe_graphics=1" in tokens or "nomodeset" in tokens:
+        return (True, "kernel_cmdline")
+    try:
+        from sios.core.boot_safety_sentinel import should_offer_safe_graphics
+
+        if should_offer_safe_graphics(sios_home=sios_home):
+            return (True, "boot_safety_sentinel")
+    except Exception:
+        pass
+    return (False, "normal")
+
+
+def apply_safe_graphics_env(env: dict[str, str]) -> dict[str, str]:
+    """Force software rendering and a minimal session for safe-graphics mode."""
+    updated = dict(env)
+    updated["WLR_RENDERER"] = "pixman"
+    updated["WLR_NO_HARDWARE_CURSORS"] = "1"
+    updated["GSK_RENDERER"] = "cairo"
+    updated["LIBGL_ALWAYS_SOFTWARE"] = "1"
+    updated["SIOS_SAFE_GRAPHICS"] = "1"
+    updated["SIOS_MINIMAL_SESSION"] = "1"
+    return updated
 
 
 def run_session_supervisor(
@@ -26,17 +66,33 @@ def run_session_supervisor(
     window_s: float = 60.0,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    on_failure: Callable[[int], bool] | None = None,
+    on_clean_exit: Callable[[], None] | None = None,
 ) -> SessionDecision:
     """Run the graphical UI, auto-restarting on crash; drop to plain TTY chat if it keeps crashing."""
     crash_times: list[float] = []
+    safe_armed = False
     while True:
         rc = int(launch_ui())
         if rc == 0:
-            return SessionDecision(mode="ui_exited_clean", crashes=len(crash_times), reason="clean_exit")
+            if on_clean_exit is not None:
+                on_clean_exit()
+            return SessionDecision(
+                mode="ui_exited_clean",
+                crashes=len(crash_times),
+                reason="clean_exit",
+                safe_graphics_armed=safe_armed,
+            )
 
         now = clock()
         crash_times = [t for t in crash_times if (now - t) <= window_s]
         crash_times.append(now)
+        if on_failure is not None:
+            try:
+                if on_failure(len(crash_times)):
+                    safe_armed = True
+            except Exception:
+                pass
 
         if len(crash_times) >= max_crashes:
             launch_fallback()
@@ -44,6 +100,7 @@ def run_session_supervisor(
                 mode="fallback_tty_chat",
                 crashes=len(crash_times),
                 reason=f"ui_crashed_{len(crash_times)}_times_in_{int(window_s)}s",
+                safe_graphics_armed=safe_armed,
             )
         sleep(0.5)
 
@@ -72,18 +129,32 @@ def run_live_session() -> int:
     env = dict(os.environ)
     env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     os.makedirs(env["XDG_RUNTIME_DIR"], mode=0o700, exist_ok=True)
-    # Software fallback safe defaults for GPU-less / weak PCs (overridden if DRM GPU exists)
     env.setdefault("GTK_A11Y", "none")
     env.setdefault("SIOS_UI_STATE_FILE", "/tmp/sios-ui-screen")
     try:
         ensure_labwc_config()
     except OSError:
         pass
+
+    safe_req, _safe_reason = is_safe_graphics_requested(env=env)
     has_hw_gl = os.path.exists("/dev/dri/renderD128") and os.path.isdir("/usr/lib/x86_64-linux-gnu/dri")
-    if not has_hw_gl:
+    if safe_req:
+        env = apply_safe_graphics_env(env)
+    elif not has_hw_gl:
         env.setdefault("WLR_RENDERER", "pixman")
         env.setdefault("WLR_NO_HARDWARE_CURSORS", "1")
         env.setdefault("GSK_RENDERER", "cairo")
+
+    def _on_failure(count: int) -> bool:
+        from sios.core.boot_safety_sentinel import record_session_start_failure
+
+        res = record_session_start_failure(reason=f"graphical_session_crash_{count}")
+        return bool(res.get("safe_graphics_recommended"))
+
+    def _on_clean_exit() -> None:
+        from sios.core.boot_safety_sentinel import record_session_start_success
+
+        record_session_start_success()
 
     def _launch_ui() -> int:
         cmd = default_ui_command()
@@ -99,5 +170,10 @@ def run_live_session() -> int:
         except OSError:
             return 1
 
-    decision = run_session_supervisor(_launch_ui, _launch_fallback)
+    decision = run_session_supervisor(
+        _launch_ui,
+        _launch_fallback,
+        on_failure=_on_failure,
+        on_clean_exit=_on_clean_exit,
+    )
     return 0 if decision.mode == "ui_exited_clean" else 0

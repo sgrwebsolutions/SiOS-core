@@ -1,4 +1,5 @@
-"""Custom SiOS GRUB configuration: strictly 'SiOS' and (in alongside mode) 'Your old OS'."""
+"""Custom SiOS GRUB configuration: top-level 'SiOS' and (in alongside mode) 'Your old OS',
+plus a hotkey/submenu 'SiOS (safe graphics)' recovery entry (ADR 0173)."""
 
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ def generate_grub_theme_txt() -> str:
         "  width = 50%",
         '  align = "center"',
         '  color = "#8b90a8"',
-        '  text = "Use arrow keys and Enter. SiOS remembers your last choice."',
+        '  text = "Use arrow keys and Enter (press S for safe graphics). SiOS remembers your last choice."',
         "}",
         "",
     ])
@@ -57,16 +58,24 @@ def generate_grub_cfg(
     theme_path: str | None = None,
     serial_console: bool = False,
 ) -> str:
-    """Generate a clean grub.cfg with ONLY 'SiOS' and (when dual-boot) 'Your old OS'."""
+    """Generate a clean grub.cfg with top-level 'SiOS' and (when dual-boot) 'Your old OS'.
+
+    Places 'SiOS (safe graphics)' in a hotkey-accessible submenu ('S') with
+    nomodeset + sios.safe_graphics=1. If the boot-safety sentinel sets
+    sios_offer_safe_graphics=1 in grubenv after 2 failed graphical starts,
+    GRUB automatically defaults to the safe graphics entry.
+    """
     lines = [
         "# SiOS Boot Menu — managed by SiOS installer",
-        "# Shows only 'SiOS' and 'Your old OS'. Remembers last choice.",
+        "# Top-level shows only 'SiOS' and 'Your old OS'. Press 'S' for safe graphics.",
         "set timeout_style=menu",
         f"set timeout={timeout}",
         "if [ -s $prefix/grubenv ]; then",
         "  load_env",
         "fi",
-        'if [ "${saved_entry}" ]; then',
+        'if [ "${sios_offer_safe_graphics}" = "1" ]; then',
+        '  set default="sios-recovery>sios-safe-graphics"',
+        'elif [ "${saved_entry}" ]; then',
         '  set default="${saved_entry}"',
         "else",
         '  set default="SiOS"',
@@ -135,10 +144,26 @@ def generate_grub_cfg(
             lines.append("  chainloader /EFI/Microsoft/Boot/bootmgfw.efi")
         lines.append("}")
 
-    lines.append("")
+    safe_cmdline = f"nomodeset sios.safe_graphics=1 {extra_cmdline}".strip()
+    lines += [
+        "",
+        'submenu "Recovery & Safe Graphics" --id sios-recovery --hotkey=s {',
+        '  menuentry "SiOS (safe graphics)" --id sios-safe-graphics --hotkey=s {',
+        f"    search --no-floppy --fs-uuid --set=root {root_uuid}",
+        f"    linux {kernel_path} root=UUID={root_uuid} rootflags=subvol=@ ro {safe_cmdline}".rstrip(),
+        f"    initrd {initrd_path}",
+        "  }",
+        "}",
+        "",
+    ]
     return "\n".join(lines)
 
 
 def parse_menu_entries(grub_cfg: str) -> list[str]:
-    """Extract all menuentry titles from a grub.cfg string."""
+    """Extract top-level menuentry titles from a grub.cfg string (excluding submenus)."""
+    return re.findall(r'^menuentry\s+["\']([^"\']+)["\']', grub_cfg, re.M)
+
+
+def parse_all_menu_entries(grub_cfg: str) -> list[str]:
+    """Extract all menuentry titles including those nested inside submenus."""
     return re.findall(r'^\s*menuentry\s+["\']([^"\']+)["\']', grub_cfg, re.M)

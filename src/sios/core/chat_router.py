@@ -3657,6 +3657,33 @@ def _route_hardware_preflight(text: str, low: str, base_dir: Path) -> ChatRouteR
     return None
 
 
+
+def _route_field_kit(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    if re.search(
+        r"\b(?:check\s+this\s+(?:pc|laptop|computer|machine)|is\s+my\s+(?:pc|laptop|computer)\s+ready|field\s+kit|field\s+report|sios\s+field-report|hardware\s+field\s+(?:check|kit|report))\b",
+        low,
+    ):
+        from sios.core.field_kit import run_field_kit
+
+        data = run_field_kit()
+        lines = [str(data.get("plain_summary") or "Real-hardware field check complete.")]
+        for chk in data.get("checks") or []:
+            tag = str(chk.get("status") or "info").upper()
+            lines.append(f"[{tag}] {chk.get('title')}: {chk.get('summary')}")
+        lines.append("Nothing was written to disk or sent over the network. Save a scrubbed report via Welcome -> Save report or `sios field-report --save`.")
+        return _result(
+            "\n".join(lines),
+            "field_kit",
+            "health",
+            {
+                "read_only": True,
+                "mutated": False,
+                "field_kit": data,
+            },
+        )
+    return None
+
+
 def _route_self_repair(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if re.search(r"\b(?:ants|hive)\b", low):
         return None
@@ -4432,6 +4459,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_mode_bridge_assist,
     _route_open_anything,
     _route_hardware_preflight,
+    _route_field_kit,
     _route_self_repair,
     _route_personal_backup,
     _route_local_ai_advisor,

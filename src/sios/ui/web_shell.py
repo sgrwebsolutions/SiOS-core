@@ -1416,6 +1416,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_self_repair_get(path)
             or self._handle_voice_comfort_get(path)
             or self._handle_hardware_preflight_get(path)
+            or self._handle_field_kit_get(path)
             or self._handle_mode_bridge_get(path)
             or self._handle_open_anything_get(path)
             or self._handle_continuity_engine_get(path)
@@ -1690,6 +1691,36 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
 
             status, payload = post_palette_pick_api(self.bridge.base_dir, data)
             self._send_json(status, payload)
+            return True
+        return False
+
+
+    def _handle_field_kit_get(self, path: str) -> bool:
+        if path == "/api/field-kit/check":
+            from sios.core.field_kit import build_field_report_preview, run_field_kit
+
+            report = run_field_kit()
+            preview = build_field_report_preview(report)
+            payload = dict(report)
+            payload["preview"] = preview
+            self._send_json(200, payload)
+            return True
+        return False
+
+    def _handle_field_kit_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/field-kit/save":
+            from sios.core.field_kit import save_field_report
+
+            res = save_field_report()
+            self._send_json(200, res)
+            return True
+        if path == "/api/field-kit/mic-test":
+            from sios.core.field_kit import run_mic_level_test
+
+            confirmed = bool(data.get("confirmed") is True)
+            res = run_mic_level_test(duration_s=3.0, confirmed=confirmed)
+            status = 200 if confirmed else 400
+            self._send_json(status, res)
             return True
         return False
 
@@ -3607,6 +3638,7 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
             or self._handle_perf_recovery_post(path, data)
             or self._handle_hive_explorer_post(path, data)
             or self._handle_mode_bridge_post(path, data)
+            or self._handle_field_kit_post(path, data)
             or self._handle_open_anything_post(path, data)
             or self._handle_continuity_engine_post(path, data)
             or self._handle_live_setup_post(path, data)
