@@ -47,3 +47,23 @@ Froze and committed a fresh 30-case multilingual benchmark (10 EN, 10 FR, 10 RU:
   - Because the upgraded compositional rules now resolve 28/30 of `dev6_blind.json` deterministically, only 1 case (`ru-03`, a 3-step Cyrillic chain) reached Ollama during the blind run; on CPU, Cyrillic token expansion still pushed `qwen2.5:3b` to the 6.0 s budget cap on that single case (0 timeouts on 1.5b, 1 timeout on 3b).
   - `en-03` was parsed by the rules path with a single action mismatch (`task_chain.py` multi-step step parser), leaving 2/30 misses across all three modes.
   - Hybrid one-tap clarify pills were verified via unit tests and DOM/security checks; interactive bare-metal Wayland testing remains deferred to real-hardware field reports.
+
+## Follow-up Verification (after the one-shot blind run)
+
+### Leak scan
+- `dev6_blind.json` has 30 cases and 39 utterance strings (`prompt` plus `setup_turns`). None of those full utterances appear in `src/`.
+- Distinctive fixture names from that set (`ClientDocs`, `StudyNotes`, `TaxForms`, `Archive2026`, `ProjetBeta`, `Receipts2026`) are absent from `src/`. `TripPhotos` appears only as an older placeholder in `index.html` (introduced in `e845f30`, before this upgrade).
+- A few shared 4-grams such as "and remind me at" are generic phrasing that already existed in earlier examples; they are not copied case text.
+- `tests/bench/dev_followups_bench.py` is unchanged since `5094d67`. The only bench change in `5094d67..HEAD` is the addition of `dev6_blind.json`.
+
+### Fresh 15-utterance rules-only check
+- 15 new utterances (`fresh15.json`), scored rules-only: **14/15 intent accurate (93.3%)**, plan validity 14/15. The miss was `s-fr-01` (French free-form chain, unmatched).
+
+### Control Center Smart Workspace save race
+- Intermittent Headless Chrome failure: clicking Save on Rewind & Focus could show `Failed to fetch` on `POST /api/workspaces/save`. The POST was cancelled in the renderer before the server parsed it (`net::ERR_ABORTED`). The page URL stayed `/`, and there was no `beforeunload` / navigation.
+- This was **not** a late `preventDefault`. The save handler, and the other submit listeners in `control_center.js` and `index.html`, call `preventDefault()` synchronously as the first statement. A capture-phase listener seeing `defaultPrevented === false` is normal ordering before the target handler runs. Direct `fetch` of the same POST, without a form submit, reproduced the failure, so form navigation was not required.
+- Failures correlated with the Rewind tab's lazy GET burst still being in flight, and they disappeared when Chrome extensions were disabled, specifically the force-installed password-manager extension. The exact extension mechanism was not proven: `fetch`, XHR, and form submit were still native, and no shared `AbortController` or tab re-render was found aborting the POST.
+- Waiting in the test until the workspace list finished loading only hid the race. A real click while those GETs were in flight could still fail.
+- Product fix in `fetchJson` (`control_center.js`): mutating requests first yield one task, because tab loads are scheduled with `setTimeout(0)` and a save in the same turn as opening the tab otherwise starts before those GETs. If any GET is then in flight, the mutation waits until the count reaches zero (limit 4 s) and then 250 ms more, and sends the POST once. There is no POST retry.
+- Proof on the fixed build: the new Chrome test `test_headless_chrome_save_immediately_after_opening_rewind_tab` passed 60/60 iterations (30 same-turn saves and 30 next-turn saves while lazy GETs were in flight). Separate diagnostics were 30/30 for next-turn immediate saves and 30/30 for same-turn saves. On the pre-fix build, the next-turn diagnostic still failed 1/40 in a later rerun (earlier runs failed more often, about 2/12).
+- Honest limit: the failure is intermittent and tied to this Chrome/extension environment, so a passing streak does not prove the renderer abort can never happen. The mitigation avoids sending a mutation while that GET burst is outstanding; it does not identify or remove the extension behavior.
