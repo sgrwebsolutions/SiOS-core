@@ -1317,7 +1317,16 @@ class _BreathAppMixin:
 
     def _apply_interface_mode(self, mode: str, *, switch_screen: bool = True) -> None:
         norm = mode if mode in ("talk", "hybrid", "manual") else "talk"
+        prev_mode = getattr(self, "_interface_mode", norm)
         self._interface_mode = norm
+        if norm != prev_mode:
+            try:
+                from sios.core.dialogue_state import clear_dialogue_state
+                from sios.paths import sios_home
+
+                clear_dialogue_state(sios_home())
+            except Exception:
+                pass
         labels = {"talk": "Talk", "hybrid": "Hybrid", "manual": "Manual"}
         if getattr(self, "_iface_mode_btn", None) is not None:
             self._iface_mode_btn.set_label(f"Mode: {labels.get(norm, norm.title())}")
@@ -2272,23 +2281,32 @@ class _BreathAppMixin:
             return ""
 
     def _setup_power_lock_watcher(self) -> None:
-        """Best-effort watcher to stop live wake capture on screen lock or suspend."""
+        """Fail-safe watcher to pause live wake capture on screen lock (logind + swaylock) or suspend."""
+        from sios.ui.lock_watcher import ScreenLockWakeGuard
+
+        guard = ScreenLockWakeGuard(
+            getattr(self, "_wake_listener", None),
+            on_state_change=lambda: self._GLib.idle_add(lambda: (self._sync_overlay_voice_ui(), False)[-1]),
+            dbus_flags=getattr(getattr(self, "_Gio", None), "DBusSignalFlags", None).NONE
+            if getattr(getattr(self, "_Gio", None), "DBusSignalFlags", None) is not None
+            else 0,
+        )
+        self._lock_guard = guard
         try:
             conn = self._Gio.bus_get_sync(self._Gio.BusType.SYSTEM, None)
-            if conn is not None:
-                conn.signal_subscribe(
-                    "org.freedesktop.login1",
-                    "org.freedesktop.login1.Manager",
-                    "PrepareForSleep",
-                    "/org/freedesktop/login1",
-                    None,
-                    self._Gio.DBusSignalFlags.NONE,
-                    lambda _c, _s, _p, _i, _sig, params: self._on_power_state_change(
-                        bool(params.unpack()[0]) if params else False, reason="suspended"
-                    ),
-                )
+            guard.attach(conn)
+        except Exception:
+            guard.attach(None)
+        try:
+            self._GLib.timeout_add_seconds(2, self._poll_swaylock_guard)
         except Exception:
             pass
+
+    def _poll_swaylock_guard(self) -> bool:
+        guard = getattr(self, "_lock_guard", None)
+        if guard is not None:
+            guard.poll_swaylock()
+        return True
 
     def _on_power_state_change(self, paused: bool, *, reason: str = "locked") -> None:
         wl = getattr(self, "_wake_listener", None)
@@ -2331,6 +2349,9 @@ class _BreathAppMixin:
             self._wake_listener = existing
         else:
             existing.set_enabled(True)
+        guard = getattr(self, "_lock_guard", None)
+        if guard is not None:
+            guard.set_listener(existing)
         started = existing.start()
         if not started and not existing.mic_available:
             self._ctrl.voice_mic_available = False

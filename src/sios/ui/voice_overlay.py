@@ -753,7 +753,7 @@ class VoiceOverlayController:
         else:
             from sios.ui.native_chat import handle_native_chat
 
-            routed = handle_native_chat(cleaned, context=context)
+            routed = handle_native_chat(cleaned, input_style="voice", context=context)
 
         reply = str(routed.get("reply") or "")
         self.state.last_reply = reply

@@ -1048,14 +1048,16 @@ def execute_task_chain(
     if has_undo:
         try:
             from sios import journal
+            from sios.ui.quick_journal_api import _scoped_sios_home
 
             undo_data["message"] = f"Undid {completed} completed step(s) from the task chain."
-            entry = journal.record(
-                "task_chain",
-                f"Task chain ({completed}/{total} steps): {chain.raw_text[:80]}",
-                undo_data,
-                request=chain.raw_text[:120],
-            )
+            with _scoped_sios_home(base):
+                entry = journal.record(
+                    "task_chain",
+                    f"Task chain ({completed}/{total} steps): {chain.raw_text[:80]}",
+                    undo_data,
+                    request=chain.raw_text[:120],
+                )
             journal_entry_id = str(entry.get("id") or "")
         except Exception:
             has_undo = False

@@ -273,8 +273,10 @@ def _mode_switch_response(raw: str, base: Path) -> dict[str, Any] | None:
     target = detect_mode_switch_intent(raw)
     if target is None:
         return None
+    from sios.core.dialogue_state import clear_dialogue_state
     from sios.core.mode_bridge import switch_mode
 
+    clear_dialogue_state(base)
     state = switch_mode(target, reason="chat", sios_home=base)
     if target == "manual":
         return {
@@ -356,6 +358,10 @@ def handle_native_chat(
     input_style: str = "text",
     context: Any = None,
     on_progress: Callable[[int, int, dict[str, Any]], None] | None = None,
+    home_dir: Path | str | None = None,
+    enable_ai_planner: bool = True,
+    ai_backend_factory: Any = None,
+    llm_planner_fn: Any = None,
 ) -> dict[str, Any]:
     """Process one native GTK4 Breath desktop prompt through the shared backend."""
     raw = (text or "").strip()
@@ -388,7 +394,11 @@ def handle_native_chat(
             input_style=style,
             confirm_fn=confirm_fn,
             context=context,
+            home_dir=home_dir,
             on_progress=on_progress,
+            enable_ai_planner=enable_ai_planner,
+            ai_backend_factory=ai_backend_factory,
+            llm_planner_fn=llm_planner_fn,
         )
         if routed.handled:
             action = "reply"

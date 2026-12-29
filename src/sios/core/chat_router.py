@@ -4549,6 +4549,22 @@ def _record_chat_continuity_safe(
     """
     if not res.handled:
         return res
+    try:
+        from sios.core.dialogue_state import clear_dialogue_state, record_dialogue_turn
+
+        if res.intent in {"interface_mode_switch", "workspace_mode"}:
+            clear_dialogue_state(base)
+        else:
+            record_dialogue_turn(
+                base,
+                user_text=raw,
+                reply=str(res.reply),
+                intent=str(res.intent or ""),
+                data=res.data if isinstance(res.data, dict) else {},
+                input_style="voice" if input_style == "voice" else "text",
+            )
+    except Exception:
+        pass
     if res.intent in {"continuity_adaptation", "continuity_resume", "continuity_resume_execute"}:
         return res
     is_readonly = res.data.get("read_only") is True or res.data.get("mutated") is False
@@ -4601,6 +4617,11 @@ def _handle_natural_confirmation(
 
     kind = classify_confirmation_reply(raw)
     if kind == "other":
+        from sios.core.dialogue_state import is_plan_extension_text
+
+        prop = get_pending_proposal(base)
+        if prop is not None and prop.action == "task_chain_execute" and is_plan_extension_text(raw):
+            return None
         clear_pending_proposal(base)
         return None
     if kind == "ambiguous":
@@ -4679,6 +4700,10 @@ def route_chat_message(
     context: Any = None,
     home_dir: Path | str | None = None,
     on_progress: Any = None,
+    enable_ai_planner: bool = True,
+    ai_backend_factory: Any = None,
+    llm_planner_fn: Any = None,
+    _from_followup: bool = False,
 ) -> ChatRouteResult:
     """Route one glass-bar message to live local subsystem data.
 
@@ -4695,6 +4720,43 @@ def route_chat_message(
         pending_res = _handle_natural_confirmation(raw, base, confirm_fn=confirm_fn, on_progress=on_progress)
         if pending_res is not None:
             return _record_chat_continuity_safe(raw, pending_res, base, force_record=record_continuity, input_style=style)
+
+        def _reroute_followup(rewritten: str) -> dict[str, Any] | None:
+            sub = route_chat_message(
+                rewritten,
+                base_dir=base,
+                lang=lang,
+                lan_url=lan_url,
+                record_continuity=False,
+                input_style=style,
+                confirm_fn=confirm_fn,
+                context=context,
+                home_dir=home_dir,
+                on_progress=on_progress,
+                enable_ai_planner=enable_ai_planner,
+                ai_backend_factory=ai_backend_factory,
+                llm_planner_fn=llm_planner_fn,
+                _from_followup=True,
+            )
+            if not sub.handled:
+                return None
+            return {"reply": sub.reply, "intent": sub.intent, "tab": sub.suggested_tab, "data": dict(sub.data)}
+
+        if not _from_followup:
+            from sios.core.dialogue_state import is_plan_extension_text, resolve_dialogue_followup
+
+            if is_plan_extension_text(raw):
+                ext_res = resolve_dialogue_followup(
+                    raw, base_dir=base, home_dir=home_dir, context=context, reroute_fn=_reroute_followup
+                )
+                if ext_res is not None:
+                    res = _result(
+                        str(ext_res.get("reply") or ""),
+                        str(ext_res.get("intent") or "dialogue_plan_extended"),
+                        str(ext_res.get("tab") or "files"),
+                        dict(ext_res.get("data") or {}),
+                    )
+                    return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
         if context is not None:
             from sios.core.assistant_context import resolve_context_request
 
@@ -4705,6 +4767,20 @@ def route_chat_message(
                     str(ctx_res.get("intent") or "context_action"),
                     str(ctx_res.get("tab") or "files"),
                     dict(ctx_res.get("data") or {}),
+                )
+                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
+        if not _from_followup:
+            from sios.core.dialogue_state import resolve_dialogue_followup
+
+            fu_res = resolve_dialogue_followup(
+                raw, base_dir=base, home_dir=home_dir, context=context, reroute_fn=_reroute_followup
+            )
+            if fu_res is not None:
+                res = _result(
+                    str(fu_res.get("reply") or ""),
+                    str(fu_res.get("intent") or "dialogue_followup"),
+                    str(fu_res.get("tab") or ""),
+                    dict(fu_res.get("data") or {}),
                 )
                 return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
         from sios.core.task_chain import build_chain_plan, format_chain_plan_reply
@@ -4750,6 +4826,60 @@ def route_chat_message(
         sem = _route_semantic_fallback(raw, base)
         if sem is not None:
             return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity, input_style=style)
+        if enable_ai_planner or ai_backend_factory is not None or llm_planner_fn is not None:
+            from sios.core.local_planner import propose_local_ai_plan
+            from sios.core.pending_confirm import set_pending_proposal
+            from sios.core.task_chain import format_chain_plan_reply
+
+            plan_res = propose_local_ai_plan(
+                raw,
+                base_dir=base,
+                home_dir=home_dir,
+                context=context,
+                ai_backend_factory=ai_backend_factory,
+                llm_fn=llm_planner_fn,
+            )
+            if plan_res.valid and plan_res.plan is not None:
+                set_pending_proposal(
+                    base,
+                    action="task_chain_execute",
+                    target_id=plan_res.plan.chain_id,
+                    summary=f"run all {len(plan_res.plan.steps)} steps in this plan",
+                    meta={
+                        "plan": plan_res.plan.to_dict(),
+                        "home_dir": str(home_dir) if home_dir is not None else "",
+                    },
+                )
+                res = _result(
+                    format_chain_plan_reply(plan_res.plan),
+                    "local_ai_plan",
+                    "files",
+                    {
+                        "read_only": True,
+                        "mutated": False,
+                        "pending_proposal": True,
+                        "plan": plan_res.plan.to_dict(),
+                        "backend": plan_res.backend_name,
+                        "model": plan_res.model_name,
+                        "latency_ms": plan_res.latency_ms,
+                    },
+                )
+                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
+            if plan_res.rejection_reason not in {"no_local_backend", "disabled", "skipped_in_pytest"}:
+                res = _result(
+                    plan_res.fallback_reply,
+                    "local_ai_plan_fallback",
+                    "",
+                    {
+                        "read_only": True,
+                        "mutated": False,
+                        "rejection_reason": plan_res.rejection_reason,
+                        "backend": plan_res.backend_name,
+                        "model": plan_res.model_name,
+                        "latency_ms": plan_res.latency_ms,
+                    },
+                )
+                return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
     except _ROUTER_ERRORS as exc:
         from sios.core.human_errors import record_friendly_error
 
