@@ -74,15 +74,15 @@ _EXTEND_FR_REMIND_RE = re.compile(
 )
 
 _PRONOUN_OPEN_RE = re.compile(
-    r"^(?:open|show|launch|view)\s+(it|them|that|those|that\s+file|that\s+folder|those\s+files)"
-    r"|^(?:ouvre|affiche)[- ]?(le|la|les|ça|ca)"
+    r"^(?:open|show|launch|view)\s+(it|them|that|those|that\s+file|that\s+folder|those\s+files)\s*[.!?]*$"
+    r"|^(?:ouvre|affiche)[- ]?(le|la|les|ça|ca)\s*[.!?]*$"
     r"|^(?:открой|покажи)\s+(это|его|её|ее|их)\s*[.!?]*$",
     re.IGNORECASE,
 )
 
 _PRONOUN_DELETE_RE = re.compile(
-    r"^(?:delete|remove|erase|trash)\s+(it|them|that|those|that\s+file|that\s+folder|those\s+files)"
-    r"|^(?:supprime|efface)[- ]?(le|la|les|ça|ca)"
+    r"^(?:delete|remove|erase|trash)\s+(it|them|that|those|that\s+file|that\s+folder|those\s+files)\s*[.!?]*$"
+    r"|^(?:supprime|efface)[- ]?(le|la|les|ça|ca)\s*[.!?]*$"
     r"|^(?:удали|сотри)\s+(это|его|её|ее|их)\s*[.!?]*$",
     re.IGNORECASE,
 )

@@ -581,7 +581,7 @@ def _build_focus_plan(goal: str) -> TaskPlan:
 
 
 def _sanitize_project_name(raw_name: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9 _\-]+", "", (raw_name or "").strip())
+    cleaned = re.sub(r"[^\w \-]+", "", (raw_name or "").strip())
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" ._-")
     return cleaned[:60] or "NewProject"
 

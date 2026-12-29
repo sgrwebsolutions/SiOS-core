@@ -55,16 +55,17 @@ _ACTION_VERB_RE = re.compile(
     r"|open|launch|start|run|close|quit|remind|set|turn|switch|toggle|mute|unmute"
     r"|lower|raise|increase|decrease|dim|brighten|lock|enable|disable|check|scan"
     r"|find|search|clean|clear|archive|organize|sort|backup|save|export|pause|resume"
-    r"|silence|quiet|show|list|install|uninstall|tidy|ping|nudge|notify|prepare|put|place|drop|adjust|change|sync|update|restart|play|stop)\b"
+    r"|silence|quiet|show|list|install|uninstall|tidy|ping|nudge|notify|prepare|put|place|drop"
+    r"|shift|transfer|sweep|build|alert|schedule|program|tone|adjust|change|sync|update|restart|play|stop)\b"
     r"|\b(?:cr[ée]e[rz]?|fais|faire|d[ée]place[rz]?|copie[rz]?|renomme[rz]?|supprime[rz]?"
     r"|efface[rz]?|restaure[rz]?|r[ée]cup[èe]re[rz]?|ouvre|ouvrir|lance[rz]?|ferme[rz]?"
     r"|rappelle[rz]?|mets|mettre|r[èe]gle[rz]?|coupe[rz]?|baisse[rz]?|monte[rz]?"
     r"|augmente[rz]?|diminue[rz]?|verrouille[rz]?|active[rz]?|d[ée]sactive[rz]?"
     r"|v[ée]rifie[rz]?|nettoie|nettoyer|organise[rz]?|sauvegarde[rz]?|[ée]teins|allume[rz]?"
-    r"|trouve[rz]?|affiche[rz]?|range[rz]?|trie[rz]?|pr[ée]pare[rz]?|change[rz]?)\b"
-    r"|(?:(?<![а-яА-ЯёЁ])(?:создай|создать|сделай|сделать|перенеси|перенести|перемести|переместить"
+    r"|trouve[rz]?|affiche[rz]?|range[rz]?|trie[rz]?|pr[ée]pare[rz]?|programme[rz]?|pr[ée]vien[st]?|pr[ée]venir|transf[èe]re[rz]?|change[rz]?)\b"
+    r"|(?:(?<![а-яА-ЯёЁ])(?:создай|создать|сделай|сделать|перенеси|перенести|перемести|переместить|перекинь|перекинуть"
     r"|скопируй|переименуй|удали|удалить|сотри|восстанови|верни|открой|открыть|запусти|запустить"
-    r"|закрой|напомни|напомнить|поставь|установи|выключи|отключи|включи|убери|убавь"
+    r"|закрой|напомни|напомнить|поставь|установи|запланируй|выключи|отключи|включи|убери|убавь"
     r"|уменьши|увеличь|подними|снизь|заблокируй|проверь|найди|почисти|очисти|организуй"
     r"|сохрани|покажи|приглуши|прибери|положи|измени|настрой)(?![а-яА-ЯёЁ])))",
     re.IGNORECASE,
@@ -167,21 +168,35 @@ _APP_NAME_MAP: dict[str, str] = {
 
 _FOLDER_NAME_MAP: dict[str, str] = {
     "documents": "Documents",
+    "документы": "Documents",
+    "документах": "Documents",
+    "документов": "Documents",
     "downloads": "Downloads",
     "téléchargements": "Downloads",
     "telechargements": "Downloads",
     "загрузки": "Downloads",
+    "загрузках": "Downloads",
+    "загрузок": "Downloads",
     "desktop": "Desktop",
     "bureau": "Desktop",
     "рабочий стол": "Desktop",
+    "рабочем столе": "Desktop",
+    "рабочего стола": "Desktop",
     "pictures": "Pictures",
     "images": "Pictures",
     "photos": "Pictures",
     "изображения": "Pictures",
+    "изображениях": "Pictures",
+    "изображений": "Pictures",
+    "картинки": "Pictures",
+    "картинках": "Pictures",
+    "фотографии": "Pictures",
     "music": "Music",
     "musique": "Music",
+    "музыка": "Music",
     "videos": "Videos",
     "vidéos": "Videos",
+    "видео": "Videos",
 }
 
 
@@ -207,10 +222,7 @@ def is_multistep_request(text: str) -> bool:
         return False
     if _SINGLE_STEP_IDIOM_RE.search(s):
         # Strip the single-step idiom before checking whether additional steps remain.
-        stripped = _SINGLE_STEP_IDIOM_RE.sub(" ", s).strip()
-        if not _SEQUENCER_SPLIT_RE.search(stripped) and not _NUMBERED_STEPS_RE.search(stripped):
-            return False
-        s = stripped
+        s = _SINGLE_STEP_IDIOM_RE.sub(" ", s).strip()
 
     if _NUMBERED_STEPS_RE.search(s):
         return True
@@ -391,7 +403,16 @@ def try_multilingual_fastpath(
     if m_open:
         raw_target = next((g for g in m_open.groups() if g), "").strip()
         if raw_target and "." not in raw_target and not any(w in raw_target.lower() for w in ("http://", "https://", "sudo", "/")):
-            norm_target = _APP_NAME_MAP.get(raw_target.lower(), raw_target)
+            cleaned_target = re.sub(
+                r"^(?:(?:the|my|le|la|les|mon|ma|mes)\s+)?(?:folder|directory|dossier|r[ée]pertoire|папку|папка|каталог)\s+",
+                "",
+                raw_target,
+                flags=re.IGNORECASE,
+            ).strip() or raw_target
+            norm_target = _APP_NAME_MAP.get(
+                cleaned_target.lower(),
+                _FOLDER_NAME_MAP.get(cleaned_target.lower(), cleaned_target),
+            )
             from sios.core.task_chain import _parse_single_step, format_chain_plan_reply
 
             step, _ = _parse_single_step(f"open {norm_target}", 1, home=home, ctx=None, last_folder=None)
@@ -464,7 +485,7 @@ def _normalize_multilingual_clause(clause: str) -> str | None:
     m_cf = re.search(
         r"(?:(?:create|make)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory)\s+(?:called\s+|named\s+)?([A-Za-z0-9_-]{2,48})\s+(?:in|inside)\s+([A-Za-zÀ-ÿа-яА-ЯёЁ0-9_-]+)"
         r"|(?:cr[ée]e|cr[ée]er)\s+(?:un\s+)?(?:nouveau\s+)?(?:dossier|r[ée]pertoire)\s+(?:appel[ée]\s+|nomm[ée]\s+)?([A-Za-z0-9_-]{2,48})\s+(?:dans|en)\s+([A-Za-zÀ-ÿ0-9_-]+)"
-        r"|(?:создай|сделай)\s+(?:новую\s+)?папку\s+([A-Za-z0-9_-]{2,48})\s+в\s+([A-Za-zа-яА-ЯёЁ0-9_-]+))",
+        r"|(?:создай|сделай)\s+(?:новую\s+)?(?:папку|каталог)\s+([A-Za-zÀ-ÿа-яА-ЯёЁ0-9_-]{2,48})\s+в\s+([A-Za-zа-яА-ЯёЁ0-9_-]+))",
         c,
         re.IGNORECASE,
     )

@@ -483,7 +483,7 @@ def _parse_single_step(
     low = raw.lower()
 
     m_mk = re.match(
-        r"^(?:make|create|mkdir)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory)\s+(?:called\s+|named\s+)?([A-Za-z0-9._\- ]+?)(?:\s+(?:in|inside|under)\s+(.+))?$",
+        r"^(?:make|create|mkdir)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory)\s+(?:called\s+|named\s+)?([\w.\- ]+?)(?:\s+(?:in|inside|under)\s+(.+))?$",
         raw,
         re.IGNORECASE,
     )

@@ -104,7 +104,8 @@ CHAIN_ACTION_SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
-DEFAULT_PLANNER_NUM_PREDICT = 220
+DEFAULT_PLANNER_NUM_PREDICT = 160
+DEFAULT_PLANNER_NUM_CTX = 1024
 DEFAULT_PLANNER_KEEP_ALIVE = "5m"
 DEFAULT_PLANNER_IDLE_UNLOAD_S = 300.0
 PLANNER_CACHE_MAX_SIZE = 64
@@ -147,15 +148,16 @@ _PLANNER_SYSTEM_PROMPT = (
     "Convert the user request (EN/FR/RU) to JSON: {\"steps\":[{\"action\":\"...\",\"args\":{...}}]}.\n"
     "Actions (exact args only):\n"
     "- chain_create_folder: {folder_name, parent} (parent: Documents|Downloads|Desktop|Pictures)\n"
-    "- chain_move_files: {what, src, dst} (what: pdfs|photos|files)\n"
+    "- chain_move_files: {what, src, dst} (what: pdfs|photos|files; use files for zips/archives/docs/other)\n"
     "- chain_rename_files: {pattern}\n"
-    "- chain_reminder: {text}\n"
+    "- chain_reminder: {text} (any nudge/alert/reminder with time or topic)\n"
     "- chain_delete_target: {target}\n"
     "- chain_open_target: {target} (apps, files, or folders ONLY; never settings)\n"
-    "- chain_router_step: {clause} (ALL settings/system/status: volume, mute, dark/light mode, brightness, lock screen, wifi, bluetooth, focus/DND, disk space, duplicate scan)\n"
+    "- chain_router_step: {clause} (ALL settings/system/status: volume, mute/silence, dark/light mode, brightness, lock screen, wifi, bluetooth, focus/DND, disk space, duplicate scan)\n"
     "Examples:\n"
-    "U: Mute audio / Coupe le son / Выключи звук -> {\"steps\":[{\"action\":\"chain_router_step\",\"args\":{\"clause\":\"mute audio\"}}]}\n"
-    "U: Dark mode / Passe en mode sombre / Включи тёмную тему -> {\"steps\":[{\"action\":\"chain_router_step\",\"args\":{\"clause\":\"turn on dark mode\"}}]}\n"
+    "U: Can you silence the speakers for a bit? -> {\"steps\":[{\"action\":\"chain_router_step\",\"args\":{\"clause\":\"mute audio\"}}]}\n"
+    "U: Give me a nudge at 7pm so I remember to send Alex the ProjectAlpha notes -> {\"steps\":[{\"action\":\"chain_reminder\",\"args\":{\"text\":\"at 7pm to send Alex the ProjectAlpha notes\"}}]}\n"
+    "U: Put all my archive zips from Downloads into Documents -> {\"steps\":[{\"action\":\"chain_move_files\",\"args\":{\"what\":\"files\",\"src\":\"Downloads\",\"dst\":\"Documents\"}}]}\n"
     "U: Make folder Archive in Desktop, move photos from Pictures there, remind me in 20 minutes -> "
     "{\"steps\":[{\"action\":\"chain_create_folder\",\"args\":{\"folder_name\":\"Archive\",\"parent\":\"Desktop\"}},"
     "{\"action\":\"chain_move_files\",\"args\":{\"what\":\"photos\",\"src\":\"Pictures\",\"dst\":\"Archive\"}},"
@@ -583,7 +585,9 @@ def _step_from_validated_args(
         raw_name = _clean_str(args.get("folder_name"), max_len=80)
         if not raw_name or "/" in raw_name or "\\" in raw_name or ".." in raw_name:
             return None, last_folder, "invalid_folder_name"
-        folder_name = _sanitize_project_name(raw_name)
+        cleaned_name = re.sub(r"[^\w \-]+", "", raw_name.strip())
+        cleaned_name = re.sub(r"\s+", " ", cleaned_name).strip(" ._-")[:60]
+        folder_name = cleaned_name or _sanitize_project_name(raw_name)
         parent_tok = _clean_str(args.get("parent"), max_len=120) if args.get("parent") else None
         if parent_tok:
             parent_tok = _canonical_folder(parent_tok)
@@ -605,11 +609,18 @@ def _step_from_validated_args(
         return step, lf, "ok"
 
     if action == "chain_move_files":
-        what = _clean_str(args.get("what"), max_len=60)
+        raw_what = _clean_str(args.get("what"), max_len=60)
         dst_tok = _clean_str(args.get("dst"), max_len=120)
         src_tok = _clean_str(args.get("src"), max_len=120) if args.get("src") else None
-        if not what or not dst_tok:
+        if not raw_what or not dst_tok:
             return None, last_folder, "invalid_move_args"
+        wlow = raw_what.lower()
+        if "pdf" in wlow:
+            what = "pdfs"
+        elif any(k in wlow for k in ("photo", "image", "pic", "jpg", "jpeg", "png", "screenshot", "фото", "фотк", "картин")):
+            what = "photos"
+        else:
+            what = "files"
         dst_tok = _canonical_folder(dst_tok)
         if src_tok:
             src_tok = _canonical_folder(src_tok)
@@ -791,6 +802,7 @@ def _invoke_backend_planner(
             keep_alive=keep_alive,
             temperature=0.0,
             timeout=timeout,
+            num_ctx=DEFAULT_PLANNER_NUM_CTX,
         )
     except TypeError:
         try:

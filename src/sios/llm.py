@@ -831,6 +831,7 @@ class OllamaLLM:
         keep_alive: str | int | None = None,
         temperature: float | None = None,
         timeout: float | None = None,
+        num_ctx: int | None = None,
     ) -> LLMResponse:
         caller_system = next((m.get("content") or "" for m in messages if m.get("role") == "system"), None)
         if caller_system is not None and not tools:
@@ -851,12 +852,14 @@ class OllamaLLM:
                 pass
         options, planned_keep_alive = self._plan()
         eff_keep_alive = planned_keep_alive if keep_alive is None else keep_alive
-        if max_tokens is not None or temperature is not None:
+        if max_tokens is not None or temperature is not None or num_ctx is not None:
             options = dict(options)
             if max_tokens is not None:
                 options["num_predict"] = int(max_tokens)
             if temperature is not None:
                 options["temperature"] = float(temperature)
+            if num_ctx is not None:
+                options["num_ctx"] = max(256, int(num_ctx))
         structured = bool(json_mode or json_schema is not None)
         stream = (not structured) and self.on_token is not None and os.environ.get("SIOS_STREAM", "on") != "off"
         body: dict[str, Any] = {
