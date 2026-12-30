@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -112,6 +113,23 @@ class TestSelfImproveAntsU86(unittest.TestCase):
         self.assertIn("Faster file search index", r["reply"])
         self.assertIn("roll back self-improvement", r["reply"].lower())
 
+    def _confirm_with_dialog_timeout(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        """Deliver an immediate timeout to the real approval verifier instead of waiting 90 s."""
+        original_run = subprocess.run
+        timeouts: list[float] = []
+
+        def run(cmd: Any, *a: Any, **kw: Any) -> Any:
+            if isinstance(cmd, (list, tuple)) and list(cmd[1:3]) == ["-m", "sios.ui.approval_dialog"]:
+                timeout = kw.get("timeout")
+                self.assertIsNotNone(timeout)
+                timeouts.append(timeout)
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return original_run(cmd, *a, **kw)
+
+        with mock.patch("sios.ui.approval_dialog.subprocess.run", side_effect=run):
+            result = handle_native_chat(*args, **kwargs)
+        return result
+
     def test_03_ants_privacy_proof_and_fail_closed_consent(self) -> None:
         for q in ("what did Ants send?", "verify Ants privacy", "check Ants privacy proof"):
             r = handle_native_chat(q, base_dir=self.home)
@@ -142,7 +160,7 @@ class TestSelfImproveAntsU86(unittest.TestCase):
         self.assertEqual(r_full["data"].get("target_level"), "full")
         self.assertEqual(ants_settings.get_level(), "off")
 
-        r_noui = handle_native_chat("yes", base_dir=self.home, confirm_fn=None)
+        r_noui = self._confirm_with_dialog_timeout("yes", base_dir=self.home, confirm_fn=None)
         self.assertEqual(r_noui["intent"], "ants_mode_denied")
         self.assertFalse(r_noui["data"].get("mutated"))
         self.assertEqual(ants_settings.get_level(), "off")
@@ -194,7 +212,7 @@ class TestSelfImproveAntsU86(unittest.TestCase):
         # No UI (confirm_fn=None) -> fails closed
         r2 = handle_native_chat("borrow power from the network", base_dir=self.home)
         self.assertEqual(r2["intent"], "borrow_power_enable_proposal")
-        r_noui = handle_native_chat("yes", base_dir=self.home, confirm_fn=None)
+        r_noui = self._confirm_with_dialog_timeout("yes", base_dir=self.home, confirm_fn=None)
         self.assertEqual(r_noui["intent"], "borrow_power_denied")
         self.assertFalse(load_power_settings(base_dir=self.home / "power").borrow_enabled)
 

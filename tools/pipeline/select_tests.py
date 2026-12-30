@@ -41,6 +41,7 @@ RUN_ALL_FILES = {
     "scripts/test.sh",
     "src/sios/__init__.py",
     "src/sios/__main__.py",
+    "tools/pipeline/run_modules.py",
 }
 RUN_ALL_PREFIXES: tuple[str, ...] = ("tests/helpers",)
 
