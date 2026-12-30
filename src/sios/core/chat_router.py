@@ -107,8 +107,6 @@ def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
 def _has_secret_path_mention(text: str) -> bool:
     from sios.security.guard import is_secret_path
 
-    if is_secret_path(text)[0]:
-        return True
     for raw_tok in text.split():
         tok = raw_tok.strip(".,;:!?()[]{}'\"<>")
         if not tok:
@@ -124,7 +122,10 @@ def _route_file_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult
 
     if is_multistep_request(text):
         return None
-    if _has_secret_path_mention(text):
+    if _has_secret_path_mention(text) and re.search(
+        r"\b(?:rewind|undo|restore|recover|roll\s*back)\b|\bannule\w*\b|\brestaure\w*\b|\br[ée]cup[èe]re\w*\b|отмен\w*|откат\w*|восстанов\w*|верн\w*",
+        low,
+    ):
         return _result(
             "I can't recover or rewind sensitive system or credential files for your safety. Nothing was changed.",
             "dialogue_blocked_secret",
@@ -2057,7 +2058,8 @@ _RE_I18N_CHECKPOINT = re.compile(
 
 _RE_I18N_REWIND_LIST = re.compile(
     r"(?:"
-    r"\b(?:show|list|view|see)\s+(?:my\s+)?(?:recent\s+|latest\s+)?(?:restore\s+points?|rewind\s+(?:points?|history|snapshots?)|undo\s+history)\b"
+    r"\b(?:show|list|view|see)\s+(?:me\s+)?(?:my\s+)?(?:recent\s+|latest\s+)?(?:restore\s+points?|rewind\s+(?:points?|history|snapshots?)|undo\s+history|what\s+i\s+can\s+undo)\b"
+    r"|\bwhat\s+can\s+i\s+undo\b"
     r"|\b(?:montre|affiche|liste|vois)\s+(?:mes\s+|les\s+)?(?:derniers?\s+)?(?:points?\s+de\s+restauration|historique\s+(?:de\s+)?(?:restauration|retour|rewind))\b"
     r"|(?:покажи|список|открой)\s+(?:мои\s+)?(?:последние\s+)?(?:точк[иу]\s+(?:восстановления|отката)|истори[юя]\s+(?:отката|восстановления))"
     r")",
@@ -2072,7 +2074,9 @@ _RE_I18N_REWIND_ACTION = re.compile(
     r"|\b(?:put|set|revert|restore)\s+(?:my\s+)?settings?\s+(?:back|to\s+(?:how|what)\s+they\s+were)\b"
     r"|\b(?:undo|roll\s*back|revert)\s+(?:the\s+)?(?:last\s+)?app\s+(?:i\s+)?install(?:ed|ation)?\b"
     r"|\b(?:annule\w*|r[ée]tabli\w*|remets?|remettre)\b.{0,50}\b(?:modification|changement|param[èe]tres?|r[ée]glages?|application|installation|fichier|version)\b"
-    r"|(?:отмен[ия]\w*|откат[иы]\w*|верн[иу]\w*).{0,50}(?:изменени[еяй]|настройк[иу]|параметр[ыа]|приложени[ея]|установк[уи]|файл)"
+    r"|(?:отмен[ия]\w*|откат[иы]\w*|верн[иу]\w*).{0,50}(?:изменени[еяй]|настройк[иу]|параметр[ыа]|приложени[ея]|установк[уи]|файл|верси)"
+    r"|\b(?:previous|prior)\s+version\b"
+    r"|\bversion\s+pr[ée]c[ée]dente\b"
     r")",
     re.IGNORECASE,
 )
@@ -2088,7 +2092,9 @@ _RE_I18N_RESUME_SAVE = re.compile(
 
 _RE_I18N_RESUME_ASK = re.compile(
     r"(?:"
-    r"\b(?:restore|resume|recover|reopen)\s+(?:my\s+)?(?:last|previous|prior)\s+session\b"
+    r"\b(?:restore|resume|recover|reopen|continue)\s+(?:from\s+)?(?:my\s+)?(?:last|previous|prior)\s+session\b"
+    r"|\bo[ùu]\s+en\s+[ée]tais"
+    r"|продолжить\s+работ"
     r"|\b(?:reprends?|reprendre|continue\w*)\s+(?:l[àa]\s+o[ùu]\s+je\s+m'[ée]tais\s+arr[êe]t[ée]|ma\s+(?:derni[èe]re\s+)?session)\b"
     r"|\bsur\s+quoi\s+(?:je\s+travaillais|j'[ée]tais)\b"
     r"|\b(?:restaure\w*|r[ée]cup[èe]re\w*)\s+(?:ma\s+|la\s+)?(?:session\s+pr[ée]c[ée]dente|derni[èe]re\s+session)\b"
@@ -4707,7 +4713,6 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_power_and_pdf,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
-    _route_rewind_and_resume_i18n,
     _route_rewind_hub_and_welcome,
     _route_boot_safety_sentinel,
     _route_old_os_migration,
@@ -4738,6 +4743,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_cleanup,
     _route_file_recovery,
     _route_rewind,
+    _route_rewind_and_resume_i18n,
     _route_backup,
     _route_clipboard_clear,
     _route_rollback,

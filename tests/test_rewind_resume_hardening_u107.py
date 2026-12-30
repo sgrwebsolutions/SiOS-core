@@ -188,7 +188,7 @@ class TestRewindResumeHardeningU107(unittest.TestCase):
         self.assertEqual(st, "recovered_from_backup")
         self.assertEqual(data, {"k": 1})
 
-        iso_sh = Path("/workspace/sios/scripts/build_iso.sh").read_text(encoding="utf-8")
+        iso_sh = (Path(__file__).resolve().parents[1] / "scripts" / "build_iso.sh").read_text(encoding="utf-8")
         self.assertIn("sios-network-boot.timer", iso_sh)
         self.assertIn("RuntimeMaxUse=8M", iso_sh)
 
@@ -204,7 +204,7 @@ class TestRewindResumeHardeningU107(unittest.TestCase):
             "src/sios/rewind/engine.py",
             "src/sios/resume/store.py",
         ):
-            tree = ast.parse((Path("/workspace/sios") / rel).read_text(encoding="utf-8"), feature_version=(3, 10))
+            tree = ast.parse((Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8"), feature_version=(3, 10))
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     length = (node.end_lineno or node.lineno) - node.lineno + 1
