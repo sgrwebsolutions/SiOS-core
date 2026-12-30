@@ -387,8 +387,14 @@ def _u111_jarvis_probe_snippet() -> str:
         "        from sios.core.human_settings import apply_human_setting as _u111_ahs\n"
         "        _u111_ahs('warm_screen', True, base_dir=nc_home)\n"
         "        _u111_rw = route_chat_message('rewind my last change', base_dir=nc_home, home_dir=nc_home)\n"
-        "        _u111_polkit = Path('/etc/polkit-1/rules.d/49-sios-app-install.rules').is_file()\n"
-        "        u111_jarvis_act_first_ok = bool(_u111_exe.handled and _u111_exe.intent == 'open_anything' and not (_u111_exe.data or {}).get('needs_confirmation') and _u111_rw.handled and _u111_rw.intent == 'rewind_hub_undo_execute' and (_u111_rw.data or {}).get('mutated') and _u111_polkit)\n"
+        "        import xml.etree.ElementTree as _u111_xml\n"
+        "        _u111_policy = _u111_xml.parse('/usr/share/polkit-1/actions/org.sios.priv-helper.policy').getroot()\n"
+        "        _u111_action = next((a for a in _u111_policy.findall('action') if a.get('id') == 'org.sios.priv-helper.app-install'), None)\n"
+        "        _u111_polkit = bool(_u111_action is not None and any(a.get('key') == 'org.freedesktop.policykit.exec.argv1' and a.text == 'app-install' for a in _u111_action.findall('annotate')))\n"
+        "        from sios.ui import live_conversation as _u111_live\n"
+        "        from sios.ui.app import _BreathAppMixin as _u111_app\n"
+        "        _u111_desktop = bool(callable(_u111_live.LiveConversation.start) and callable(_u111_app._on_conversation_wake) and (_u111_exe.data or {}).get('ok'))\n"
+        "        u111_jarvis_act_first_ok = bool(_u111_desktop and _u111_exe.handled and _u111_exe.intent == 'open_anything' and not (_u111_exe.data or {}).get('needs_confirmation') and _u111_rw.handled and _u111_rw.intent == 'rewind_hub_undo_execute' and (_u111_rw.data or {}).get('mutated') and _u111_polkit)\n"
         "    finally:\n"
         "        if _u111_old_open is None: _u111_os.environ.pop('SIOS_OPEN', None)\n"
         "        else: _u111_os.environ['SIOS_OPEN'] = _u111_old_open\n"
@@ -1315,6 +1321,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u104_first_run_ok")),
             bool(feat.get("u100_global_htt_sendkey_ok")),
             bool(feat.get("u100_ui_transitions_ok")),
+            bool(feat.get("u111_jarvis_act_first_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

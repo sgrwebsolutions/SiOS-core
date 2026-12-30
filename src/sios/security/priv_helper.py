@@ -223,7 +223,7 @@ def is_app_install_permission_granted(base_dir: Path | None = None) -> bool:
 
         return bool(load_config().get("allow_auto_app_installs", True))
     except Exception:
-        return True
+        return False
 
 
 def set_app_install_permission(granted: bool, base_dir: Path | None = None) -> dict[str, object]:

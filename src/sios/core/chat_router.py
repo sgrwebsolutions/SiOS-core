@@ -3223,6 +3223,58 @@ def _route_model_lifecycle_transfer(text: str, low: str, base_dir: Path) -> Chat
     return None
 
 
+def _install_requested_app(text: str, query_text: str, plan: dict[str, Any], base_dir: Path) -> ChatRouteResult | None:
+    """Install an explicitly requested allowlisted app under the one-time permission (ADR 0187)."""
+    from sios.security.priv_helper import is_allowlisted_app_package, is_app_install_permission_granted
+
+    direct = re.match(
+        r"^\s*(?:(?:hey\s+)?(?:sios|please)[,\s]+)*(?:install|set\s+up|installe|installer|установи|установите)\s+.+",
+        text or "",
+        flags=re.I,
+    )
+    if not direct or (text or "").strip().endswith("?"):
+        return None
+    target = str(plan.get("install_target") or "")
+    if (
+        not is_allowlisted_app_package(target)
+        or str(plan.get("recommended_route") or "native") != "native"
+        or str(plan.get("hardware_fit") or "") in {"heavy", "too_heavy", "heavy_for_this_pc"}
+        or any(plan.get(k) for k in ("disk_space_warning", "vendor_manual_only", "use_goal_engine", "requires_game_store", "game_store_on_demand"))
+        or not is_app_install_permission_granted(base_dir)
+        or not is_app_install_permission_granted()
+    ):
+        return None
+    from sios.core.app_goal_concierge import execute_app_goal, plan_app_goal
+    from sios.core.pending_confirm import strip_internal_ids
+
+    saved = plan_app_goal(query_text, save=True, sios_home=base_dir)
+    gid = str(saved.get("id") or saved.get("goal_id") or "")
+    if not saved.get("ok") or not gid or str(saved.get("install_target") or "") != target:
+        return None
+    result = execute_app_goal(gid, confirm=True, sios_home=base_dir)
+    ok = bool(result.get("ok") and result.get("executed"))
+    if ok:
+        reply = str(result.get("pipeline_reply") or f"Installed {plan.get('app_name')}.")
+        if "undo" not in reply.lower():
+            reply += " Say 'undo' if that's not what you wanted."
+    else:
+        reply = str(result.get("message") or f"I couldn't install {plan.get('app_name')}.")
+    return _result(
+        strip_internal_ids(reply),
+        "app_goal_installed" if ok else "app_goal_install_failed",
+        "apps",
+        {
+            "read_only": not ok,
+            "mutated": ok,
+            "act_first": True,
+            "ok": ok,
+            "app_name": plan.get("app_name"),
+            "undo_available": bool(ok and result.get("undo_id")),
+            "result": result,
+        },
+    )
+
+
 def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     m_inst = re.search(r"\bconfirm\s+(?:install|prepare)\s+(?:app\s+)?goal\s+((?:ag|goal)-[a-z0-9_-]+)\b", low)
     if m_inst:
@@ -3348,6 +3400,9 @@ def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteR
                 )
             reply = strip_internal_ids(str(open_res.reply or f"Couldn't open {app_name} right now."))
         else:
+            installed = _install_requested_app(text, query_text, plan, base_dir)
+            if installed is not None:
+                return installed
             set_pending_proposal(
                 base_dir,
                 action="app_goal_install",

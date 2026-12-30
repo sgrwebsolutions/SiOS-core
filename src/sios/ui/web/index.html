@@ -2115,6 +2115,23 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
               <option value="ScrollLock">Scroll Lock</option>
             </select>
           </div>
+          <label class="cc-toggle-label" for="cc-voice-conversation-toggle">
+            <input type="checkbox" id="cc-voice-conversation-toggle">
+            <span>Allow microphone for continuous conversation (local only; say "bye" to end)</span>
+          </label>
+          <label class="cc-toggle-label" for="cc-voice-conversation-hold-toggle">
+            <input type="checkbox" id="cc-voice-conversation-hold-toggle">
+            <span>Use hold-to-talk for the Mic button instead of continuous conversation</span>
+          </label>
+          <div class="cc-voice-row">
+            <label for="cc-voice-conversation-timeout" class="cc-voice-label">End conversation after silence (seconds, 5–300)</label>
+            <input type="number" id="cc-voice-conversation-timeout" class="cc-select" min="5" max="300" step="1" value="45">
+          </div>
+          <label class="cc-toggle-label" for="cc-auto-app-install-toggle">
+            <input type="checkbox" id="cc-auto-app-install-toggle">
+            <span>Let SiOS install and set up apps for me</span>
+          </label>
+          <div class="cc-meta">Only approved apps are installed automatically. Turn this off to require manual approval again.</div>
           <div id="cc-voice-meta" class="cc-meta"></div>
           <div id="cc-voice-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         </div>

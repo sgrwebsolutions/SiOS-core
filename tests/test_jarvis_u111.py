@@ -172,11 +172,22 @@ class TestActFirstAndScopedInstallU111(unittest.TestCase):
         self.assertTrue(r_dl.handled)
         self.assertFalse(r_dl.data.get("needs_confirmation", False))
 
-        # 2. Volume -> acts immediately and offers undo
-        r_vol = route_chat_message("set volume to 60%", base_dir=self.base, home_dir=self.home)
+        # 2. Volume -> acts immediately and offers undo (fake audio, works without a sound server)
+        def audio_runner(cmd: list[str], timeout: float = 1.5) -> tuple[int, str]:
+            if cmd[:2] == ["wpctl", "get-volume"]:
+                return 0, "Volume: 0.40"
+            return 0, ""
+
+        with mock.patch("sios.core.everyday_controls._INJECTED_RUNNER", audio_runner):
+            r_vol = route_chat_message("set volume to 60%", base_dir=self.base, home_dir=self.home)
         self.assertTrue(r_vol.handled)
         self.assertFalse(r_vol.data.get("proposed", False))
         self.assertIn("undo", r_vol.reply.lower())
+
+        with mock.patch("sios.core.everyday_controls._INJECTED_RUNNER", lambda cmd, timeout=1.5: (1, "unavailable")):
+            r_no_audio = route_chat_message("set volume to 60%", base_dir=self.base, home_dir=self.home)
+        self.assertFalse(r_no_audio.data.get("mutated"))
+        self.assertNotIn("undo", r_no_audio.reply.lower())
 
         # 3. Focus shield -> starts immediately without confirmation popup
         r_fs = route_chat_message("turn on focus shield for 15 minutes", base_dir=self.base, home_dir=self.home)

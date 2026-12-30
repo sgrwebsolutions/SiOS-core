@@ -679,6 +679,10 @@ class _BreathAppMixin:
         self.timer_alert_box.set_visible(False)
         overlay.add_overlay(self.timer_alert_box)
 
+        from sios.ui import live_conversation
+
+        live_conversation.build_indicator(self, overlay)
+
         # Unified human settings & display scaling (text size, dark mode, warm screen, high contrast, quiet mode, voice)
         self._applied_settings_sig: tuple[Any, ...] | None = None
         self._qs_status_msg: str = ""
@@ -1584,6 +1588,8 @@ class _BreathAppMixin:
                 f"Ants {'off' if state['ants_level'] == 'off' else state['ants_level']}. "
                 "Everything is skippable and changeable later."
             )
+            if state.get("mic_consent_prompt"):
+                privacy_line += "\n" + str(state["mic_consent_prompt"])
             self.fb_meta_lbl.set_label(privacy_line)
             self.fb_meta_lbl.set_visible(True)
 
@@ -1605,6 +1611,22 @@ class _BreathAppMixin:
             _add_btn("Preview voice", lambda v=cur_v: self._preview_first_boot_voice(v, flow))
         wake_lbl = "Hey SiOS: On" if state["wake_word_enabled"] else "Hey SiOS: Off"
         _add_btn(wake_lbl, lambda en=not state["wake_word_enabled"]: (flow.set_wake_word(en), self._render_first_boot()))
+
+        # One-time microphone consent on the same welcome screen (ADR 0187).
+        if not state.get("mic_consent_asked"):
+            _add_btn("Allow microphone conversation", lambda: (flow.set_mic_consent(True), self._render_first_boot()))
+            _add_btn("No microphone", lambda: (flow.set_mic_consent(False), self._render_first_boot()))
+        else:
+            granted = bool(state.get("mic_consent_granted"))
+            _add_btn(
+                "Microphone conversation: Allowed" if granted else "Microphone conversation: Off",
+                lambda g=not granted: (flow.set_mic_consent(g), self._render_first_boot()),
+            )
+        auto_install = bool(state.get("allow_auto_app_installs", True))
+        _add_btn(
+            f"{state.get('app_install_permission_label', 'Let SiOS install and set up apps for me')}: {'On' if auto_install else 'Off'}",
+            lambda a=not auto_install: (flow.set_allow_auto_app_installs(a), self._render_first_boot()),
+        )
 
         # Inline accessibility toggles
         lt_lbl = "Large text: On" if state["large_text"] else "Large text: Off"
@@ -1741,6 +1763,7 @@ class _BreathAppMixin:
         self._set_voice_visual_state("idle")
         self._drop_onboarding()
         self._sync_ui()
+        self._sync_wake_listener()
         if getattr(self, "entry", None) is not None:
             try:
                 self.entry.grab_focus()
@@ -2364,6 +2387,17 @@ class _BreathAppMixin:
             ov.live_transcript_lbl.set_visible(bool(cleaned))
 
     def _sync_overlay_voice_ui(self) -> None:
+        if getattr(self, "_conversation", None) is not None:
+            from sios.ui import live_conversation
+
+            conv = live_conversation.active(self)
+            if conv is not None:
+                for ov in (getattr(self, "_cmd_overlay", None), getattr(getattr(self, "_floating_overlay", None), "handles", None)):
+                    if ov is not None and getattr(ov, "voice_status_lbl", None) is not None:
+                        ov.voice_status_lbl.set_label(conv.label())
+                        ov.voice_status_lbl.add_css_class("sios-cmd-listening-active")
+                        ov.voice_status_lbl.set_visible(True)
+                return
         vstate = getattr(self, "_voice_visual_state", "idle")
         wl = getattr(self, "_wake_listener", None)
         for ov in (getattr(self, "_cmd_overlay", None), getattr(getattr(self, "_floating_overlay", None), "handles", None)):
@@ -2410,7 +2444,7 @@ class _BreathAppMixin:
 
         guard = ScreenLockWakeGuard(
             getattr(self, "_wake_listener", None),
-            on_state_change=lambda: self._GLib.idle_add(lambda: (self._sync_overlay_voice_ui(), False)[-1]),
+            on_state_change=lambda: self._GLib.idle_add(self._on_conversation_lock_change),
             dbus_flags=getattr(getattr(self, "_Gio", None), "DBusSignalFlags", None).NONE
             if getattr(getattr(self, "_Gio", None), "DBusSignalFlags", None) is not None
             else 0,
@@ -2427,6 +2461,14 @@ class _BreathAppMixin:
         except Exception:
             pass
 
+    def _on_conversation_lock_change(self) -> bool:
+        from sios.ui import live_conversation
+
+        if live_conversation.screen_locked(self):
+            live_conversation.end(self, "screen_locked")
+        self._sync_overlay_voice_ui()
+        return False
+
     def _poll_swaylock_guard(self) -> bool:
         guard = getattr(self, "_lock_guard", None)
         if guard is not None:
@@ -2435,6 +2477,8 @@ class _BreathAppMixin:
 
     def _on_power_state_change(self, paused: bool, *, reason: str = "locked") -> None:
         self._screen_locked = bool(paused)
+        if paused and getattr(self, "_conversation", None) is not None:
+            self._GLib.idle_add(self._end_conversation_for_lock)
         wl = getattr(self, "_wake_listener", None)
         if wl is not None:
             if paused:
@@ -2488,7 +2532,16 @@ class _BreathAppMixin:
         if htt_enabled and not locked:
             acted = True
             self.open_floating_command_overlay(start_listening=False)
-            self._on_hold_talk_press()
+            if getattr(self, "_hold_to_talk", None) is None or not self._hold_to_talk.holding:
+                from sios.ui import live_conversation
+
+                live_conversation.end(self, "hold_to_talk")
+                self._conversation_consumed_press = False
+            self._conversation_legacy_hold = True
+            try:
+                self._on_hold_talk_press()
+            finally:
+                self._conversation_legacy_hold = False
             if getattr(self, "_voice_visual_state", "idle") != "listening":
                 self._set_voice_visual_state("listening")
         self._write_htt_runtime_status("htt_press", htt_enabled=htt_enabled, acted=acted)
@@ -2515,11 +2568,26 @@ class _BreathAppMixin:
         self._write_htt_runtime_status("htt_cancel", htt_enabled=htt_enabled, acted=True)
         return False
 
+    def _end_conversation_for_lock(self) -> bool:
+        from sios.ui import live_conversation
+
+        live_conversation.end(self, "screen_locked")
+        return False
+
+    def _on_conversation_wake(self, trailing: str = "") -> bool:
+        from sios.ui import live_conversation
+
+        return live_conversation.on_wake(self, trailing)
+
     def _sync_wake_listener(self) -> None:
         from sios.ui.voice_overlay import WakeOverlayListener
         from sios.voice.capture import LiveWakeFrameSource
 
         enabled = bool(getattr(self, "_voice_cfg", None) is not None and self._voice_cfg.wake_word_enabled)
+        from sios.ui import live_conversation
+
+        if enabled and live_conversation.active(self) is not None:
+            return
         existing = getattr(self, "_wake_listener", None)
         if not enabled:
             if existing is not None:
@@ -2531,15 +2599,7 @@ class _BreathAppMixin:
             existing = WakeOverlayListener(
                 enabled=True,
                 phrase=self._voice_cfg.wake_word_phrase,
-                on_wake=lambda trailing: self._GLib.idle_add(
-                    lambda: (
-                        self.open_floating_command_overlay(
-                            start_listening=not bool(trailing.strip()),
-                            initial_transcript=trailing.strip(),
-                        ),
-                        False,
-                    )[-1]
-                ),
+                on_wake=lambda trailing: self._GLib.idle_add(self._on_conversation_wake, trailing),
                 spotter_fn=self._spot_wake_pcm,
                 live_source=live_src,
             )
@@ -3698,6 +3758,9 @@ class _BreathAppMixin:
         if wl_cur is not None and self._voice_cfg.wake_word_enabled and not wl_cur.mic_available:
             w_priv.set_label(wl_cur.status_text or "No microphone detected — type instead.")
         body.append(w_row)
+        from sios.ui import live_conversation
+
+        live_conversation.add_desktop_settings(self, body)
 
         # Saved Goal Engine preferences (user can change anytime)
         from sios.goals.preferences import PREFERENCE_OPTIONS, get_preference, set_preference
@@ -4445,6 +4508,13 @@ class _BreathAppMixin:
         self.apply_manual_bar_layout()
 
     def _on_window_close(self, _win: Any) -> bool:
+        if getattr(self, "_conversation", None) is not None:
+            self._conversation.stop("window_closed")
+        conversation_float = getattr(self, "_conversation_float", None)
+        if conversation_float is not None:
+            conversation_float.destroy()
+            self._conversation_float = None
+            self._conversation_float_indicator = None
         bridge = getattr(self, "_confirm_bridge", None)
         if bridge is not None:
             bridge.cancel_all()
@@ -4635,6 +4705,21 @@ class _BreathAppMixin:
         self._set_working_hint("Thinking…")
         if getattr(self, "confirm_row", None) is not None:
             self.confirm_row.set_visible(False)
+        from sios.ui import live_conversation
+
+        conv = live_conversation.active(self)
+        if conv is not None:
+            # Capture is held while the agent works, then resumes automatically.
+            conv.begin_agent()
+
+            def _tracked_prompt() -> None:
+                try:
+                    self._run_agent_prompt(cleaned, input_style)
+                finally:
+                    self._GLib.idle_add(conv.finish_agent)
+
+            threading.Thread(target=_tracked_prompt, daemon=True).start()
+            return
         threading.Thread(
             target=self._run_agent_prompt,
             args=(cleaned, input_style),
@@ -4827,9 +4912,18 @@ class _BreathAppMixin:
                 def _show() -> bool:
                     self._set_working_hint("")
                     self._set_reply_display(question, show_confirm=True)
+                    from sios.ui import live_conversation
+
+                    if live_conversation.active(self) is not None and self._voice_cfg.enabled:
+                        from sios.ui.native_chat import prepare_speech_text
+
+                        spoken = prepare_speech_text(question)
+                        if spoken:
+                            self._speak_reply_async(spoken)
                     return False
 
                 self._GLib.idle_add(_show)
+
 
             def _on_resolved(_approved: bool) -> None:
                 def _hide() -> bool:
@@ -4988,6 +5082,10 @@ class _BreathAppMixin:
         stop_btn = getattr(self, "stop_speaking_btn", None)
         if stop_btn is not None:
             stop_btn.set_visible(norm == "speaking")
+        if getattr(self, "_conversation", None) is not None:
+            from sios.ui import live_conversation
+
+            live_conversation.refresh_ui(self)
         self._sync_overlay_voice_ui()
         for da in getattr(self, "draw_areas", {}).values():
             da.queue_draw()
@@ -5131,6 +5229,12 @@ class _BreathAppMixin:
             threading.Thread(target=_stt, daemon=True).start()
 
     def _on_hold_talk_press(self) -> None:
+        if not getattr(self, "_conversation_legacy_hold", False):
+            from sios.ui import live_conversation
+
+            if live_conversation.toggle(self):
+                self._conversation_consumed_press = True
+                return
         htt = getattr(self, "_hold_to_talk", None)
         if htt is None:
             self._toggle_voice_input()
@@ -5150,6 +5254,9 @@ class _BreathAppMixin:
             self._stop_voice_recording_and_send()
 
     def _on_hold_talk_release(self) -> None:
+        if getattr(self, "_conversation_consumed_press", False):
+            self._conversation_consumed_press = False
+            return
         htt = getattr(self, "_hold_to_talk", None)
         if htt is None:
             return
@@ -5158,6 +5265,10 @@ class _BreathAppMixin:
             self._stop_voice_recording_and_send()
 
     def _toggle_voice_input(self) -> None:
+        from sios.ui import live_conversation
+
+        if live_conversation.toggle(self):
+            return
         # Toggle fallback (e.g. external labwc W-S-space where key-release is unavailable)
         htt = getattr(self, "_hold_to_talk", None)
         if htt is not None:

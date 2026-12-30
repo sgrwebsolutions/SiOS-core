@@ -1380,6 +1380,16 @@
       }
       httKeySel.disabled = data.global_hold_to_talk_enabled === false;
     }
+    const convToggle = $("cc-voice-conversation-toggle");
+    if (convToggle) convToggle.checked = Boolean(data.conversation_mode_enabled && data.mic_consent_granted);
+    const convHold = $("cc-voice-conversation-hold-toggle");
+    if (convHold) convHold.checked = Boolean(data.hold_to_talk_only);
+    const convTimeout = $("cc-voice-conversation-timeout");
+    if (convTimeout && data.conversation_silence_timeout_s !== undefined) {
+      convTimeout.value = String(data.conversation_silence_timeout_s);
+    }
+    const autoInstall = $("cc-auto-app-install-toggle");
+    if (autoInstall) autoInstall.checked = Boolean(data.allow_auto_app_installs);
     const metaEl = $("cc-voice-meta");
     if (metaEl) {
       const httOn = data.global_hold_to_talk_enabled !== false;
@@ -1454,6 +1464,38 @@
     voiceHttKeySelect.addEventListener("change", () => {
       const val = String(voiceHttKeySelect.value || "");
       if (val) saveVoiceSettings({ global_hold_to_talk_key: val });
+    });
+  }
+
+  const conversationMic = $("cc-voice-conversation-toggle");
+  if (conversationMic) {
+    conversationMic.addEventListener("change", () => {
+      const allowed = Boolean(conversationMic.checked);
+      saveVoiceSettings({ mic_consent_granted: allowed, conversation_mode_enabled: allowed });
+    });
+  }
+  const conversationHold = $("cc-voice-conversation-hold-toggle");
+  if (conversationHold) {
+    conversationHold.addEventListener("change", () => {
+      const hold = Boolean(conversationHold.checked);
+      saveVoiceSettings(hold ? { hold_to_talk_only: true } : { hold_to_talk_only: false, conversation_mode_enabled: true });
+    });
+  }
+  const conversationTimeout = $("cc-voice-conversation-timeout");
+  if (conversationTimeout) {
+    conversationTimeout.addEventListener("change", () => {
+      const value = Number(conversationTimeout.value);
+      if (!Number.isFinite(value) || value < 5 || value > 300) {
+        showStatus("cc-voice-status", "Choose a silence timeout between 5 and 300 seconds.", true);
+        return;
+      }
+      saveVoiceSettings({ conversation_silence_timeout_s: value });
+    });
+  }
+  const autoAppInstall = $("cc-auto-app-install-toggle");
+  if (autoAppInstall) {
+    autoAppInstall.addEventListener("change", () => {
+      saveVoiceSettings({ allow_auto_app_installs: Boolean(autoAppInstall.checked) });
     });
   }
 

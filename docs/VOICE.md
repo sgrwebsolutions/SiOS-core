@@ -16,6 +16,7 @@ One tap on the mic button (or saying `"Hey SiOS"` when wake word is enabled) ope
 - **Always-visible privacy indicator:** While a session is open, the on-screen `"In conversation — listening"` indicator and mic icon stay visible.
 - **First-run mic consent:** On first run, SiOS asks once in plain words for microphone permission and enables conversation mode by default when granted.
 - **Game & call suppression:** Respects `suppress_in_games_calls` so games and voice calls are never interrupted.
+- **Desktop controls:** The welcome screen asks for microphone consent. Control Center and the desktop Settings drawer let you revoke microphone permission, choose hold-to-talk, change the silence timeout, and turn automatic app installation on or off. The global hold-to-talk key still records a single turn.
 
 ## 3. Tier-Aware Wake Word & Idle CPU Budgets
 Wake word (`"Hey SiOS"` / `"Salut SiOS"` / `"Привет СиОС"`) is **off by default** (explicit opt-in) and adapts to hardware tier (ADR 0055). Idle CPU budgets remain strictly bounded; session-active CPU may be higher while you are actively talking:

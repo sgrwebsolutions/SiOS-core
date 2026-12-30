@@ -91,13 +91,50 @@ class TestHumanConversationU78(unittest.TestCase):
         self.assertIsNone(_match_installed_app("steam", fake_installed, allow_which=False))
         self.assertIsNotNone(_match_installed_app("vlc", fake_installed, allow_which=False))
 
-        for prompt in ("install VLC", "install steam", "open the browser", "play music"):
-            clear_pending_proposal(self.home)
-            res = route_chat_message(prompt, base_dir=self.home)
-            self.assertTrue(res.handled, prompt)
-            self.assertEqual(res.intent, "app_goal_concierge", prompt)
-            self.assertIsNotNone(get_pending_proposal(self.home), prompt)
-            self.assertNotIn("Preview the on-demand install plan below", res.reply)
+        from sios.core.app_goal_concierge import plan_app_goal
+        from types import SimpleNamespace
+
+        # ADR 0187: installed apps open directly; explicit installs of approved apps
+        # use the one-time permission. Other installs still ask inline.
+        for installed in (True, False):
+            def planned(query: str, **kwargs):
+                plan = plan_app_goal(query, **kwargs)
+                if plan.get("app_name") in ("Firefox", "Spotify"):
+                    plan = dict(plan, status="ready" if installed else "planned")
+                else:
+                    plan = dict(plan, status="planned")
+                return plan
+
+            for prompt in ("install VLC", "install steam", "open the browser", "play music"):
+                with self.subTest(prompt=prompt, installed=installed):
+                    clear_pending_proposal(self.home)
+                    install_result = {
+                        "ok": True, "executed": True, "pipeline_reply": "Installed VLC (vlc). Undo anytime.",
+                        "undo_id": "test-undo",
+                    }
+                    with (
+                        patch("sios.core.app_goal_concierge.plan_app_goal", side_effect=planned),
+                        patch("sios.opener.resolve.open_anything", return_value=SimpleNamespace(ok=True, reply="Opened", strategy="installed")) as opener,
+                        patch("sios.core.app_goal_concierge.execute_app_goal", return_value=install_result) as installer,
+                        patch("sios.security.priv_helper.is_app_install_permission_granted", return_value=True),
+                    ):
+                        res = route_chat_message(prompt, base_dir=self.home)
+                    self.assertTrue(res.handled, prompt)
+                    pending = get_pending_proposal(self.home)
+                    if installed and prompt in ("open the browser", "play music"):
+                        self.assertEqual(res.intent, "app_goal_opened", prompt)
+                        self.assertIsNone(pending, prompt)
+                        opener.assert_called_once()
+                    elif prompt == "install VLC":
+                        self.assertEqual(res.intent, "app_goal_installed", prompt)
+                        self.assertIsNone(pending, prompt)
+                        installer.assert_called_once()
+                        self.assertIn("undo", res.reply.lower())
+                    else:
+                        self.assertEqual(res.intent, "app_goal_concierge", prompt)
+                        self.assertIsNotNone(pending, prompt)
+                        installer.assert_not_called()
+                    self.assertNotIn("Preview the on-demand install plan below", res.reply)
 
     def test_04_goal_reply_is_natural(self) -> None:
         res = route_chat_message("I want to edit videos", base_dir=self.home)

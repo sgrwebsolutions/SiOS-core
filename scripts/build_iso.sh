@@ -543,6 +543,7 @@ cat > /usr/share/polkit-1/actions/org.sios.priv-helper.policy <<'POLKIT_EOF'
       <allow_active>yes</allow_active>
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/sios-priv-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">app-install</annotate>
   </action>
 </policyconfig>
 POLKIT_EOF

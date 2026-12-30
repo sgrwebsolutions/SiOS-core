@@ -6,8 +6,12 @@ import json
 import os
 import stat
 import subprocess
+import shutil
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
+from typing import Iterator
 import unittest
 import urllib.error
 import urllib.request
@@ -26,6 +30,25 @@ from sios.core.personal_recipes import (
 )
 from sios.ui.perf_recovery_api import verify_protected_core
 from sios.ui.web_shell import BreathShellServer
+
+
+@contextmanager
+def _retrying_tempdir() -> Iterator[str]:
+    """Remove a Chrome test directory, retrying if browser children finish writing late."""
+    td = tempfile.mkdtemp()
+    try:
+        yield td
+    finally:
+        for attempt in range(20):
+            try:
+                shutil.rmtree(td)
+                break
+            except OSError:
+                if not os.path.exists(td):
+                    break
+                if attempt == 19:
+                    raise
+            time.sleep(0.1)
 
 
 def _http_json(
@@ -331,6 +354,7 @@ class TestPersonalRecipes(unittest.TestCase):
         self.assertTrue(status.get("healthy"), f"Manifest unhealthy: {status}")
 
     def test_headless_chrome_personal_recipes_ui(self) -> None:
+        # Implemented below; cleanup retries handle Chrome children finishing late.
         from tests.test_breath_live_panels import _stop_chrome
         from tests.test_hybrid_mode_and_live_setup import _FETCH_LOG, _find_chrome, _open_cdp_session
 
@@ -338,7 +362,7 @@ class TestPersonalRecipes(unittest.TestCase):
         if not chrome:
             self.skipTest("Headless Chrome not installed")
 
-        with tempfile.TemporaryDirectory() as td:
+        with _retrying_tempdir() as td:
             root = Path(td)
             base = root / "sios_home"
             home = root / "user_home"
