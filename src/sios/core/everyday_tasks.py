@@ -90,7 +90,8 @@ _EXT_MIME_FALLBACK: dict[str, str] = {
 
 
 def _is_not_found(rc: int, out: str) -> bool:
-    return rc == 127 or "not found" in (out or "").lower()
+    low = (out or "").lower()
+    return rc == 127 or (rc != 0 and (": not found" in low or low == "not found"))
 
 
 def _sanitize_arg(val: str) -> str:
@@ -378,7 +379,27 @@ def control_bluetooth(
 ) -> dict[str, Any]:
     """Control Bluetooth via bluetoothctl (on, off, status, pair, connect) with honest adapter checks."""
     run = get_command_runner(runner)
+    use_real_system = runner is None and not has_injected_runner()
     act = (action or "status").strip().lower()
+
+    if use_real_system:
+        if not find_tool("bluetoothctl"):
+            return {
+                "ok": False,
+                "mutated": False,
+                "error": "bluetoothctl_missing",
+                "message": "I couldn't manage Bluetooth because bluetoothctl (bluez) isn't installed on this PC. Next step: install the bluez package.",
+            }
+        bt_sys = Path("/sys/class/bluetooth")
+        has_hci = bt_sys.is_dir() and any(bt_sys.iterdir())
+        if not has_hci:
+            return {
+                "ok": False,
+                "mutated": False,
+                "adapter_present": False,
+                "error": "no_bluetooth_adapter",
+                "message": "No Bluetooth adapter was found on this PC. Next step: plug in a USB Bluetooth adapter or check your hardware/BIOS switch.",
+            }
 
     rc_show, out_show = run(["bluetoothctl", "show"])
     if _is_not_found(rc_show, out_show):

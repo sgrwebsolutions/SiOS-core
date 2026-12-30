@@ -16,6 +16,7 @@ inject a fake command runner so host settings are never touched.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -43,6 +44,7 @@ def set_command_runner(runner: CommandRunner | None) -> None:
 _TOOL_PATH_CACHE: dict[tuple[str, str], str | None] = {}
 _WAYLAND_ONLY_TOOLS = frozenset({"grim", "slurp", "wlsunset", "gammastep", "swaylock", "wlr-randr"})
 _X11_ONLY_TOOLS = frozenset({"scrot", "import", "redshift", "gnome-screenshot"})
+_DBUS_ONDEMAND_TOOLS = frozenset({"bluetoothctl", "powerprofilesctl", "lpstat", "lp"})
 
 
 def clear_tool_cache() -> None:
@@ -85,6 +87,8 @@ def default_run_cmd(cmd: list[str], timeout: float = 1.5) -> tuple[int, str]:
     effective_timeout = timeout
     if tool == "slurp":
         effective_timeout = max(timeout, 10.0)
+    elif tool in _DBUS_ONDEMAND_TOOLS:
+        effective_timeout = max(timeout, 4.0)
     try:
         proc = subprocess.run(
             cmd,
@@ -97,8 +101,11 @@ def default_run_cmd(cmd: list[str], timeout: float = 1.5) -> tuple[int, str]:
         err = (proc.stderr or "").strip()
         combined = out if out else err
         return int(proc.returncode), combined
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return 127, str(exc)
+    except subprocess.TimeoutExpired:
+        return 124, f"{tool}: timed out"
+    except OSError as exc:
+        code = 127 if exc.errno == errno.ENOENT else 126
+        return code, str(exc)
 
 
 def _resolve_root(base_dir: Path | str | None = None) -> Path:

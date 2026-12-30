@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -142,6 +143,21 @@ class EverydayHonestyU106Tests(unittest.TestCase):
             self.assertIn("no active Wayland display", out)
             self.assertLess(elapsed_ms, 50.0)
             run_mock.assert_not_called()
+
+    def test_06b_timeout_returns_124_not_missing_tool(self) -> None:
+        with (
+            patch("sios.core.everyday_controls.find_tool", return_value="/usr/bin/powerprofilesctl"),
+            patch("sios.core.everyday_controls.subprocess.run", side_effect=subprocess.TimeoutExpired("powerprofilesctl", 4.0)),
+        ):
+            rc, out = default_run_cmd(["powerprofilesctl", "set", "power-saver"])
+            self.assertEqual(rc, 124)
+            self.assertIn("timed out", out)
+
+        res = set_power_profile("power-saver", base_dir=self.base, runner=lambda c: (124, "powerprofilesctl: timed out"))
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["tool"], "powerprofilesctl")
+        self.assertNotIn("isn't installed", res["message"])
+        self.assertIn("Next step:", res["message"])
 
     def test_07_iso_build_script_includes_tools_and_ondemand_diet(self) -> None:
         txt = (REPO_ROOT / "scripts" / "build_iso.sh").read_text(encoding="utf-8")
