@@ -294,6 +294,47 @@ def _u100_hybrid_modes_and_opener_probe_snippet() -> str:
     )
 
 
+def _u104_first_run_probe_snippet() -> str:
+    """Return installed-guest Python snippet verifying U104 1-screen first-run, privacy defaults & offline hints."""
+    return (
+        "    import os as _u104os, tempfile as _u104tf\n"
+        "    from pathlib import Path as _u104P\n"
+        "    from sios.accessibility.settings import load_settings as _u104_a11y\n"
+        "    from sios.ants.settings import get_level as _u104_ants\n"
+        "    from sios.config import load_config as _u104_cfg\n"
+        "    from sios.core.chat_router import route_chat_message as _u104_route\n"
+        "    from sios.first_boot import FirstBootFlow as _u104FB, should_run_first_boot as _u104_should\n"
+        "    from sios.voice.config import load_voice_settings as _u104_vs\n"
+        "    _u104_td = _u104tf.TemporaryDirectory(prefix='sios-u104-probe-')\n"
+        "    _u104_old_sios = _u104os.environ.get('SIOS_HOME')\n"
+        "    _u104_old_llm = _u104os.environ.get('SIOS_LLM')\n"
+        "    try:\n"
+        "        _u104_base = _u104P(_u104_td.name) / 'sios'\n"
+        "        _u104_home = _u104P(_u104_td.name) / 'home'\n"
+        "        _u104_base.mkdir(parents=True, exist_ok=True)\n"
+        "        _u104_home.mkdir(parents=True, exist_ok=True)\n"
+        "        _u104os.environ['SIOS_HOME'] = str(_u104_base)\n"
+        "        _u104os.environ['SIOS_LLM'] = 'mock'\n"
+        "        _u104_fb = _u104FB()\n"
+        "        _u104_st = _u104_fb.welcome_state()\n"
+        "        _u104_one_screen = (_u104_st.get('screens_before_glass_bar') == 1) and (_u104_st.get('mode') == 'local') and (_u104_st.get('ants_level') == 'off') and (not bool(_u104_st.get('wake_word_enabled')))\n"
+        "        _u104_fb.set_accessibility(large_text=True)\n"
+        "        _u104_res = _u104_fb.complete_quick_start()\n"
+        "        _u104_c = _u104_cfg()\n"
+        "        _u104_v = _u104_vs()\n"
+        "        _u104_a = _u104_a11y()\n"
+        "        _u104_hints = list(_u104_st.get('try_saying') or [])\n"
+        "        _u104_hints_ok = (len(_u104_hints) == 3) and all(_u104_route(p, base_dir=_u104_base, home_dir=_u104_home).handled for p in _u104_hints)\n"
+        "        u104_first_run_ok = bool(_u104_one_screen and _u104_res.get('ok') and (not _u104_should()) and (_u104_c.get('mode') == 'local') and (_u104_ants() == 'off') and (not _u104_v.wake_word_enabled) and bool(_u104_a.get('large_text')) and _u104_hints_ok)\n"
+        "    finally:\n"
+        "        if _u104_old_sios is None: _u104os.environ.pop('SIOS_HOME', None)\n"
+        "        else: _u104os.environ['SIOS_HOME'] = _u104_old_sios\n"
+        "        if _u104_old_llm is None: _u104os.environ.pop('SIOS_LLM', None)\n"
+        "        else: _u104os.environ['SIOS_LLM'] = _u104_old_llm\n"
+        "        _u104_td.cleanup()\n"
+    )
+
+
 def _u92_u93_voice_overlay_probe_snippet() -> str:
     """Return the installed-guest Python snippet verifying U92/U93 voice overlay & live wake."""
     return (
@@ -435,6 +476,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         + _u94_u96_dialogue_planner_probe_snippet()
         + _u97_field_kit_probe_snippet()
         + _u100_hybrid_modes_and_opener_probe_snippet()
+        + _u104_first_run_probe_snippet()
         +
         "    u90_chain = route_chat_message('make a folder ProjectAlpha in Documents and remind me at 6pm', base_dir=nc_home, home_dir=nc_home)\n"
         "    u90_chain_ok = (u90_chain.intent == 'task_chain_plan') and (not bool((u90_chain.data or {}).get('mutated'))) and (len(((u90_chain.data or {}).get('plan') or {}).get('steps', [])) == 2) and (not (nc_home / 'Documents' / 'ProjectAlpha').exists())\n"
@@ -545,6 +587,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u100_hybrid_clarify_ok': bool(u100_hybrid_clarify_ok),\n"
         "    'u100_modes_ok': bool(u100_modes_ok),\n"
         "    'u100_open_anything_ok': bool(u100_open_anything_ok),\n"
+        "    'u104_first_run_ok': bool(u104_first_run_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1244,6 +1287,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u100_hybrid_clarify_ok")),
             bool(feat.get("u100_modes_ok")),
             bool(feat.get("u100_open_anything_ok")),
+            bool(feat.get("u104_first_run_ok")),
             bool(feat.get("u100_global_htt_sendkey_ok")),
             bool(feat.get("u100_ui_transitions_ok")),
             bool(live_res.get("live_field_kit_ok")),

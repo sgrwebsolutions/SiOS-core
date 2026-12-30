@@ -772,15 +772,8 @@ class _BreathAppMixin:
             flow = self._ctrl.first_boot_flow
             if flow is None:
                 return False
-            from sios.first_boot import FirstBootStep
             if keyval in (self._Gdk.KEY_Escape,):
-                if flow.step == FirstBootStep.READY:
-                    self._fb_leave_ready()
-                else:
-                    flow.skip_step()
-                    if flow.step == FirstBootStep.READY and not flow.applied:
-                        flow.apply()
-                    self._sync_ui()
+                self._fb_complete_quick_start()
                 return True
             return False
         keys.connect("key-pressed", _on_key)
@@ -806,6 +799,7 @@ class _BreathAppMixin:
             Path("/tmp/sios-session-ready").write_text(f"ready uptime={_up}\n", encoding="utf-8")
         except OSError:
             pass
+        self._GLib.timeout_add(2500, self._warm_chat_router_once)
 
     def _make_lightform_area(self, key: str, w: int, h: int, state_override: str | None = None) -> Gtk.Widget:
         form = {"working": "working", "ready": "ready"}.get(key, "home")
@@ -943,6 +937,9 @@ class _BreathAppMixin:
         cue_row = self._build_home_cue_row()
         center.append(cue_row)
         self._refresh_home_cues()
+
+        hints_row = self._build_home_try_saying_row()
+        center.append(hints_row)
 
         working_hint = self._Gtk.Label(label="")
         working_hint.add_css_class("sios-working-hint")
@@ -1144,13 +1141,19 @@ class _BreathAppMixin:
 
         btn_row = self._Gtk.FlowBox()
         btn_row.set_selection_mode(self._Gtk.SelectionMode.NONE)
-        btn_row.set_max_children_per_line(3)
+        btn_row.set_max_children_per_line(4)
         btn_row.set_halign(self._Gtk.Align.CENTER)
         btn_row.set_column_spacing(10)
         btn_row.set_row_spacing(8)
         self.fb_btn_row = btn_row
         box.append(btn_row)
 
+        hints_box = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+        hints_box.set_halign(self._Gtk.Align.CENTER)
+        self.fb_hints_row = hints_box
+        box.append(hints_box)
+
+        self._fb_wifi_expanded = False
         live_bar = self._build_first_boot_live_setup_bar()
         if live_bar is not None:
             box.append(live_bar)
@@ -1417,28 +1420,139 @@ class _BreathAppMixin:
         except OSError:
             pass
 
+    def _warm_chat_router_once(self) -> bool:
+        """Warm chat_router imports once in idle time after session-ready (0 idle CPU cost)."""
+        try:
+            import sios.core.chat_router  # noqa: F401
+        except Exception:
+            pass
+        return False
+
+    def _build_home_try_saying_row(self) -> Gtk.Box:
+        """Short offline-verified 'Try saying…' hint row beneath the glass bar."""
+        row = self._Gtk.Box(orientation=self._Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.set_halign(self._Gtk.Align.CENTER)
+        self.home_hints_row = row
+        lbl = self._Gtk.Label(label="Try saying:")
+        lbl.add_css_class("sios-subtle-pill")
+        row.append(lbl)
+        try:
+            from sios.first_boot import perf_tier_of, suggestions_for_tier
+
+            flow = self._ctrl.first_boot_flow
+            tier = perf_tier_of(flow.scan) if flow is not None else ("weak" if self._ctrl.motion == ComfortMotion.MINIMAL else "mid")
+            chips = suggestions_for_tier(tier)
+        except Exception:
+            chips = ["Check this PC", "Open my files", "Make text bigger"]
+        for phrase in chips[:3]:
+            btn = self._Gtk.Button(label=phrase)
+            btn.add_css_class("sios-subtle-pill")
+            btn.set_focusable(True)
+            btn.connect("clicked", lambda _w, p=phrase: self._trigger_home_chat_prompt(p))
+            row.append(btn)
+        return row
+
+    def _fb_apply_live_accessibility(self, flow: Any) -> None:
+        """Apply first-run accessibility toggles live to the window before saving."""
+        win = getattr(self, "win", None)
+        if win is None:
+            return
+        try:
+            from sios.accessibility.settings import apply_to_window, load_settings, save_settings
+
+            cur = load_settings()
+            cur["large_text"] = bool(flow.choices.large_text)
+            cur["high_contrast"] = bool(flow.choices.high_contrast)
+            save_settings(cur)
+            if cur["large_text"]:
+                win.add_css_class("sios-large-text")
+            else:
+                win.remove_css_class("sios-large-text")
+            apply_to_window(win)
+        except Exception:
+            pass
+
+    def _fb_toggle_wifi_panel(self, flow: Any) -> None:
+        self._fb_wifi_expanded = not bool(getattr(self, "_fb_wifi_expanded", False))
+        self._render_first_boot()
+
+    def _fb_render_inline_wifi(self, flow: Any, add_btn: Any) -> None:
+        """Render optional inline Wi-Fi picker when the PC is offline and user opens it."""
+        from sios.wifi import join_wifi, scan_wifi
+
+        networks = scan_wifi()
+        if not networks:
+            self.fb_meta_lbl.set_label("No Wi-Fi networks found yet. You can type a hidden name or stay offline.")
+            self.fb_meta_lbl.set_visible(True)
+        for net in networks[:3]:
+            def _pick(n=net) -> None:
+                self._fb_wifi_ssid = n.ssid
+                self._fb_wifi_security = n.security
+                self.fb_meta_lbl.set_label(f"{n.ssid} ({n.security}). Enter password if needed.")
+                self.fb_meta_lbl.set_visible(True)
+                if getattr(self, "fb_wifi_password", None) is not None:
+                    self.fb_wifi_password.set_visible(True)
+                    self.fb_wifi_password.grab_focus()
+
+            add_btn(net.ssid, _pick)
+        if getattr(self, "fb_wifi_box", None) is None:
+            wifi_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
+            hidden = self._Gtk.Entry()
+            hidden.set_placeholder_text("Hidden network name")
+            hidden.set_visibility(True)
+            pw = self._Gtk.PasswordEntry()
+            pw.set_show_peek_icon(True)
+            pw.set_property("placeholder-text", "Password")
+            wifi_box.append(hidden)
+            wifi_box.append(pw)
+            self.fb_wifi_box = wifi_box
+            self.fb_wifi_hidden = hidden
+            self.fb_wifi_password = pw
+            parent = self.fb_btn_row.get_parent()
+            if parent is not None:
+                parent.append(wifi_box)
+        self.fb_wifi_box.set_visible(True)
+
+        def _connect() -> None:
+            hidden_name = self.fb_wifi_hidden.get_text().strip()
+            ssid = hidden_name or getattr(self, "_fb_wifi_ssid", "")
+            secret = self.fb_wifi_password.get_text()
+            result = join_wifi(
+                ssid,
+                secret,
+                hidden=bool(hidden_name),
+                security=getattr(self, "_fb_wifi_security", ""),
+            )
+            self.fb_wifi_password.set_text("")
+            self.fb_meta_lbl.set_label(result.message)
+            self.fb_meta_lbl.set_visible(True)
+            if result.ok:
+                self._fb_wifi_expanded = False
+                if flow.scan is not None:
+                    flow.scan.network_online = True
+                self._render_first_boot()
+
+        add_btn("Connect Wi-Fi", _connect, primary=True)
+
     def _render_first_boot(self) -> None:
+        """Render the single-screen Welcome experience (ADR 0180): at most 1 screen before the glass bar."""
         flow = self._ctrl.first_boot_flow
         if flow is None or not hasattr(self, "fb_btn_row"):
             return
-        from sios.first_boot import (
-            ANTS_HONEST_SUMMARY,
-            CONNECTION_EXPLAIN,
-            FirstBootStep,
-            PRIVACY_VERIFY_LINK,
-            SUPPORTED_LANGUAGES,
-            VOICE_OPTIONS,
-            mic_status_note,
-            perf_tier_of,
-            scan_sentence,
-            welcome_hardware_detail,
-        )
+        from sios.first_boot import SUPPORTED_LANGUAGES, VOICE_OPTIONS
 
         while True:
             child = self.fb_btn_row.get_first_child()
             if child is None:
                 break
             self.fb_btn_row.remove(child)
+
+        if getattr(self, "fb_hints_row", None) is not None:
+            while True:
+                hchild = self.fb_hints_row.get_first_child()
+                if hchild is None:
+                    break
+                self.fb_hints_row.remove(hchild)
 
         def _label(widget: Any, text: str) -> None:
             try:
@@ -1454,172 +1568,120 @@ class _BreathAppMixin:
             b.connect("clicked", lambda _w: cb())
             self.fb_btn_row.append(b)
 
-        def _skip() -> None:
-            flow.skip_step()
-            if flow.step == FirstBootStep.READY and not flow.applied:
-                flow.apply()
-            self._sync_ui()
-
-        step = flow.step
-        if getattr(self, "fb_wifi_box", None) is not None and step != FirstBootStep.WIFI:
-            self.fb_wifi_box.set_visible(False)
-        tier = perf_tier_of(flow.scan)
-        if tier == "weak":
+        state = flow.welcome_state()
+        if state["tier"] == "weak":
             self.fb_title_lbl.add_css_class("sios-glass-lite")
-        step_badges = {
-            FirstBootStep.SCAN: "Welcome to SiOS · Hardware Check",
-            FirstBootStep.LANGUAGE: "Welcome to SiOS · Language",
-            FirstBootStep.VOICE: "Welcome to SiOS · Voice",
-            FirstBootStep.WIFI: "Welcome to SiOS · Wi-Fi (Optional)",
-            FirstBootStep.MODE: "Welcome to SiOS · Connection & Privacy",
-            FirstBootStep.ANTS: "Welcome to SiOS · Privacy & Ants",
-            FirstBootStep.IMPORT: "Welcome to SiOS · Optional File Import",
-            FirstBootStep.READY: "Welcome to SiOS · Ready",
-        }
         if getattr(self, "fb_step_lbl", None) is not None:
-            self.fb_step_lbl.set_label(step_badges.get(step, "Welcome to SiOS"))
-        if getattr(self, "fb_meta_lbl", None) is not None:
-            self.fb_meta_lbl.set_visible(False)
+            self.fb_step_lbl.set_label("Welcome to SiOS")
 
-        if step == FirstBootStep.SCAN:
-            if flow.scan is None:
-                flow.perform_scan(run_autopilot=False)
-            self.fb_title_lbl.set_label(scan_sentence(flow.scan) if flow.scan else flow.current_beat)
-            self.fb_sub_lbl.set_label(welcome_hardware_detail(flow.scan))
-            self.fb_sub_lbl.set_visible(True)
-            if getattr(self, "fb_meta_lbl", None) is not None:
-                self.fb_meta_lbl.set_label(mic_status_note(flow.scan) + " You can skip any step.")
-                self.fb_meta_lbl.set_visible(True)
-            def _continue_scan() -> None:
-                flow.finish_scan()
-                self._sync_ui()
-            _add_btn("Continue", _continue_scan, primary=True)
-        elif step == FirstBootStep.LANGUAGE:
-            detected = getattr(flow, "language_detected", flow.choices.language)
-            names = dict(SUPPORTED_LANGUAGES)
-            self.fb_title_lbl.set_label("Which language do you prefer?")
-            self.fb_sub_lbl.set_label(f"Detected: {names.get(detected, 'English')}. You can change it, or skip.")
-            self.fb_sub_lbl.set_visible(True)
-            for code, name in SUPPORTED_LANGUAGES:
-                _add_btn(name, lambda c=code: (flow.choose_language(c), self._sync_ui()), primary=(code == detected))
-            _add_btn("Skip", _skip)
-        elif step == FirstBootStep.VOICE:
-            self.fb_title_lbl.set_label("Pick a voice for SiOS")
-            self.fb_sub_lbl.set_label("Choose Calm Male, Warm Female, or Quiet mode. Preview either voice or change it anytime.")
-            self.fb_sub_lbl.set_visible(True)
-            if getattr(self, "fb_meta_lbl", None) is not None:
-                self.fb_meta_lbl.set_label(mic_status_note(flow.scan))
-                self.fb_meta_lbl.set_visible(True)
-            for opt in VOICE_OPTIONS:
-                vid = opt["id"]
-                _add_btn(opt["label"], lambda v=vid: (flow.choose_voice(v), self._sync_ui()), primary=(vid == "male"))
-            _add_btn("Preview Calm Male", lambda: self._preview_first_boot_voice("male", flow))
-            _add_btn("Preview Warm Female", lambda: self._preview_first_boot_voice("female", flow))
-            _add_btn("Skip", _skip)
-        elif step == FirstBootStep.WIFI:
-            self.fb_title_lbl.set_label("Connect to Wi-Fi?")
-            self.fb_sub_lbl.set_label("This PC is offline. Wi-Fi is optional. You can skip and stay local.")
-            self.fb_sub_lbl.set_visible(True)
-            from sios.wifi import join_wifi, scan_wifi
-            networks = scan_wifi()
-            if not networks:
-                self.fb_sub_lbl.set_label("No networks found yet. You can type a hidden network name, or skip.")
-            for net in networks[:4]:
-                def _pick(n=net) -> None:
-                    self._fb_wifi_ssid = n.ssid
-                    self._fb_wifi_security = n.security
-                    self.fb_sub_lbl.set_label(f"{n.ssid} ({n.security}). Enter the password if it has one.")
-                    if getattr(self, "fb_wifi_password", None) is not None:
-                        self.fb_wifi_password.set_visible(True)
-                        self.fb_wifi_password.grab_focus()
-                _add_btn(net.ssid, _pick)
-            if getattr(self, "fb_wifi_box", None) is None:
-                wifi_box = self._Gtk.Box(orientation=self._Gtk.Orientation.VERTICAL, spacing=8)
-                hidden = self._Gtk.Entry()
-                hidden.set_placeholder_text("Hidden network name")
-                hidden.set_visibility(True)
-                pw = self._Gtk.PasswordEntry()
-                pw.set_show_peek_icon(True)
-                pw.set_property("placeholder-text", "Password")
-                wifi_box.append(hidden)
-                wifi_box.append(pw)
-                self.fb_wifi_box = wifi_box
-                self.fb_wifi_hidden = hidden
-                self.fb_wifi_password = pw
-                parent = self.fb_btn_row.get_parent()
-                if parent is not None:
-                    parent.append(wifi_box)
-            self.fb_wifi_box.set_visible(True)
-            def _connect() -> None:
-                hidden_name = self.fb_wifi_hidden.get_text().strip()
-                ssid = hidden_name or getattr(self, "_fb_wifi_ssid", "")
-                secret = self.fb_wifi_password.get_text()
-                result = join_wifi(
-                    ssid,
-                    secret,
-                    hidden=bool(hidden_name),
-                    security=getattr(self, "_fb_wifi_security", ""),
-                )
-                self.fb_wifi_password.set_text("")
-                self.fb_sub_lbl.set_label(result.message)
-                if result.ok:
-                    flow.choose_wifi("connect")
-                    self._sync_ui()
-            _add_btn("Connect", _connect, primary=True)
-            _add_btn("Skip Wi-Fi", lambda: (flow.choose_wifi("skip"), self._sync_ui()))
-        elif step == FirstBootStep.MODE:
-            self.fb_title_lbl.set_label("Connected or Local only?")
-            self.fb_sub_lbl.set_label(CONNECTION_EXPLAIN)
-            self.fb_sub_lbl.set_visible(True)
-            _add_btn("Local only (default)", lambda: (flow.choose_mode("local"), self._sync_ui()), primary=True)
-            _add_btn("Connected", lambda: (flow.choose_mode("connected"), self._sync_ui()))
-            _add_btn("Skip", _skip)
-        elif step == FirstBootStep.ANTS:
-            self.fb_title_lbl.set_label("Join the optional Ants network?")
-            self.fb_sub_lbl.set_label(ANTS_HONEST_SUMMARY + " " + PRIVACY_VERIFY_LINK)
-            self.fb_sub_lbl.set_visible(True)
-            _add_btn("Keep off (default)", lambda: self._fb_after_ants(False), primary=True)
-            _add_btn("Join Ants", lambda: self._fb_after_ants(True))
-            _add_btn("How you can verify this", lambda: self._fb_show_privacy())
-            _add_btn("Skip", lambda: self._fb_after_ants(False))
-        elif step == FirstBootStep.IMPORT:
-            self.fb_title_lbl.set_label(flow.import_offer.question or "Bring over files from your old OS?")
-            est = ""
-            try:
-                from sios.first_boot import import_estimate
-                est = str(import_estimate(None).get("summary") or "")
-            except Exception:
-                est = ""
-            self.fb_sub_lbl.set_label("Optional. Copy only — your old OS stays untouched. " + est)
-            self.fb_sub_lbl.set_visible(True)
-            _add_btn("Import later", lambda: self._fb_finish("not_now"), primary=True)
-            _add_btn("Yes, bring my files", lambda: self._fb_finish("yes"))
-            _add_btn("Don't ask again", lambda: self._fb_finish("never"))
-        elif step == FirstBootStep.READY:
-            ready = flow.ready_screen()
-            self.fb_title_lbl.set_label(ready["prompt"])
-            self.fb_sub_lbl.set_label(ready["tip"])
-            self.fb_sub_lbl.set_visible(True)
-            for chip in ready["chips"]:
-                _add_btn(chip, lambda c=chip: self._fb_choose_chip(c), primary=False)
-            _add_btn("Start", lambda: self._fb_leave_ready(), primary=True)
-        else:
-            self._fb_finish()
+        self.fb_title_lbl.set_label(state["scan_sentence"] or "Welcome to SiOS")
+        self.fb_sub_lbl.set_label(state["hardware_detail"])
+        self.fb_sub_lbl.set_visible(True)
+        if getattr(self, "fb_meta_lbl", None) is not None:
+            privacy_line = (
+                f"{state['mic_note']} · Privacy: "
+                f"{'Local only' if state['mode'] == 'local' else 'Connected'}, "
+                f"Ants {'off' if state['ants_level'] == 'off' else state['ants_level']}. "
+                "Everything is skippable and changeable later."
+            )
+            self.fb_meta_lbl.set_label(privacy_line)
+            self.fb_meta_lbl.set_visible(True)
+
+        # Primary 1-click entry to the glass bar
+        _add_btn("Start using SiOS", self._fb_complete_quick_start, primary=True)
+
+        # Inline one-tap language change (guessed from locale/keyboard)
+        lang_names = dict(SUPPORTED_LANGUAGES)
+        cur_lang_name = lang_names.get(state["language"], "English")
+        _add_btn(f"Language: {cur_lang_name}", lambda: (flow.cycle_language(), self._render_first_boot()))
+
+        # Inline voice & wake-word opt-in (non-blocking; wake word OFF by default)
+        voice_labels = {v["id"]: v["label"] for v in VOICE_OPTIONS}
+        voice_order = ("male", "female", "silent")
+        cur_v = state["voice"] if state["voice"] in voice_order else "male"
+        nxt_v = voice_order[(voice_order.index(cur_v) + 1) % len(voice_order)]
+        _add_btn(f"Voice: {voice_labels.get(cur_v, 'Calm Male')}", lambda nv=nxt_v: (flow.set_voice(nv), self._render_first_boot()))
+        if cur_v != "silent":
+            _add_btn("Preview voice", lambda v=cur_v: self._preview_first_boot_voice(v, flow))
+        wake_lbl = "Hey SiOS: On" if state["wake_word_enabled"] else "Hey SiOS: Off"
+        _add_btn(wake_lbl, lambda en=not state["wake_word_enabled"]: (flow.set_wake_word(en), self._render_first_boot()))
+
+        # Inline accessibility toggles
+        lt_lbl = "Large text: On" if state["large_text"] else "Large text: Off"
+        hc_lbl = "High contrast: On" if state["high_contrast"] else "High contrast: Off"
+        _add_btn(
+            lt_lbl,
+            lambda en=not state["large_text"]: (
+                flow.set_accessibility(large_text=en),
+                self._fb_apply_live_accessibility(flow),
+                self._render_first_boot(),
+            ),
+        )
+        _add_btn(
+            hc_lbl,
+            lambda en=not state["high_contrast"]: (
+                flow.set_accessibility(high_contrast=en),
+                self._fb_apply_live_accessibility(flow),
+                self._render_first_boot(),
+            ),
+        )
+
+        # Explicit privacy choices (local-only & Ants off by default)
+        mode_lbl = "Mode: Local only" if state["mode"] == "local" else "Mode: Connected"
+        nxt_mode = "connected" if state["mode"] == "local" else "local"
+        _add_btn(mode_lbl, lambda m=nxt_mode: (flow.set_mode(m), self._render_first_boot()))
+        ants_lbl = "Ants sharing: Off" if state["ants_level"] == "off" else "Ants sharing: On"
+        nxt_ants = "full" if state["ants_level"] == "off" else "off"
+        _add_btn(ants_lbl, lambda a=nxt_ants: (flow.set_ants(a), self._render_first_boot()))
+        _add_btn("Privacy details", self._fb_show_privacy)
+
+        # Wi-Fi offered ONLY when offline with a wireless interface
+        if state["show_wifi"]:
+            _add_btn("Wi-Fi (Offline)", lambda: self._fb_toggle_wifi_panel(flow))
+            if getattr(self, "_fb_wifi_expanded", False):
+                self._fb_render_inline_wifi(flow, _add_btn)
+            elif getattr(self, "fb_wifi_box", None) is not None:
+                self.fb_wifi_box.set_visible(False)
+        elif getattr(self, "fb_wifi_box", None) is not None:
+            self.fb_wifi_box.set_visible(False)
+
+        # Optional one-time old-OS import toggle (alongside installs only)
+        if state["show_import"]:
+            imp_cur = state["import_choice"]
+            imp_nxt = "yes" if imp_cur != "yes" else "not_now"
+            imp_lbl = f"Import from {state['old_os_label']}: {'Yes' if imp_cur == 'yes' else 'Later'}"
+            _add_btn(imp_lbl, lambda c=imp_nxt: (flow.set_import_choice(c), self._render_first_boot()))
+
+        # Short "Try saying…" hint row with 3 verified offline examples
+        if getattr(self, "fb_hints_row", None) is not None:
+            hlbl = self._Gtk.Label(label="Try saying:")
+            hlbl.add_css_class("sios-subtle-pill")
+            self.fb_hints_row.append(hlbl)
+            for chip in state["try_saying"][:3]:
+                cb = self._Gtk.Button(label=chip)
+                cb.add_css_class("sios-subtle-pill")
+                cb.set_focusable(True)
+                _label(cb, f"Try saying {chip}")
+                cb.connect("clicked", lambda _w, c=chip: self._fb_choose_chip(c))
+                self.fb_hints_row.append(cb)
 
         _label(self.fb_title_lbl, self.fb_title_lbl.get_label())
 
+    def _fb_complete_quick_start(self) -> None:
+        flow = self._ctrl.first_boot_flow
+        if flow is not None and not flow.applied:
+            flow.complete_quick_start()
+        self._fb_leave_ready()
+
     def _fb_show_privacy(self) -> None:
-        from sios.first_boot import PRIVACY_VERIFY_LINK
-        self.fb_sub_lbl.set_label(PRIVACY_VERIFY_LINK + " It lists every byte that left this PC.")
+        from sios.first_boot import ANTS_HONEST_SUMMARY, PRIVACY_VERIFY_LINK
+
+        self.fb_sub_lbl.set_label(ANTS_HONEST_SUMMARY + " " + PRIVACY_VERIFY_LINK)
         self.fb_sub_lbl.set_visible(True)
 
     def _fb_choose_chip(self, chip: str) -> None:
-        self._fb_leave_ready()
-        try:
-            if self.entry is not None:
-                self.entry.set_text(chip)
-        except Exception:
-            pass
+        self._fb_complete_quick_start()
+        self._trigger_home_chat_prompt(chip)
 
     def _preview_first_boot_voice(self, voice: str, flow: Any) -> None:
         """Preview a Welcome voice off the GTK main thread with honest feedback."""
@@ -1667,24 +1729,30 @@ class _BreathAppMixin:
         self._voice_cfg = load_voice_settings()
         if getattr(self, "_active_synth", None) is not None and hasattr(self._active_synth, "settings"):
             self._active_synth.settings = self._voice_cfg
+        if self.win is not None:
+            try:
+                from sios.accessibility.settings import apply_to_window
+
+                apply_to_window(self.win)
+            except Exception:
+                pass
         self._apply_display_scale(force=True)
         self._ctrl.finish_first_boot()
         self._set_voice_visual_state("idle")
         self._drop_onboarding()
         self._sync_ui()
+        if getattr(self, "entry", None) is not None:
+            try:
+                self.entry.grab_focus()
+            except Exception:
+                pass
 
     def _fb_after_ants(self, opt_in: bool) -> None:
         flow = self._ctrl.first_boot_flow
         if flow is None:
             return
-        from sios.first_boot import FirstBootStep
-        nxt = flow.choose_ants(opt_in)
-        if nxt == FirstBootStep.READY:
-            flow.apply()
-            flow.step = FirstBootStep.READY
-            self._sync_ui()
-        else:
-            self._sync_ui()
+        flow.set_ants(opt_in)
+        self._fb_complete_quick_start()
 
     def _fb_finish(self, import_choice: str | None = None) -> None:
         from sios.first_boot import FirstBootStep
@@ -1692,10 +1760,9 @@ class _BreathAppMixin:
         flow = self._ctrl.first_boot_flow
         if flow is not None:
             if import_choice is not None:
-                flow.choose_import(import_choice)
-            flow.apply()
+                flow.set_import_choice(import_choice)
             flow.step = FirstBootStep.READY
-            self._sync_ui()
+            self._fb_complete_quick_start()
             return
         self._ctrl.finish_first_boot()
         self._sync_ui()

@@ -103,9 +103,12 @@ class HardwareScanResult:
 class FirstBootChoices:
     language: str = "en"
     voice: str = "male"  # "male" (voice 2) | "female" (voice 3) | "silent"
+    wake_word_enabled: bool = False  # OFF by default; explicit inline opt-in only
     mode: str = "local"  # "local" | "connected"
     ants_level: str = "off"  # "off" (default) | "receive" | "full"
     import_choice: str = ""  # "yes" | "not_now" | "never" | ""
+    large_text: bool = False
+    high_contrast: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -119,9 +122,9 @@ PROGRESS_FILE = "first_boot_progress.json"
 PERF_MODE_WORDS = {"weak": "Weak", "mid": "Mid", "strong": "Strong"}
 
 TIER_SUGGESTIONS: dict[str, tuple[str, str, str]] = {
-    "weak": ("Check this computer", "Open a file", "Make text bigger"),
-    "mid": ("Check this computer", "Play your music", "Open a file"),
-    "strong": ("Play your music", "Ask for an app", "Check this computer"),
+    "weak": ("Check this PC", "Open my files", "Make text bigger"),
+    "mid": ("Check this PC", "Open my files", "Show my weekly privacy receipt"),
+    "strong": ("Play music", "Open my files", "Check this PC"),
 }
 
 HANDS_FREE_TIP = "Tip: turn on “Hey SiOS” in Settings to talk hands-free. It stays off until you choose it."
@@ -134,8 +137,12 @@ CONNECTION_EXPLAIN = (
 PRIVACY_VERIFY_LINK = "You can check your weekly privacy summary anytime in Settings — it lists every byte that ever left this PC."
 
 
-def detect_default_language(env: dict[str, str] | None = None) -> str:
-    """Auto-detect EN/FR/RU from the locale. Falls back to English."""
+def detect_default_language(
+    env: dict[str, str] | None = None,
+    *,
+    keyboard_layout: str | None = None,
+) -> str:
+    """Auto-detect EN/FR/RU from locale or keyboard layout guess. Falls back to English."""
     e = env if env is not None else os.environ
     for key in ("SIOS_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
         val = (e.get(key) or "").strip().lower()
@@ -144,6 +151,19 @@ def detect_default_language(env: dict[str, str] | None = None) -> str:
         if val.startswith("ru"):
             return "ru"
         if val.startswith("en"):
+            return "en"
+    kb = (
+        keyboard_layout
+        if keyboard_layout is not None
+        else (e.get("XKB_DEFAULT_LAYOUT") or e.get("KEYMAP") or "")
+    ).strip().lower()
+    if kb:
+        primary_kb = kb.split(",")[0].split("(")[0].strip()
+        if primary_kb in {"fr", "fr-latin9", "azerty", "be", "ca"}:
+            return "fr"
+        if primary_kb in {"ru", "ruwin", "cyrillic"}:
+            return "ru"
+        if primary_kb in {"us", "gb", "en", "uk"}:
             return "en"
     return "en"
 
@@ -178,11 +198,11 @@ def suggestions_for_tier(tier: str) -> list[str]:
     return list(TIER_SUGGESTIONS.get(tier, TIER_SUGGESTIONS["mid"]))
 
 
-def wifi_needed(scan: HardwareScanResult | None) -> bool:
+def wifi_needed(scan: HardwareScanResult | None, *, sys_net_dir: Path | None = None) -> bool:
     """Offer Wi-Fi only when the PC is offline and a wireless interface exists."""
     if scan is None or scan.network_online:
         return False
-    net = Path("/sys/class/net")
+    net = sys_net_dir if sys_net_dir is not None else Path("/sys/class/net")
     if not net.is_dir():
         return False
     try:
@@ -676,6 +696,133 @@ class FirstBootFlow:
             return self.choose_import("not_now")
         return step
 
+    def set_language(self, lang: str) -> str:
+        """One-tap inline language change without advancing a multi-screen wizard."""
+        norm = (lang or "en").strip().lower()
+        if norm not in {"en", "fr", "ru"}:
+            norm = "en"
+        self.choices.language = norm
+        save_progress(self)
+        return norm
+
+    def cycle_language(self) -> str:
+        """Cycle EN -> FR -> RU -> EN in one tap."""
+        order = ("en", "fr", "ru")
+        cur = self.choices.language if self.choices.language in order else "en"
+        nxt = order[(order.index(cur) + 1) % len(order)]
+        return self.set_language(nxt)
+
+    def set_voice(self, voice: str) -> str:
+        """Inline voice choice without advancing a multi-screen wizard."""
+        norm = (voice or "male").strip().lower()
+        if norm in {"1", "m", "male", "male2", "male voice 2", "calm male"}:
+            norm = "male"
+        elif norm in {"2", "f", "female", "female3", "female voice 3", "warm female"}:
+            norm = "female"
+        elif norm in {"3", "silent", "quiet", "off", "text", "quiet / text only", "text only"}:
+            norm = "silent"
+        else:
+            norm = "male"
+        self.choices.voice = norm
+        save_progress(self)
+        return norm
+
+    def set_wake_word(self, enabled: bool) -> bool:
+        """Inline wake-word opt-in (OFF by default)."""
+        self.choices.wake_word_enabled = bool(enabled)
+        save_progress(self)
+        return self.choices.wake_word_enabled
+
+    def set_mode(self, mode: str) -> str:
+        """Explicit inline connection mode choice ('local' default, never silently 'connected')."""
+        norm = (mode or "local").strip().lower()
+        self.choices.mode = "connected" if norm in {"connected", "online", "2"} else "local"
+        save_progress(self)
+        return self.choices.mode
+
+    def set_ants(self, opt_in: bool | str) -> str:
+        """Explicit inline Ants sharing choice ('off' default, never silently enabled)."""
+        if isinstance(opt_in, bool):
+            self.choices.ants_level = "full" if opt_in else "off"
+        else:
+            norm = opt_in.strip().lower()
+            if norm in {"full", "join", "yes", "y", "true", "on"}:
+                self.choices.ants_level = "full"
+            elif norm in {"receive", "pull"}:
+                self.choices.ants_level = "receive"
+            else:
+                self.choices.ants_level = "off"
+        save_progress(self)
+        return self.choices.ants_level
+
+    def set_accessibility(
+        self,
+        *,
+        large_text: bool | None = None,
+        high_contrast: bool | None = None,
+    ) -> dict[str, bool]:
+        """Inline accessibility toggles reachable during first-run."""
+        if large_text is not None:
+            self.choices.large_text = bool(large_text)
+        if high_contrast is not None:
+            self.choices.high_contrast = bool(high_contrast)
+        save_progress(self)
+        return {
+            "large_text": self.choices.large_text,
+            "high_contrast": self.choices.high_contrast,
+        }
+
+    def set_import_choice(self, choice: str) -> str:
+        """Inline old-OS import choice for alongside installs."""
+        norm = (choice or "not_now").strip().lower()
+        if norm in {"yes", "y", "1", "accept"}:
+            self.choices.import_choice = "yes"
+        elif norm in {"never", "no", "n", "3"}:
+            self.choices.import_choice = "never"
+        else:
+            self.choices.import_choice = "not_now"
+        save_progress(self)
+        return self.choices.import_choice
+
+    def welcome_state(self, *, sys_net_dir: Path | None = None) -> dict[str, Any]:
+        """Single-screen Welcome state (ADR 0180): at most 1 screen before the glass bar."""
+        if self.scan is None:
+            self.perform_scan(run_autopilot=False)
+        assert self.scan is not None
+        tier = perf_tier_of(self.scan)
+        return {
+            "screens_before_glass_bar": 1,
+            "tier": tier,
+            "scan_sentence": scan_sentence(self.scan),
+            "hardware_detail": welcome_hardware_detail(self.scan),
+            "mic_note": mic_status_note(self.scan),
+            "language": self.choices.language,
+            "language_detected": self.language_detected,
+            "languages": list(SUPPORTED_LANGUAGES),
+            "voice": self.choices.voice,
+            "wake_word_enabled": self.choices.wake_word_enabled,
+            "voices": [dict(v) for v in VOICE_OPTIONS],
+            "show_wifi": wifi_needed(self.scan, sys_net_dir=sys_net_dir),
+            "network_online": bool(self.scan.network_online),
+            "mode": self.choices.mode,
+            "ants_level": self.choices.ants_level,
+            "privacy_summary": CONNECTION_EXPLAIN,
+            "ants_summary": ANTS_HONEST_SUMMARY,
+            "privacy_verify_note": PRIVACY_VERIFY_LINK,
+            "large_text": self.choices.large_text,
+            "high_contrast": self.choices.high_contrast,
+            "show_import": self.needs_import_step,
+            "old_os_label": self.old_os_label,
+            "import_choice": self.choices.import_choice or "not_now",
+            "try_saying": suggestions_for_tier(tier),
+        }
+
+    def complete_quick_start(self) -> dict[str, Any]:
+        """Complete first-run in one step using smart defaults + any inline toggles."""
+        if self.needs_import_step and not self.choices.import_choice:
+            self.choices.import_choice = "not_now"
+        return self.apply()
+
     def restore_progress(self) -> bool:
         data = load_progress()
         if not data or self.applied:
@@ -686,7 +833,16 @@ class FirstBootFlow:
             return False
         ch = data.get("choices") or {}
         if isinstance(ch, dict):
-            for key in ("language", "voice", "mode", "ants_level", "import_choice"):
+            for key in (
+                "language",
+                "voice",
+                "wake_word_enabled",
+                "mode",
+                "ants_level",
+                "import_choice",
+                "large_text",
+                "high_contrast",
+            ):
                 if key in ch:
                     setattr(self.choices, key, ch[key])
         self.language_detected = str(data.get("language_detected") or self.language_detected)
@@ -719,13 +875,14 @@ class FirstBootFlow:
             first_boot_scan=self.scan.to_dict(),
         )
 
-        # 2. Voice & STT language + Human Settings sync
+        # 2. Voice, wake-word opt-in & STT language + Human Settings sync
         vs = load_voice_settings()
         if self.choices.voice == "silent":
             vs.enabled = False
         else:
             vs.enabled = True
             vs.gender = self.choices.voice
+        vs.wake_word_enabled = bool(self.choices.wake_word_enabled)
         vs.stt_language = self.choices.language
         save_voice_settings(vs)
         try:
@@ -734,6 +891,25 @@ class FirstBootFlow:
             sync_from_external("voice_muted", not vs.enabled, source="first_boot")
             if vs.gender in ("male", "female"):
                 sync_from_external("voice_gender", vs.gender, source="first_boot")
+        except Exception:
+            pass
+
+        # 2b. Accessibility toggles (large text, high contrast)
+        try:
+            from sios.accessibility.settings import load_settings as load_a11y, save_settings as save_a11y
+
+            a11y = load_a11y()
+            a11y["large_text"] = bool(self.choices.large_text)
+            a11y["high_contrast"] = bool(self.choices.high_contrast)
+            save_a11y(a11y)
+            try:
+                from sios.core.human_settings import sync_from_external
+
+                sync_from_external("high_contrast", bool(self.choices.high_contrast), source="first_boot")
+                if self.choices.large_text:
+                    sync_from_external("text_size", "large", source="first_boot")
+            except Exception:
+                pass
         except Exception:
             pass
 
