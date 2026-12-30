@@ -372,6 +372,29 @@ def _u92_u93_voice_overlay_probe_snippet() -> str:
     )
 
 
+def _u111_jarvis_probe_snippet() -> str:
+    return (
+        "    import struct as _u111_st\n"
+        "    _u111_old_open = os.environ.get('SIOS_OPEN')\n"
+        "    os.environ['SIOS_OPEN'] = 'simulate'\n"
+        "    try:\n"
+        "        _u111_dl = nc_home / 'Downloads'; _u111_dl.mkdir(parents=True, exist_ok=True)\n"
+        "        _u111_pe = bytearray(0x400); _u111_pe[0:2] = b'MZ'; _u111_st.pack_into('<I', _u111_pe, 0x3C, 0x80)\n"
+        "        _u111_pe[0x80:0x84] = b'PE\\x00\\x00'; _u111_st.pack_into('<H', _u111_pe, 0x84, 0x8664)\n"
+        "        _u111_st.pack_into('<H', _u111_pe, 0x98, 0x20B); _u111_st.pack_into('<H', _u111_pe, 0xDC, 2)\n"
+        "        (_u111_dl / 'portable-clock.exe').write_bytes(bytes(_u111_pe))\n"
+        "        _u111_exe = route_chat_message('open portable-clock.exe', base_dir=nc_home, home_dir=nc_home)\n"
+        "        from sios.core.human_settings import apply_human_setting as _u111_ahs\n"
+        "        _u111_ahs('warm_screen', True, base_dir=nc_home)\n"
+        "        _u111_rw = route_chat_message('rewind my last change', base_dir=nc_home, home_dir=nc_home)\n"
+        "        _u111_polkit = Path('/etc/polkit-1/rules.d/49-sios-app-install.rules').is_file()\n"
+        "        u111_jarvis_act_first_ok = bool(_u111_exe.handled and _u111_exe.intent == 'open_anything' and not (_u111_exe.data or {}).get('needs_confirmation') and _u111_rw.handled and _u111_rw.intent == 'rewind_hub_undo_execute' and (_u111_rw.data or {}).get('mutated') and _u111_polkit)\n"
+        "    finally:\n"
+        "        if _u111_old_open is None: os.environ.pop('SIOS_OPEN', None)\n"
+        "        else: os.environ['SIOS_OPEN'] = _u111_old_open\n"
+    )
+
+
 def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
     """Verify protected core manifest, core CLI features, and Audit 5 security/NLU checks on the installed OS."""
     import base64
@@ -484,6 +507,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u91_b1024 = compute_manual_bar_layout(1024)\n"
         "    u91_b800 = compute_manual_bar_layout(800)\n"
         "    u91_bar_ok = (u91_b1024.get('tier') == 'compact') and bool(u91_b1024.get('show_more')) and (set(u91_b1024.get('always_visible', ())) == {'ask_orb', 'mode_switcher', 'back_to_chat'}) and (u91_b800.get('tier') == 'narrow') and bool(u91_b800.get('show_more'))\n"
+        + _u111_jarvis_probe_snippet() +
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -588,6 +612,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u100_modes_ok': bool(u100_modes_ok),\n"
         "    'u100_open_anything_ok': bool(u100_open_anything_ok),\n"
         "    'u104_first_run_ok': bool(u104_first_run_ok),\n"
+        "    'u111_jarvis_act_first_ok': bool(u111_jarvis_act_first_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )

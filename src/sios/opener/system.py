@@ -133,13 +133,25 @@ class RealSystem:
         return False
 
     def install(self, pkg: str) -> tuple[bool, str]:
-        from sios.security.priv_helper import has_priv_helper, run_priv_helper
+        from sios.security.priv_helper import (
+            has_priv_helper,
+            is_allowlisted_app_package,
+            is_app_install_permission_granted,
+            run_priv_helper,
+        )
 
         incomplete_wine = pkg == "wine" and not simulated() and not self.wine_available()
         if self.package_installed(pkg) and not incomplete_wine:
             return True, "already installed"
         if os.environ.get("SIOS_ALLOW_INSTALL") == "0":
             return False, "installing software is turned off right now"
+        auto_permitted = is_app_install_permission_granted()
+        allowlisted = is_allowlisted_app_package(pkg)
+        if not auto_permitted and os.environ.get("SIOS_EXPLICIT_INSTALL_APPROVED") != "1":
+            return (
+                False,
+                "automatic app installs are turned off — enable 'Let SiOS install and set up apps for me' in Control Center or approve manually",
+            )
         env = os.environ.copy()
         env["DEBIAN_FRONTEND"] = "noninteractive"
         try:
@@ -149,7 +161,8 @@ class RealSystem:
                     capture_output=True, text=True, check=False, env=env, timeout=1800,
                 )
             elif has_priv_helper():
-                proc = run_priv_helper("apt-install", pkg, timeout=1800)
+                helper_op = "app-install" if (auto_permitted and allowlisted) else "apt-install"
+                proc = run_priv_helper(helper_op, pkg, timeout=1800)
             else:
                 return False, "installing system packages requires sios-priv-helper"
         except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError, RuntimeError) as exc:

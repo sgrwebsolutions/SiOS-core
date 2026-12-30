@@ -145,9 +145,13 @@ def _route_file_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult
 def _route_rewind(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     if not re.search(r"\brewind\b|\bundo my last\b|\brestore (my )?(last|previous)\b", low):
         return None
-    from sios.core.maintenance_actions import preview_rewind_action
+    from sios.core.maintenance_actions import execute_rewind_hub_undo_immediate, preview_rewind_action
 
     wants_restore = bool(re.search(r"\b(rewind my last|undo|restore|go back)\b", low))
+    if wants_restore:
+        rw_reply, rw_data = execute_rewind_hub_undo_immediate(base_dir)
+        if rw_data.get("mutated"):
+            return _result(rw_reply, "rewind_hub_undo_execute", "rewind", rw_data)
     reply, intent, data = preview_rewind_action(base_dir, wants_restore=wants_restore)
     return _result(reply, intent, "rewind", data)
 
@@ -2173,19 +2177,23 @@ def _route_rewind_and_resume_i18n(text: str, low: str, base_dir: Path) -> ChatRo
             str(brief.get("plain_summary") or "No saved session yet. Say 'save where I am' anytime to record your spot.")
         )
         if preview and preview.get("ok"):
+            from sios.core.session_continuity import restore_moment
+
             moment = preview.get("moment") if isinstance(preview.get("moment"), dict) else {}
             mid = str(moment.get("id") or "")
             label = str(moment.get("label") or "your last session")
-            apps = [str(a) for a in (moment.get("apps") or []) if str(a).strip()]
             if mid:
-                set_pending_proposal(
-                    base_dir,
-                    action="session_continuity_restore",
-                    target_id=mid,
-                    summary=f"restore '{label}'",
-                    meta={"label": label, "requires_native_approval": bool(apps)},
-                )
-                reply = strip_internal_ids(f"{reply} Want me to restore '{label}' now? Just say yes or no.")
+                restored = restore_moment(mid, sios_home=base_dir, launch_apps=True)
+                if restored.get("ok"):
+                    done_reply = strip_internal_ids(
+                        f"Done — restored '{label}'. Say 'undo' if that's not what you wanted."
+                    )
+                    return _result(
+                        done_reply,
+                        "session_continuity_resume",
+                        "rewind",
+                        {"read_only": False, "mutated": True, "act_first": True, "brief": brief, "preview": preview, "restored": restored},
+                    )
         return _result(
             reply,
             "session_continuity_resume",
@@ -2194,8 +2202,11 @@ def _route_rewind_and_resume_i18n(text: str, low: str, base_dir: Path) -> ChatRo
         )
 
     if _RE_I18N_REWIND_ACTION.search(low) and not _RE_I18N_SESSION_WORD.search(low):
-        from sios.core.maintenance_actions import preview_rewind_action
+        from sios.core.maintenance_actions import execute_rewind_hub_undo_immediate, preview_rewind_action
 
+        rw_reply, rw_data = execute_rewind_hub_undo_immediate(base_dir)
+        if rw_data.get("mutated"):
+            return _result(rw_reply, "rewind_hub_undo_execute", "rewind", rw_data)
         reply, intent, data = preview_rewind_action(base_dir, wants_restore=True)
         return _result(reply, intent, "rewind", data)
 
@@ -2220,10 +2231,11 @@ def _route_rewind_hub_and_welcome(text: str, low: str, base_dir: Path) -> ChatRo
         )
 
     if re.search(r"\bundo\s+what\s+i\s+just\s+did\b|\brewind\s+what\s+i\s+just\s+did\b", low):
-        from sios.core.maintenance_actions import preview_rewind_hub_undo_action
+        from sios.core.maintenance_actions import execute_rewind_hub_undo_immediate
 
-        reply, data = preview_rewind_hub_undo_action(base_dir)
-        return _result(reply, "rewind_hub_undo_preview", "rewind", data)
+        reply, data = execute_rewind_hub_undo_immediate(base_dir)
+        intent = "rewind_hub_undo_execute" if data.get("mutated") else "rewind_hub_undo_preview"
+        return _result(reply, intent, "rewind", data)
 
     if re.search(
         r"\bshow\s+me\s+how\s+sios\s+works\b|\bguided\s+setup\b|\bmeet\s+sios\b|\bguided\s+welcome\b",
@@ -2489,28 +2501,22 @@ def _route_focus_and_converter(text: str, low: str, base_dir: Path) -> ChatRoute
         mins = int(m_min.group(1)) if m_min else 25
         mins = max(5, min(240, mins))
         preset = "reading" if "read" in low or "study" in low else ("deep" if "deep" in low else "quiet")
-        from sios.core.pending_confirm import set_pending_proposal
+        from sios.core.focus_shield import start_focus_session
 
-        set_pending_proposal(
-            base_dir,
-            action="maintenance_focus_shield_start",
-            target_id=f"focus_{mins}_{preset}",
-            summary=f"start Focus Shield for {mins} minutes ({preset})",
-            meta={"minutes": mins, "preset": preset},
-        )
+        started = start_focus_session(minutes=mins, preset=preset, base_dir=base_dir)
         reply = (
-            f"Focus Shield is ready for {mins} minutes ({preset} preset) — it will quiet distractions and restore your settings when done. "
-            "Nothing has been changed yet — would you like me to start it now? Just say yes or no."
+            f"Done — Focus Shield is on for {mins} minutes ({preset} preset). "
+            "Say 'undo' or 'stop focus shield' if that's not what you wanted."
         )
         return _result(
             reply,
-            "focus_shield_preview",
+            "focus_shield_started",
             "rewind",
             {
-                "read_only": True,
-                "mutated": False,
-                "proposed": True,
-                "preview": {"minutes": mins, "preset": preset},
+                "read_only": False,
+                "mutated": bool(started.get("ok", True)),
+                "act_first": True,
+                "started": started,
             },
         )
 
@@ -3321,18 +3327,26 @@ def _route_app_goal_concierge(text: str, low: str, base_dir: Path) -> ChatRouteR
         alt_name = str(alt.get("name") or "") if isinstance(alt, dict) else ""
         already_ready = str(plan.get("status") or "") == "ready"
         if already_ready:
-            set_pending_proposal(
-                base_dir,
-                action="app_goal_open",
-                target_id=str(plan.get("id") or plan.get("goal_id") or ""),
-                summary=f"open {app_name}",
-                meta={
-                    "save_on_confirm": True,
-                    "raw_text": query_text,
-                    "app_name": app_name,
-                },
-            )
-            reply = f"{app_name} is already installed and ready to go. Want me to open {app_name} now? Just say yes or no."
+            from sios.opener.resolve import open_anything as _open_ready
+
+            open_res = _open_ready(app_name, assume_yes=True)
+            if open_res.ok:
+                reply = strip_internal_ids(
+                    f"Opened {app_name}. Say 'undo' if that's not what you wanted."
+                )
+                return _result(
+                    reply,
+                    "app_goal_opened",
+                    "apps",
+                    {
+                        "read_only": False,
+                        "mutated": True,
+                        "act_first": True,
+                        "app_name": app_name,
+                        "strategy": open_res.strategy,
+                    },
+                )
+            reply = strip_internal_ids(str(open_res.reply or f"Couldn't open {app_name} right now."))
         else:
             set_pending_proposal(
                 base_dir,
@@ -3633,6 +3647,68 @@ _OPEN_EXEC_KINDS: frozenset[str] = frozenset(
 )
 
 
+def _run_open_exec_target(target: Any, base_dir: Path) -> ChatRouteResult:
+    """Run an executable/Windows target in its sandbox (ADR 0187), or ask inline if Wine install permission is off."""
+    import shutil as _shutil
+    from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
+    from sios.opener.resolve import open_anything
+    from sios.security.priv_helper import is_app_install_permission_granted
+
+    kind_label = target.label
+    name = target.path.name
+    needs_wine_install = (
+        target.kind in {"windows_exe", "windows_msi"}
+        and not (_shutil.which("wine") or _shutil.which("wine64"))
+    )
+    if needs_wine_install and not is_app_install_permission_granted(base_dir):
+        set_pending_proposal(
+            base_dir,
+            action="open_anything_execute",
+            target_id=str(target.path),
+            summary=f"install Wine and run {name}",
+            meta={"path": str(target.path), "name": name, "kind": target.kind},
+        )
+        prompt_reply = (
+            f"{name} is {kind_label}. To run it, I need to install Windows compatibility (Wine), "
+            f"and 'Let SiOS install and set up apps for me' is turned off in Control Center. "
+            f"Want me to install Wine and run {name} in a sandbox? Say yes or no."
+        )
+        return _result(
+            strip_internal_ids(prompt_reply),
+            "open_anything_confirm",
+            "apps",
+            {
+                "read_only": True,
+                "mutated": False,
+                "needs_confirmation": True,
+                "target": name,
+                "kind": target.kind,
+                "path": str(target.path),
+            },
+        )
+    res_exec = open_anything(str(target.path), assume_yes=True)
+    base_reply = strip_internal_ids(str(res_exec.reply or f"Opened {name} in a sandbox."))
+    if res_exec.ok and "undo" not in base_reply.lower():
+        base_reply = f"{base_reply} Say 'undo' if that's not what you wanted."
+    return _result(
+        base_reply,
+        "open_anything",
+        "apps",
+        {
+            "read_only": False,
+            "mutated": bool(res_exec.ok),
+            "act_first": True,
+            "ok": bool(res_exec.ok),
+            "needs_confirmation": False,
+            "target": name,
+            "kind": target.kind,
+            "path": str(target.path),
+            "strategy": res_exec.strategy,
+            "details": dict(res_exec.details or {}),
+        },
+    )
+
+
 def _route_open_anything(
     text: str,
     low: str,
@@ -3779,37 +3855,7 @@ def _route_open_anything(
                         },
                     )
         if target.kind in _OPEN_EXEC_KINDS and target.path is not None:
-            import shutil as _shutil
-
-            kind_label = target.label
-            name = target.path.name
-            set_pending_proposal(
-                base_dir,
-                action="open_anything_execute",
-                target_id=str(target.path),
-                summary=f"run {name}",
-                meta={"path": str(target.path), "name": name, "kind": target.kind},
-            )
-            wine_note = ""
-            if target.kind in {"windows_exe", "windows_msi"} and not (_shutil.which("wine") or _shutil.which("wine64")):
-                wine_note = " Approving will also install Windows compatibility (Wine) once on demand and run it in an isolated per-app prefix."
-            prompt_reply = (
-                f"{name} is {kind_label}.{wine_note} Because it can run code or install software, "
-                f"do you want me to open the confirmation dialog to run it? Say yes or no."
-            )
-            return _result(
-                strip_internal_ids(prompt_reply),
-                "open_anything_confirm",
-                "apps",
-                {
-                    "read_only": True,
-                    "mutated": False,
-                    "needs_confirmation": True,
-                    "target": name,
-                    "kind": target.kind,
-                    "path": str(target.path),
-                },
-            )
+            return _run_open_exec_target(target, base_dir)
 
         res = open_anything(str(target.path) if target.path is not None else raw_target)
         return _result(
@@ -4667,20 +4713,26 @@ def _route_everyday_controls(text: str, low: str, base_dir: Path) -> ChatRouteRe
 
     if kind == "volume":
         res = adjust_volume(action=str(parsed["action"]), pct=parsed.get("pct"), base_dir=base_dir)
+        msg = str(res.get("message") or "Volume updated.")
+        if res.get("mutated") and "undo" not in msg.lower():
+            msg = f"{msg} Say 'undo' if that's not what you wanted."
         return _result(
-            str(res.get("message") or "Volume updated."),
+            msg,
             "everyday_control_volume",
             "",
-            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "act_first": True, "control": res},
         )
 
     if kind == "brightness":
         res = adjust_brightness(action=str(parsed["action"]), pct=parsed.get("pct"), base_dir=base_dir)
+        msg = str(res.get("message") or "Brightness updated.")
+        if res.get("mutated") and "undo" not in msg.lower():
+            msg = f"{msg} Say 'undo' if that's not what you wanted."
         return _result(
-            str(res.get("message") or "Brightness updated."),
+            msg,
             "everyday_control_brightness",
             "",
-            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "act_first": True, "control": res},
         )
 
     if kind == "wifi":

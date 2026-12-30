@@ -105,7 +105,9 @@ class LadderTests(OpenerTestCase):
         r = self.opener().open("run setup.exe")
         self.assertTrue(r.ok, r.reply)
         self.assertEqual(r.strategy, "wine")
-        self.assertEqual(r.reply, "Opened setup.exe using Windows compatibility (Wine). Undo anytime.")
+        self.assertIn("Opened setup.exe", r.reply)
+        self.assertIn("Windows compatibility (Wine)", r.reply)
+        self.assertIn("Undo anytime.", r.reply)
         self.assertEqual(len(self.questions), 1)
         self.assertIn("Windows program", self.questions[0])
         self.assertTrue(SimulatedSystem().wine_available())  # Wine installed from the distro by itself

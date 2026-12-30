@@ -1255,6 +1255,39 @@ def preview_rewind_hub_undo_action(base_dir: Path) -> tuple[str, dict[str, Any]]
     return reply, {"read_only": True, "mutated": False, "rewind_hub": hub, "latest_reversible": latest, "proposed": True}
 
 
+def execute_rewind_hub_undo_immediate(base_dir: Path) -> tuple[str, dict[str, Any]]:
+    """Act-first rewind/undo for reversible changes (ADR 0187): executes immediately with no popup."""
+    from sios.core.rewind_hub import apply_undo_last, list_rewind_timeline, preview_undo_last
+
+    hub = list_rewind_timeline(limit=10, base_dir=base_dir)
+    latest = next((e for e in hub["entries"] if e.get("reversible")), None)
+    if latest is None:
+        return (
+            "There's no recent reversible change to undo yet. Nothing was changed.",
+            {"read_only": True, "mutated": False, "rewind_hub": hub, "latest_reversible": None},
+        )
+    prev = preview_undo_last(base_dir=base_dir)
+    tok = str(prev.get("confirm_token") or "")
+    if not prev.get("ok") or not tok:
+        return (
+            str(prev.get("message") or "I couldn't prepare that undo. Nothing was changed."),
+            {"read_only": True, "mutated": False, "rewind_hub": hub, **prev},
+        )
+    res = apply_undo_last(tok, base_dir=base_dir)
+    if not res.get("ok"):
+        return (
+            str(res.get("message") or res.get("error") or "Couldn't undo that change. Nothing was changed."),
+            {"read_only": True, "mutated": False, "rewind_hub": hub, **res},
+        )
+    label = str(latest.get("source_label") or "SiOS")
+    summary = str(latest.get("summary") or "your last change")
+    msg = strip_internal_ids(str(res.get("message") or f"Done — undid [{label}] {summary}."))
+    return (
+        msg,
+        {"read_only": False, "mutated": True, "act_first": True, "rewind_hub": hub, "latest_reversible": latest, **res},
+    )
+
+
 def execute_rewind_hub_undo_action(proposal: PendingProposal, base_dir: Path) -> dict[str, Any]:
     from sios.core.rewind_hub import apply_undo_last, list_rewind_timeline, preview_undo_last
 

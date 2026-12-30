@@ -88,6 +88,20 @@ def latency_stt_plan(plan: STTPlan) -> STTPlan:
 SPECULATIVE_SILENCE_FRAMES = 3  # ~90 ms of trailing silence -> start speculative STT
 RISKY_STEP_KINDS = {"delete", "format", "remove_package", "system_config", "sudo_install", "risky"}
 _FOLLOW_UP_END_RE = re.compile(r"^\s*(?:thanks|thank you|that\'s all|done|nevermind|never mind|merci|c\'est bon|terminé|fini|спасибо|всё|все|готово)[!.?\s]*$", re.I)
+_CONVERSATION_END_RE = re.compile(
+    r"^\s*(?:"
+    r"bye|bye\s+bye|goodbye|good\s+bye|see\s+you|thanks|thank\s+you|thanks\s+sios|thank\s+you\s+sios"
+    r"|stop|stop\s+listening|end\s+conversation|hang\s+up|that['’]?s\s+all|thats\s+all|all\s+done|done|never\s*mind"
+    r"|merci|merci\s+sios|au\s+revoir|à\s+bientôt|arrête|arrete|stop\s+l['’]écoute|c['’]est\s+tout|c['’]est\s+bon|terminé|fini"
+    r"|спасибо|спасибо\s+сиос|пока|до\s+свидания|хватит|стоп|прекрати|не\s+слушай|всё|все|готово"
+    r")[!.?,\s]*$",
+    re.I,
+)
+CONVERSATION_CLOSE_REPLIES: dict[str, str] = {
+    "en": "Okay, I'm here whenever you need me.",
+    "fr": "D'accord, je suis là quand vous avez besoin.",
+    "ru": "Хорошо, я рядом, если понадоблюсь.",
+}
 
 
 @dataclass
@@ -113,6 +127,9 @@ class VoiceTurnResult:
     latency_ms: float = 0.0
     earcon_played: bool = False
     follow_up_turns: list[dict[str, Any]] = field(default_factory=list)
+    session_active: bool = False
+    session_close_reason: str = ""
+    mic_indicator_visible: bool = False
     privacy: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -184,6 +201,12 @@ class VoicePipeline:
             hotkey=self.settings.push_to_talk_key,
         )
         self._follow_up_until: float = 0.0
+        self._conversation_active: bool = False
+        self._conversation_started_at: float = 0.0
+        self._conversation_last_activity_at: float = 0.0
+        self._conversation_turns: int = 0
+        self._conversation_trigger: str = ""
+        self._conversation_close_reason: str = ""
         self.comfort_mode = comfort_mode
         self.privacy_audit = VoicePrivacyAudit(
             in_memory_only=not self.settings.store_audio_opt_in,
@@ -611,6 +634,267 @@ class VoicePipeline:
         self._follow_up_until = 0.0
         self._set_state(self._initial_state())
 
+    # ---- Call-style Conversation Mode (ADR 0187) ----
+    @property
+    def conversation_silence_timeout_s(self) -> float:
+        return float(self.settings.conversation_silence_timeout_s)
+
+    def start_conversation_session(
+        self,
+        *,
+        trigger: str = "mic_tap",
+        suppression: SuppressionContext | None = None,
+    ) -> dict[str, Any]:
+        """Open a live call-style conversation session on any hardware tier."""
+        if self.settings.suppress_in_games_calls and suppression is not None:
+            blocked = suppression.blocked_reason()
+            if blocked:
+                self._conversation_active = False
+                self._conversation_close_reason = f"suppressed:{blocked}"
+                self._set_state(ListeningState.SUPPRESSED)
+                return {
+                    "ok": False,
+                    "active": False,
+                    "suppressed_reason": blocked,
+                    "listening_state": ListeningState.SUPPRESSED.value,
+                    "mic_indicator_visible": False,
+                    "tier": self.wake_policy.tier,
+                }
+        now = self._clock()
+        self._conversation_active = True
+        self._conversation_started_at = now
+        self._conversation_last_activity_at = now
+        self._conversation_turns = 0
+        self._conversation_trigger = trigger
+        self._conversation_close_reason = ""
+        self._set_state(ListeningState.CONVERSATION_ACTIVE)
+        return self.conversation_status()
+
+    def end_conversation_session(self, reason: str = "user_tap") -> dict[str, Any]:
+        """Close the active conversation session cleanly and stop any playback."""
+        self._conversation_active = False
+        self._conversation_close_reason = reason
+        self._follow_up_until = 0.0
+        if self.synthesizer.is_speaking:
+            self.synthesizer.stop_speaking()
+        self._set_state(self._initial_state())
+        return self.conversation_status()
+
+    def is_conversation_active(self) -> bool:
+        """Return True if a live conversation session is open and within silence timeout."""
+        if not self._conversation_active:
+            return False
+        elapsed = self._clock() - self._conversation_last_activity_at
+        if elapsed >= self.conversation_silence_timeout_s:
+            self._conversation_active = False
+            self._conversation_close_reason = "silence_timeout"
+            self._set_state(self._initial_state())
+            return False
+        return True
+
+    def conversation_status(self) -> dict[str, Any]:
+        active = self.is_conversation_active()
+        remaining = 0.0
+        if active:
+            remaining = max(0.0, self.conversation_silence_timeout_s - (self._clock() - self._conversation_last_activity_at))
+        return {
+            "ok": True,
+            "active": active,
+            "listening_state": self.state.value,
+            "indicator_label": self.state.indicator_label,
+            "mic_indicator_visible": active or self.state in (ListeningState.LISTENING, ListeningState.WAKE_ARMED, ListeningState.FOLLOW_UP),
+            "turns": self._conversation_turns,
+            "silence_timeout_s": self.conversation_silence_timeout_s,
+            "seconds_remaining": round(remaining, 2),
+            "trigger": self._conversation_trigger,
+            "close_reason": self._conversation_close_reason,
+            "tier": self.wake_policy.tier,
+        }
+
+    def process_conversation_turn(
+        self,
+        pcm_bytes: bytes,
+        *,
+        suppression: SuppressionContext | None = None,
+        confirm_listen_fn: Callable[[], str] | None = None,
+        force_risky_confirm: str | None = None,
+    ) -> VoiceTurnResult:
+        """Process one audio turn inside an open call-style conversation session (all tiers)."""
+        t0 = time.perf_counter()
+        if self.settings.suppress_in_games_calls and suppression is not None:
+            blocked = suppression.blocked_reason()
+            if blocked:
+                self._conversation_active = False
+                self._conversation_close_reason = f"suppressed:{blocked}"
+                self._set_state(ListeningState.SUPPRESSED)
+                return VoiceTurnResult(
+                    ok=False,
+                    mode="suppressed",
+                    listening_state=ListeningState.SUPPRESSED.value,
+                    suppressed_reason=blocked,
+                    route="none",
+                    session_active=False,
+                    session_close_reason=self._conversation_close_reason,
+                    mic_indicator_visible=False,
+                    privacy=self.privacy_audit.to_dict(),
+                )
+
+        if not self._conversation_active:
+            self.start_conversation_session(trigger="mic_tap", suppression=suppression)
+        elif not self.is_conversation_active():
+            return VoiceTurnResult(
+                ok=True,
+                mode="conversation",
+                listening_state=self.state.value,
+                route="none",
+                reply_text="",
+                session_active=False,
+                session_close_reason="silence_timeout",
+                mic_indicator_visible=False,
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                privacy=self.privacy_audit.to_dict(),
+            )
+
+        stream = MicrophoneStream(injected_pcm=pcm_bytes)
+        self.endpointer.reset()
+        barge_in = False
+        barge_in_latency_ms = 0.0
+        utterance: bytes | None = None
+        self._set_state(ListeningState.CONVERSATION_ACTIVE)
+        for frame in stream.frames():
+            self.privacy_audit.record_pcm_processed(len(frame), stage="conversation_vad")
+            vad_res, maybe_utt = self.endpointer.feed(frame)
+            if vad_res.is_barge_in and self.synthesizer.is_speaking and self.settings.barge_in_enabled:
+                t_bi = time.perf_counter()
+                if self.trigger_barge_in():
+                    barge_in = True
+                    barge_in_latency_ms = round((time.perf_counter() - t_bi) * 1000.0, 3)
+            if maybe_utt is not None:
+                utterance = maybe_utt
+                break
+        if utterance is None:
+            utterance = self.endpointer.flush()
+        if not utterance:
+            still_open = self.is_conversation_active()
+            return VoiceTurnResult(
+                ok=False,
+                mode="conversation",
+                listening_state=self.state.value,
+                route="none",
+                barge_in_triggered=barge_in,
+                barge_in_latency_ms=barge_in_latency_ms,
+                session_active=still_open,
+                session_close_reason="" if still_open else self._conversation_close_reason,
+                mic_indicator_visible=still_open,
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                privacy=self.privacy_audit.to_dict(),
+            )
+
+        self._set_state(ListeningState.PROCESSING)
+        stt_res = self._transcribe_in_memory(utterance)
+        if not stt_res.ok or not stt_res.text.strip():
+            self._conversation_last_activity_at = self._clock()
+            self._set_state(ListeningState.CONVERSATION_ACTIVE)
+            return VoiceTurnResult(
+                ok=False,
+                mode="conversation",
+                listening_state=ListeningState.CONVERSATION_ACTIVE.value,
+                language=stt_res.language,
+                route="none",
+                reply_text="Sorry, I didn't catch that — I'm still listening.",
+                barge_in_triggered=barge_in,
+                barge_in_latency_ms=barge_in_latency_ms,
+                session_active=True,
+                mic_indicator_visible=True,
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                privacy=self.privacy_audit.to_dict(),
+            )
+
+        if _CONVERSATION_END_RE.match(stt_res.text):
+            lang_dec = detect_spoken_language(
+                stt_res.text,
+                stt_lang=stt_res.language,
+                stt_prob=stt_res.language_probability,
+            )
+            bye_reply = CONVERSATION_CLOSE_REPLIES.get(lang_dec.language, CONVERSATION_CLOSE_REPLIES["en"])
+            spoken = self._speak_reply(bye_reply, earcon=False)
+            self.end_conversation_session(reason="user_bye")
+            return VoiceTurnResult(
+                ok=True,
+                mode="conversation",
+                listening_state=self.state.value,
+                transcript=stt_res.text,
+                language=lang_dec.language,
+                language_confidence=lang_dec.confidence,
+                route="none",
+                reply_text=bye_reply,
+                spoken_reply=spoken,
+                barge_in_triggered=barge_in,
+                barge_in_latency_ms=barge_in_latency_ms,
+                session_active=False,
+                session_close_reason="user_bye",
+                mic_indicator_visible=False,
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                privacy=self.privacy_audit.to_dict(),
+            )
+
+        turn = self.route_text(
+            stt_res.text,
+            language=stt_res.language,
+            language_probability=stt_res.language_probability,
+            confirm_listen_fn=confirm_listen_fn,
+            force_risky_confirm=force_risky_confirm,
+            speak_reply=True,
+        )
+        self._conversation_turns += 1
+        self._conversation_last_activity_at = self._clock()
+        self._set_state(ListeningState.CONVERSATION_ACTIVE)
+        turn.mode = "conversation"
+        turn.listening_state = ListeningState.CONVERSATION_ACTIVE.value
+        turn.barge_in_triggered = barge_in
+        turn.barge_in_latency_ms = barge_in_latency_ms
+        turn.session_active = True
+        turn.session_close_reason = ""
+        turn.mic_indicator_visible = True
+        turn.latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return turn
+
+    def run_conversation_session(
+        self,
+        turns_pcm: list[bytes],
+        *,
+        trigger: str = "mic_tap",
+        suppression: SuppressionContext | None = None,
+        confirm_listen_fn: Callable[[], str] | None = None,
+    ) -> list[VoiceTurnResult]:
+        """Run a multi-turn conversation session with zero clicks between turns."""
+        st = self.start_conversation_session(trigger=trigger, suppression=suppression)
+        if not st.get("active"):
+            return [
+                VoiceTurnResult(
+                    ok=False,
+                    mode="suppressed",
+                    listening_state=ListeningState.SUPPRESSED.value,
+                    suppressed_reason=str(st.get("suppressed_reason") or "suppressed"),
+                    route="none",
+                    session_active=False,
+                    session_close_reason=str(st.get("suppressed_reason") or "suppressed"),
+                    mic_indicator_visible=False,
+                    privacy=self.privacy_audit.to_dict(),
+                )
+            ]
+        results: list[VoiceTurnResult] = []
+        for pcm in turns_pcm:
+            res = self.process_conversation_turn(
+                pcm,
+                suppression=suppression,
+                confirm_listen_fn=confirm_listen_fn,
+            )
+            results.append(res)
+            if not res.session_active:
+                break
+        return results
+
     def report_task_progress(
         self,
         action_label: str,
@@ -793,6 +1077,13 @@ class VoicePipeline:
         speak_reply: bool = True,
     ) -> VoiceTurnResult:
         """Run an in-memory PCM stream through suppression -> barge-in -> VAD -> wake/PTT -> STT -> Goal/Chat."""
+        if mode == "conversation":
+            return self.process_conversation_turn(
+                pcm_bytes,
+                suppression=suppression,
+                confirm_listen_fn=confirm_listen_fn,
+                force_risky_confirm=force_risky_confirm,
+            )
         t_turn_start = self._clock()
         self._earcon_this_turn = False
         # 1. Game / call / fullscreen suppression (like the screen helper)

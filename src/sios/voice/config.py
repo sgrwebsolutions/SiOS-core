@@ -96,6 +96,11 @@ class VoiceSettings:
     log_transcripts_opt_in: bool = False  # Privacy default: never log voice transcripts
     earcon_enabled: bool = True  # Subtle acknowledgement chime when a spoken goal is accepted
     reply_prewarm_enabled: bool = True  # Prewarm common reply cache at idle
+    conversation_mode_enabled: bool = True  # Call-style live session on mic tap or wake (ADR 0187)
+    conversation_silence_timeout_s: float = 45.0  # Auto-end live conversation after silence (5..300 s)
+    mic_consent_asked: bool = False  # First-run plain-language mic consent prompt shown
+    mic_consent_granted: bool = False  # User granted mic consent for conversation mode
+    hold_to_talk_only: bool = False  # Optional legacy push-to-talk mode instead of call-style session
 
     def normalized(self) -> "VoiceSettings":
         gender = self.gender if self.gender in PRESETS else "male"
@@ -133,6 +138,11 @@ class VoiceSettings:
             log_transcripts_opt_in=bool(self.log_transcripts_opt_in),
             earcon_enabled=bool(self.earcon_enabled),
             reply_prewarm_enabled=bool(self.reply_prewarm_enabled),
+            conversation_mode_enabled=bool(self.conversation_mode_enabled),
+            conversation_silence_timeout_s=round(max(5.0, min(300.0, float(self.conversation_silence_timeout_s))), 2),
+            mic_consent_asked=bool(self.mic_consent_asked),
+            mic_consent_granted=bool(self.mic_consent_granted),
+            hold_to_talk_only=bool(self.hold_to_talk_only),
         )
 
     def preset(self) -> VoicePreset:

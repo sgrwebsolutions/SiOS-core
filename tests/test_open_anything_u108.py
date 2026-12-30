@@ -84,13 +84,14 @@ class OpenAnythingU108Tests(unittest.TestCase):
         exe.write_bytes(_make_pe(payload=b"portable app"))
 
         with mock.patch("shutil.which", return_value=None):
+            # ADR 0187: with default app-install permission ON, runs directly in sandbox without popup
             r = route_chat_message("Open tiny-tool.exe", base_dir=self.base, home_dir=self.home)
             self.assertTrue(r.handled)
-            self.assertEqual(r.intent, "open_anything_confirm")
+            self.assertEqual(r.intent, "open_anything")
+            self.assertFalse(r.data.get("needs_confirmation", False))
             self.assertIn("Wine", r.reply)
-            self.assertIn("on demand", r.reply)
 
-        # RealSystem.install uses sios-priv-helper (never sudo -n)
+        # RealSystem.install uses sios-priv-helper app-install for allowlisted Wine (ADR 0187)
         rs = RealSystem()
         with mock.patch.object(rs, "package_installed", return_value=False), \
              mock.patch("os.geteuid", return_value=1000), \
@@ -100,7 +101,7 @@ class OpenAnythingU108Tests(unittest.TestCase):
             ok, msg = rs.install("wine")
             self.assertTrue(ok)
             self.assertEqual(msg, "installed")
-            m_helper.assert_called_once_with("apt-install", "wine", timeout=1800)
+            m_helper.assert_called_once_with("app-install", "wine", timeout=1800)
 
     def test_pending_confirm_wine_prompt_mentions_ondemand_when_absent(self) -> None:
         exe = self.home / "Downloads" / "note.exe"

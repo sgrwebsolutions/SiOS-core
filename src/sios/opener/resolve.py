@@ -863,7 +863,8 @@ class Opener:
             reply = f"{name} has a Linux version, so I used {o.how}.{undo}"
         elif strategy == "wine":
             verb = "Ran" if t.kind == "windows_msi" else "Opened"
-            reply = f"{verb} {name} using Windows compatibility (Wine).{undo}"
+            sandbox_note = " in a sandboxed Windows compatibility (Wine) space" if "bubblewrap" in (o.isolation or "") else " using Windows compatibility (Wine)"
+            reply = f"{verb} {name}{sandbox_note}.{undo}"
         elif strategy == "native_package" and o.packages:
             if not launch and t.kind == "app":
                 reply = f"Installed {app_display} ({o.how or o.packages[0]}).{undo}"

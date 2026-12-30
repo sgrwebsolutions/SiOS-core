@@ -2942,6 +2942,74 @@ def scenario_am_key_sealing_and_security_r4(sys_real: Path) -> dict[str, Any]:
             os.environ["SIOS_HOME"] = old_home
 
 
+
+def scenario_ap_jarvis_act_first() -> dict[str, Any]:
+    """Scenario AP: Jarvis Conversation Mode & Act-First-Offer-Undo (ADR 0187)."""
+    t0 = time.monotonic()
+    import struct
+    import tempfile
+    from sios.core.chat_router import route_chat_message
+    from sios.core.human_settings import apply_human_setting
+    from sios.core.pending_confirm import classify_confirmation_reply
+
+    old_open = os.environ.get("SIOS_OPEN")
+    old_home = os.environ.get("SIOS_HOME")
+    os.environ["SIOS_OPEN"] = "simulate"
+    try:
+        with tempfile.TemporaryDirectory(prefix="sios_e2e_jarvis_") as td:
+            root = Path(td)
+            home = root / "home"
+            base = root / "sios_home"
+            for sub in ("Downloads", "Documents", "Desktop"):
+                (home / sub).mkdir(parents=True, exist_ok=True)
+            base.mkdir(parents=True, exist_ok=True)
+            os.environ["SIOS_HOME"] = str(base)
+            # Minimal valid PE executable (portable-clock.exe)
+            pe = bytearray(0x400)
+            pe[0:2] = b"MZ"
+            struct.pack_into("<I", pe, 0x3C, 0x80)
+            pe[0x80:0x84] = b"PE\x00\x00"
+            struct.pack_into("<H", pe, 0x84, 0x8664)
+            struct.pack_into("<H", pe, 0x98, 0x20B)
+            struct.pack_into("<H", pe, 0xDC, 2)
+            (home / "Downloads" / "portable-clock.exe").write_bytes(bytes(pe))
+
+            r_dl = route_chat_message("open Downloads", base_dir=base, home_dir=home)
+            r_vol = route_chat_message("set volume to 60%", base_dir=base, home_dir=home)
+            r_exe = route_chat_message("open portable-clock.exe", base_dir=base, home_dir=home)
+            apply_human_setting("warm_screen", True, base_dir=base)
+            r_rw = route_chat_message("rewind my last change", base_dir=base, home_dir=home)
+
+            dl_ok = bool(r_dl.handled and not r_dl.data.get("needs_confirmation"))
+            vol_ok = bool(r_vol.handled and not r_vol.data.get("proposed"))
+            exe_ok = bool(r_exe.handled and r_exe.intent == "open_anything" and not r_exe.data.get("needs_confirmation"))
+            rw_ok = bool(r_rw.handled and r_rw.intent == "rewind_hub_undo_execute" and r_rw.data.get("mutated"))
+            i18n_ok = (
+                classify_confirmation_reply("oui") == "yes"
+                and classify_confirmation_reply("да") == "yes"
+                and classify_confirmation_reply("нет") == "no"
+            )
+            passed = dl_ok and vol_ok and exe_ok and rw_ok and i18n_ok
+            summary = f"dl={dl_ok}, vol={vol_ok}, exe_no_popup={exe_ok}, rewind_no_popup={rw_ok}, i18n_inline={i18n_ok}"
+            return {
+                "id": "AP",
+                "title": "Scenario AP: Jarvis Act-First-Offer-Undo & Inline EN/FR/RU Risk Confirm (ADR 0187)",
+                "passed": passed,
+                "duration_s": round(time.monotonic() - t0, 2),
+                "summary": summary,
+                "error": "" if passed else summary,
+            }
+    finally:
+        if old_open is None:
+            os.environ.pop("SIOS_OPEN", None)
+        else:
+            os.environ["SIOS_OPEN"] = old_open
+        if old_home is None:
+            os.environ.pop("SIOS_HOME", None)
+        else:
+            os.environ["SIOS_HOME"] = old_home
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True, help="Output directory for JSON/MD results")
@@ -3160,6 +3228,11 @@ def main() -> int:
     res_ao = scenario_ao_clipboard_workspaces_automations(sys_real)
     scenarios.append(res_ao)
     print(f"[E2E] Scenario AO: {'PASS' if res_ao['passed'] else 'FAIL'} ({res_ao['duration_s']}s)", flush=True)
+
+    print("[E2E] Running Scenario AP: Jarvis act-first-offer-undo & promo flows...", flush=True)
+    res_ap = scenario_ap_jarvis_act_first()
+    scenarios.append(res_ap)
+    print(f"[E2E] Scenario AP: {'PASS' if res_ap['passed'] else 'FAIL'} ({res_ap['duration_s']}s)", flush=True)
 
     passed_count = sum(1 for s in scenarios if s["passed"])
     report = {

@@ -8,16 +8,25 @@ SiOS is **chat- and voice-first**, designed so talking to your PC feels natural,
 | **Male (default)** | Style `M5` | `0.95` | `en_US-joe-medium` (CC0) |
 | **Female** | Blend `2x F3 + 1x F5` | `0.88` | `en_US-kristin-medium` (Public Domain) |
 
-## 2. Tier-Aware Wake Word & Fallback
-Wake word (`"Hey SiOS"` / `"Salut SiOS"` / `"Привет СиОС"`) is **off by default** (explicit opt-in) and adapts to hardware tier (ADR 0055):
+## 2. Call-Style Conversation Mode (All Tiers, ADR 0187)
+One tap on the mic button (or saying `"Hey SiOS"` when wake word is enabled) opens a **live conversation session** — like a voice call with your PC:
+- **Continuous multi-turn listening:** VAD endpointing detects when you finish speaking, SiOS replies aloud, and immediately keeps listening for your next turn with **zero clicks between turns**.
+- **Works on every hardware tier:** Weak PCs use the lighter STT model and still get full call-style conversation mode (hold-to-talk remains available as an option in Control Center).
+- **Natural session end:** Say `"bye"` / `"thanks"` / `"stop"` (EN/FR/RU), tap the mic again, or stay silent for `conversation_silence_timeout_s` (default **45 s**, configurable `5–300 s`).
+- **Always-visible privacy indicator:** While a session is open, the on-screen `"In conversation — listening"` indicator and mic icon stay visible.
+- **First-run mic consent:** On first run, SiOS asks once in plain words for microphone permission and enables conversation mode by default when granted.
+- **Game & call suppression:** Respects `suppress_in_games_calls` so games and voice calls are never interrupted.
 
-| Hardware Tier | Wake Mode | Follow-Up Window | CI Budget (Idle VAD CPU / RSS) |
+## 3. Tier-Aware Wake Word & Idle CPU Budgets
+Wake word (`"Hey SiOS"` / `"Salut SiOS"` / `"Привет СиОС"`) is **off by default** (explicit opt-in) and adapts to hardware tier (ADR 0055). Idle CPU budgets remain strictly bounded; session-active CPU may be higher while you are actively talking:
+
+| Hardware Tier | Idle Wake Mode | Conversation Mode | CI Budget (Idle VAD CPU / RSS) |
 |---|---|---|---|
-| **Weak** (<= 2.5 GB RAM or 2-core < 4 GB) | **Push-to-Talk hotkey** (`Space`, configurable) | `0.0 s` (disabled) | <= `2.0%` CPU / <= `180 MB` RSS |
-| **Mid** (4 GB RAM, 2–4 cores) | VAD-gated offline KWS (or `openWakeWord` ONNX) | `5.0 s` | <= `3.5%` CPU / <= `260 MB` RSS |
-| **Strong** (>= 8 GB RAM, >= 4 cores) | `openWakeWord` ONNX or VAD-gated offline KWS | `6.0 s` | <= `5.0%` CPU / <= `420 MB` RSS |
+| **Weak** (<= 2.5 GB RAM or 2-core < 4 GB) | Tap mic (or optional Push-to-Talk) | **Yes** (lighter STT, 45 s timeout) | <= `2.0%` CPU / <= `180 MB` RSS |
+| **Mid** (4 GB RAM, 2–4 cores) | VAD-gated offline KWS (or `openWakeWord` ONNX) | **Yes** (45 s timeout) | <= `3.5%` CPU / <= `260 MB` RSS |
+| **Strong** (>= 8 GB RAM, >= 4 cores) | `openWakeWord` ONNX or VAD-gated offline KWS | **Yes** (45 s timeout) | <= `5.0%` CPU / <= `420 MB` RSS |
 
-## 3. VAD, Endpointing, Barge-In & Follow-Up Window
+## 4. VAD, Endpointing, Barge-In & Inline Confirmations
 - **VAD & Endpointing (`src/sios/voice/vad.py`):** Supports Silero VAD ONNX (`faster_whisper.vad`), `webrtcvad`, and adaptive RMS+ZCR energy VAD with a 300 ms pre-roll buffer — CPU-only and strictly in RAM.
 - **Barge-In:** Speaking over active TTS immediately terminates playback (`VoiceSynthesizer.stop_speaking()`), recording exact `barge_in_latency_ms`.
 - **Follow-Up Listening Window:** After a hands-free reply, SiOS enters `ListeningState.FOLLOW_UP` for `follow_up_window_s` (default 6 s on strong tier) so you can say `"make it louder"` without repeating `"Hey SiOS"`. Saying `"thanks"` / `"merci"` / `"спасибо"` / `"done"` closes the window immediately.

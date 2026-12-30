@@ -290,6 +290,40 @@ case "${1:-}" in
     /bin/sync
     exit 0
     ;;
+  app-install)
+    # Narrowly scoped app/Wine installer backed by first-run permission ("Let SiOS install and set up apps for me", ADR 0187).
+    # Fail-closed if user revoked permission in Control Center OR if any package is outside the curated allowlist.
+    if [ -f /home/sios/.sios/app_install_permission_revoked ]; then
+      echo "Automatic app installs are turned off by the user" >&2
+      exit 1
+    fi
+    shift
+    [ "$#" -ge 1 ] || { echo "missing package" >&2; exit 1; }
+    for pkg in "$@"; do
+      case "$pkg" in
+        wine|wine64|vlc|gimp|inkscape|libreoffice|firefox-esr|chromium|audacity|obs-studio|blender|kdenlive|krita|thunderbird|evince|file-roller|p7zip-full|unrar-free|ffmpeg|imagemagick|fuse|libfuse2|squashfs-tools|flatpak|mpv|shotwell|rhythmbox|simple-scan|transmission-gtk|htop|wmctrl|xdotool|xclip|wl-clipboard|grim|slurp|scrot|flameshot)
+          ;;
+        *)
+          echo "Package not in SiOS app-install allowlist: $pkg" >&2
+          exit 1
+          ;;
+      esac
+    done
+    /usr/bin/apt-get install -y --no-install-recommends -- "$@"
+    /usr/bin/dpkg --configure --pending
+    /usr/bin/dpkg --triggers-only --pending
+    for pkg in "$@"; do
+      if [ "$pkg" = wine ] || [ "$pkg" = wine64 ]; then
+        if [ ! -x /usr/bin/wine ] || [ ! -f /usr/lib/x86_64-linux-gnu/wine/x86_64-windows/zlib1.dll ]; then
+          /usr/bin/dpkg-trigger wine
+          /usr/bin/dpkg-trigger /usr/x86_64-w64-mingw32/lib/zlib1.dll
+          /usr/bin/dpkg --configure --pending
+        fi
+      fi
+    done
+    /bin/sync
+    exit 0
+    ;;
   apt-remove)
     pkg="${2:?missing package}"
     [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name" >&2; exit 1; }
@@ -500,15 +534,39 @@ cat > /usr/share/polkit-1/actions/org.sios.priv-helper.policy <<'POLKIT_EOF'
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/sios-priv-helper</annotate>
   </action>
+  <action id="org.sios.priv-helper.app-install">
+    <description>Install allowlisted apps and Wine compatibility for SiOS</description>
+    <message>Install an allowlisted app for SiOS</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/sios-priv-helper</annotate>
+  </action>
 </policyconfig>
 POLKIT_EOF
+
+# Narrowly scoped polkit rule for allowlisted app-install only (ADR 0187); all other ops stay auth_admin
+mkdir -p /etc/polkit-1/rules.d
+cat > /etc/polkit-1/rules.d/49-sios-app-install.rules <<'POLKIT_RULE_EOF'
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.sios.priv-helper.app-install" &&
+        subject.user == "sios" &&
+        subject.local &&
+        subject.active) {
+        return polkit.Result.YES;
+    }
+});
+POLKIT_RULE_EOF
+chmod 644 /etc/polkit-1/rules.d/49-sios-app-install.rules
 
 # Sudoers: NEVER NOPASSWD for install-disk, set-sios-password, apt-install, or firewall (kidnet-*)!
 cat > /etc/sudoers.d/sios-helper <<'SUDOERS_EOF'
 # Sensitive operations (disk install, password change, software install, firewall mutations) require user's account password
 sios ALL=(root) /usr/local/libexec/sios-priv-helper install-disk *, /usr/local/libexec/sios-priv-helper set-sios-password, /usr/local/libexec/sios-priv-helper apt-install *, /usr/local/libexec/sios-priv-helper kidnet-clear, /usr/local/libexec/sios-priv-helper kidnet-apply *
 # Narrow non-destructive / session / family operations
-sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper backlight-set *, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
+sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper app-install *, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper backlight-set *, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
 SUDOERS_EOF
 chmod 440 /etc/sudoers.d/sios-helper
 

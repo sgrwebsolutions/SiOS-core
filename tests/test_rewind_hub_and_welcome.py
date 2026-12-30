@@ -363,9 +363,9 @@ class TestRewindWelcomeApiCliChatUi(unittest.TestCase):
 
             r1 = route_chat_message("undo what I just did", base_dir=base)
             self.assertTrue(r1.handled)
-            self.assertEqual(r1.intent, "rewind_hub_undo_preview")
+            self.assertEqual(r1.intent, "rewind_hub_undo_execute")
             self.assertEqual(r1.suggested_tab, "rewind")
-            self.assertFalse(r1.data["mutated"])
+            self.assertTrue(r1.data["mutated"])
 
             r2 = route_chat_message("show my rewind timeline", base_dir=base)
             self.assertTrue(r2.handled)

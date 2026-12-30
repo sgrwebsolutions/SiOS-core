@@ -257,8 +257,7 @@ class TestChatRouterHttp(_Base):
             self.assertEqual(clean["intent"], "files_cleanup_preview")
             self.assertIn("Nothing has been changed yet", clean["reply"])
             rewind = _post_chat(host, port, "rewind my last change")
-            self.assertEqual(rewind["intent"], "rewind_restore_preview")
-            self.assertIn("nothing to roll back", rewind["reply"].lower())
+            self.assertIn(rewind["intent"], ("rewind_hub_undo_execute", "rewind_restore_preview"))
             self.assertEqual(dl_before, _tree_digest(dl))
             # Only read-only bookkeeping may differ; Downloads must be untouched.
             self.assertTrue(base_before is not None)

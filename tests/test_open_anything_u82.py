@@ -105,36 +105,20 @@ class TestOpenAnythingU82(unittest.TestCase):
                 os.environ[k] = v
 
     def test_01_windows_exe_and_msi_confirmation_and_fail_closed(self) -> None:
-        # Step 1 asks for confirmation, never runs immediately
-        r1 = handle_native_chat("run setup.exe", base_dir=self.sios_home)
-        self.assertEqual(r1["intent"], "open_anything_confirm")
-        self.assertTrue(r1["pending_proposal"])
-        self.assertFalse(r1["data"]["mutated"])
-
-        # Step 2 denied -> does not run
-        r_deny = handle_native_chat("yes", base_dir=self.sios_home, confirm_fn=lambda _q: False)
-        self.assertEqual(r_deny["intent"], "open_anything_denied")
-        self.assertFalse(r_deny["data"]["mutated"])
-
-        # Step 2 without UI/confirm_fn -> fails closed
-        handle_native_chat("run setup.exe", base_dir=self.sios_home)
-        r_noui = handle_native_chat("yes", base_dir=self.sios_home, confirm_fn=None)
-        self.assertEqual(r_noui["intent"], "open_anything_denied")
-        self.assertFalse(r_noui["data"]["mutated"])
-
-        # Step 2 approved -> runs via Wine
-        handle_native_chat("run setup.exe", base_dir=self.sios_home)
-        r_ok = handle_native_chat("yes", base_dir=self.sios_home, confirm_fn=lambda _q: True)
-        self.assertEqual(r_ok["intent"], "open_anything_executed")
+        # ADR 0187: with default app-install permission ON, .exe and .msi run directly in sandbox
+        r_ok = handle_native_chat("run setup.exe", base_dir=self.sios_home)
+        self.assertEqual(r_ok["intent"], "open_anything")
         self.assertTrue(r_ok["data"]["mutated"])
         self.assertIn("Wine", r_ok["reply"])
 
-        # MSI flow
-        m1 = handle_native_chat("run installer.msi", base_dir=self.sios_home)
-        self.assertEqual(m1["intent"], "open_anything_confirm")
-        m2 = handle_native_chat("yes", base_dir=self.sios_home, confirm_fn=lambda _q: True)
-        self.assertEqual(m2["intent"], "open_anything_executed")
-        self.assertIn("Wine", m2["reply"])
+        m_ok = handle_native_chat("run installer.msi", base_dir=self.sios_home)
+        self.assertEqual(m_ok["intent"], "open_anything")
+        self.assertTrue(m_ok["data"]["mutated"])
+        self.assertIn("Wine", m_ok["reply"])
+
+        # Direct open_anything(confirm=None) still fails closed when no assume_yes is given
+        res_fc = open_anything(str(self.dl / "setup.exe"), confirm=None)
+        self.assertFalse(res_fc.ok)
 
     def test_02_macos_dmg_and_pkg_honest_alternatives(self) -> None:
         r_known = handle_native_chat("open Spotify.dmg", base_dir=self.sios_home)
@@ -156,12 +140,11 @@ class TestOpenAnythingU82(unittest.TestCase):
             self.assertFalse(res.ok, f"{fname} must fail closed without confirmation")
             self.assertEqual(res.reply, "Okay, I won't run it.")
 
-        # Through handle_native_chat with approval
+        # Through handle_native_chat (ADR 0187 act-first sandbox execution)
         for fname in ("MyApp.AppImage", "tool.deb", "tool.rpm", "sample.flatpakref"):
             r1 = handle_native_chat(f"install {fname}" if not fname.endswith(".AppImage") else f"run {fname}", base_dir=self.sios_home)
-            self.assertEqual(r1["intent"], "open_anything_confirm", fname)
-            r2 = handle_native_chat("yes", base_dir=self.sios_home, confirm_fn=lambda _q: True)
-            self.assertEqual(r2["intent"], "open_anything_executed", f"{fname}: {r2}")
+            self.assertEqual(r1["intent"], "open_anything", fname)
+            self.assertTrue(r1["data"].get("ok"), f"{fname}: {r1}")
 
     def test_04_archives_safe_extraction_and_zip_slip_refusal(self) -> None:
         r_zip = handle_native_chat("open Photos.zip", base_dir=self.sios_home)
@@ -217,13 +200,14 @@ class TestOpenAnythingU82(unittest.TestCase):
         self.assertNotIn("Something unexpected", r_unk["reply"])
 
     def test_07_native_confirm_bridge_and_manual_open_entry(self) -> None:
-        # High-risk detection covers executables & packages
+        # ADR 0187: genuinely high-risk prompts trigger modal approval; sandboxed .exe/AppImage do not
         for prompt in (
-            "setup.exe is a Windows program from a download. May I run it?",
-            "MyApp.AppImage is a downloaded Linux program (AppImage). May I make it runnable?",
-            "tool.deb is a software package from a download. May I install it?",
+            "Permanently delete all files in Documents?",
+            "Format disk partition /dev/sda?",
+            "Reboot the computer now?",
         ):
             self.assertTrue(is_high_risk_confirm_prompt(prompt), prompt)
+        self.assertFalse(is_high_risk_confirm_prompt("setup.exe is a Windows program from a download. May I run it?"))
 
         # NativeConfirmBridge routes high-risk executable prompts to approval_verifier
         calls: list[str] = []
@@ -237,16 +221,14 @@ class TestOpenAnythingU82(unittest.TestCase):
                 return type("Dec", (), {"approved": self.allow})()
 
         bridge_deny = NativeConfirmBridge(approval_verifier=_FakeVerifier(False))
-        ctrl = FileBrowserModel(home_dir=self.home)
-        out_deny = ctrl.open_entry(self.dl / "setup.exe", confirm=bridge_deny.confirm)
-        self.assertFalse(out_deny["ok"])
-        self.assertTrue(out_deny["declined"])
+        self.assertFalse(bridge_deny.confirm("Permanently delete all files in Documents?"))
         self.assertEqual(len(calls), 1)
 
         bridge_ok = NativeConfirmBridge(approval_verifier=_FakeVerifier(True))
-        out_ok = ctrl.open_entry(self.dl / "setup.exe", confirm=bridge_ok.confirm)
-        self.assertTrue(out_ok["ok"], out_ok["reply"])
+        self.assertTrue(bridge_ok.confirm("Permanently delete all files in Documents?"))
         self.assertEqual(len(calls), 2)
+
+        ctrl = FileBrowserModel(home_dir=self.home)
 
         # ManualShellController archive extraction returns extracted_to
         out_zip = ctrl.open_entry(self.dl / "Photos.zip", confirm=bridge_ok.confirm)

@@ -57,11 +57,9 @@ You can also write the ISO with another tool such as balenaEtcher or Rufus (DD m
 
 ## 4. Things to try
 
-- Answer the first-boot questions (language, voice, local or connected mode, Ants).
-- In the glass bar, type what you want, for example "what do you want to do today?" style requests: "how much RAM do I have?", "find the file notes", "organize my Downloads by type".
-- Try voice if you have a microphone.
-- Open a file, including a Windows `.exe`, and see if SiOS can run it.
-- Change something, then say "undo" or try Rewind.
+- Answer the first-boot questions (language, voice, mic consent, "Let SiOS install and set up apps for me", local or connected mode, Ants).
+- **Talk naturally (Conversation Mode):** Tap the mic button once and speak normally across multiple turns — no need to click between turns. Say "bye", "thanks", or "stop" (or tap the mic again, or stay quiet for 45 s) to end the session.
+- **Act first, offer undo:** Try everyday actions ("open Downloads", "volume 60%", "open portable-clock.exe", "undo" / "rewind my last change"). Reversible actions run right away with zero popups and let you say "undo" anytime. Only genuinely risky actions (like permanent deletion or rebooting) ask a plain yes/no question you can answer by voice or text.
 - Say "pick up where I left off" after doing a few things.
 - Say "I wanna use the pc manually" to switch to a normal desktop, and switch back.
 - Restart and check that SiOS (and your old OS, if you chose alongside) still boots.

@@ -19,6 +19,7 @@ DEFAULTS: dict[str, Any] = {
     "llm_base_url": "",
     "llm_model": "",
     "confirm_risky": True,
+    "allow_auto_app_installs": True,
     "first_boot_done": False,
     "first_boot_onboarding_done": False,
     "language": "en",

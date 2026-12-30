@@ -70,15 +70,13 @@ _TALK_SWITCH_RE = re.compile(
 # inline chat yes/no.
 _HIGH_RISK_PROMPT_RE = re.compile(
     r"\b(?:"
-    r"delete|remove|wipe|erase|format|shred|destroy|uninstall|purge|rollback|roll\s*back|rewind_restore|restore\s+rewind"
+    r"delete|remove|wipe|erase|format|shred|destroy|uninstall|purge"
     r"|privileged|sudo|password|root|admin|system\s+file|bootloader|kernel"
-    r"|reboot|shutdown|power\s*off|factory\s+reset"
+    r"|reboot|shutdown|power\s*off|factory\s+reset|partition"
+    r"|pay|payment|purchase|billing"
     r"|hive\s+control|hive\s+sharing|share\s+with\s+hive"
     r"|run\s+command|execute\s+command|shell\s+command|chmod|chown"
     r"|untrusted\s+content|prompt[- ]injection"
-    r"|windows\s+program|program\s+from\s+a\s+download|package\s+from\s+a\s+download"
-    r"|downloaded\s+linux\s+program|downloaded\s+rpm|flatpak\s+app\s+installer"
-    r"|\.(?:exe|msi|appimage|deb|rpm|flatpakref|pkg|sh|bin)\b|\bwine\b"
     r")\b",
     re.IGNORECASE,
 )

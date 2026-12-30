@@ -283,7 +283,7 @@ class EverydayControlsU80Tests(unittest.TestCase):
         # Focus shield remains its own thing
         r_focus = route_chat_message("help me focus for 25 minutes", base_dir=self.home)
         self.assertTrue(r_focus.handled)
-        self.assertEqual(r_focus.intent, "focus_shield_preview")
+        self.assertEqual(r_focus.intent, "focus_shield_started")
 
     # ------------------------------------------------------------------
     # Issue 5: Model swap is a real yes/no proposal (not a dead end)

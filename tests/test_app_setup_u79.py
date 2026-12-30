@@ -111,18 +111,17 @@ class TestAppSetupU79(unittest.TestCase):
                     req = f"I wanna run {name}" if entry["category"] == "game" else f"install {name}"
                     r1 = route_chat_message(req, base_dir=sub_sios)
                     self.assertTrue(r1.handled, f"{entry['key']} not handled")
+                    if entry["key"] == "libreoffice":
+                        # Already installed -> ADR 0187 opens immediately with no popup
+                        self.assertEqual(r1.intent, "app_goal_opened")
+                        self.assertTrue(r1.data.get("act_first"))
+                        continue
                     r2 = route_chat_message("yes", base_dir=sub_sios)
                     self.assertTrue(r2.handled)
                     if entry["key"] == "davinci_resolve":
                         self.assertFalse(r2.data.get("ok"))
                         self.assertIn("Blackmagic", r2.reply)
                         self.assertNotIn("Something unexpected got in the way", r2.reply)
-                    elif entry["key"] == "libreoffice":
-                        # Already installed in SimulatedSystem -> opens on first yes
-                        self.assertEqual(r1.data.get("status"), "ready")
-                        self.assertNotIn("Nothing has been installed yet", r1.reply)
-                        self.assertEqual(r2.intent, "app_goal_concierge_open")
-                        self.assertTrue(r2.data.get("ok"), r2.reply)
                     else:
                         self.assertTrue(r2.data.get("ok"), f"{entry['key']} install failed: {r2.reply}")
                         r3 = route_chat_message("yes", base_dir=sub_sios)

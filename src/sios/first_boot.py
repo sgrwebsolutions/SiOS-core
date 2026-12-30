@@ -99,11 +99,21 @@ class HardwareScanResult:
         return asdict(self)
 
 
+MIC_CONSENT_PROMPT = (
+    "Can SiOS use your microphone for hands-free conversation? "
+    "One tap opens a live voice session — audio stays on this PC and is never saved."
+)
+APP_INSTALL_PERMISSION_LABEL = "Let SiOS install and set up apps for me"
+
+
 @dataclass
 class FirstBootChoices:
     language: str = "en"
     voice: str = "male"  # "male" (voice 2) | "female" (voice 3) | "silent"
     wake_word_enabled: bool = False  # OFF by default; explicit inline opt-in only
+    mic_consent_asked: bool = False
+    mic_consent_granted: bool = False  # Plain-language first-run mic consent
+    allow_auto_app_installs: bool = True  # Default ON, revocable anytime in Control Center
     mode: str = "local"  # "local" | "connected"
     ants_level: str = "off"  # "off" (default) | "receive" | "full"
     import_choice: str = ""  # "yes" | "not_now" | "never" | ""
@@ -733,6 +743,19 @@ class FirstBootFlow:
         save_progress(self)
         return self.choices.wake_word_enabled
 
+    def set_mic_consent(self, granted: bool) -> bool:
+        """Record first-run plain-language mic consent; turns conversation mode on if granted."""
+        self.choices.mic_consent_asked = True
+        self.choices.mic_consent_granted = bool(granted)
+        save_progress(self)
+        return self.choices.mic_consent_granted
+
+    def set_allow_auto_app_installs(self, allowed: bool) -> bool:
+        """One-time first-run permission: 'Let SiOS install and set up apps for me' (default on)."""
+        self.choices.allow_auto_app_installs = bool(allowed)
+        save_progress(self)
+        return self.choices.allow_auto_app_installs
+
     def set_mode(self, mode: str) -> str:
         """Explicit inline connection mode choice ('local' default, never silently 'connected')."""
         norm = (mode or "local").strip().lower()
@@ -801,6 +824,11 @@ class FirstBootFlow:
             "languages": list(SUPPORTED_LANGUAGES),
             "voice": self.choices.voice,
             "wake_word_enabled": self.choices.wake_word_enabled,
+            "mic_consent_prompt": MIC_CONSENT_PROMPT,
+            "mic_consent_asked": self.choices.mic_consent_asked,
+            "mic_consent_granted": self.choices.mic_consent_granted,
+            "app_install_permission_label": APP_INSTALL_PERMISSION_LABEL,
+            "allow_auto_app_installs": self.choices.allow_auto_app_installs,
             "voices": [dict(v) for v in VOICE_OPTIONS],
             "show_wifi": wifi_needed(self.scan, sys_net_dir=sys_net_dir),
             "network_online": bool(self.scan.network_online),
@@ -837,6 +865,9 @@ class FirstBootFlow:
                 "language",
                 "voice",
                 "wake_word_enabled",
+                "mic_consent_asked",
+                "mic_consent_granted",
+                "allow_auto_app_installs",
                 "mode",
                 "ants_level",
                 "import_choice",
@@ -883,8 +914,18 @@ class FirstBootFlow:
             vs.enabled = True
             vs.gender = self.choices.voice
         vs.wake_word_enabled = bool(self.choices.wake_word_enabled)
+        vs.mic_consent_asked = bool(self.choices.mic_consent_asked)
+        vs.mic_consent_granted = bool(self.choices.mic_consent_granted)
+        if self.choices.mic_consent_granted:
+            vs.conversation_mode_enabled = True
         vs.stt_language = self.choices.language
         save_voice_settings(vs)
+        try:
+            from sios.security.priv_helper import set_app_install_permission
+
+            set_app_install_permission(bool(self.choices.allow_auto_app_installs))
+        except Exception:
+            update_config(allow_auto_app_installs=bool(self.choices.allow_auto_app_installs))
         try:
             from sios.core.human_settings import sync_from_external
 

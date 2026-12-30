@@ -58,8 +58,44 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
     }
 )
 
+REAL_RISK_ACTIONS: frozenset[str] = frozenset(
+    {
+        "maintenance_memory_wipe",
+        "maintenance_files_cleanup",
+        "maintenance_app_uninstall",
+        "ants_mode_enable",
+        "borrow_power_enable",
+        "old_os_migration_execute",
+        "self_improve_run_execute",
+        "model_lifecycle_swap",
+        "offline_catchup_execute",
+        "offline_catchup_clear",
+        "everyday_control_confirm",
+        "open_anything_execute",
+    }
+)
+
+REVERSIBLE_ACT_FIRST_ACTIONS: frozenset[str] = frozenset(
+    {
+        "open_app",
+        "open_folder",
+        "open_file",
+        "volume",
+        "brightness",
+        "settings",
+        "wifi",
+        "bluetooth",
+        "window_ops",
+        "rewind",
+        "resume",
+        "focus_shield",
+        "open_exe_sandbox",
+    }
+)
+
 _YES_PHRASES: frozenset[str] = frozenset(
     {
+        # English
         "yes",
         "yeah",
         "yep",
@@ -79,11 +115,43 @@ _YES_PHRASES: frozenset[str] = frozenset(
         "sure go ahead",
         "yes open it",
         "yes do it",
+        "confirm",
+        "proceed",
+        "approve",
+        # French
+        "oui",
+        "ouais",
+        "d'accord",
+        "d’accord",
+        "daccord",
+        "confirme",
+        "vas-y",
+        "vas y",
+        "fais-le",
+        "fais le",
+        "oui vas-y",
+        "oui fais-le",
+        "oui s'il te plaît",
+        "oui s'il vous plaît",
+        # Russian
+        "да",
+        "ага",
+        "угу",
+        "хорошо",
+        "ладно",
+        "давай",
+        "сделай",
+        "подтверждаю",
+        "да давай",
+        "да сделай",
+        "ок",
+        "окей",
     }
 )
 
 _NO_PHRASES: frozenset[str] = frozenset(
     {
+        # English
         "no",
         "nope",
         "nah",
@@ -99,6 +167,25 @@ _NO_PHRASES: frozenset[str] = frozenset(
         "cancel it",
         "skip it",
         "no cancel",
+        # French
+        "non",
+        "non merci",
+        "annule",
+        "annuler",
+        "pas maintenant",
+        "laisse tomber",
+        "arrête",
+        "arrete",
+        "non annule",
+        # Russian
+        "нет",
+        "не надо",
+        "отмена",
+        "отменить",
+        "не сейчас",
+        "стоп",
+        "хватит",
+        "нет спасибо",
     }
 )
 
@@ -122,6 +209,13 @@ _AMBIGUOUS_PHRASES: frozenset[str] = frozenset(
         "uh",
         "well",
         "perhaps",
+        "peut-être",
+        "peut etre",
+        "je ne sais pas",
+        "attends",
+        "может быть",
+        "не знаю",
+        "подожди",
     }
 )
 

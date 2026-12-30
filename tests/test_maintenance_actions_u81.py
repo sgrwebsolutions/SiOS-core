@@ -304,13 +304,10 @@ class TestMaintenanceActionsU81(unittest.TestCase):
         self.assertEqual(ud["intent"], "task_plan_undo_execute")
         self.assertTrue(ud["data"]["mutated"])
 
-        # Focus shield yes/no
+        # Focus shield acts immediately (ADR 0187)
         fp = handle_native_chat("help me focus for 15 minutes", base_dir=self.sios_home)
-        self.assertEqual(fp["intent"], "focus_shield_preview")
-        self.assertTrue(fp["pending_proposal"])
-        fd = handle_native_chat("yes", base_dir=self.sios_home)
-        self.assertEqual(fd["intent"], "focus_shield_start")
-        self.assertTrue(fd["data"]["mutated"])
+        self.assertEqual(fp["intent"], "focus_shield_started")
+        self.assertTrue(fp["data"]["mutated"])
         self.assertTrue(get_focus_status(base_dir=self.sios_home).get("active"))
 
         # Manual helper status -> friendly + offers toggle
@@ -323,12 +320,9 @@ class TestMaintenanceActionsU81(unittest.TestCase):
         self.assertEqual(hd["intent"], "manual_helper_toggle")
         self.assertEqual(bool(helper_live_snapshot(self.sios_home).get("enabled")), not before)
 
-        # Rewind Hub undo
+        # Rewind Hub undo acts immediately (ADR 0187)
         apply_human_setting("warm_screen", True, base_dir=self.sios_home)
-        rhp = handle_native_chat("undo what I just did", base_dir=self.sios_home)
-        self.assertEqual(rhp["intent"], "rewind_hub_undo_preview")
-        self.assertTrue(rhp["pending_proposal"])
-        rhd = handle_native_chat("yes", base_dir=self.sios_home)
+        rhd = handle_native_chat("undo what I just did", base_dir=self.sios_home)
         self.assertEqual(rhd["intent"], "rewind_hub_undo_execute")
         self.assertTrue(rhd["data"]["mutated"])
         self.assertFalse(get_human_settings(self.sios_home)["settings"]["warm_screen"])

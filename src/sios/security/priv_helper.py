@@ -20,10 +20,58 @@ PASSWORD_REQUIRED_OPS = frozenset(
     }
 )
 
+# Curated allowlist for one-time first-run permission ("Let SiOS install and set up apps for me", ADR 0187).
+# Non-allowlisted packages ALWAYS fall back to password-required apt-install.
+APP_INSTALL_ALLOWLIST = frozenset(
+    {
+        "wine",
+        "wine64",
+        "vlc",
+        "gimp",
+        "inkscape",
+        "libreoffice",
+        "firefox-esr",
+        "chromium",
+        "audacity",
+        "obs-studio",
+        "blender",
+        "kdenlive",
+        "krita",
+        "thunderbird",
+        "evince",
+        "file-roller",
+        "p7zip-full",
+        "unrar-free",
+        "ffmpeg",
+        "imagemagick",
+        "fuse",
+        "libfuse2",
+        "squashfs-tools",
+        "flatpak",
+        "mpv",
+        "shotwell",
+        "rhythmbox",
+        "simple-scan",
+        "transmission-gtk",
+        "htop",
+        "wmctrl",
+        "xdotool",
+        "xclip",
+        "wl-clipboard",
+        "grim",
+        "slurp",
+        "scrot",
+        "flameshot",
+    }
+)
+
+APP_INSTALL_REVOKED_SENTINEL = "app_install_permission_revoked"
+
 ALLOWED_OPS = frozenset(
     {
         "apt-update",
         "apt-install",
+        "app-install",
         "apt-remove",
         "apt-purge",
         "apt-autoremove",
@@ -141,3 +189,72 @@ def run_priv_helper_with_password(
         timeout=timeout,
         check=False,
     )
+
+
+def is_allowlisted_app_package(pkg: str) -> bool:
+    """Return True if *pkg* is in the curated app-install allowlist (fail-closed)."""
+    return (pkg or "").strip().lower() in APP_INSTALL_ALLOWLIST
+
+
+def _app_install_sentinel_path(base_dir: Path | None = None) -> Path:
+    if base_dir is not None:
+        return Path(base_dir) / APP_INSTALL_REVOKED_SENTINEL
+    from sios.paths import sios_home
+
+    return sios_home() / APP_INSTALL_REVOKED_SENTINEL
+
+
+def is_app_install_permission_granted(base_dir: Path | None = None) -> bool:
+    """Return True if 'Let SiOS install and set up apps for me' is enabled (default True)."""
+    sentinel = _app_install_sentinel_path(base_dir)
+    if sentinel.exists():
+        return False
+    try:
+        if base_dir is not None:
+            cfg_path = Path(base_dir) / "config.json"
+            if cfg_path.is_file():
+                import json
+
+                data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and "allow_auto_app_installs" in data:
+                    return bool(data["allow_auto_app_installs"])
+            return True
+        from sios.config import load_config
+
+        return bool(load_config().get("allow_auto_app_installs", True))
+    except Exception:
+        return True
+
+
+def set_app_install_permission(granted: bool, base_dir: Path | None = None) -> dict[str, object]:
+    """Enable or revoke 'Let SiOS install and set up apps for me' (Control Center & first-run)."""
+    allow = bool(granted)
+    sentinel = _app_install_sentinel_path(base_dir)
+    sentinel.parent.mkdir(parents=True, exist_ok=True)
+    if allow:
+        try:
+            sentinel.unlink()
+        except FileNotFoundError:
+            pass
+    else:
+        sentinel.write_text("revoked\n", encoding="utf-8")
+    if base_dir is not None:
+        import json
+        from sios.core.atomic import write_atomic_json
+
+        cfg_path = Path(base_dir) / "config.json"
+        data: dict[str, object] = {}
+        if cfg_path.is_file():
+            try:
+                loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (OSError, json.JSONDecodeError):
+                data = {}
+        data["allow_auto_app_installs"] = allow
+        write_atomic_json(cfg_path, data)
+    else:
+        from sios.config import update_config
+
+        update_config(allow_auto_app_installs=allow)
+    return {"ok": True, "allow_auto_app_installs": allow}

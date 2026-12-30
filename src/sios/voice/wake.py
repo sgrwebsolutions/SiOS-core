@@ -25,6 +25,7 @@ class ListeningState(str, Enum):
     IDLE_PTT = "idle_ptt"
     WAKE_ARMED = "wake_armed"
     LISTENING = "listening"
+    CONVERSATION_ACTIVE = "conversation_active"
     FOLLOW_UP = "follow_up"
     PROCESSING = "processing"
     SPEAKING = "speaking"
@@ -38,6 +39,7 @@ class ListeningState(str, Enum):
             ListeningState.IDLE_PTT: "Push-to-talk ready",
             ListeningState.WAKE_ARMED: 'Listening for "Hey SiOS" (local)',
             ListeningState.LISTENING: "Listening…",
+            ListeningState.CONVERSATION_ACTIVE: "In conversation — listening (tap mic or say 'bye' to end)",
             ListeningState.FOLLOW_UP: "Listening for follow-up… (no wake word needed)",
             ListeningState.PROCESSING: "Understanding…",
             ListeningState.SPEAKING: "Speaking… (tap or speak to interrupt)",

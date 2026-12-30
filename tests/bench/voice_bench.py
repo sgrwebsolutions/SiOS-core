@@ -355,6 +355,26 @@ def run_bench() -> dict[str, Any]:
                 "follow_up_window_s": pipe.effective_follow_up_window_s,
             }
 
+            # Multi-turn conversation mode loopback (ADR 0187): 0 clicks between turns on ALL tiers
+            conv_phrases = ["turn volume up", "open downloads", "thanks"]
+            conv_pcms: list[bytes] = []
+            for ci, cphrase in enumerate(conv_phrases):
+                cwav = work / f"conv_{tier}_{ci}.wav"
+                rc = tier_synth.synthesize_to_wav(cphrase, cwav)
+                if rc.ok:
+                    conv_pcms.append(_make_silence_pcm(0.15) + wav_to_pcm16_mono_16k(cwav) + _make_silence_pcm(0.65))
+            conv_turns = pipe.run_conversation_session(conv_pcms, trigger="mic_tap") if conv_pcms else []
+            conv_latencies = [round(t.latency_ms, 1) for t in conv_turns]
+            tier_results[tier]["conversation_mode"] = {
+                "clicks_between_turns": 0,
+                "turns_executed": len(conv_turns),
+                "turn_latencies_ms": conv_latencies,
+                "mean_turn_latency_ms": round(sum(conv_latencies) / max(1, len(conv_latencies)), 1),
+                "closed_naturally": bool(conv_turns and not conv_turns[-1].session_active),
+                "close_reason": conv_turns[-1].session_close_reason if conv_turns else "",
+                "transcripts": [t.transcript for t in conv_turns],
+            }
+
             # On mid tier, also test real synthesized non-wake audio clips for acoustic false-wake rate
             if tier == "mid":
                 for idx, clip_text in enumerate(SYNTH_NON_WAKE_CLIPS):

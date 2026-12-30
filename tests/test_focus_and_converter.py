@@ -466,9 +466,9 @@ class TestFocusAndConverterIntegration(unittest.TestCase):
 
             r_help = route_chat_message("help me focus for 30 minutes", base_dir=base)
             self.assertIsNotNone(r_help)
-            self.assertEqual(r_help.intent, "focus_shield_preview")
+            self.assertEqual(r_help.intent, "focus_shield_started")
             self.assertIn("30 minutes", r_help.reply)
-            self.assertFalse(r_help.data["mutated"])
+            self.assertTrue(r_help.data["mutated"])
 
             r_conv1 = route_chat_message("what file conversions can you do", base_dir=base)
             self.assertIsNotNone(r_conv1)

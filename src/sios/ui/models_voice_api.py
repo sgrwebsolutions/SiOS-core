@@ -491,6 +491,12 @@ def _read_base_config(base_dir: Path) -> dict[str, Any]:
     return data
 
 
+def _get_auto_app_install_permission(base_dir: Path) -> bool:
+    from sios.security.priv_helper import is_app_install_permission_granted
+
+    return is_app_install_permission_granted(base_dir)
+
+
 def get_voice_settings_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
     """Return live voice persona, engine/voice id, speaking speed, and hands-free wake toggle."""
     cfg = _read_base_config(base_dir)
@@ -528,6 +534,11 @@ def get_voice_settings_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
         "effective_piper_length_scale": settings.effective_piper_length_scale(),
         "hands_free": bool(settings.wake_word_enabled),
         "wake_word_phrase": settings.wake_word_phrase,
+        "conversation_mode_enabled": bool(settings.conversation_mode_enabled),
+        "conversation_silence_timeout_s": round(float(settings.conversation_silence_timeout_s), 2),
+        "hold_to_talk_only": bool(settings.hold_to_talk_only),
+        "mic_consent_granted": bool(settings.mic_consent_granted),
+        "allow_auto_app_installs": _get_auto_app_install_permission(base_dir),
         "global_hold_to_talk_enabled": bool(settings.global_hold_to_talk_enabled),
         "global_hold_to_talk_key": settings.global_hold_to_talk_key,
         "global_hold_to_talk_keys": _global_htt_key_choices(),
@@ -544,7 +555,18 @@ def update_voice_settings(
     if not isinstance(payload, dict):
         return 400, {"ok": False, "error": "invalid_payload", "reason": "Expected JSON object."}
 
-    updatable = {"persona", "speed", "hands_free", "global_hold_to_talk_enabled", "global_hold_to_talk_key"}
+    updatable = {
+        "persona",
+        "speed",
+        "hands_free",
+        "conversation_mode_enabled",
+        "conversation_silence_timeout_s",
+        "hold_to_talk_only",
+        "mic_consent_granted",
+        "allow_auto_app_installs",
+        "global_hold_to_talk_enabled",
+        "global_hold_to_talk_key",
+    }
     if not any(k in payload for k in updatable):
         return 400, {
             "ok": False,
@@ -592,6 +614,42 @@ def update_voice_settings(
                 "reason": "hands_free must be a boolean (true or false).",
             }
         updated["wake_word_enabled"] = raw_hf
+
+    if "conversation_mode_enabled" in payload:
+        raw_cm = payload.get("conversation_mode_enabled")
+        if not isinstance(raw_cm, bool):
+            return 400, {"ok": False, "error": "invalid_conversation_mode", "reason": "conversation_mode_enabled must be a boolean."}
+        updated["conversation_mode_enabled"] = raw_cm
+
+    if "conversation_silence_timeout_s" in payload:
+        raw_to = payload.get("conversation_silence_timeout_s")
+        if isinstance(raw_to, bool) or not isinstance(raw_to, (int, float)) or not math.isfinite(float(raw_to)) or float(raw_to) < 5.0 or float(raw_to) > 300.0:
+            return 400, {"ok": False, "error": "invalid_timeout", "reason": "conversation_silence_timeout_s must be between 5 and 300."}
+        updated["conversation_silence_timeout_s"] = round(float(raw_to), 2)
+
+    if "hold_to_talk_only" in payload:
+        raw_hto = payload.get("hold_to_talk_only")
+        if not isinstance(raw_hto, bool):
+            return 400, {"ok": False, "error": "invalid_hold_to_talk_only", "reason": "hold_to_talk_only must be a boolean."}
+        updated["hold_to_talk_only"] = raw_hto
+
+    if "mic_consent_granted" in payload:
+        raw_mc = payload.get("mic_consent_granted")
+        if not isinstance(raw_mc, bool):
+            return 400, {"ok": False, "error": "invalid_mic_consent", "reason": "mic_consent_granted must be a boolean."}
+        updated["mic_consent_asked"] = True
+        updated["mic_consent_granted"] = raw_mc
+        if raw_mc and "conversation_mode_enabled" not in payload:
+            updated["conversation_mode_enabled"] = True
+
+    if "allow_auto_app_installs" in payload:
+        raw_ai = payload.get("allow_auto_app_installs")
+        if not isinstance(raw_ai, bool):
+            return 400, {"ok": False, "error": "invalid_allow_auto_app_installs", "reason": "allow_auto_app_installs must be a boolean."}
+        from sios.security.priv_helper import set_app_install_permission
+
+        set_app_install_permission(raw_ai, base_dir=base_dir)
+        cfg["allow_auto_app_installs"] = raw_ai
 
     if "global_hold_to_talk_enabled" in payload:
         raw_htt = payload.get("global_hold_to_talk_enabled")
