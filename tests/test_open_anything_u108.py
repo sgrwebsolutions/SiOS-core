@@ -211,5 +211,29 @@ class OpenAnythingU108Tests(unittest.TestCase):
                 self.assertIn(name, hidden)
         self.assertIn("--ro-bind", args)
 
+    def test_wine_sandbox_uses_private_runtime_directory(self) -> None:
+        folder = self.home / "Downloads"
+        managed = self.base / "wine"
+        managed.mkdir()
+        rt = f"/run/user/{os.getuid()}"
+        original_dir, original_exists = Path.is_dir, Path.exists
+
+        def is_dir(path: Path) -> bool:
+            return True if str(path) == rt else original_dir(path)
+
+        def exists(path: Path) -> bool:
+            if str(path) == rt + "/wayland-0":
+                return True
+            return original_exists(path)
+
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": rt, "WAYLAND_DISPLAY": "wayland-0"}), mock.patch.object(Path, "is_dir", is_dir), mock.patch.object(Path, "exists", exists):
+            args = Opener._bwrap(folder, managed)
+        triples = [args[i:i + 3] for i in range(len(args) - 2)]
+        self.assertNotIn(["--bind", rt, rt], triples)
+        self.assertNotIn(["--ro-bind", rt, rt], triples)
+        runtime_at = next(i for i in range(len(args) - 1) if args[i:i + 2] == ["--tmpfs", rt])
+        socket_at = next(i for i in range(len(args) - 2) if args[i:i + 3] == ["--ro-bind", rt + "/wayland-0", rt + "/wayland-0"])
+        self.assertLess(runtime_at, socket_at)
+
 if __name__ == "__main__":
     unittest.main()

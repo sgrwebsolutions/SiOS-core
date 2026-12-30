@@ -774,6 +774,13 @@ class Opener:
             p = Path(hidden)
             if p.is_dir() and not p.is_symlink():
                 args += ["--tmpfs", hidden]
+        # Wine creates its runtime directory under XDG_RUNTIME_DIR. Give the
+        # sandbox a private writable copy instead of exposing the user's session.
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        rt = Path(runtime)
+        private_runtime = rt == Path(f"/run/user/{os.getuid()}") and rt.is_dir() and not rt.is_symlink()
+        if private_runtime:
+            args += ["--perms", "0700", "--tmpfs", str(rt)]
         args += ["--bind", str(managed), str(managed)]
         if folder != managed and str(folder) not in {"/", "/home", "/tmp", "/workspace"}:
             args += ["--bind", str(folder), str(folder)]
@@ -785,6 +792,10 @@ class Opener:
             wl_sock = Path(rt_dir) / wayland
             if wl_sock.exists():
                 args += ["--ro-bind", str(wl_sock), str(wl_sock)]
+        if private_runtime:
+            pulse = rt / "pulse" / "native"
+            if pulse.exists():
+                args += ["--ro-bind", str(pulse), str(pulse)]
         args += [
             "--unshare-user", "--unshare-pid", "--unshare-uts", "--die-with-parent",
             "--setenv", "HOME", str(managed), "--chdir", str(folder),
