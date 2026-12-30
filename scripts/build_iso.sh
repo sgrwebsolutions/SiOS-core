@@ -510,7 +510,7 @@ PARAMETER temperature 0.2
 EOF
 OLLAMA_HOST="127.0.0.1:$TMP_OLLAMA_PORT" /usr/local/bin/ollama create qwen2.5:0.5b -f "$WORK_DIR/Modelfile.0.5b"
 # Desktop user may start ollama on demand on weak PCs (no sudo). Root service can still read it.
-chown -R sios:sios "$ROOTFS/var/lib/ollama"
+chroot "$ROOTFS" chown -R sios:sios /var/lib/ollama
 kill "$OLLAMA_PID" 2>/dev/null || true
 wait "$OLLAMA_PID" 2>/dev/null || true
 
