@@ -40,6 +40,31 @@ def set_command_runner(runner: CommandRunner | None) -> None:
     _INJECTED_RUNNER = runner
 
 
+_TOOL_PATH_CACHE: dict[tuple[str, str], str | None] = {}
+_WAYLAND_ONLY_TOOLS = frozenset({"grim", "slurp", "wlsunset", "gammastep", "swaylock", "wlr-randr"})
+_X11_ONLY_TOOLS = frozenset({"scrot", "import", "redshift", "gnome-screenshot"})
+
+
+def clear_tool_cache() -> None:
+    """Clear cached PATH lookups for system tools (for tests or after installs)."""
+    _TOOL_PATH_CACHE.clear()
+
+
+def find_tool(name: str) -> str | None:
+    """Cached shutil.which() lookup keyed by (tool, PATH) to avoid repeated stat storms."""
+    if not name:
+        return None
+    key = (name, os.environ.get("PATH", ""))
+    if key not in _TOOL_PATH_CACHE:
+        _TOOL_PATH_CACHE[key] = shutil.which(name)
+    return _TOOL_PATH_CACHE[key]
+
+
+def has_injected_runner() -> bool:
+    """Return True when a test/probe command runner is injected."""
+    return _INJECTED_RUNNER is not None
+
+
 def get_command_runner(runner: CommandRunner | None = None) -> CommandRunner:
     if runner is not None:
         return runner
@@ -48,17 +73,25 @@ def get_command_runner(runner: CommandRunner | None = None) -> CommandRunner:
     return default_run_cmd
 
 
-def default_run_cmd(cmd: list[str], timeout: float = 4.0) -> tuple[int, str]:
-    """Run an argv-list command with zero shell=True and zero sudo."""
-    if not cmd or not shutil.which(cmd[0]):
+def default_run_cmd(cmd: list[str], timeout: float = 1.5) -> tuple[int, str]:
+    """Run an argv-list command with zero shell=True, zero sudo, cached tool lookup, and fast display preflight."""
+    if not cmd or not find_tool(cmd[0]):
         return 127, f"{cmd[0] if cmd else 'command'}: not found"
+    tool = cmd[0]
+    if tool in _WAYLAND_ONLY_TOOLS and not os.environ.get("WAYLAND_DISPLAY"):
+        return 1, f"{tool}: no active Wayland display"
+    if tool in _X11_ONLY_TOOLS and not os.environ.get("DISPLAY"):
+        return 1, f"{tool}: no active X11 display"
+    effective_timeout = timeout
+    if tool == "slurp":
+        effective_timeout = max(timeout, 10.0)
     try:
         proc = subprocess.run(
             cmd,
             check=False,
             capture_output=True,
             text=True,
-            timeout=timeout,
+            timeout=effective_timeout,
         )
         out = (proc.stdout or "").strip()
         err = (proc.stderr or "").strip()
@@ -450,21 +483,20 @@ def take_screenshot(
         candidates: list[tuple[str, list[str]]] = [
             ("gnome-screenshot", ["gnome-screenshot", "-a", "-f", str(dest)]),
             ("scrot", ["scrot", "-s", str(dest)]),
-            ("import", ["import", str(dest)]),
         ]
     elif cap_mode == "window":
+        # Honesty (Upgrade 106): only genuine single-window capture tools belong here;
+        # never silently fall back to full-screen grim/import and report a window capture.
         candidates = [
             ("gnome-screenshot", ["gnome-screenshot", "-w", "-f", str(dest)]),
             ("scrot", ["scrot", "-u", str(dest)]),
-            ("grim", ["grim", str(dest)]),
-            ("import", ["import", "-window", "root", str(dest)]),
         ]
     else:
         candidates = [
             ("grim", ["grim", str(dest)]),
             ("gnome-screenshot", ["gnome-screenshot", "-f", str(dest)]),
             ("scrot", ["scrot", str(dest)]),
-            ("import", ["import", "-window", "root", str(dest)]),
+            ("import", ["import", "-window", "root", "-define", "png:compression-level=1", str(dest)]),
         ]
 
     for tool_name, cmd in candidates:
@@ -474,6 +506,7 @@ def take_screenshot(
             return {
                 "ok": True,
                 "mutated": True,
+                "applied": True,
                 "tool": tool_name,
                 "mode": cap_mode,
                 "path": str(dest),
@@ -483,13 +516,33 @@ def take_screenshot(
             any_found = True
             last_err = out or f"{tool_name} exited with status {rc}"
 
+    if cap_mode == "window":
+        if not any_found:
+            msg = "I couldn't capture a single window because no single-window screenshot tool (gnome-screenshot or scrot) is installed on this PC. Next step: ask for an area screenshot to select that window, or ask for a full-screen screenshot."
+        else:
+            msg = f"I couldn't capture a single window ({last_err or 'no active window responded'}). Next step: ask for an area screenshot to select that window, or ask for a full-screen screenshot."
+        return {
+            "ok": False,
+            "mutated": False,
+            "applied": False,
+            "mode": "window",
+            "path": "",
+            "error": last_err or "window_screenshot_unsupported",
+            "message": msg,
+        }
+
     if not any_found:
-        msg = "I couldn't take a screenshot because no screenshot tool (grim, slurp, gnome-screenshot, scrot, or import) is installed on this PC. Next step: install grim and slurp on Wayland or scrot on X11."
+        if cap_mode == "area":
+            msg = "I couldn't take an area screenshot because no region-selection tool (slurp + grim, gnome-screenshot, or scrot) is installed on this PC. Next step: install slurp and grim on Wayland or scrot on X11."
+        else:
+            msg = "I couldn't take a screenshot because no screenshot tool (grim, slurp, gnome-screenshot, scrot, or import) is installed on this PC. Next step: install grim and slurp on Wayland or scrot on X11."
     else:
         msg = f"I couldn't take a screenshot ({last_err or 'no display was reachable'}). Next step: make sure your desktop display session is active."
     return {
         "ok": False,
         "mutated": False,
+        "applied": False,
+        "mode": cap_mode,
         "path": "",
         "error": last_err or "screenshot_unavailable",
         "message": msg,

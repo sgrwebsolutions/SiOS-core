@@ -85,7 +85,8 @@ class EverydayTasksU105Tests(unittest.TestCase):
         self.assertIn(["redshift", "-x"], seen)
 
         no_tool = set_night_light(True, base_dir=self.base, runner=lambda c: (127, "not found"))
-        self.assertTrue(no_tool["ok"])
+        self.assertFalse(no_tool["ok"])
+        self.assertTrue(no_tool.get("preference_saved"))
         self.assertIn("Next step:", no_tool["message"])
 
     def test_03_bluetooth_adapter_missing_and_pair_connect(self) -> None:

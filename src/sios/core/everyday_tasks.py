@@ -21,8 +21,10 @@ sios.security.priv_helper.
 from __future__ import annotations
 
 import mimetypes
+import os
 import re
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +32,9 @@ from sios.core.everyday_controls import (
     CommandRunner,
     _read_quick_settings,
     _write_quick_settings,
+    find_tool,
     get_command_runner,
+    has_injected_runner,
 )
 from sios.security.guard import is_secret_path
 
@@ -215,6 +219,40 @@ def switch_audio_output(
     }
 
 
+def _launch_wlsunset_detached(low_k: int, high_k: int) -> tuple[int, str]:
+    """Start wlsunset detached on Wayland and verify it stays alive past startup."""
+    if not find_tool("wlsunset"):
+        return 127, "wlsunset: not found"
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return 1, "wlsunset: no active Wayland display"
+    if find_tool("pkill"):
+        try:
+            subprocess.run(["pkill", "-x", "wlsunset"], check=False, capture_output=True, timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        proc = subprocess.Popen(
+            ["wlsunset", "-t", str(low_k), "-T", str(high_k)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        return 1, str(exc)
+    time.sleep(0.15)
+    if proc.poll() is None:
+        return 0, f"pid={proc.pid}"
+    err = ""
+    try:
+        if proc.stderr is not None:
+            err = (proc.stderr.read() or "").strip()
+    except OSError:
+        err = ""
+    return int(proc.returncode or 1), err or f"wlsunset exited with status {proc.returncode}"
+
+
 def set_night_light(
     enabled: bool,
     *,
@@ -222,67 +260,112 @@ def set_night_light(
     base_dir: Path | str | None = None,
     runner: CommandRunner | None = None,
 ) -> dict[str, Any]:
-    """Enable or disable Night Light via wlsunset / gammastep / redshift and persist state."""
+    """Enable or disable Night Light via wlsunset / gammastep / redshift; never claim success on preference-only."""
     run = get_command_runner(runner)
+    use_real_system = runner is None and not has_injected_runner()
     clamped_k = max(2500, min(6500, int(temp_k)))
+    low_k = min(clamped_k, 6499)
+    high_k = low_k + 1
     _write_quick_settings(
         {"night_light_enabled": bool(enabled), "night_light_temp_k": clamped_k},
         base_dir,
     )
     if enabled:
-        for tool_name, cmd in (
-            ("redshift", ["redshift", "-P", "-O", str(clamped_k)]),
-            ("gammastep", ["gammastep", "-P", "-O", str(clamped_k)]),
-            ("wlsunset", ["wlsunset", "-t", str(clamped_k), "-T", str(clamped_k + 1)]),
-        ):
-            rc, out = run(cmd)
+        tools_order: tuple[tuple[str, list[str]], ...]
+        if use_real_system and os.environ.get("WAYLAND_DISPLAY"):
+            tools_order = (
+                ("wlsunset", ["wlsunset", "-t", str(low_k), "-T", str(high_k)]),
+                ("gammastep", ["gammastep", "-P", "-O", str(clamped_k)]),
+                ("redshift", ["redshift", "-P", "-O", str(clamped_k)]),
+            )
+        else:
+            tools_order = (
+                ("redshift", ["redshift", "-P", "-O", str(clamped_k)]),
+                ("gammastep", ["gammastep", "-P", "-O", str(clamped_k)]),
+                ("wlsunset", ["wlsunset", "-t", str(low_k), "-T", str(high_k)]),
+            )
+        last_tool = ""
+        last_err = ""
+        for tool_name, cmd in tools_order:
+            if tool_name == "wlsunset" and use_real_system:
+                rc, out = _launch_wlsunset_detached(low_k, high_k)
+            else:
+                rc, out = run(cmd)
             if rc == 0:
                 return {
                     "ok": True,
                     "mutated": True,
+                    "applied": True,
                     "tool": tool_name,
                     "night_light_enabled": True,
                     "temp_k": clamped_k,
                     "message": f"Night Light is now on ({clamped_k}K).",
                 }
             if not _is_not_found(rc, out):
-                return {
-                    "ok": True,
-                    "mutated": True,
-                    "tool": tool_name,
-                    "night_light_enabled": True,
-                    "warning": out,
-                    "message": f"Saved Night Light on ({clamped_k}K), though {tool_name} couldn't apply it on this display ({out}). Next step: check display color support in Settings.",
-                }
+                last_tool = tool_name
+                last_err = out or "display unsupported"
+        if last_tool:
+            return {
+                "ok": False,
+                "mutated": False,
+                "applied": False,
+                "preference_saved": True,
+                "tool": last_tool,
+                "night_light_enabled": True,
+                "temp_k": clamped_k,
+                "error": last_err,
+                "message": f"I saved your Night Light preference ({clamped_k}K), but {last_tool} couldn't apply it on this display ({last_err}). Next step: check display color-temperature support in Settings.",
+            }
         return {
-            "ok": True,
-            "mutated": True,
+            "ok": False,
+            "mutated": False,
+            "applied": False,
+            "preference_saved": True,
             "tool": "preference",
             "night_light_enabled": True,
             "temp_k": clamped_k,
-            "message": f"Saved Night Light on ({clamped_k}K), but no color-temperature tool (wlsunset, gammastep, or redshift) is installed yet. Next step: install wlsunset on Wayland or redshift on X11.",
+            "error": "night_light_tool_missing",
+            "message": f"I saved your Night Light preference ({clamped_k}K), but I couldn't change the screen color because no Night Light tool (wlsunset, gammastep, or redshift) is installed yet. Next step: install wlsunset on Wayland or redshift on X11.",
         }
 
+    any_tool_present = False
     for tool_name, cmd in (
         ("redshift", ["redshift", "-x"]),
         ("pkill", ["pkill", "-x", "wlsunset"]),
         ("pkill", ["pkill", "-x", "gammastep"]),
     ):
-        rc, _ = run(cmd)
+        rc, out = run(cmd)
         if rc == 0:
             return {
                 "ok": True,
                 "mutated": True,
+                "applied": True,
                 "tool": tool_name,
                 "night_light_enabled": False,
                 "message": "Night Light is now off.",
             }
+        if tool_name == "redshift" and not _is_not_found(rc, out):
+            any_tool_present = True
+    if use_real_system and any(find_tool(t) for t in ("wlsunset", "gammastep", "redshift")):
+        any_tool_present = True
+    if any_tool_present:
+        return {
+            "ok": True,
+            "mutated": False,
+            "applied": True,
+            "tool": "wlsunset",
+            "night_light_enabled": False,
+            "message": "Night Light is off.",
+        }
     return {
-        "ok": True,
-        "mutated": True,
+        "ok": False,
+        "mutated": False,
+        "applied": False,
+        "preference_saved": True,
         "tool": "preference",
         "night_light_enabled": False,
-        "message": "Night Light is now off.",
+        "error": "night_light_tool_missing",
+        "message": "I saved your Night Light off preference, but no Night Light tool (wlsunset, gammastep, or redshift) is installed on this PC. Next step: install wlsunset on Wayland or redshift on X11.",
     }
 
 
@@ -601,7 +684,7 @@ def set_power_profile(
     base_dir: Path | str | None = None,
     runner: CommandRunner | None = None,
 ) -> dict[str, Any]:
-    """Set power profile (power-saver, balanced, performance) via powerprofilesctl."""
+    """Set power profile (power-saver, balanced, performance) via powerprofilesctl; never claim success on preference-only."""
     run = get_command_runner(runner)
     mode = (profile or "power-saver").strip().lower()
     if mode not in ("power-saver", "balanced", "performance"):
@@ -612,25 +695,31 @@ def set_power_profile(
         return {
             "ok": True,
             "mutated": True,
+            "applied": True,
             "tool": "powerprofilesctl",
             "power_profile": mode,
             "message": f"Power mode is now set to {mode}.",
         }
     if _is_not_found(rc, out):
         return {
-            "ok": True,
-            "mutated": True,
+            "ok": False,
+            "mutated": False,
+            "applied": False,
+            "preference_saved": True,
             "tool": "preference",
             "power_profile": mode,
-            "message": f"Saved power mode '{mode}', though powerprofilesctl isn't installed on this PC. Next step: install power-profiles-daemon for hardware power profile switching.",
+            "error": "powerprofilesctl_missing",
+            "message": f"I saved your '{mode}' power preference, but I couldn't switch the hardware power profile because powerprofilesctl isn't installed on this PC. Next step: install power-profiles-daemon for hardware power profile switching.",
         }
     return {
-        "ok": True,
-        "mutated": True,
+        "ok": False,
+        "mutated": False,
+        "applied": False,
+        "preference_saved": True,
         "tool": "powerprofilesctl",
         "power_profile": mode,
-        "warning": out,
-        "message": f"Saved power mode '{mode}', though powerprofilesctl reported: {out or 'unavailable'}.",
+        "error": out or "power_profile_unavailable",
+        "message": f"I saved your '{mode}' power preference, but powerprofilesctl couldn't apply it ({out or 'daemon unavailable'}). Next step: check that power-profiles-daemon is running or try 'balanced' mode.",
     }
 
 

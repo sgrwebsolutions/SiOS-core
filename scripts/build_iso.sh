@@ -124,7 +124,7 @@ chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   network-manager wpasupplicant firmware-linux-free firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211   polkitd pkexec nftables rsync sudo zstd squashfs-tools util-linux udev kmod procps \
-  labwc gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse brightnessctl grim swaylock libdrm2 systemd-zram-generator earlyoom
+  labwc gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse brightnessctl grim slurp wlsunset swaylock libdrm2 systemd-zram-generator earlyoom bluez cups-client power-profiles-daemon xdg-utils
 
 # Enable NetworkManager so ethernet and Wi-Fi work on live ISO and installed system
 systemctl enable NetworkManager.service || ln -sf /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
@@ -135,6 +135,28 @@ systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
 systemctl mask ModemManager.service 2>/dev/null || true
 systemctl disable apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer fstrim.timer 2>/dev/null || true
 systemctl disable smartmontools.service systemd-pstore.service remote-fs.target grub-common.service 2>/dev/null || true
+
+# Everyday-task daemons on-demand (Upgrade 106 / ADR 0182): keep D-Bus activation, skip eager boot start
+rm -f /etc/systemd/system/bluetooth.target.wants/bluetooth.service \
+      /etc/systemd/system/multi-user.target.wants/bluetooth.service \
+      /etc/systemd/system/graphical.target.wants/power-profiles-daemon.service \
+      /etc/systemd/system/multi-user.target.wants/power-profiles-daemon.service 2>/dev/null || true
+if [ -f /usr/lib/systemd/system/bluetooth.service ]; then
+  ln -sf /usr/lib/systemd/system/bluetooth.service /etc/systemd/system/dbus-org.bluez.service
+fi
+
+# Boot critical-chain diet (Upgrade 106 / ADR 0182): let local user session start without blocking on network.target;
+# NetworkManager still starts in parallel for Wi-Fi/Ethernet.
+mkdir -p /etc/systemd/system/systemd-user-sessions.service.d /etc/NetworkManager/conf.d
+cat > /etc/systemd/system/systemd-user-sessions.service.d/10-sios-no-network-wait.conf <<'USESS_EOF'
+[Unit]
+After=
+After=local-fs.target systemd-tmpfiles-setup.service
+USESS_EOF
+cat > /etc/NetworkManager/conf.d/10-sios-fastboot.conf <<'NM_EOF'
+[connectivity]
+enabled=false
+NM_EOF
 
 # Weak-PC Performance Diet (ADR 0055 / ADR 0178): zram swap (zstd, 50% RAM up to 4 GiB), sysctl, and earlyoom protecting SiOS UI
 mkdir -p /etc/systemd /etc/sysctl.d /etc/default
