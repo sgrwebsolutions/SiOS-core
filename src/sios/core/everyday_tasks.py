@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import mimetypes
 import re
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -852,7 +853,12 @@ def execute_app_lifecycle(
 
     if has_priv_helper() and act in ("install", "uninstall"):
         op = "apt-install" if act == "install" else "apt-remove"
-        rc_ph, out_ph = run_priv_helper(op, pkg, timeout=180.0)
+        try:
+            helper_res = run_priv_helper(op, pkg, timeout=180)
+            rc_ph = helper_res.returncode
+            out_ph = ((helper_res.stdout or "").strip() or (helper_res.stderr or "").strip())
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            rc_ph, out_ph = 1, str(exc)
         if rc_ph == 0:
             past = "Installed" if act == "install" else "Uninstalled"
             return {

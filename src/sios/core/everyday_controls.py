@@ -315,7 +315,11 @@ def adjust_brightness(
             from sios.security.priv_helper import has_priv_helper, run_priv_helper
 
             if has_priv_helper():
-                rc_ph, out_ph = run_priv_helper("backlight-set", str(target_pct), timeout=5.0)
+                try:
+                    helper_res = run_priv_helper("backlight-set", str(target_pct), timeout=5)
+                    rc_ph = helper_res.returncode
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    rc_ph = 1
                 if rc_ph == 0:
                     _write_quick_settings({"brightness_pct": target_pct}, base_dir)
                     return {

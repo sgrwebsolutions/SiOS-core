@@ -53,6 +53,10 @@ Upgrade 104 streamlined first-run onboarding to a single Welcome screen, but eve
   3. **Bluetooth status without adapter:** `Check Bluetooth status` -> honest missing-tool message (`bluetoothctl_missing`) with `Next step: install the bluez package.`.
   4. **App install confirmation prompt:** `Install GIMP` -> non-mutating confirmation proposal (`mutated=False`, `proposal_action=app_goal_install`).
 
+## Follow-up Fix
+
+After resuming, a review found that both new fallback calls to `run_priv_helper` unpacked its `subprocess.CompletedProcess` result as a two-element tuple, which would raise on the backlight and apt fallback paths. Both calls now read `returncode`, `stdout`, and `stderr`, and handle helper errors. A unit test covers these paths. The recorded dev7 numbers above are from the single post-implementation run at `28271f8`; dev7 was not rerun after this fix.
+
 ## Honest Limits
 - The minimal live ISO does not pre-install `bluez`, `cups-client`, `slurp`, `wlsunset`, `power-profiles-daemon`, or `xdg-utils`; on hosts without them, those handlers degrade honestly with a `Next step:` hint (while `wpctl`/`pactl`, `brightnessctl`, `grim`, and `nmcli` are present on the ISO).
 - Night Light and power-saving mode persist preferences even when optional daemons (`wlsunset`/`redshift`, `power-profiles-daemon`) are not installed.

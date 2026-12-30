@@ -253,6 +253,40 @@ class EverydayTasksU105Tests(unittest.TestCase):
         # Guard: unrelated sentence must not match
         self.assertIsNone(parse_everyday_task("What is the volume of this cylinder?"))
 
+    def test_09_privileged_fallbacks_read_completed_process(self) -> None:
+        import subprocess
+        from unittest.mock import patch
+        from sios.core.everyday_controls import adjust_brightness
+
+        ok = subprocess.CompletedProcess(args=["helper"], returncode=0, stdout="done", stderr="")
+        bad = subprocess.CompletedProcess(args=["helper"], returncode=1, stdout="", stderr="denied")
+        missing = lambda c: (127, f"{c[0]}: not found")
+
+        with patch("sios.security.priv_helper.has_priv_helper", return_value=True):
+            with patch("sios.security.priv_helper.run_priv_helper", return_value=ok) as helper:
+                res = execute_app_lifecycle("install", "Inkscape", runner=missing)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["tool"], "priv_helper_apt")
+                self.assertEqual(helper.call_args.args[:2], ("apt-install", "inkscape"))
+            with patch("sios.security.priv_helper.run_priv_helper", return_value=bad):
+                res = execute_app_lifecycle("uninstall", "Inkscape", runner=missing)
+                self.assertFalse(res["ok"])
+                self.assertEqual(res["error"], "denied")
+            real_is_dir = Path.is_dir
+
+            def fake_is_dir(p: Path) -> bool:
+                return True if str(p) == "/sys/class/backlight" else real_is_dir(p)
+
+            with patch.object(Path, "is_dir", fake_is_dir):
+                with patch("sios.security.priv_helper.run_priv_helper", return_value=ok) as helper:
+                    res = adjust_brightness(action="set", pct=45, base_dir=self.base, runner=missing)
+                    self.assertTrue(res["ok"])
+                    self.assertEqual(res["tool"], "priv_helper_backlight")
+                    self.assertEqual(helper.call_args.args[:2], ("backlight-set", "45"))
+                with patch("sios.security.priv_helper.run_priv_helper", side_effect=subprocess.TimeoutExpired("helper", 5)):
+                    res = adjust_brightness(action="set", pct=50, base_dir=self.base, runner=missing)
+                    self.assertFalse(res["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()
