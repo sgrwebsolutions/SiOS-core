@@ -134,6 +134,52 @@ def default_ui_command() -> list[str]:
     return ["sios", "ui"]
 
 
+def prepare_live_session_env() -> dict[str, str]:
+    """Compute session environment and ensure labwc config, then exit (0 MiB idle Python RAM)."""
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    os.makedirs(env["XDG_RUNTIME_DIR"], mode=0o700, exist_ok=True)
+    env.setdefault("GTK_A11Y", "none")
+    env.setdefault("SIOS_UI_STATE_FILE", "/tmp/sios-ui-screen")
+    try:
+        ensure_labwc_config()
+    except OSError:
+        pass
+
+    safe_req, _safe_reason = is_safe_graphics_requested(env=env)
+    has_hw_gl = os.path.exists("/dev/dri/renderD128") and os.path.isdir("/usr/lib/x86_64-linux-gnu/dri")
+    if safe_req:
+        env = apply_safe_graphics_env(env)
+    elif not has_hw_gl:
+        env.setdefault("WLR_RENDERER", "pixman")
+        env.setdefault("WLR_NO_HARDWARE_CURSORS", "1")
+        env.setdefault("GSK_RENDERER", "cairo")
+    return env
+
+
+def print_session_env_exports() -> int:
+    """Print shell-safe export lines for scripts/sios-session and exit immediately."""
+    import shlex
+
+    env = prepare_live_session_env()
+    keys = (
+        "XDG_RUNTIME_DIR",
+        "GTK_A11Y",
+        "SIOS_UI_STATE_FILE",
+        "WLR_RENDERER",
+        "WLR_NO_HARDWARE_CURSORS",
+        "GSK_RENDERER",
+        "LIBGL_ALWAYS_SOFTWARE",
+        "SIOS_SAFE_GRAPHICS",
+        "SIOS_MINIMAL_SESSION",
+    )
+    for k in keys:
+        v = env.get(k)
+        if v is not None:
+            print(f"export {k}={shlex.quote(str(v))}")
+    return 0
+
+
 def run_live_session() -> int:
     """Entry point used by /usr/local/bin/sios-session on tty1."""
     env = dict(os.environ)

@@ -124,10 +124,27 @@ chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   network-manager wpasupplicant firmware-linux-free firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211   polkitd pkexec nftables rsync sudo zstd squashfs-tools util-linux udev kmod procps \
-  labwc gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse brightnessctl grim swaylock libdrm2
+  labwc gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse brightnessctl grim swaylock libdrm2 systemd-zram-generator earlyoom
 
 # Enable NetworkManager so ethernet and Wi-Fi work on live ISO and installed system
 systemctl enable NetworkManager.service || ln -sf /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
+
+# Weak-PC Performance Diet (ADR 0055 / ADR 0178): zram swap (zstd, 50% RAM up to 4 GiB), sysctl, and earlyoom protecting SiOS UI
+mkdir -p /etc/systemd /etc/sysctl.d /etc/default
+cat > /etc/systemd/zram-generator.conf <<'ZRAM_EOF'
+[zram0]
+zram-size = min(ram / 2, 4096)
+compression-algorithm = zstd
+ZRAM_EOF
+cat > /etc/sysctl.d/99-sios-diet.conf <<'SYSCTL_EOF'
+vm.swappiness = 100
+vm.vfs_cache_pressure = 120
+vm.page-cluster = 0
+SYSCTL_EOF
+cat > /etc/default/earlyoom <<'OOM_EOF'
+EARLYOOM_ARGS="-r 60 -m 5 -s 5 --avoid ^(sios-ui|labwc|sios-chat|sios-voice)$"
+OOM_EOF
+systemctl enable earlyoom.service || ln -sf /usr/lib/systemd/system/earlyoom.service /etc/systemd/system/multi-user.target.wants/earlyoom.service
 
 # Ensure btrfs is in initramfs for booting installed Btrfs @ subvolume
 grep -qxF btrfs /etc/initramfs-tools/modules || echo btrfs >> /etc/initramfs-tools/modules
@@ -320,6 +337,9 @@ c.close(); sys.stdout.write(d.decode())' "$sock"
   nmcli-status)
     exec /usr/bin/nmcli general status
     ;;
+  ollama-start)
+    exec /usr/bin/systemctl start --no-block ollama.service
+    ;;
   install-disk)
     if [ ! -f /etc/sios-live-iso ] && [ ! -d /run/live/medium ]; then
       echo "Denied: install-disk is only allowed when booted on the live ISO" >&2
@@ -362,7 +382,7 @@ cat > /etc/sudoers.d/sios-helper <<'SUDOERS_EOF'
 # Sensitive operations (disk install, password change, software install, firewall mutations) require user's account password
 sios ALL=(root) /usr/local/libexec/sios-priv-helper install-disk *, /usr/local/libexec/sios-priv-helper set-sios-password, /usr/local/libexec/sios-priv-helper apt-install *, /usr/local/libexec/sios-priv-helper kidnet-clear, /usr/local/libexec/sios-priv-helper kidnet-apply *
 # Narrow non-destructive / session / family operations
-sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
+sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper ollama-start, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
 SUDOERS_EOF
 chmod 440 /etc/sudoers.d/sios-helper
 
@@ -513,7 +533,22 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
-ln -sf /etc/systemd/system/ollama.service "$ROOTFS/etc/systemd/system/multi-user.target.wants/ollama.service"
+# Weak-tier memory diet (ADR 0178): auto-start Ollama at boot only when RAM >= 3 GiB.
+# On <=2 GiB weak PCs, ollama.service remains available on-demand (saves ~45 MiB idle PSS).
+cat > "$ROOTFS/etc/systemd/system/sios-ollama-autostart.service" <<'EOF'
+[Unit]
+Description=Auto-start Ollama Local AI on Mid/Strong Hardware (>=3 GiB RAM)
+After=local-fs.target
+ConditionMemory=>=3072M
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl start --no-block ollama.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+ln -sf /etc/systemd/system/sios-ollama-autostart.service "$ROOTFS/etc/systemd/system/multi-user.target.wants/sios-ollama-autostart.service"
 
 # Also set OLLAMA_MODELS globally in /etc/environment
 echo "OLLAMA_MODELS=/var/lib/ollama/models" >> "$ROOTFS/etc/environment"

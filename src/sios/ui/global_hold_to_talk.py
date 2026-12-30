@@ -359,7 +359,7 @@ class GlobalHoldToTalkMonitor:
                 return
             while not self._stop_event.is_set():
                 try:
-                    ready, _, _ = select.select(fds, [], [], 0.15)
+                    ready, _, _ = select.select(fds, [], [], 0.5)
                 except (OSError, ValueError):
                     break
                 for fd in ready:

@@ -1,5 +1,49 @@
 #!/usr/bin/env bash
 # Crash-safe SiOS graphical session launcher (labwc + Breath evolved UI, fallback to TTY chat).
+# Uses a one-shot Python --prepare-session helper (0 MiB idle Python RAM) + tiny bash supervisor.
 set -euo pipefail
 export PYTHONPATH="/opt/sios/src${PYTHONPATH:+:$PYTHONPATH}"
-exec python3 -m sios ui --session
+
+# Prepare XDG_RUNTIME_DIR, labwc/rc.xml, and safe-graphics/software-GL env, then exit Python.
+if _exports="$(python3 -m sios ui --prepare-session 2>/dev/null)"; then
+  eval "$_exports"
+else
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+  export GTK_A11Y="${GTK_A11Y:-none}"
+  export SIOS_UI_STATE_FILE="${SIOS_UI_STATE_FILE:-/tmp/sios-ui-screen}"
+fi
+
+_crashes=()
+while true; do
+  set +e
+  if command -v labwc >/dev/null 2>&1; then
+    labwc -s "sios ui"
+    _rc=$?
+  else
+    sios ui
+    _rc=$?
+  fi
+  set -e
+
+  if [ "$_rc" -eq 0 ]; then
+    python3 -c "from sios.core.boot_safety_sentinel import record_session_start_success; record_session_start_success()" 2>/dev/null || true
+    exit 0
+  fi
+
+  _now="$(date +%s)"
+  _kept=()
+  for _t in "${_crashes[@]:-}"; do
+    [ -n "$_t" ] && [ $((_now - _t)) -le 60 ] && _kept+=("$_t")
+  done
+  _kept+=("$_now")
+  _crashes=("${_kept[@]}")
+  _cnt="${#_crashes[@]}"
+  python3 -c "from sios.core.boot_safety_sentinel import record_session_start_failure; record_session_start_failure(reason='graphical_session_crash_' + '$_cnt')" 2>/dev/null || true
+
+  if [ "$_cnt" -ge 3 ]; then
+    printf '\n[SiOS] Graphical interface unavailable — switching to safe SiOS chat.\n\n'
+    exec sios chat
+  fi
+  sleep 0.5
+done

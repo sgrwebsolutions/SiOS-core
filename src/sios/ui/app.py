@@ -38,16 +38,11 @@ from sios.ui.state import (
     motion_for_comfort,
     transition_duration_ms,
 )
-from sios.voice import (
-    VoiceSettings,
-    VoiceSynthesizer,
+from sios.voice.config import (
     load_voice_settings,
     save_voice_settings,
-    ListeningState,
-    pick_best_input_device,
-    transcribe_pcm,
 )
-from sios.voice.stt import PushToTalkRecorder
+from sios.voice.wake import ListeningState
 
 def gtk_live_setup_actions(live_iso: bool | None = None) -> dict[str, Any]:
     """Return lightweight first-boot Wi-Fi & Install SiOS hook metadata for GTK UI."""
@@ -575,6 +570,11 @@ class _BreathAppMixin:
             on_struggle_signal=self._on_manual_struggle_signal,
         )
         self._last_state_token = ""
+        self._applied_settings_mtimes: tuple[float, float] | None = None
+        self._applied_voice_sig: tuple[Any, ...] | None = None
+        self._last_timers_mtime: float = -1.0
+        self._timers_has_pending: bool = True
+        self._summon_reader: Any = None
 
     def _do_activate(self) -> None:
         provider = self._Gtk.CssProvider()
@@ -674,9 +674,10 @@ class _BreathAppMixin:
         self._applied_settings_sig: tuple[Any, ...] | None = None
         self._qs_status_msg: str = ""
         self._on_demand_web_shell: Any = None
+        _weak_tier = bool(getattr(self, "_ram_gb", 8.0) <= 2.5)
         self._apply_display_scale(force=True)
-        self._GLib.timeout_add(1000, self._apply_display_scale)
-        self._GLib.timeout_add(1000, self._poll_timers_and_reminders)
+        self._GLib.timeout_add(5000 if _weak_tier else 3000, self._apply_display_scale)
+        self._GLib.timeout_add(5000 if _weak_tier else 2000, self._poll_timers_and_reminders)
 
         # Local struggle signal: repeated clicks that do nothing (insensitive or non-interactive spot)
         self._failed_clicks: list[tuple[float, float, float]] = []
@@ -696,7 +697,7 @@ class _BreathAppMixin:
         win.add_controller(key_ctrl)
 
         # Lightweight poll for labwc 'sios ui --summon' signal
-        self._GLib.timeout_add(150, self._poll_summon_signal)
+        self._GLib.timeout_add(250 if _weak_tier else 150, self._poll_summon_signal)
 
         # Apply initial demo screen if requested, or auto-resume a post-reboot goal
         if self._demo_screen:
@@ -723,7 +724,10 @@ class _BreathAppMixin:
                 self._sync_ui()
 
         # Animation timer scaled by comfort budget (0 fps = no timer in minimal mode!)
+        # On software Cairo ('frames' without hardware GL), cap to 2 FPS to prevent idle CPU burn.
         fps = fps_for_motion(self._ctrl.motion)
+        if fps > 0 and self.glass_renderer == "frames":
+            fps = min(fps, 2)
         if fps > 0:
             self._GLib.timeout_add(int(1000 / fps), self._tick_animation)
 
@@ -732,7 +736,7 @@ class _BreathAppMixin:
 
         # Optional state-file watcher for automated QEMU screenshot verification
         if self._state_watch_path is not None:
-            self._GLib.timeout_add(250, self._poll_state_file)
+            self._GLib.timeout_add(500, self._poll_state_file)
 
         demo_watch = self._state_watch_path is not None and Path(self._state_watch_path).is_file()
         force_setup = os.environ.get("SIOS_FIRST_BOOT", "") == "1"
@@ -779,6 +783,11 @@ class _BreathAppMixin:
         win.present()
         try:
             Path("/tmp/sios-ui-ready").write_text("ready\n", encoding="utf-8")
+            try:
+                _up = Path("/proc/uptime").read_text(encoding="utf-8").split()[0]
+            except OSError:
+                _up = "0"
+            Path("/tmp/sios-session-ready").write_text(f"ready uptime={_up}\n", encoding="utf-8")
         except OSError:
             pass
 
@@ -879,6 +888,8 @@ class _BreathAppMixin:
         center.append(bar)
 
         # Visible local-only voice listening indicator
+        from sios.voice.capture import pick_best_input_device
+
         mic_st = pick_best_input_device(self._voice_cfg.preferred_mic)
         init_vstate = (
             ListeningState.OFF
@@ -1751,6 +1762,21 @@ class _BreathAppMixin:
 
     def _apply_display_scale(self, force: bool = False) -> bool:
         """Apply unified human settings (text size/scale, dark mode, warm screen, high contrast, quiet mode, voice)."""
+        if not force:
+            try:
+                from sios.paths import sios_home
+
+                _sh = sios_home()
+                _p1 = _sh / "config.json"
+                _p2 = _sh / "human_settings.json"
+                _m1 = _p1.stat().st_mtime if _p1.is_file() else 0.0
+                _m2 = _p2.stat().st_mtime if _p2.is_file() else 0.0
+                _mtimes = (_m1, _m2)
+                if getattr(self, "_applied_settings_mtimes", None) == _mtimes:
+                    return True
+                self._applied_settings_mtimes = _mtimes
+            except OSError:
+                pass
         try:
             from sios.config import load_config as _lc
             from sios.core.human_settings import (
@@ -1795,8 +1821,12 @@ class _BreathAppMixin:
                 or (getattr(self, "_active_synth", None) is not None and self._active_synth.is_speaking)
             ):
                 self._barge_in_stop_speaking()
-            elif getattr(self, "_voice_visual_state", "idle") == "idle":
-                self._set_voice_visual_state("idle")
+            else:
+                _vsig = (voice_muted, speed_mult, voice_gender)
+                if getattr(self, "_applied_voice_sig", None) != _vsig:
+                    self._applied_voice_sig = _vsig
+                    if getattr(self, "_voice_visual_state", "idle") == "idle":
+                        self._set_voice_visual_state("idle")
 
         sig = (round(scale, 3), dark_mode, warm_screen, high_contrast)
         if not force and getattr(self, "_applied_settings_sig", None) == sig:
@@ -1827,9 +1857,27 @@ class _BreathAppMixin:
     def _poll_timers_and_reminders(self) -> bool:
         """Check for due persisted timers/reminders and show visible (and spoken) alerts."""
         try:
+            from sios.paths import sios_home
+
+            _tpath = sios_home() / "timers_reminders.json"
+            if not _tpath.is_file():
+                self._last_timers_mtime = 0.0
+                self._timers_has_pending = False
+                return True
+            _tm = _tpath.stat().st_mtime
+            if not getattr(self, "_timers_has_pending", True) and _tm == getattr(self, "_last_timers_mtime", -1.0):
+                return True
+            self._last_timers_mtime = _tm
             from sios.core.timers_reminders import check_due_items
 
             due = check_due_items()
+            if not due:
+                # Check if file is small/empty; keep polling only while active items exist
+                try:
+                    if _tpath.stat().st_size < 40:
+                        self._timers_has_pending = False
+                except OSError:
+                    pass
         except Exception:
             return True
         if not due:
@@ -2277,6 +2325,8 @@ class _BreathAppMixin:
         if not pcm:
             return ""
         try:
+            from sios.voice.stt import transcribe_pcm
+
             res = transcribe_pcm(pcm, settings=self._voice_cfg, comfort_mode=self._comfort_mode)
             return res.text if res.ok else ""
         except Exception:
@@ -2300,7 +2350,8 @@ class _BreathAppMixin:
         except Exception:
             guard.attach(None)
         try:
-            self._GLib.timeout_add_seconds(2, self._poll_swaylock_guard)
+            _sway_s = 5 if getattr(self, "_ram_gb", 8.0) <= 2.5 else 3
+            self._GLib.timeout_add_seconds(_sway_s, self._poll_swaylock_guard)
         except Exception:
             pass
 
@@ -2529,9 +2580,13 @@ class _BreathAppMixin:
             pass
 
     def _poll_summon_signal(self) -> bool:
-        from sios.ui.command_overlay import read_summon_signal_mode
+        reader = getattr(self, "_summon_reader", None)
+        if reader is None:
+            from sios.ui.command_overlay import read_summon_signal_mode
 
-        mtime, mode = read_summon_signal_mode()
+            reader = read_summon_signal_mode
+            self._summon_reader = reader
+        mtime, mode = reader()
         if mtime > self._last_summon_mtime:
             self._last_summon_mtime = mtime
             if mode == "htt_press":
@@ -4879,9 +4934,11 @@ class _BreathAppMixin:
 
             text_to_speak = short_spoken_summary(spoken) or spoken
 
+        synth = self._get_synth()
+
         def _worker() -> None:
             try:
-                self._active_synth.speak(text_to_speak, blocking=True)
+                synth.speak(text_to_speak, blocking=True)
             except Exception:
                 pass
             finally:
@@ -4906,14 +4963,37 @@ class _BreathAppMixin:
         if pw is not None:
             pw.stop()
 
+    def _get_synth(self) -> Any:
+        synth = getattr(self, "_active_synth", None)
+        if synth is None:
+            from sios.voice.tts import VoiceSynthesizer
+
+            synth = VoiceSynthesizer(self._voice_cfg, comfort_mode=self._comfort_mode)
+            self._active_synth = synth
+        return synth
+
+    def _get_recorder(self) -> Any:
+        rec = getattr(self, "_recorder", None)
+        if rec is None:
+            from sios.voice.stt import PushToTalkRecorder
+
+            rec = PushToTalkRecorder(
+                preferred_mic=self._voice_cfg.preferred_mic,
+                store_audio_opt_in=self._voice_cfg.store_audio_opt_in,
+            )
+            self._recorder = rec
+        return rec
+
     def _start_voice_recording(self) -> bool:
         if self._voice_cfg.barge_in_enabled and (
-            self._active_synth.is_speaking or getattr(self, "_voice_visual_state", "idle") == "speaking"
+            (getattr(self, "_active_synth", None) is not None and self._active_synth.is_speaking)
+            or getattr(self, "_voice_visual_state", "idle") == "speaking"
         ):
             self._barge_in_stop_speaking()
-        if self._recorder.recording:
+        rec = self._get_recorder()
+        if rec.recording:
             return True
-        if self._recorder.start():
+        if rec.start():
             self._ctrl.start_listening()
             self._set_voice_visual_state("listening")
             self._set_overlay_transcript("Listening…")
@@ -4921,9 +5001,11 @@ class _BreathAppMixin:
             from sios.ui.voice_overlay import StreamingTranscriptWorker
 
             self._stop_partial_transcript_worker()
+            from sios.voice.stt import transcribe_pcm as _transcribe_pcm
+
             self._partial_worker = StreamingTranscriptWorker(
-                snapshot_pcm_fn=self._recorder.snapshot_pcm,
-                stt_fn=lambda chunk: transcribe_pcm(chunk, settings=self._voice_cfg, comfort_mode=self._comfort_mode),
+                snapshot_pcm_fn=rec.snapshot_pcm,
+                stt_fn=lambda chunk: _transcribe_pcm(chunk, settings=self._voice_cfg, comfort_mode=self._comfort_mode),
                 on_partial=lambda partial: self._GLib.idle_add(self._set_overlay_transcript, f"Listening: {partial}"),
             )
             self._partial_worker.start()
@@ -4936,9 +5018,10 @@ class _BreathAppMixin:
 
     def _stop_voice_recording_and_send(self) -> None:
         self._stop_partial_transcript_worker()
-        if not self._recorder.recording:
+        rec = getattr(self, "_recorder", None)
+        if rec is None or not rec.recording:
             return
-        pcm = self._recorder.stop_pcm()
+        pcm = rec.stop_pcm()
         self._ctrl.stop_listening()
         self._set_voice_visual_state("thinking" if pcm else "idle")
         self._sync_ui()
@@ -4946,6 +5029,8 @@ class _BreathAppMixin:
             self._set_overlay_transcript("Transcribing locally…")
 
             def _stt() -> None:
+                from sios.voice.stt import transcribe_pcm
+
                 res = transcribe_pcm(pcm, settings=self._voice_cfg, comfort_mode=self._comfort_mode)
                 if res.ok and res.text:
                     self._GLib.idle_add(self._set_overlay_transcript, f"Heard: {res.text}")
@@ -4993,7 +5078,7 @@ class _BreathAppMixin:
             else:
                 self._stop_voice_recording_and_send()
             return
-        if self._recorder.recording:
+        if getattr(self, "_recorder", None) is not None and self._recorder.recording:
             self._stop_voice_recording_and_send()
         else:
             self._start_voice_recording()
@@ -5605,8 +5690,8 @@ def launch_breath_ui(
     detector = StruggleDetector(settings=helper_cfg)
     from sios.config import load_config as _load_sios_cfg
     help_flow = HelpFlowSession(detector, lang=str(_load_sios_cfg().get("language", "en") or "en"))
-    recorder = PushToTalkRecorder(preferred_mic=voice_cfg.preferred_mic, store_audio_opt_in=voice_cfg.store_audio_opt_in)
-    active_synth = VoiceSynthesizer(voice_cfg, comfort_mode=comfort_mode)
+    recorder = None
+    active_synth = None
     state_watch_path = Path(state_file) if state_file else (
         Path(os.environ["SIOS_UI_STATE_FILE"]) if os.environ.get("SIOS_UI_STATE_FILE") else None
     )
@@ -5631,6 +5716,7 @@ def launch_breath_ui(
                 demo_screen=demo_screen,
                 fullscreen=fullscreen,
                 comfort_mode=comfort_mode,
+                ram_gb=ram_gb,
             )
 
         def do_activate(self) -> None:

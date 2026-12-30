@@ -91,7 +91,9 @@ def _cached_pixbufs(form: str, files: list[Path]) -> list[Any]:
         still = still_sprite_path(form)
         use = [still] if still is not None else files[:1]
     else:
-        use = files
+        # Decimate software-Cairo frame loops to ~16 frames (~17 MiB vs ~100 MiB RGBA)
+        stride = max(1, len(files) // 16) if len(files) > 16 else 1
+        use = files[::stride]
     loaded = [GdkPixbuf.Pixbuf.new_from_file(str(f)) for f in use]
     _FRAME_CACHE[key] = loaded
     return loaded
