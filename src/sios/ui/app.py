@@ -4935,6 +4935,20 @@ class _BreathAppMixin:
                 show_confirm=pending_prop or bridge.has_pending(),
                 suggested_tab=suggested_tab,
             )
+            if res.get("intent") == "open_folder" and res_data.get("folder") == "Downloads":
+                from sios.security.guard import is_secret_path
+
+                folder_raw = str(res_data.get("path") or "")
+                folder = Path(folder_raw) if folder_raw else None
+                if (
+                    folder is not None
+                    and folder.name == "Downloads"
+                    and folder.is_dir()
+                    and not is_secret_path(str(folder))[0]
+                    and not is_secret_path(str(folder.resolve()))[0]
+                ):
+                    self._open_manual()
+                    self._open_folder("Downloads", folder_override=folder)
             self._sync_ui()
             if self._voice_cfg.enabled and reply:
                 spoken = prepare_speech_text(reply)

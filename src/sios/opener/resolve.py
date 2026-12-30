@@ -751,6 +751,11 @@ class Opener:
                 f"Created a Windows compatibility space for {slug}",
                 {"type": "opener_folder", "path": str(managed), "message": "Removed the Windows compatibility space."},
             )
+        if bwrap_prefix and not simulated():
+            # A desktop app must outlive the short-lived chat worker thread that
+            # opened it. Parent-death tracking ends Wine when that thread exits.
+            # Keep the same sandbox; only change the app's lifetime.
+            argv = [a for a in bwrap_prefix if a != "--die-with-parent"] + ["--"] + run_cmd
         ok, why = self._launch_and_verify(argv, "wine", env=env, cwd=folder, wait=max(VERIFY_WAIT, 6))
         return Outcome(ok, "" if ok else why, how="wine", packages=installed_pkgs, isolation=isolation, settings=settings)
 

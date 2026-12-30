@@ -166,5 +166,30 @@ class OpenAnythingU108Tests(unittest.TestCase):
         self.assertTrue((r_sec.data or {}).get("blocked"))
 
 
+    def test_privileged_install_finishes_package_triggers_before_returning(self) -> None:
+        script = (Path(__file__).resolve().parents[1] / "scripts" / "build_iso.sh").read_text(encoding="utf-8")
+        block = script.split("  apt-install)" + chr(10), 1)
+        self.assertEqual(len(block), 2)
+        section = block[1].split("  apt-remove)", 1)[0]
+        install_at = section.index('/usr/bin/apt-get install -y --no-install-recommends -- "$@"')
+        self.assertLess(install_at, section.index("/usr/bin/dpkg --configure --pending"))
+        self.assertIn("/usr/bin/dpkg --triggers-only --pending", section)
+        self.assertIn("/bin/sync", section)
+
+    def test_wine_launch_survives_short_lived_caller_and_keeps_sandbox(self) -> None:
+        exe = self.home / "Downloads" / "portable-calc.exe"
+        exe.write_bytes(_make_pe(payload=b"hello portable windows app"))
+        rs = RealSystem()
+        op = Opener(system=rs, assume_yes=True)
+        with mock.patch.dict(os.environ, {"SIOS_OPEN": ""}), mock.patch.object(rs, "wine_available", return_value=True), mock.patch.object(rs, "bwrap_available", return_value=True), mock.patch.object(rs, "which", side_effect=lambda c: "/usr/bin/wine" if c == "wine" else None), mock.patch.object(rs, "run", return_value=(0, "")), mock.patch.object(op, "_launch_and_verify", return_value=(True, "still running")) as launch:
+            op._wine(detect(str(exe)), None)
+        self.assertEqual(launch.call_count, 1)
+        argv = launch.call_args.args[0]
+        self.assertEqual(argv[0], "bwrap")
+        self.assertIn("--unshare-user", argv)
+        self.assertIn("--unshare-pid", argv)
+        self.assertNotIn("--die-with-parent", argv)
+        self.assertEqual(argv[-2:], ["/usr/bin/wine", str(exe.resolve())])
+
 if __name__ == "__main__":
     unittest.main()

@@ -135,7 +135,8 @@ class RealSystem:
     def install(self, pkg: str) -> tuple[bool, str]:
         from sios.security.priv_helper import has_priv_helper, run_priv_helper
 
-        if self.package_installed(pkg):
+        incomplete_wine = pkg == "wine" and not simulated() and not self.wine_available()
+        if self.package_installed(pkg) and not incomplete_wine:
             return True, "already installed"
         if os.environ.get("SIOS_ALLOW_INSTALL") == "0":
             return False, "installing software is turned off right now"

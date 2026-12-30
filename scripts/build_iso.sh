@@ -229,7 +229,22 @@ case "${1:-}" in
     for pkg in "$@"; do
       [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name: $pkg" >&2; exit 1; }
     done
-    exec /usr/bin/apt-get install -y --no-install-recommends -- "$@"
+    /usr/bin/apt-get install -y --no-install-recommends -- "$@"
+    # Finish deferred package triggers before returning: Wine creates its
+    # /usr/bin/wine alternative and copies required DLLs in these triggers.
+    /usr/bin/dpkg --configure --pending
+    /usr/bin/dpkg --triggers-only --pending
+    for pkg in "$@"; do
+      if [ "$pkg" = wine ] || [ "$pkg" = wine64 ]; then
+        if [ ! -x /usr/bin/wine ] || [ ! -f /usr/lib/x86_64-linux-gnu/wine/x86_64-windows/zlib1.dll ]; then
+          /usr/bin/dpkg-trigger wine
+          /usr/bin/dpkg-trigger /usr/x86_64-w64-mingw32/lib/zlib1.dll
+          /usr/bin/dpkg --configure --pending
+        fi
+      fi
+    done
+    /bin/sync
+    exit 0
     ;;
   apt-remove)
     pkg="${2:?missing package}"
