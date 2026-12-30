@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sios"
-version = "0.1.0"
+version = "0.2.2"
 description = "SiOS — a chat-first, self-improving operating system layer"
 readme = "README.md"
 requires-python = ">=3.10"

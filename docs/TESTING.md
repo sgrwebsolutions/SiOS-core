@@ -13,13 +13,13 @@ For a short overview, see [Is SiOS safe?](IS_IT_SAFE.md).
 
 ## 1. Download the USB maker
 
-From the [SiOS 0.2.1 beta release](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.1-beta), download the USB maker for your computer:
+From the [SiOS 0.2.2 beta release](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.2-beta), download the USB maker for your computer:
 
 - Windows: `sios-usb-maker-windows-amd64.exe`
 - macOS (Intel): `sios-usb-maker-macos-intel`
 - Linux: `sios-usb-maker-linux-amd64` (or `sios-usb-maker-linux-arm64`)
 
-The USB maker automatically downloads the latest SiOS beta image (about 1.2 GB) from the official GitHub release and checks it against that release's `SHA256SUMS`. If you already downloaded `sios-0.2.1-beta-amd64.iso`, you can choose that local file instead; the maker checks it the same way. Checking files needs an internet connection.
+The USB maker automatically downloads the latest SiOS beta image (about 1.2 GB) from the official GitHub release and checks it against that release's `SHA256SUMS`. If you already downloaded `sios-0.2.2-beta-amd64.iso`, you can choose that local file instead; the maker checks it the same way. Checking files needs an internet connection.
 
 Optional: check your downloads yourself using `SHA256SUMS` from the same release:
 
