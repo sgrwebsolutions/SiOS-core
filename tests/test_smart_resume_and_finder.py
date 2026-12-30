@@ -605,7 +605,15 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
                         _wait_js('document.readyState === "complete" && window.__siosControlCenter', "true")
                     )
                     self.assertTrue(ready)
-                    time.sleep(0.35)
+                    # Wait for a real condition instead of a fixed 350 ms sleep: every
+                    # request started by the initial page load has finished.
+                    settled = cdp.eval_js(
+                        _wait_js(
+                            'performance.getEntriesByType("resource").every((e) => e.responseEnd > 0)',
+                            "true",
+                        )
+                    )
+                    self.assertTrue(settled)
                     if i % 2 == 0:
                         # Same turn as opening the tab: the lazy GET burst is only
                         # scheduled (setTimeout 0) and has not started yet.

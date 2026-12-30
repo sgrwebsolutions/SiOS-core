@@ -80,10 +80,47 @@ safe_unmount_tree() {
   return 0
 }
 
+
+# Persistent package download cache (see scripts/iso_pkg_cache_proxy.py).
+# SIOS_ISO_CACHE_DIR overrides the location; SIOS_ISO_NO_CACHE=1 disables it.
+PKG_CACHE_DIR="${SIOS_ISO_CACHE_DIR:-/workspace/sios-cache}"
+PKG_PROXY_PID=""
+PKG_PROXY_PORT_FILE=""
+stop_pkg_cache_proxy() {
+  if [ -n "$PKG_PROXY_PID" ]; then
+    kill "$PKG_PROXY_PID" 2>/dev/null || true
+    wait "$PKG_PROXY_PID" 2>/dev/null || true
+    PKG_PROXY_PID=""
+  fi
+  if [ -n "$PKG_PROXY_PORT_FILE" ]; then
+    rm -f "$PKG_PROXY_PORT_FILE"
+  fi
+}
 cleanup_mounts() {
   safe_unmount_tree "$WORK_DIR" || true
+  stop_pkg_cache_proxy
 }
 trap cleanup_mounts EXIT INT TERM
+
+APT_PROXY_URL=""
+if [ "${SIOS_ISO_NO_CACHE:-0}" != "1" ] && mkdir -p "$PKG_CACHE_DIR/apt" 2>/dev/null; then
+  PKG_PROXY_PORT_FILE="$(mktemp /tmp/sios-iso-cache-port-XXXXXX)"
+  rm -f "$PKG_PROXY_PORT_FILE"
+  python3 "$REPO_ROOT/scripts/iso_pkg_cache_proxy.py" --cache-dir "$PKG_CACHE_DIR/apt" \
+    --port-file "$PKG_PROXY_PORT_FILE" > "$PKG_CACHE_DIR/proxy.log" 2>&1 &
+  PKG_PROXY_PID=$!
+  for _ in $(seq 1 50); do
+    [ -s "$PKG_PROXY_PORT_FILE" ] && break
+    sleep 0.1
+  done
+  if [ -s "$PKG_PROXY_PORT_FILE" ]; then
+    APT_PROXY_URL="http://127.0.0.1:$(cat "$PKG_PROXY_PORT_FILE")"
+    echo "==> Package cache: $PKG_CACHE_DIR/apt (proxy $APT_PROXY_URL)"
+  else
+    echo "==> Package cache proxy did not start; continuing without cache" >&2
+    stop_pkg_cache_proxy
+  fi
+fi
 
 mkdir -p "$OUT_DIR"
 if ! safe_unmount_tree "$WORK_DIR"; then
@@ -94,6 +131,10 @@ rm -rf "$WORK_DIR"
 mkdir -p "$ROOTFS" "$ISO_DIR/live" "$ISO_DIR/boot/grub" "$ISO_DIR/EFI/BOOT" "$ISO_DIR/EFI/debian"
 
 echo "==> [1/6] Bootstrapping minimal Debian 13 (trixie) rootfs..."
+if [ -n "$APT_PROXY_URL" ]; then
+  # Passed through the environment so no proxy setting is stored in the rootfs.
+  export http_proxy="$APT_PROXY_URL"
+fi
 if command -v debootstrap >/dev/null 2>&1; then
   debootstrap --variant=minbase --arch=amd64 trixie "$ROOTFS" http://deb.debian.org/debian
 elif command -v mmdebstrap >/dev/null 2>&1; then
@@ -120,6 +161,9 @@ mount --bind /dev/pts "$ROOTFS/dev/pts"
 mount -t proc proc "$ROOTFS/proc"
 mount -t sysfs sys "$ROOTFS/sys"
 
+if [ -n "$APT_PROXY_URL" ]; then
+  printf 'Acquire::http::Proxy "%s";\n' "$APT_PROXY_URL" > "$ROOTFS/etc/apt/apt.conf.d/01sios-build-cache"
+fi
 chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
@@ -481,6 +525,8 @@ EOF
 apt-get clean
 rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /tmp/*
 CHROOT_EOF
+# The build-only proxy setting must never ship in the ISO.
+rm -f "$ROOTFS/etc/apt/apt.conf.d/01sios-build-cache"
 
 # Ensure /boot/vmlinuz and /boot/initrd.img symlinks exist
 KVER="$(basename "$(ls "$ROOTFS"/boot/vmlinuz-* | sort -V | tail -n1)" | sed 's/^vmlinuz-//')"

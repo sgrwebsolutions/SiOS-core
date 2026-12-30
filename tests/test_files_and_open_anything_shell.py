@@ -42,6 +42,22 @@ def _http_json(
         conn.close()
 
 
+def _wait_until_js(condition: str, value: str, timeout_ms: int = 10000) -> str:
+    """Poll a DOM condition instead of sleeping a fixed time; return value either way.
+
+    On timeout the current value is returned, so the unchanged assertion that
+    follows reports the real page content instead of a timeout exception.
+    """
+    return f"""(async () => {{
+        const start = Date.now();
+        const ready = () => {{ try {{ return Boolean({condition}); }} catch (_e) {{ return false; }} }};
+        while (!ready() && Date.now() - start < {timeout_ms}) {{
+            await new Promise((r) => setTimeout(r, 25));
+        }}
+        return {value};
+    }})()"""
+
+
 class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
     def test_fts5_search_and_secret_path_hard_deny(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -340,46 +356,70 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
 
                     if label == "desktop":
                         # Drive FTS5 search, Open Anything inspect, and Cleanup preview/apply/undo
-                        search_text = cdp.eval_js(
-                            f"""(async () => {{
+                        cdp.eval_js(
+                            """(() => {
                                 const inp = document.getElementById("cc-files-search-input");
                                 inp.value = "ProjectAlpha";
-                                document.getElementById("cc-files-search-form").dispatchEvent(new Event("submit", {{ cancelable: true }}));
-                                await new Promise((r) => setTimeout(r, 350));
-                                return document.getElementById("cc-files-search-results").textContent;
-                            }})()"""
+                                document.getElementById("cc-files-search-form").dispatchEvent(new Event("submit", { cancelable: true }));
+                                return true;
+                            })()"""
+                        )
+                        search_results = 'document.getElementById("cc-files-search-results").textContent'
+                        search_text = cdp.eval_js(
+                            _wait_until_js(
+                                f'{search_results}.includes("alpha_design.txt") || /No indexed|failed/i.test({search_results})',
+                                search_results,
+                            )
                         )
                         self.assertIn("alpha_design.txt", search_text)
 
-                        inspect_text = cdp.eval_js(
-                            f"""(async () => {{
+                        cdp.eval_js(
+                            f"""(() => {{
                                 const inp = document.getElementById("cc-open-inspect-input");
                                 inp.value = {json.dumps(str(note_file))};
                                 document.getElementById("cc-open-inspect-form").dispatchEvent(new Event("submit", {{ cancelable: true }}));
-                                await new Promise((r) => setTimeout(r, 350));
-                                return document.getElementById("cc-open-inspect-result").textContent;
+                                return true;
                             }})()"""
+                        )
+                        inspect_result = 'document.getElementById("cc-open-inspect-result").textContent'
+                        inspect_text = cdp.eval_js(
+                            _wait_until_js(
+                                f'{inspect_result}.trim() !== "" && !{inspect_result}.includes("Inspecting magic bytes")',
+                                inspect_result,
+                            )
                         )
                         self.assertIn("Detected: text", inspect_text)
 
                         cleanup_res = cdp.eval_js(
                             f"""(async () => {{
+                                const pause = () => new Promise((r) => setTimeout(r, 25));
+                                const waitFor = async (cond) => {{
+                                    const start = Date.now();
+                                    const ready = () => {{ try {{ return Boolean(cond()); }} catch (_e) {{ return false; }} }};
+                                    while (!ready() && Date.now() - start < 10000) await pause();
+                                }};
+                                const shown = (elm) => elm && !elm.hidden && elm.getClientRects().length > 0;
+                                const approve = document.getElementById("cc-confirm-approve-btn");
+                                const status = document.getElementById("cc-cleanup-status");
                                 document.getElementById("cc-cleanup-dir-input").value = {json.dumps(str(dl))};
                                 document.getElementById("cc-cleanup-preview-btn").click();
-                                await new Promise((r) => setTimeout(r, 350));
+                                await waitFor(() => {{
+                                    const t = document.getElementById("cc-cleanup-result").textContent;
+                                    return t.includes("Planned Moves") || t.includes("already organized") || t.includes("failed");
+                                }});
                                 const prevText = document.getElementById("cc-cleanup-result").textContent;
                                 const applyDisabled = document.getElementById("cc-cleanup-apply-btn").disabled;
                                 document.getElementById("cc-cleanup-apply-btn").click();
-                                await new Promise((r) => setTimeout(r, 250));
+                                await waitFor(() => shown(approve));
                                 document.getElementById("cc-confirm-approve-btn").click();
-                                await new Promise((r) => setTimeout(r, 450));
-                                const applyStatus = document.getElementById("cc-cleanup-status").textContent;
+                                await waitFor(() => !shown(approve) && status.textContent.trim() !== "" && !status.hidden);
+                                const applyStatus = status.textContent;
                                 const undoDisabled = document.getElementById("cc-cleanup-undo-btn").disabled;
                                 document.getElementById("cc-cleanup-undo-btn").click();
-                                await new Promise((r) => setTimeout(r, 250));
+                                await waitFor(() => shown(approve));
                                 document.getElementById("cc-confirm-approve-btn").click();
-                                await new Promise((r) => setTimeout(r, 450));
-                                const undoStatus = document.getElementById("cc-cleanup-status").textContent;
+                                await waitFor(() => !shown(approve) && status.textContent !== applyStatus);
+                                const undoStatus = status.textContent;
                                 return {{ prevText, applyDisabled, applyStatus, undoDisabled, undoStatus }};
                             }})()"""
                         )
