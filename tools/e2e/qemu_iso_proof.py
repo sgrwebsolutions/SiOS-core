@@ -374,9 +374,9 @@ def _u92_u93_voice_overlay_probe_snippet() -> str:
 
 def _u111_jarvis_probe_snippet() -> str:
     return (
-        "    import struct as _u111_st\n"
-        "    _u111_old_open = os.environ.get('SIOS_OPEN')\n"
-        "    os.environ['SIOS_OPEN'] = 'simulate'\n"
+        "    import os as _u111_os, struct as _u111_st\n"
+        "    _u111_old_open = _u111_os.environ.get('SIOS_OPEN')\n"
+        "    _u111_os.environ['SIOS_OPEN'] = 'simulate'\n"
         "    try:\n"
         "        _u111_dl = nc_home / 'Downloads'; _u111_dl.mkdir(parents=True, exist_ok=True)\n"
         "        _u111_pe = bytearray(0x400); _u111_pe[0:2] = b'MZ'; _u111_st.pack_into('<I', _u111_pe, 0x3C, 0x80)\n"
@@ -390,8 +390,8 @@ def _u111_jarvis_probe_snippet() -> str:
         "        _u111_polkit = Path('/etc/polkit-1/rules.d/49-sios-app-install.rules').is_file()\n"
         "        u111_jarvis_act_first_ok = bool(_u111_exe.handled and _u111_exe.intent == 'open_anything' and not (_u111_exe.data or {}).get('needs_confirmation') and _u111_rw.handled and _u111_rw.intent == 'rewind_hub_undo_execute' and (_u111_rw.data or {}).get('mutated') and _u111_polkit)\n"
         "    finally:\n"
-        "        if _u111_old_open is None: os.environ.pop('SIOS_OPEN', None)\n"
-        "        else: os.environ['SIOS_OPEN'] = _u111_old_open\n"
+        "        if _u111_old_open is None: _u111_os.environ.pop('SIOS_OPEN', None)\n"
+        "        else: _u111_os.environ['SIOS_OPEN'] = _u111_old_open\n"
     )
 
 
