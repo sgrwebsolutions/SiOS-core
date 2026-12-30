@@ -41,6 +41,42 @@ PRIORITY = [
 ]
 SPLIT_MODULES = ("test_hive", "test_self_improve_ants_u86")
 
+# Performance-budget tests run one at a time after the parallel phase, so
+# other test workers do not distort their measurements.
+QUIET_TESTS = frozenset({
+    "test_auto_snapshot_and_undo.TestAutoSnapshotAndOneClickUndo.test_cli_sios_undo_and_lazy_import_speed",
+    "test_device_helper_and_phrasebook.DeviceHelperAndPhrasebookTests.test_cli_commands_and_import_speed",
+    "test_everyday_honesty_u106.EverydayHonestyU106Tests.test_06_tool_cache_and_fast_wayland_preflight",
+    "test_field_kit_u97.TestFieldKitU97.test_ast_hygiene_and_cli_import_budget",
+    "test_first_boot_voice_u85.TestFirstBootAndVoiceU85.test_barge_in_cancels_long_running_playback_without_orphan",
+    "test_folder_organizer_and_ready.TestOrganizeReadyIntegration.test_cli_organize_ready_and_import_speed",
+    "test_followups_planner_u94.TestLocalAIPlannerU94.test_u94_code_hygiene_ast_and_cli_import_time",
+    "test_friend_usability_e2e.TestWeakPCPerformanceBudgets.test_weak_pc_hot_path_budgets",
+    "test_guardian_and_minitools.TestDownloadGuardianAndMiniTools.test_cli_commands_and_import_speed",
+    "test_habits_and_catchup.TestApiCliRouterUiAndIntegrity.test_cli_habit_and_catchup_and_import_speed",
+    "test_hardware_preflight.TestHardwarePreflight.test_live_host_preflight_structure_and_speed",
+    "test_hardware_preflight.TestHardwarePreflight.test_cli_preflight_json_and_lazy_import_speed",
+    "test_human_errors.HumanErrorsTest.test_cli_exception_handler_and_import_speed",
+    "test_human_settings_and_explainer.TestCLIAndCodeQuality.test_cli_quickset_explain_and_import_speed",
+    "test_maintenance_actions_u81.TestMaintenanceActionsU81.test_09_humanized_status_replies_and_u80_followups",
+    "test_manual_bar_multiselect_u91.TestLocalAISplitFallbackU91.test_local_ai_fallback_respects_timeout",
+    "test_mode_bridge.TestModeBridgeSurfaces.test_cli_smoke_and_lazy_import_speed",
+    "test_offline_catchup_receipt.TestOfflineCatchupAndWeeklyPrivacyReceipt.test_cli_lazy_commands_and_import_speed",
+    "test_onboarding_polish.TestOnboardingPolish.test_defaults_flow_under_90s",
+    "test_open_anything_concierge.TestOpenAnythingConcierge.test_cli_open_any_and_fast_import",
+    "test_open_anything_u100.OpenAnythingU100Tests.test_py310_ast_and_cli_import_budget",
+    "test_perf_diet.TestWeakPcPerfDiet.test_08_u102_cli_import_budget",
+    "test_planner_u95.TestSharedDialogueMemoryU95.test_dev2_bench_integrity_and_code_hygiene",
+    "test_privacy_receipt_and_import.TestPrivacyImportHTTPCLIAndChrome.test_cli_commands_and_import_speed",
+    "test_rewind_hub_and_welcome.TestRewindWelcomeApiCliChatUi.test_cli_rewind_hub_welcome_and_import_speed",
+    "test_safe_share_and_text_helper.TestSafeShareAndTextHelper.test_cli_commands_and_import_speed",
+    "test_self_repair.SelfRepairEngineTests.test_cli_self_repair_and_fast_boot_import_latency",
+    "test_smart_resume_and_finder.TestHttpCliRouterChromeAndQuality.test_cli_commands_and_import_speed",
+    "test_troubleshooter_and_companion.TestTroubleshooterAndCompanion.test_05_cli_chat_intents_import_speed_and_manifest",
+    "test_voice_comfort.TestVoiceComfortStudio.test_cli_comfort_and_fast_boot_import_latency",
+})
+QUIET_MODULES = frozenset(name.split(".")[0] for name in QUIET_TESTS)
+
 PRIVATE_TMP = (
     'x11=""; '
     'if [ -d /tmp/.X11-unix ]; then x11=$(mktemp -d /var/tmp/sios-x11-XXXXXX) || exit 1; '
@@ -113,7 +149,32 @@ def split_module(module: str) -> list[str]:
     return list(classes) or [module]
 
 
-def run_module(module: str, private_tmp: bool) -> dict[str, object]:
+def run_part(units: list[str], part: str) -> int:
+    """Run either the parallel-safe or the performance-sensitive tests of units."""
+    import unittest
+
+    sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tests")]
+    selected: list[unittest.TestCase] = []
+
+    def collect(suite: unittest.TestSuite) -> None:
+        for test in suite:
+            if isinstance(test, unittest.TestSuite):
+                collect(test)
+            else:
+                quiet = test.id().removeprefix("tests.") in QUIET_TESTS
+                if quiet == (part == "quiet"):
+                    selected.append(test)
+
+    for unit in units:
+        collect(unittest.defaultTestLoader.loadTestsFromName("tests." + unit))
+    if not selected:
+        print("Ran 0 tests in 0.000s\n\nOK", file=sys.stderr)
+        return 0
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(selected))
+    return 0 if result.wasSuccessful() else 1
+
+
+def run_module(module: str, private_tmp: bool, part: str = "", units: list[str] | None = None) -> dict[str, object]:
     home = tempfile.mkdtemp(prefix="sios-test-home-")
     env = dict(os.environ)
     env.update({
@@ -124,6 +185,8 @@ def run_module(module: str, private_tmp: bool) -> dict[str, object]:
         "SIOS_ROOT": str(ROOT),
     })
     cmd = [sys.executable, "-m", "unittest", "-v", "tests." + module]
+    if part:
+        cmd = [sys.executable, str(Path(__file__).resolve()), "--part", part, *(units or [module])]
     if private_tmp:
         cmd = ["unshare", "-Urm", "--propagation", "unchanged", "sh", "-c", PRIVATE_TMP, "sh", *cmd]
     start = time.monotonic()
@@ -163,7 +226,10 @@ def main() -> int:
     ap.add_argument("--shared-tmp", action="store_true", help="do not isolate /tmp per worker")
     ap.add_argument("--private-tmp", action="store_true", help="isolate /tmp per worker (experimental)")
     ap.add_argument("modules", nargs="*")
+    ap.add_argument("--part", choices=("parallel", "quiet"), default="", help=argparse.SUPPRESS)
     args = ap.parse_args()
+    if args.part:
+        return run_part([normalize(m) for m in args.modules], args.part)
     modules = [normalize(m) for m in args.modules]
     if args.all:
         modules = discover_all()
@@ -200,19 +266,28 @@ def main() -> int:
     failed: list[str] = []
     lock = threading.Lock()
     problems: list[str] = []
+    def record(res: dict[str, object]) -> None:
+        nonlocal total, skipped
+        output = str(res["output"])
+        with lock:
+            print(f"===== {res['module']} (exit {res['rc']}, {res['wall']:.1f}s)")
+            print(output.rstrip(), flush=True)
+        total += int(res["tests"])  # type: ignore[call-overload]
+        skipped += int(res["skipped"])  # type: ignore[call-overload]
+        if res["rc"] != 0:
+            failed.append(str(res["module"]))
+            problems.extend(line for line in output.splitlines() if line.startswith(("FAIL: ", "ERROR: ")))
+
+    quiet_units = [u for u in units if jobs > 1 and u.split(".")[0] in QUIET_MODULES]
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        futures = [pool.submit(run_module, unit, private_tmp) for unit in units]
+        futures = [
+            pool.submit(run_module, unit, private_tmp, "parallel" if unit in quiet_units else "")
+            for unit in units
+        ]
         for future in as_completed(futures):
-            res = future.result()
-            output = str(res["output"])
-            with lock:
-                print(f"===== {res['module']} (exit {res['rc']}, {res['wall']:.1f}s)")
-                print(output.rstrip(), flush=True)
-            total += int(res["tests"])  # type: ignore[call-overload]
-            skipped += int(res["skipped"])  # type: ignore[call-overload]
-            if res["rc"] != 0:
-                failed.append(str(res["module"]))
-                problems.extend(line for line in output.splitlines() if line.startswith(("FAIL: ", "ERROR: ")))
+            record(future.result())
+    if quiet_units:
+        record(run_module("performance-budgets", private_tmp, "quiet", quiet_units))
     wall = time.monotonic() - start
     print("\n----------------------------------------------------------------------")
     for line in problems:

@@ -342,7 +342,7 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
                         """(async () => {
                             document.getElementById("btn-control-center").click();
                             document.querySelector('[data-cc-tab="rewind"]').click();
-                            await new Promise((r) => setTimeout(r, 350));
+                            await (async () => { const start = Date.now(); while (!(!document.querySelector('[data-cc-panel="rewind"]').hidden && document.getElementById("cc-rewind-timeline").textContent.includes("Clean baseline") && document.getElementById("cc-workspaces-list").textContent.includes("ProjectAlpha Dev") && document.getElementById("cc-automations-list").textContent.includes("Move .PDF")) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); })();
                             return true;
                         })()"""
                     )
@@ -367,23 +367,23 @@ class TestRewindWorkspacesAndAutomationsShell(unittest.TestCase):
                         res_ui = cdp.eval_js(
                             f"""(async () => {{
                                 document.querySelector('[data-cc-mode="focus"]').click();
-                                await new Promise((r) => setTimeout(r, 300));
+                                await (async () => {{ const start = Date.now(); while (!(document.getElementById("cc-focus-mode-badge").textContent === "focus") && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                                 const modeBadge = document.getElementById("cc-focus-mode-badge").textContent;
 
                                 document.querySelector('[data-cc-rewind-preview={json.dumps(snap.id)}]').click();
-                                await new Promise((r) => setTimeout(r, 350));
+                                await (async () => {{ const start = Date.now(); while (!(document.getElementById("cc-rewind-preview-box").textContent.includes("home:plan.txt")) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                                 const previewText = document.getElementById("cc-rewind-preview-box").textContent;
 
                                 document.querySelector('[data-cc-rewind-restore={json.dumps(snap.id)}]').click();
-                                await new Promise((r) => setTimeout(r, 250));
+                                await (async () => {{ const start = Date.now(); while (!(!document.getElementById("cc-confirm-modal").hidden) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                                 document.getElementById("cc-confirm-approve-btn").click();
-                                await new Promise((r) => setTimeout(r, 450));
+                                await (async () => {{ const start = Date.now(); while (!(document.getElementById("cc-confirm-modal").hidden && /Restored|failed|blocked|error/i.test(document.getElementById("cc-rewind-status").textContent)) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                                 const restoreStatus = document.getElementById("cc-rewind-status").textContent;
 
                                 document.querySelector('[data-cc-auto-run={json.dumps(rule_id)}]').click();
-                                await new Promise((r) => setTimeout(r, 250));
+                                await (async () => {{ const start = Date.now(); while (!(!document.getElementById("cc-confirm-modal").hidden) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                                 document.getElementById("cc-confirm-approve-btn").click();
-                                await new Promise((r) => setTimeout(r, 450));
+                                await (async () => {{ const start = Date.now(); while (!(document.getElementById("cc-confirm-modal").hidden && /Ran '|cancelled|blocked|failed|error/i.test(document.getElementById("cc-automations-status").textContent)) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                                 const autoStatus = document.getElementById("cc-automations-status").textContent;
 
                                 return {{ modeBadge, previewText, restoreStatus, autoStatus }};
