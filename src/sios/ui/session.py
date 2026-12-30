@@ -239,5 +239,5 @@ if __name__ == "__main__":
     import sys
 
     if "--prepare-session" in sys.argv[1:]:
-        raise SystemExit(prepare_session_env())
+        raise SystemExit(print_session_env_exports())
     raise SystemExit(run_live_session())

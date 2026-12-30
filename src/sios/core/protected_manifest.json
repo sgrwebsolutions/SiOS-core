@@ -580,7 +580,7 @@
     "src/sios/ui/rewind_workspace_api.py": "acbe2a21eb33da433405fbb5058b0c663e94ba97c6189554bb1ec3590a86fc6b",
     "src/sios/ui/self_improve_api.py": "fa5bc162d9d1aaed1eaa1f63790d56edc20e1facc6fea21eab1474cde1383a99",
     "src/sios/ui/self_repair_api.py": "623743f1a46497c1cf7100b7a10559eba292c71df78c9a083594424a51e8fff8",
-    "src/sios/ui/session.py": "42a2df2330cc0f47b93b631dcf56bcc6e8693ab126936c148be232511f75f9b9",
+    "src/sios/ui/session.py": "55254ba3de28abef0cc27363474ee5e8fcd8a76a65373a067a3efd735ab11ae1",
     "src/sios/ui/session_continuity_api.py": "309c670d83ce34f1102f882144103d872f4bfc446f85823a6f42fc19e4ddcf1a",
     "src/sios/ui/share_text_api.py": "06340024e0fb0fb13a414d34b49ee3810274290f1c7903d7f43263089cd91dd3",
     "src/sios/ui/shortcuts_api.py": "2781fb900aed2989d01bb1c81f8e462385427c9cc94038a4fbefa32f085932ce",
