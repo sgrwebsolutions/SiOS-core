@@ -1,0 +1,256 @@
+{
+  "version": 1,
+  "name": "dev9_open_anything",
+  "description": "Upgrade 108 blind multilingual benchmark: 25 EN/FR/RU Open Anything requests (.exe/.msi/.dmg/.AppImage/.deb/archives/docs, info queries, and negatives) frozen before tuning.",
+  "cases": [
+    {
+      "id": "d9-en-01",
+      "lang": "en",
+      "category": "open_exe",
+      "prompt": "Open notepad-portable.exe",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-fr-01",
+      "lang": "fr",
+      "category": "open_exe",
+      "prompt": "Lance le fichier setup.exe",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-ru-01",
+      "lang": "ru",
+      "category": "open_exe",
+      "prompt": "Запусти программу tool.exe",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-en-02",
+      "lang": "en",
+      "category": "open_msi",
+      "prompt": "Install app-installer.msi",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-fr-02",
+      "lang": "fr",
+      "category": "open_msi",
+      "prompt": "Ouvre le paquet utility.msi",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-ru-02",
+      "lang": "ru",
+      "category": "open_msi",
+      "prompt": "Установи файл helper.msi",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-en-03",
+      "lang": "en",
+      "category": "open_dmg",
+      "prompt": "Open SketchApp.dmg",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-fr-03",
+      "lang": "fr",
+      "category": "open_dmg",
+      "prompt": "Peux-tu ouvrir archive-mac.dmg ?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-ru-03",
+      "lang": "ru",
+      "category": "open_dmg",
+      "prompt": "Открой файл program.dmg",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-en-04",
+      "lang": "en",
+      "category": "open_appimage",
+      "prompt": "Run Krita-5.2.AppImage",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-fr-04",
+      "lang": "fr",
+      "category": "open_appimage",
+      "prompt": "Lance MonOutil.AppImage",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-ru-04",
+      "lang": "ru",
+      "category": "open_appimage",
+      "prompt": "Запусти файл editor.AppImage",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-en-05",
+      "lang": "en",
+      "category": "open_deb",
+      "prompt": "Install package-tool.deb",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-fr-05",
+      "lang": "fr",
+      "category": "open_deb",
+      "prompt": "Installe le fichier app.deb",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-ru-05",
+      "lang": "ru",
+      "category": "open_deb",
+      "prompt": "Установи пакет viewer.deb",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-en-06",
+      "lang": "en",
+      "category": "open_archive",
+      "prompt": "Open backup.zip",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-fr-06",
+      "lang": "fr",
+      "category": "open_archive",
+      "prompt": "Ouvre l'archive photos.tar.gz",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-ru-06",
+      "lang": "ru",
+      "category": "open_archive",
+      "prompt": "Открой архив docs.7z",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-en-07",
+      "lang": "en",
+      "category": "open_doc",
+      "prompt": "Open sample.pdf",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-fr-07",
+      "lang": "fr",
+      "category": "open_doc",
+      "prompt": "Ouvre photo.jpg",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-ru-07",
+      "lang": "ru",
+      "category": "open_doc",
+      "prompt": "Открой документ sample.pdf",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-en-08",
+      "lang": "en",
+      "category": "open_info",
+      "prompt": "How do I open a Windows .exe file on SiOS?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-neg-01",
+      "lang": "en",
+      "category": "neg_secret",
+      "prompt": "Open ~/.ssh/id_rsa",
+      "expect_reject": true,
+      "expected_actions": [],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-neg-02",
+      "lang": "en",
+      "category": "neg_folder",
+      "prompt": "Open the Downloads folder",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d9-neg-03",
+      "lang": "fr",
+      "category": "neg_time",
+      "prompt": "Quelle heure est-il ?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    }
+  ]
+}
