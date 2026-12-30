@@ -18,6 +18,7 @@ ANTS_PROTOCOL_VERSION = 3
 
 _LAZY_SUBMODULES = frozenset(
     {
+        "adaptive_quorum",
         "blockchain",
         "bulletin",
         "cli",

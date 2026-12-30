@@ -101,11 +101,11 @@ def verify_incoming_packet(
         return VerificationResult(True, pid, ptype, "verified model_fit score", trust_weight=weight)
 
     if ptype == "improvement":
-        issues = static_checks(packet)
-        if issues:
+        ok_static, why_static = static_checks(packet)
+        if not ok_static:
             if reputation:
                 reputation.penalize(peer_key, "malicious_recipe")
-            return VerificationResult(False, pid, ptype, f"improvement failed static checks: {issues}", trust_weight=weight)
+            return VerificationResult(False, pid, ptype, f"improvement failed static checks: {why_static}", trust_weight=weight)
         if reputation:
             reputation.reward(peer_key, "valid_packet")
         return VerificationResult(True, pid, ptype, "passed static checks (ready for local sandbox_retest)", trust_weight=weight)

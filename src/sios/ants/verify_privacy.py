@@ -281,8 +281,11 @@ def verify_privacy_proof_bundle(bundle: dict[str, Any]) -> tuple[bool, dict[str,
 
 def ants_privacy_receipt_section(base_dir: Path | None = None) -> dict[str, Any]:
     """Summary section for the signed Weekly Privacy Receipt."""
+    from sios.ants.adaptive_quorum import adaptive_quorum_receipt_summary
+
     bundle = build_privacy_proof_bundle(base_dir=base_dir)
     p = bundle["payload"]
+    aq = adaptive_quorum_receipt_summary()
     return {
         "ants_level": p["ants_level"],
         "ants_default_off": True,
@@ -293,6 +296,7 @@ def ants_privacy_receipt_section(base_dir: Path | None = None) -> dict[str, Any]
         "pii_clean": p["pii_scan"]["clean"],
         "ledger_chain_ok": p["ledger_chain_ok"],
         "offline_verify_command": p["offline_verify_command"],
+        "adaptive_quorum": aq,
     }
 
 
