@@ -1081,8 +1081,11 @@ def _parse_screenshot_printer_battery(low: str, raw: str) -> dict[str, Any] | No
     if re.search(r"\b(?:printers?|imprimantes?)\b|принтер", low):
         return {"kind": "list_printers", "disruptive": False}
 
-    # Battery status
-    if re.search(r"\b(?:battery|batterie)\b|батаре|заряд\s+(?:батареи|аккумулятора)", low):
+    # Battery status (keep distinct from "save battery" tuner and "battery health" checkup)
+    if (
+        re.search(r"\b(?:battery|batterie)\b|батаре|заряд\s+(?:батареи|аккумулятора)", low)
+        and not re.search(r"\b(?:save\s+battery|battery\s+health)\b", low)
+    ):
         return {"kind": "battery_status", "disruptive": False}
 
     # Power-saving mode
