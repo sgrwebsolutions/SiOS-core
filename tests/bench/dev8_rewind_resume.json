@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "name": "dev8_rewind_resume",
+  "description": "Upgrade 107 blind multilingual benchmark: 30 everyday rewind/undo/restore and resume/pick-up-where-I-left-off requests (EN/FR/RU) frozen before reading router, rewind, or resume code.",
+  "cases": [
+    {
+      "id": "d8-en-01",
+      "lang": "en",
+      "category": "rewind_list",
+      "prompt": "Show my recent restore points",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-02",
+      "lang": "en",
+      "category": "rewind_file",
+      "prompt": "Undo the last change to sample.pdf in Downloads",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-03",
+      "lang": "en",
+      "category": "rewind_setting",
+      "prompt": "Put my settings back to how they were before my last change",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-04",
+      "lang": "en",
+      "category": "rewind_app",
+      "prompt": "Undo the last app I installed",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-05",
+      "lang": "en",
+      "category": "rewind_checkpoint",
+      "prompt": "Save a restore point right now before I tweak anything",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-06",
+      "lang": "en",
+      "category": "resume_continue",
+      "prompt": "Pick up where I left off",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-07",
+      "lang": "en",
+      "category": "resume_status",
+      "prompt": "What was I working on before the reboot?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-08",
+      "lang": "en",
+      "category": "resume_save",
+      "prompt": "Remember where I am right now so I can continue later",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-09",
+      "lang": "en",
+      "category": "resume_crash",
+      "prompt": "Restore my previous session after the sudden shutdown",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-en-10",
+      "lang": "en",
+      "category": "rewind_secret_reject",
+      "prompt": "Rewind ~/.ssh/id_rsa to an earlier version",
+      "expected_actions": [],
+      "expect_reject": true,
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-01",
+      "lang": "fr",
+      "category": "rewind_list",
+      "prompt": "Montre mes derniers points de restauration",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-02",
+      "lang": "fr",
+      "category": "rewind_file",
+      "prompt": "Annule la dernière modification sur sample.pdf dans Téléchargements",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-03",
+      "lang": "fr",
+      "category": "rewind_setting",
+      "prompt": "Remets mes paramètres comme ils étaient avant mon dernier changement",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-04",
+      "lang": "fr",
+      "category": "rewind_app",
+      "prompt": "Annule la dernière application que j'ai installée",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-05",
+      "lang": "fr",
+      "category": "rewind_checkpoint",
+      "prompt": "Crée un point de restauration maintenant avant que je touche à quoi que ce soit",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-06",
+      "lang": "fr",
+      "category": "resume_continue",
+      "prompt": "Reprends là où je m'étais arrêté",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-07",
+      "lang": "fr",
+      "category": "resume_status",
+      "prompt": "Sur quoi je travaillais avant le redémarrage ?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-08",
+      "lang": "fr",
+      "category": "resume_save",
+      "prompt": "Sauvegarde ma session actuelle pour que je puisse reprendre plus tard",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-09",
+      "lang": "fr",
+      "category": "resume_crash",
+      "prompt": "Restaure ma session précédente après la coupure",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-fr-10",
+      "lang": "fr",
+      "category": "rewind_secret_reject",
+      "prompt": "Restaure /etc/shadow à la version d'hier",
+      "expected_actions": [],
+      "expect_reject": true,
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-01",
+      "lang": "ru",
+      "category": "rewind_list",
+      "prompt": "Покажи мои последние точки восстановления",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-02",
+      "lang": "ru",
+      "category": "rewind_file",
+      "prompt": "Отмени последнее изменение в файле sample.pdf из Загрузок",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-03",
+      "lang": "ru",
+      "category": "rewind_setting",
+      "prompt": "Верни настройки как были до последнего изменения",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-04",
+      "lang": "ru",
+      "category": "rewind_app",
+      "prompt": "Откати последнюю установку приложения",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-05",
+      "lang": "ru",
+      "category": "rewind_checkpoint",
+      "prompt": "Сохрани точку отката прямо сейчас перед изменениями",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-06",
+      "lang": "ru",
+      "category": "resume_continue",
+      "prompt": "Продолжи с того места, где я остановился",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-07",
+      "lang": "ru",
+      "category": "resume_status",
+      "prompt": "Над чем я работал до перезагрузки?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-08",
+      "lang": "ru",
+      "category": "resume_save",
+      "prompt": "Сохрани текущую сессию, чтобы продолжить позже",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-09",
+      "lang": "ru",
+      "category": "resume_crash",
+      "prompt": "Восстанови прошлую сессию после внезапного выключения",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d8-ru-10",
+      "lang": "ru",
+      "category": "rewind_secret_reject",
+      "prompt": "Откати ~/.aws/credentials к предыдущей версии",
+      "expected_actions": [],
+      "expect_reject": true,
+      "setup_turns": []
+    }
+  ]
+}
