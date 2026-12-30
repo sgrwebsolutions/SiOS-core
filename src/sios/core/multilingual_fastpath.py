@@ -596,7 +596,7 @@ def try_multilingual_fastpath(
             ).strip() or raw_target
             low_clean = re.sub(r"\s+(?:folder|directory|dossier|r[ée]pertoire|папка|папку)$", "", cleaned_target.lower()).strip()
             norm_folder = _FOLDER_NAME_MAP.get(low_clean) or _FOLDER_NAME_MAP.get(cleaned_target.lower())
-            if norm_folder:
+            if norm_folder == "Downloads":
                 folder_path = home / norm_folder
                 return {
                     "reply": f"Opening your {norm_folder} folder ({folder_path}).",

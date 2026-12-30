@@ -48,7 +48,7 @@
     "src/sios/core/mini_tool_forge.py": "8bd95a0818eca3c3fa8895b8e6344a8cbb2b282481e34cb765f1d37fd7aadb19",
     "src/sios/core/mode_bridge.py": "1c9e3eb9977d56395e90b76ae6b69d3279fb88dda416d7e43787c34daa9503c2",
     "src/sios/core/model_lifecycle_transfer.py": "4ba6b008202ee8b73cb7a2705c680a84c18cd6a4911e52592284e1d11cb4a3bd",
-    "src/sios/core/multilingual_fastpath.py": "eef3c1e8bfeaf9b7a00751ceeb86dabbdee823d9bb17277f9fc30a9ac058801a",
+    "src/sios/core/multilingual_fastpath.py": "fc5504b3234a69de92a597b6d447be8934393680b81add49eeda8a3782ccbc65",
     "src/sios/core/nlu_intent.py": "02293650576f0ea02e291ae4c3c0791467f376cb373ede7fa31bfd5c503e1a6d",
     "src/sios/core/offline_catchup.py": "a94b258efeab0f8160bfdec2fe92fb493e10c5d1094b0438a7c78a834dbc4f12",
     "src/sios/core/offline_catchup_receipt.py": "dc8f1167591d51646521733b7e656804ad75f1cf6dae828ac3fbb28a81b70258",

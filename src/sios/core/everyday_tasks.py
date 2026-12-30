@@ -963,7 +963,8 @@ def _parse_media_playback(low: str) -> dict[str, Any] | None:
     """General EN/FR/RU media playback parser (play/resume/pause/next/previous)."""
     media_noun = r"(?:music|playback|media|audio|song|track|video|spotify|musique|lecture|m[ée]dia|morceau|chanson|музык[уаи]|воспроизведение|трек|песн[юяи]|медиа)"
     if re.search(
-        rf"\b(?:resume|continue|unpause|start|play)\s+(?:my\s+|the\s+)?(?:playback\s+of\s+(?:my\s+|the\s+)?)?{media_noun}\b"
+        rf"\b(?:resume|continue|unpause)\s+(?:my\s+|the\s+)?(?:playback\s+of\s+(?:my\s+|the\s+)?)?{media_noun}\b"
+        rf"|\b(?:resume|continue)\s+playback\b"
         rf"|\b(?:reprends?|relance|continue|joue)\s+(?:la\s+|ma\s+)?{media_noun}\b"
         rf"|(?:возобнови|продолжи|включи)\s+(?:воспроизведение\s+)?(?:моей\s+|мою\s+)?{media_noun}",
         low,
