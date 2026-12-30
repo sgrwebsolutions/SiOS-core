@@ -600,6 +600,25 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
                 srv.start()
                 proc, cdp = _open_cdp_session(chrome, root / "chrome_profile")
                 try:
+                    cdp.call(
+                        "Page.addScriptToEvaluateOnNewDocument",
+                        {
+                            "source": """(() => {
+                              const original = window.fetch;
+                              let pending = 0;
+                              window.__siosPendingFetches = () => pending;
+                              window.fetch = function(...args) {
+                                pending += 1;
+                                try {
+                                  return original.apply(this, args).finally(() => { pending -= 1; });
+                                } catch (err) {
+                                  pending -= 1;
+                                  throw err;
+                                }
+                              };
+                            })()"""
+                        },
+                    )
                     cdp.call("Page.navigate", {"url": srv.launch_url()})
                     ready = cdp.eval_js(
                         _wait_js('document.readyState === "complete" && window.__siosControlCenter', "true")
@@ -608,10 +627,21 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
                     # Wait for a real condition instead of a fixed 350 ms sleep: every
                     # request started by the initial page load has finished.
                     settled = cdp.eval_js(
-                        _wait_js(
-                            'performance.getEntriesByType("resource").every((e) => e.responseEnd > 0)',
-                            "true",
-                        )
+                        """new Promise((resolve, reject) => {
+                          const start = Date.now();
+                          const tick = () => {
+                            if (typeof window.__siosPendingFetches === "function" && window.__siosPendingFetches() === 0) {
+                              requestAnimationFrame(() => {
+                                if (window.__siosPendingFetches() === 0) resolve(true);
+                                else setTimeout(tick, 20);
+                              });
+                              return;
+                            }
+                            if (Date.now() - start > 10000) return reject(new Error("initial page requests did not finish"));
+                            setTimeout(tick, 20);
+                          };
+                          setTimeout(tick, 0);
+                        })"""
                     )
                     self.assertTrue(settled)
                     if i % 2 == 0:
