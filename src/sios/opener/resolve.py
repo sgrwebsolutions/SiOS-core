@@ -767,11 +767,14 @@ class Opener:
     def _bwrap(folder: Path, managed: Path) -> list[str]:
         """bubblewrap: system read-only, home hidden, only the file's folder and the
         managed folder writable. IPC is shared because Wine windows need X shared memory."""
-        args = [
-            "bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-            "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/tmp", "--tmpfs", "/workspace",
-            "--bind", str(managed), str(managed),
-        ]
+        args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+        # Hide existing user directories. Some systems (including the installed
+        # ISO) have no /workspace, and a read-only root cannot create one there.
+        for hidden in ("/home", "/root", "/tmp", "/workspace"):
+            p = Path(hidden)
+            if p.is_dir() and not p.is_symlink():
+                args += ["--tmpfs", hidden]
+        args += ["--bind", str(managed), str(managed)]
         if folder != managed and str(folder) not in {"/", "/home", "/tmp", "/workspace"}:
             args += ["--bind", str(folder), str(folder)]
         if Path("/tmp/.X11-unix").exists():

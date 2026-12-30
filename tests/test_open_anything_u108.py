@@ -191,5 +191,25 @@ class OpenAnythingU108Tests(unittest.TestCase):
         self.assertNotIn("--die-with-parent", argv)
         self.assertEqual(argv[-2:], ["/usr/bin/wine", str(exe.resolve())])
 
+    def test_wine_sandbox_hides_only_existing_directories(self) -> None:
+        folder = self.home / "Downloads"
+        managed = self.base / "wine"
+        managed.mkdir()
+        original = Path.is_dir
+
+        def is_dir(path: Path) -> bool:
+            if str(path) == "/workspace":
+                return False
+            return original(path)
+
+        with mock.patch.object(Path, "is_dir", is_dir):
+            args = Opener._bwrap(folder, managed)
+        hidden = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--tmpfs"]
+        self.assertNotIn("/workspace", hidden)
+        for name in ("/home", "/tmp"):
+            if Path(name).is_dir():
+                self.assertIn(name, hidden)
+        self.assertIn("--ro-bind", args)
+
 if __name__ == "__main__":
     unittest.main()

@@ -135,7 +135,7 @@ cat > /etc/systemd/system/sios-network-boot.timer <<'NMTIMER_EOF'
 Description=Start NetworkManager asynchronously on boot
 
 [Timer]
-OnActiveSec=2s
+OnActiveSec=0
 AccuracySec=50ms
 Unit=NetworkManager.service
 
