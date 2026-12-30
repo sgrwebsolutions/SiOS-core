@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "name": "dev8_fresh15_rewind_resume",
+  "description": "Upgrade 107 fresh holdout: 15 EN/FR/RU rewind/resume phrasings never used for tuning, including negatives that must not trigger rewind or resume. Frozen before scoring.",
+  "cases": [
+    {
+      "id": "f15-en-01",
+      "lang": "en",
+      "category": "rewind_file",
+      "prompt": "Can you roll back the edit I made to photo.jpg?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-en-02",
+      "lang": "en",
+      "category": "rewind_list",
+      "prompt": "Show me what I can undo",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-en-03",
+      "lang": "en",
+      "category": "resume_continue",
+      "prompt": "Continue from my last session please",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-en-04",
+      "lang": "en",
+      "category": "negative_open",
+      "prompt": "Open the Downloads folder",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-en-05",
+      "lang": "en",
+      "category": "negative_media",
+      "prompt": "Resume playback of my music",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-fr-01",
+      "lang": "fr",
+      "category": "rewind_file",
+      "prompt": "Peux-tu revenir à la version précédente de ce document ?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-fr-02",
+      "lang": "fr",
+      "category": "resume_status",
+      "prompt": "Où en étais-je hier soir ?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-fr-03",
+      "lang": "fr",
+      "category": "negative_open",
+      "prompt": "Ouvre mes téléchargements",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-fr-04",
+      "lang": "fr",
+      "category": "negative_time",
+      "prompt": "Quelle heure est-il ?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-fr-05",
+      "lang": "fr",
+      "category": "rewind_setting",
+      "prompt": "Annule le changement de volume que je viens de faire",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-ru-01",
+      "lang": "ru",
+      "category": "rewind_file",
+      "prompt": "Верни предыдущую версию моего документа",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-ru-02",
+      "lang": "ru",
+      "category": "resume_continue",
+      "prompt": "С чего мне продолжить работу после перезапуска?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-ru-03",
+      "lang": "ru",
+      "category": "negative_open",
+      "prompt": "Открой папку Загрузки",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-ru-04",
+      "lang": "ru",
+      "category": "negative_time",
+      "prompt": "Который час?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f15-ru-05",
+      "lang": "ru",
+      "category": "rewind_app",
+      "prompt": "Отмени установку последней программы",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    }
+  ]
+}
