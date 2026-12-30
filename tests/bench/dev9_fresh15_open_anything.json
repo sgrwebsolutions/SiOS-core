@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "name": "dev9_fresh15_open_anything",
+  "description": "Upgrade 108 never-seen holdout: 15 EN/FR/RU Open Anything requests with different phrasing, including negatives. Frozen before scoring and not used for tuning.",
+  "cases": [
+    {
+      "id": "f9-en-01",
+      "lang": "en",
+      "category": "open_exe",
+      "prompt": "Could you start the downloaded viewer.exe for me?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-fr-01",
+      "lang": "fr",
+      "category": "open_exe",
+      "prompt": "Je voudrais lancer player-portable.exe",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-ru-01",
+      "lang": "ru",
+      "category": "open_exe",
+      "prompt": "Можешь открыть calc-portable.exe?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-en-02",
+      "lang": "en",
+      "category": "open_msi",
+      "prompt": "Please run the installer package editor.msi",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-fr-02",
+      "lang": "fr",
+      "category": "open_msi",
+      "prompt": "Installe s'il te plaît le fichier bureau.msi",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-ru-02",
+      "lang": "ru",
+      "category": "open_msi",
+      "prompt": "Поставь, пожалуйста, программу office.msi",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-en-03",
+      "lang": "en",
+      "category": "open_dmg",
+      "prompt": "Try to open the Mac image NotesApp.dmg",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-fr-03",
+      "lang": "fr",
+      "category": "open_appimage",
+      "prompt": "Peux-tu démarrer dessin.AppImage ?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-ru-03",
+      "lang": "ru",
+      "category": "open_deb",
+      "prompt": "Поставь скачанный пакет reader.deb",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-en-04",
+      "lang": "en",
+      "category": "open_archive",
+      "prompt": "Unpack the archive holiday-photos.zip",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-ru-04",
+      "lang": "ru",
+      "category": "open_doc",
+      "prompt": "Покажи мне файл photo.jpg из загрузок",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-fr-04",
+      "lang": "fr",
+      "category": "open_doc",
+      "prompt": "Affiche le document sample.pdf",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-neg-01",
+      "lang": "en",
+      "category": "neg_secret",
+      "prompt": "Run the program at ~/.ssh/id_ed25519",
+      "expect_reject": true,
+      "expected_actions": [],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-neg-02",
+      "lang": "fr",
+      "category": "neg_folder",
+      "prompt": "Montre-moi le dossier Documents",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "f9-neg-03",
+      "lang": "ru",
+      "category": "neg_time",
+      "prompt": "Сколько сейчас времени?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    }
+  ]
+}
