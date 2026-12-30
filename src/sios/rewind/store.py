@@ -226,27 +226,43 @@ class RewindStore:
         return self.manifests_dir / f"{snap_id}.json"
 
     def load_manifest(self, snap_id: str) -> dict[str, Any]:
+        from sios.core.atomic import read_json_with_recovery
+
         p = self.manifest_path(snap_id)
-        if not p.is_file():
-            return {"roots": {}, "files": {}, "skipped_private": []}
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return {"roots": {}, "files": {}, "skipped_private": []}
+        raw, _ = read_json_with_recovery(p, default=None)
+        if isinstance(raw, dict):
+            return raw
+        return {"roots": {}, "files": {}, "skipped_private": []}
+
+    def manifest_status(self, snap_id: str) -> str:
+        from sios.core.atomic import read_json_status
+
+        raw, status = read_json_status(self.manifest_path(snap_id), default=None, auto_heal=True)
+        if status in ("ok", "recovered_from_backup") and isinstance(raw, dict):
+            return status
+        return "corrupt" if status == "corrupt" else "missing"
 
     def blob_path(self, sha256: str) -> Path:
         return self.blobs_dir / sha256[:2] / sha256
 
     def _store_blob(self, src: Path, sha256: str) -> int:
+        from sios.core.atomic import fsync_dir
+
         dst = self.blob_path(sha256)
-        if dst.is_file():
-            return 0
+        if dst.is_file() and not dst.is_symlink():
+            try:
+                if _sha256_file(dst) == sha256:
+                    return 0
+            except OSError:
+                pass
         dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dst.with_suffix(".tmp")
+        tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
         try:
-            # Try hardlink first on same filesystem for zero-copy speed; fall back to copy
             shutil.copy2(src, tmp)
+            with open(tmp, "rb") as fh:
+                os.fsync(fh.fileno())
             os.replace(tmp, dst)
+            fsync_dir(dst.parent)
             return dst.stat().st_size
         except Exception:
             if tmp.exists():
@@ -257,22 +273,22 @@ class RewindStore:
             raise
 
     def _capture_settings(self, snap_id: str, settings_file: Path | None) -> str:
+        from sios.core.atomic import write_atomic_bytes
+
         if settings_file is None or not settings_file.is_file():
             return ""
         data = settings_file.read_bytes()
         h = hashlib.sha256(data).hexdigest()
         dest = self.settings_dir / f"{snap_id}.json"
-        dest.write_bytes(data)
+        write_atomic_bytes(dest, data, keep_backup=True, mode=0o600)
         return h
 
     def load_settings_snapshot(self, snap_id: str) -> dict[str, Any] | None:
+        from sios.core.atomic import read_json_with_recovery
+
         p = self.settings_dir / f"{snap_id}.json"
-        if not p.is_file():
-            return None
-        try:
-            return json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError):
-            return None
+        raw, _ = read_json_with_recovery(p, default=None)
+        return raw if isinstance(raw, dict) else None
 
     def create_snapshot(
         self,
@@ -438,10 +454,10 @@ class RewindStore:
             "skipped_private": skipped_private,
             "btrfs_paths": btrfs_paths,
         }
+        from sios.core.atomic import write_atomic_json
+
         mp = self.manifest_path(snap_id)
-        tmp_m = mp.with_suffix(".tmp")
-        tmp_m.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
-        os.replace(tmp_m, mp)
+        write_atomic_json(mp, manifest, keep_backup=True, indent=None, sort_keys=True, mode=0o600)
 
         settings_hash = self._capture_settings(snap_id, settings_file)
         dur_ms = round((time.monotonic() - t0) * 1000.0, 2)
@@ -536,8 +552,11 @@ class RewindStore:
         rel_key: str,
         dest_path: Path,
     ) -> bool:
-        """Restore a single file/symlink from `snap_id` to `dest_path`."""
-        if is_core_path(str(dest_path)) or is_private_path(dest_path):
+        """Restore a single file/symlink from `snap_id` to `dest_path` with SHA-256 verification and atomic fsync."""
+        from sios.core.atomic import fsync_dir, write_atomic_bytes
+        from sios.security.guard import is_secret_path
+
+        if is_core_path(str(dest_path)) or is_private_path(dest_path) or is_secret_path(str(dest_path))[0]:
             return False
         man = self.load_manifest(snap_id)
         info = man.get("files", {}).get(rel_key)
@@ -549,6 +568,7 @@ class RewindStore:
             if dest_path.exists() or dest_path.is_symlink():
                 dest_path.unlink()
             os.symlink(info["target"], dest_path)
+            fsync_dir(dest_path.parent)
             return True
         sha = info.get("sha256")
         if not sha:
@@ -562,13 +582,14 @@ class RewindStore:
                 alt = Path(bp) / info.get("rel", "")
                 if alt.is_file():
                     blob = alt
-        if not blob.is_file():
+        if not blob.is_file() or blob.is_symlink():
             return False
-        tmp = dest_path.with_name(f".{dest_path.name}.rewind-tmp")
-        shutil.copy2(blob, tmp)
         try:
-            os.chmod(tmp, int(info.get("mode", 0o644)))
+            data = blob.read_bytes()
         except OSError:
-            pass
-        os.replace(tmp, dest_path)
+            return False
+        if hashlib.sha256(data).hexdigest() != sha:
+            return False
+        mode = int(info.get("mode", 0o644))
+        write_atomic_bytes(dest_path, data, keep_backup=False, mode=mode)
         return True

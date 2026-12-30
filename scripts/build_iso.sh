@@ -126,8 +126,24 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   network-manager wpasupplicant firmware-linux-free firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211   polkitd pkexec nftables rsync sudo zstd squashfs-tools util-linux udev kmod procps \
   labwc gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse brightnessctl grim slurp wlsunset swaylock libdrm2 systemd-zram-generator earlyoom bluez cups-client power-profiles-daemon xdg-utils
 
-# Enable NetworkManager so ethernet and Wi-Fi work on live ISO and installed system
-systemctl enable NetworkManager.service || ln -sf /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
+# Start NetworkManager asynchronously via timers.target (Upgrade 107 / ADR 0183):
+# Ethernet and Wi-Fi start immediately in parallel with dbus/login without blocking multi-user.target (+4.4 s critical chain).
+rm -f /etc/systemd/system/multi-user.target.wants/NetworkManager.service \
+      /etc/systemd/system/multi-user.target.wants/NetworkManager-dispatcher.service 2>/dev/null || true
+cat > /etc/systemd/system/sios-network-boot.timer <<'NMTIMER_EOF'
+[Unit]
+Description=Start NetworkManager asynchronously on boot
+
+[Timer]
+OnActiveSec=0
+AccuracySec=50ms
+Unit=NetworkManager.service
+
+[Install]
+WantedBy=timers.target
+NMTIMER_EOF
+mkdir -p /etc/systemd/system/timers.target.wants
+ln -sf /etc/systemd/system/sios-network-boot.timer /etc/systemd/system/timers.target.wants/sios-network-boot.timer
 
 # Boot-time diet (Upgrade 103 / ADR 0179): disable/mask non-essential boot waiters & background timers
 systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
@@ -163,8 +179,14 @@ cat > /etc/NetworkManager/conf.d/10-sios-fastboot.conf <<'NM_EOF'
 enabled=false
 NM_EOF
 
-# Weak-PC Performance Diet (ADR 0055 / ADR 0178): zram swap (zstd, 50% RAM up to 4 GiB), sysctl, and earlyoom protecting SiOS UI
-mkdir -p /etc/systemd /etc/sysctl.d /etc/default
+# Weak-PC Performance Diet (ADR 0055 / ADR 0178 / ADR 0183): zram swap, journald RAM cap, sysctl, and earlyoom protecting SiOS UI
+mkdir -p /etc/systemd /etc/systemd/journald.conf.d /etc/sysctl.d /etc/default
+cat > /etc/systemd/journald.conf.d/10-sios-diet.conf <<'JOURNALD_EOF'
+[Journal]
+RuntimeMaxUse=8M
+RuntimeKeepFree=32M
+SystemMaxUse=32M
+JOURNALD_EOF
 cat > /etc/systemd/zram-generator.conf <<'ZRAM_EOF'
 [zram0]
 zram-size = min(ram / 2, 4096)

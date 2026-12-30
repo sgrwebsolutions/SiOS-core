@@ -77,6 +77,8 @@ class RewindResult:
     staged_boot_id: str = ""
     cancelled: bool = False
     journal_entry_id: str = ""
+    warnings: list[str] = field(default_factory=list)
+    failed_items: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -514,25 +516,40 @@ class RewindEngine:
         )
         pre_id = pre_snap.id if pre_snap else ""
 
+        from sios.core.atomic import write_atomic_json
+        from sios.security.guard import is_secret_path
+
+        man_status = self.store.manifest_status(preview.target_snapshot_id)
         man = self.store.load_manifest(preview.target_snapshot_id)
         snap_files = man.get("files", {})
         restored_count = 0
         deleted_count = 0
+        failed_items: list[str] = []
+        if preview.files_to_restore and man_status in ("corrupt", "missing"):
+            failed_items.append(f"snapshot manifest ({man_status})")
 
-        # Step 2: Restore files (never touching protected core or private folders)
+        # Step 2: Restore files (never touching protected core, private, or secret folders)
         for rel_key in preview.files_to_restore:
             info = snap_files.get(rel_key)
             if not info:
+                failed_items.append(f"file:{rel_key} (missing from snapshot manifest)")
                 continue
             sc = str(info.get("scope") or "")
             root_dir = self.roots.get(sc) or Path(man.get("roots", {}).get(sc, ""))
             if not str(root_dir):
+                failed_items.append(f"file:{rel_key} (unknown root)")
                 continue
             dest = root_dir / str(info.get("rel") or "")
-            if is_core_path(str(dest)) or is_private_path(dest):
+            if is_core_path(str(dest)) or is_private_path(dest) or is_secret_path(str(dest))[0]:
+                failed_items.append(f"file:{rel_key} (protected or secret path)")
                 continue
-            if self.store.restore_file_from_snapshot(preview.target_snapshot_id, rel_key, dest):
-                restored_count += 1
+            try:
+                if self.store.restore_file_from_snapshot(preview.target_snapshot_id, rel_key, dest):
+                    restored_count += 1
+                else:
+                    failed_items.append(f"file:{rel_key} (snapshot data missing or corrupt)")
+            except OSError as exc:
+                failed_items.append(f"file:{rel_key} ({exc.strerror or exc})")
 
         # Step 3: Remove files only if explicitly requested (keep_newer_files=False or app scope)
         for rel_key in preview.files_to_delete:
@@ -543,35 +560,39 @@ class RewindEngine:
             if root_dir is None:
                 continue
             dest = root_dir / rel
-            if is_core_path(str(dest)) or is_private_path(dest):
+            if is_core_path(str(dest)) or is_private_path(dest) or is_secret_path(str(dest))[0]:
                 continue
             if dest.is_file() or dest.is_symlink():
                 try:
                     dest.unlink()
                     deleted_count += 1
-                except OSError:
-                    pass
+                except OSError as exc:
+                    failed_items.append(f"delete:{rel_key} ({exc.strerror or exc})")
 
-        # Step 4: Restore settings if applicable
+        # Step 4: Restore settings atomically with fsync + .bak
         settings_restored = 0
         if preview.settings_changed:
             snap_cfg = self.store.load_settings_snapshot(preview.target_snapshot_id)
             if snap_cfg is not None:
-                self.settings_file.parent.mkdir(parents=True, exist_ok=True)
-                tmp = self.settings_file.with_suffix(".rewind-tmp")
-                tmp.write_text(json.dumps(snap_cfg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-                os.replace(tmp, self.settings_file)
-                settings_restored = len(preview.settings_changed)
+                try:
+                    write_atomic_json(self.settings_file, snap_cfg, keep_backup=True, sort_keys=True)
+                    settings_restored = len(preview.settings_changed)
+                except OSError as exc:
+                    failed_items.append(f"settings ({exc.strerror or exc})")
+            else:
+                failed_items.append("settings (snapshot data missing or corrupt)")
 
-        # Step 5: Undo journal entries in reverse chronological order
+        # Step 5: Undo journal entries in reverse chronological order (app installs, settings, SiOS actions)
         journal_undone = 0
         for jid in preview.journal_ids_to_undo:
             try:
-                ok_u, _msg = sios_journal.undo_entry(jid)
+                ok_u, u_msg = sios_journal.undo_entry(jid)
                 if ok_u:
                     journal_undone += 1
-            except (OSError, ValueError, KeyError):
-                pass
+                else:
+                    failed_items.append(f"action:{jid} ({u_msg or 'could not undo'})")
+            except (OSError, ValueError, KeyError) as exc:
+                failed_items.append(f"action:{jid} ({exc})")
 
         # Step 6: Stage boot watchdog for whole-system rewinds touching boot
         staged_boot_id = ""
@@ -593,12 +614,38 @@ class RewindEngine:
             },
         )
 
+        total_applied = restored_count + deleted_count + settings_restored + journal_undone
+        if failed_items and total_applied == 0:
+            fail_summary = "; ".join(failed_items[:3])
+            msg = (
+                f"Rewind could not restore {preview.scope} from {preview.target_snapshot_id}: {fail_summary}. "
+                f"Your current files were left untouched."
+            )
+            return RewindResult(
+                ok=False,
+                message=msg,
+                target_snapshot_id=preview.target_snapshot_id,
+                pre_rewind_snapshot_id=pre_id,
+                scope=preview.scope,
+                files_restored=0,
+                files_deleted=0,
+                files_kept_newer=len(preview.files_kept_newer),
+                settings_restored=0,
+                journal_undone=0,
+                staged_boot_id=staged_boot_id,
+                journal_entry_id=str(j_entry.get("id") or ""),
+                warnings=list(failed_items),
+                failed_items=list(failed_items),
+            )
+
         msg = (
             f"Rewind complete ({preview.scope}): {restored_count} file(s) restored, "
             f"{deleted_count} removed, {len(preview.files_kept_newer)} newer personal file(s) kept, "
             f"{settings_restored} setting(s) reverted, {journal_undone} action(s) undone. "
             f"You can undo this rewind anytime with 'sios rewind undo'."
         )
+        if failed_items:
+            msg += f" Note: {len(failed_items)} item(s) could not be restored ({'; '.join(failed_items[:3])})."
         return RewindResult(
             ok=True,
             message=msg,
@@ -612,6 +659,8 @@ class RewindEngine:
             journal_undone=journal_undone,
             staged_boot_id=staged_boot_id,
             journal_entry_id=str(j_entry.get("id") or ""),
+            warnings=list(failed_items),
+            failed_items=list(failed_items),
         )
 
     def undo_last_rewind(self) -> RewindResult:

@@ -82,6 +82,8 @@ def write_atomic_bytes(
             bak_tmp = dst.parent / f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.bak.tmp"
             try:
                 shutil.copyfile(dst, bak_tmp)
+                if mode is not None:
+                    os.chmod(bak_tmp, mode)
                 with open(bak_tmp, "rb") as bfh:
                     os.fsync(bfh.fileno())
                 os.replace(bak_tmp, bak)
@@ -122,6 +124,51 @@ def write_atomic_json(
     return write_atomic_bytes(path, text.encode("utf-8"), keep_backup=keep_backup, mode=mode, lang=lang)
 
 
+def read_json_status(
+    path: Path | str,
+    default: Any = None,
+    *,
+    auto_heal: bool = True,
+    quarantine_corrupt: bool = False,
+) -> tuple[Any, str]:
+    """Read JSON with .bak recovery and explicit status.
+
+    Returns (data, status) where status is one of:
+    'ok', 'missing', 'recovered_from_backup', 'corrupt'.
+    """
+    dst = Path(path)
+    primary_corrupt = False
+    if dst.is_file() and not dst.is_symlink():
+        try:
+            return json.loads(dst.read_text(encoding="utf-8")), "ok"
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            primary_corrupt = True
+
+    bak = backup_path_for(dst)
+    if bak.is_file() and not bak.is_symlink():
+        try:
+            data = json.loads(bak.read_text(encoding="utf-8"))
+            if auto_heal:
+                try:
+                    write_atomic_json(dst, data, keep_backup=False)
+                except OSError:
+                    pass
+            return data, "recovered_from_backup"
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            primary_corrupt = True
+
+    if primary_corrupt:
+        if quarantine_corrupt and dst.is_file() and not dst.is_symlink():
+            try:
+                q_path = dst.with_name(f"{dst.name}.corrupt.{int(time.time())}")
+                os.replace(dst, q_path)
+                fsync_dir(dst.parent)
+            except OSError:
+                pass
+        return default, "corrupt"
+    return default, "missing"
+
+
 def read_json_with_recovery(
     path: Path | str,
     default: Any = None,
@@ -132,27 +179,8 @@ def read_json_with_recovery(
 
     Returns (data, recovered_from_backup).
     """
-    dst = Path(path)
-    if dst.is_file():
-        try:
-            return json.loads(dst.read_text(encoding="utf-8")), False
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-            pass
-
-    bak = backup_path_for(dst)
-    if bak.is_file():
-        try:
-            data = json.loads(bak.read_text(encoding="utf-8"))
-            if auto_heal:
-                try:
-                    write_atomic_json(dst, data, keep_backup=False)
-                except OSError:
-                    pass
-            return data, True
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-            pass
-
-    return default, False
+    data, status = read_json_status(path, default=default, auto_heal=auto_heal)
+    return data, status == "recovered_from_backup"
 
 
 def recover_jsonl_tail(path: Path | str) -> dict[str, Any]:

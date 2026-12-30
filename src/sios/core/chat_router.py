@@ -104,11 +104,33 @@ def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
     return _result(reply, "files_cleanup_preview", "files", data)
 
 
+def _has_secret_path_mention(text: str) -> bool:
+    from sios.security.guard import is_secret_path
+
+    if is_secret_path(text)[0]:
+        return True
+    for raw_tok in text.split():
+        tok = raw_tok.strip(".,;:!?()[]{}'\"<>")
+        if not tok:
+            continue
+        if any(ch in tok for ch in ("/", "\\", "~")) or tok.startswith("."):
+            if is_secret_path(tok)[0]:
+                return True
+    return False
+
+
 def _route_file_recovery(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     from sios.core.multilingual_fastpath import is_multistep_request
 
     if is_multistep_request(text):
         return None
+    if _has_secret_path_mention(text):
+        return _result(
+            "I can't recover or rewind sensitive system or credential files for your safety. Nothing was changed.",
+            "dialogue_blocked_secret",
+            "rewind",
+            {"read_only": True, "mutated": False, "blocked": True},
+        )
     from sios.core.maintenance_actions import preview_file_recovery_action
     from sios.core.nlu_intent import classify_semantic_intent
 
@@ -2014,6 +2036,160 @@ def _route_habits_and_catchup(
             "rewind",
             {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), "habit": res},
         )
+
+    return None
+
+
+_RE_I18N_SECRET_REWIND = re.compile(
+    r"(?:\brewind\b|\bundo\b|\brestore\b|\broll\s*back\b|\bannule\w*\b|\brestaure\w*\b"
+    r"|отмен\w*|откат\w*|восстанов\w*|верн\w*)",
+    re.IGNORECASE,
+)
+
+_RE_I18N_CHECKPOINT = re.compile(
+    r"(?:"
+    r"\b(?:save|create|make|take)\s+(?:a\s+)?(?:new\s+)?(?:restore\s+point|rewind\s+(?:point|snapshot|checkpoint)|checkpoint|snapshot)\b"
+    r"|\b(?:cr[ée]e?r?|sauvegarde(?:r)?|fais|prends)\s+(?:un\s+)?(?:point\s+de\s+restauration|instantan[ée]|point\s+de\s+retour)\b"
+    r"|(?:сохрани|создай|сделай)\s+(?:точк[уа]\s+(?:отката|восстановления)|снимок\s+системы)"
+    r")",
+    re.IGNORECASE,
+)
+
+_RE_I18N_REWIND_LIST = re.compile(
+    r"(?:"
+    r"\b(?:show|list|view|see)\s+(?:my\s+)?(?:recent\s+|latest\s+)?(?:restore\s+points?|rewind\s+(?:points?|history|snapshots?)|undo\s+history)\b"
+    r"|\b(?:montre|affiche|liste|vois)\s+(?:mes\s+|les\s+)?(?:derniers?\s+)?(?:points?\s+de\s+restauration|historique\s+(?:de\s+)?(?:restauration|retour|rewind))\b"
+    r"|(?:покажи|список|открой)\s+(?:мои\s+)?(?:последние\s+)?(?:точк[иу]\s+(?:восстановления|отката)|истори[юя]\s+(?:отката|восстановления))"
+    r")",
+    re.IGNORECASE,
+)
+
+_RE_I18N_SESSION_WORD = re.compile(r"\bsession\b|сесси[юяи]", re.IGNORECASE)
+
+_RE_I18N_REWIND_ACTION = re.compile(
+    r"(?:"
+    r"\b(?:undo|revert|roll\s*back|rewind)\s+(?:the\s+|my\s+)?(?:last|previous|recent)\s+(?:change|edit|modification|setting|app|install|installation)\b"
+    r"|\b(?:put|set|revert|restore)\s+(?:my\s+)?settings?\s+(?:back|to\s+(?:how|what)\s+they\s+were)\b"
+    r"|\b(?:undo|roll\s*back|revert)\s+(?:the\s+)?(?:last\s+)?app\s+(?:i\s+)?install(?:ed|ation)?\b"
+    r"|\b(?:annule\w*|r[ée]tabli\w*|remets?|remettre)\b.{0,50}\b(?:modification|changement|param[èe]tres?|r[ée]glages?|application|installation|fichier|version)\b"
+    r"|(?:отмен[ия]\w*|откат[иы]\w*|верн[иу]\w*).{0,50}(?:изменени[еяй]|настройк[иу]|параметр[ыа]|приложени[ея]|установк[уи]|файл)"
+    r")",
+    re.IGNORECASE,
+)
+
+_RE_I18N_RESUME_SAVE = re.compile(
+    r"(?:"
+    r"\b(?:save|remember|capture)\s+(?:my\s+|this\s+|the\s+)?(?:current\s+)?(?:session|spot|where\s+i\s+am)\b"
+    r"|\b(?:sauvegarde\w*|enregistre\w*|m[ée]morise\w*)\s+(?:ma\s+|la\s+|cette\s+)?(?:session(?:\s+actuelle)?|o[ùu]\s+j'en\s+suis)\b"
+    r"|(?:сохрани|запомни)\s+(?:мою\s+)?(?:текущую\s+)?(?:сессию|где\s+я\s+остановил\w*)"
+    r")",
+    re.IGNORECASE,
+)
+
+_RE_I18N_RESUME_ASK = re.compile(
+    r"(?:"
+    r"\b(?:restore|resume|recover|reopen)\s+(?:my\s+)?(?:last|previous|prior)\s+session\b"
+    r"|\b(?:reprends?|reprendre|continue\w*)\s+(?:l[àa]\s+o[ùu]\s+je\s+m'[ée]tais\s+arr[êe]t[ée]|ma\s+(?:derni[èe]re\s+)?session)\b"
+    r"|\bsur\s+quoi\s+(?:je\s+travaillais|j'[ée]tais)\b"
+    r"|\b(?:restaure\w*|r[ée]cup[èe]re\w*)\s+(?:ma\s+|la\s+)?(?:session\s+pr[ée]c[ée]dente|derni[èe]re\s+session)\b"
+    r"|(?:продолжи|вернись)\s+(?:с\s+того\s+места|туда),?\s*(?:где\s+я\s+остановил\w*)"
+    r"|(?:над\s+чем\s+я\s+работал\w*|что\s+я\s+делал\w*\s+до\s+перезагрузк\w*)"
+    r"|(?:восстанови|возобнови|верни)\s+(?:мою\s+)?(?:прошлую|предыдущую|последнюю)\s+сессию"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _route_rewind_and_resume_i18n(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Multilingual (EN/FR/RU) everyday Rewind & Resume routing with fail-closed secret-path guard (ADR 0183)."""
+    if _RE_I18N_SECRET_REWIND.search(low) and _has_secret_path_mention(text):
+        return _result(
+            "I can't rewind or restore sensitive system or credential files for your safety. Nothing was changed.",
+            "dialogue_blocked_secret",
+            "rewind",
+            {"read_only": True, "mutated": False, "blocked": True},
+        )
+
+    if _RE_I18N_CHECKPOINT.search(low):
+        from sios.rewind.engine import RewindEngine
+        from sios.rewind.store import RewindStore
+
+        ws_root = base_dir / "workspace_files"
+        ws_root.mkdir(parents=True, exist_ok=True)
+        eng = RewindEngine(
+            store=RewindStore(store_dir=base_dir),
+            roots={"home": ws_root},
+            settings_file=base_dir / "config.json",
+        )
+        meta = eng.snapshot(trigger="manual", label="Manual restore point")
+        if meta is None:
+            return _result(
+                "Could not save a restore point right now because disk space is too low. Nothing else was changed.",
+                "rewind_checkpoint_skipped",
+                "rewind",
+                {"read_only": True, "mutated": False},
+            )
+        return _result(
+            f"Saved restore point ({meta.id}). You can rewind to it anytime.",
+            "rewind_checkpoint_created",
+            "rewind",
+            {"read_only": False, "mutated": True, "snapshot_id": meta.id},
+        )
+
+    if _RE_I18N_REWIND_LIST.search(low):
+        from sios.core.maintenance_actions import preview_rewind_action
+
+        reply, intent, data = preview_rewind_action(base_dir, wants_restore=False)
+        return _result(reply, intent, "rewind", data)
+
+    if _RE_I18N_RESUME_SAVE.search(low):
+        from sios.core.pending_confirm import strip_internal_ids
+        from sios.core.session_continuity import capture_moment
+
+        res = capture_moment(sios_home=base_dir)
+        reply = strip_internal_ids(str(res.get("plain_summary") or "Saved where you are right now so you can continue later."))
+        return _result(
+            reply,
+            "session_continuity_capture",
+            "rewind",
+            {"read_only": False, "mutated": True, **res},
+        )
+
+    if _RE_I18N_RESUME_ASK.search(low):
+        from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
+        from sios.core.session_continuity import get_resume_brief, preview_restore
+
+        brief = get_resume_brief(sios_home=base_dir)
+        preview = preview_restore(sios_home=base_dir) if brief.get("has_moment") else None
+        reply = strip_internal_ids(
+            str(brief.get("plain_summary") or "No saved session yet. Say 'save where I am' anytime to record your spot.")
+        )
+        if preview and preview.get("ok"):
+            moment = preview.get("moment") if isinstance(preview.get("moment"), dict) else {}
+            mid = str(moment.get("id") or "")
+            label = str(moment.get("label") or "your last session")
+            apps = [str(a) for a in (moment.get("apps") or []) if str(a).strip()]
+            if mid:
+                set_pending_proposal(
+                    base_dir,
+                    action="session_continuity_restore",
+                    target_id=mid,
+                    summary=f"restore '{label}'",
+                    meta={"label": label, "requires_native_approval": bool(apps)},
+                )
+                reply = strip_internal_ids(f"{reply} Want me to restore '{label}' now? Just say yes or no.")
+        return _result(
+            reply,
+            "session_continuity_resume",
+            "rewind",
+            {"read_only": True, "mutated": False, "brief": brief, "preview": preview},
+        )
+
+    if _RE_I18N_REWIND_ACTION.search(low) and not _RE_I18N_SESSION_WORD.search(low):
+        from sios.core.maintenance_actions import preview_rewind_action
+
+        reply, intent, data = preview_rewind_action(base_dir, wants_restore=True)
+        return _result(reply, intent, "rewind", data)
 
     return None
 
@@ -4531,6 +4707,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_power_and_pdf,
     _route_safe_share_and_text_helper,
     _route_guardian_and_minitools,
+    _route_rewind_and_resume_i18n,
     _route_rewind_hub_and_welcome,
     _route_boot_safety_sentinel,
     _route_old_os_migration,

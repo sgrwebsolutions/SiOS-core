@@ -62,14 +62,9 @@ STOPWORDS = {
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, path)
+    from sios.core.atomic import write_atomic_json
+
+    write_atomic_json(path, data, keep_backup=True, indent=2, sort_keys=False, ensure_ascii=False, mode=0o600)
 
 
 def cluster_topic(snap: SessionSnapshot) -> str:
@@ -162,6 +157,8 @@ class SessionStore:
         self.root = resume_root(base_dir)
         self.sessions_path = self.root / "sessions.json"
         self.lock_path = self.root / "active.lock"
+        self.last_load_status: str = "missing"
+        self.last_recovery_note: str = ""
 
     def settings(self) -> ResumeSettings:
         return load_resume_settings(self.root)
@@ -170,13 +167,31 @@ class SessionStore:
         save_resume_settings(st, self.root)
 
     def load_all(self) -> list[SessionSnapshot]:
-        if not self.sessions_path.is_file():
+        from sios.core.atomic import read_json_status
+
+        raw, status = read_json_status(
+            self.sessions_path,
+            default=None,
+            auto_heal=True,
+            quarantine_corrupt=True,
+        )
+        self.last_load_status = status
+        if status == "recovered_from_backup":
+            self.last_recovery_note = "Recovered saved session history from backup after an unexpected shutdown."
+        elif status == "corrupt":
+            self.last_recovery_note = "Previous session history file was damaged and could not be restored; starting a fresh history."
+        else:
+            self.last_recovery_note = ""
+        if not isinstance(raw, dict):
             return []
-        try:
-            raw = json.loads(self.sessions_path.read_text(encoding="utf-8"))
-            return [SessionSnapshot.from_dict(x) for x in raw.get("sessions", [])]
-        except Exception:
-            return []
+        out: list[SessionSnapshot] = []
+        for item in raw.get("sessions", []):
+            if isinstance(item, dict):
+                try:
+                    out.append(SessionSnapshot.from_dict(item))
+                except (TypeError, ValueError, KeyError):
+                    continue
+        return out
 
     def _save_all(self, sessions: list[SessionSnapshot]) -> None:
         st = self.settings()
@@ -195,8 +210,13 @@ class SessionStore:
             sessions[-1].crash_recovery = False
             self._save_all(sessions)
         if self.lock_path.is_file():
-            try: self.lock_path.unlink()
-            except OSError: pass
+            try:
+                self.lock_path.unlink()
+                from sios.core.atomic import fsync_dir
+
+                fsync_dir(self.root)
+            except OSError:
+                pass
 
     def record_snapshot(
         self,
@@ -392,6 +412,9 @@ class SessionStore:
                 if weak_pc and not confirm_heavy and is_heavy_app(d.app, d.path):
                     skipped_heavy.append(f"document:{Path(d.path).name} ({d.app})")
                     continue
+                if not dry_run and not Path(d.path).is_file():
+                    hints.append(f"{Path(d.path).name}: could not reopen (file no longer exists at {d.path})")
+                    continue
                 restored.append(f"document:{Path(d.path).name}" + (f" (page {d.page})" if d.page else ""))
                 if not dry_run and Path(d.path).is_file():
                     opener = shutil.which(d.app) or shutil.which("xdg-open")
@@ -404,11 +427,19 @@ class SessionStore:
 
         if "terminals" in wanted:
             for tm in snap.terminals:
+                if not dry_run and not Path(tm.cwd).is_dir():
+                    hints.append(f"terminal:{tm.cwd}: could not reopen (folder no longer exists)")
+                    continue
                 restored.append(f"terminal:{tm.cwd}")
                 if not dry_run and Path(tm.cwd).is_dir():
-                    term_bin = shutil.which("xfce4-terminal") or shutil.which("xterm")
-                    if term_bin and env.get("DISPLAY"):
-                        cmd = [term_bin, f"--working-directory={tm.cwd}"] if "xfce4" in term_bin else [term_bin]
+                    term_bin = shutil.which("foot") or shutil.which("xfce4-terminal") or shutil.which("xterm")
+                    if term_bin and (env.get("WAYLAND_DISPLAY") or env.get("DISPLAY")):
+                        if "foot" in term_bin:
+                            cmd = [term_bin, "--working-directory", tm.cwd]
+                        elif "xfce4" in term_bin:
+                            cmd = [term_bin, f"--working-directory={tm.cwd}"]
+                        else:
+                            cmd = [term_bin]
                         subprocess.Popen(cmd, cwd=tm.cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         if "wine" in wanted:

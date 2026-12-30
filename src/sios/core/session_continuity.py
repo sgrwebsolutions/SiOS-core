@@ -145,15 +145,15 @@ def _sanitize_apps(apps: Any) -> list[str]:
 
 
 def _load_store(sios_home_dir: Path | str | None = None) -> dict[str, Any]:
+    from sios.core.atomic import read_json_status
+
     path = _store_path(sios_home_dir)
-    if not path.is_file():
-        return _default_store()
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return _default_store()
-    except (OSError, ValueError, TypeError):
-        return _default_store()
+    raw, status = read_json_status(path, default=None, auto_heal=True, quarantine_corrupt=True)
+    if not isinstance(raw, dict):
+        store = _default_store()
+        if status == "corrupt":
+            store["recovery_note"] = "Previous saved-session file was damaged and could not be restored."
+        return store
     store = _default_store()
     store["active_moment_id"] = str(raw.get("active_moment_id") or "")
     if isinstance(raw.get("moments"), list):
@@ -183,7 +183,7 @@ def _save_store(store: dict[str, Any], sios_home_dir: Path | str | None = None) 
         "pending_tokens": dict(store.get("pending_tokens") or {}),
     }
     raw = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    write_atomic_bytes(path, raw)
+    write_atomic_bytes(path, raw, keep_backup=True, mode=0o600)
     try:
         os.chmod(path, 0o600)
     except OSError:

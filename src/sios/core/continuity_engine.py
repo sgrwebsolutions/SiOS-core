@@ -17,7 +17,6 @@ import json
 import os
 import re
 import secrets
-import tempfile
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -158,14 +157,11 @@ def _default_state() -> dict[str, Any]:
 
 
 def _load_state(sios_home: Path | str | None = None) -> dict[str, Any]:
+    from sios.core.atomic import read_json_status
+
     path = _state_path(sios_home)
     state = _default_state()
-    if not path.is_file():
-        return state
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, TypeError):
-        return state
+    raw, _status = read_json_status(path, default=None, auto_heal=True, quarantine_corrupt=True)
     if not isinstance(raw, dict):
         return state
     state["updated_at"] = str(raw.get("updated_at") or "")
@@ -221,22 +217,13 @@ def _save_state(state: dict[str, Any], sios_home: Path | str | None = None) -> P
     path = base / STATE_FILENAME
     state["schema_version"] = SCHEMA_VERSION
     state["updated_at"] = _now_iso()
-    payload = json.dumps(state, indent=2, sort_keys=False).encode("utf-8") + b"\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=".continuity_state.", suffix=".tmp", dir=str(base))
+    from sios.core.atomic import write_atomic_json
+
+    write_atomic_json(path, state, keep_backup=True, indent=2, sort_keys=False, ensure_ascii=False, mode=0o600)
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
         os.chmod(path, 0o600)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    except OSError:
+        pass
     return path
 
 

@@ -103,22 +103,20 @@ def _default_store() -> dict[str, Any]:
 
 
 def _load_store(base_dir: Path | str | None = None) -> dict[str, Any]:
+    from sios.core.atomic import read_json_status
+
     path = _workspaces_path(base_dir)
     data = _default_store()
-    if path.is_file():
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                if isinstance(raw.get("workspaces"), dict):
-                    data["workspaces"] = raw["workspaces"]
-                if isinstance(raw.get("last_active"), str) or raw.get("last_active") is None:
-                    data["last_active"] = raw.get("last_active")
-                if isinstance(raw.get("undo_state"), dict):
-                    data["undo_state"] = raw["undo_state"]
-                if isinstance(raw.get("pending_deletes"), dict):
-                    data["pending_deletes"] = raw["pending_deletes"]
-        except (OSError, json.JSONDecodeError):
-            pass
+    raw, _status = read_json_status(path, default=None, auto_heal=True, quarantine_corrupt=True)
+    if isinstance(raw, dict):
+        if isinstance(raw.get("workspaces"), dict):
+            data["workspaces"] = raw["workspaces"]
+        if isinstance(raw.get("last_active"), str) or raw.get("last_active") is None:
+            data["last_active"] = raw.get("last_active")
+        if isinstance(raw.get("undo_state"), dict):
+            data["undo_state"] = raw["undo_state"]
+        if isinstance(raw.get("pending_deletes"), dict):
+            data["pending_deletes"] = raw["pending_deletes"]
     return data
 
 

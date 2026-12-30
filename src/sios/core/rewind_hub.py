@@ -106,12 +106,12 @@ def _parse_iso_epoch(ts: str) -> float:
 
 
 def _read_json_safe(path: Path) -> Any:
-    if not path.is_file() or path.is_symlink():
+    from sios.core.atomic import read_json_with_recovery
+
+    if path.is_symlink():
         return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+    data, _ = read_json_with_recovery(path, default=None, auto_heal=False)
+    return data
 
 
 def _write_private_json(path: Path, payload: dict[str, Any]) -> None:
@@ -119,7 +119,7 @@ def _write_private_json(path: Path, payload: dict[str, Any]) -> None:
     write_atomic_bytes(
         path,
         (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
-        keep_backup=False,
+        keep_backup=True,
         mode=0o600,
     )
     try:
