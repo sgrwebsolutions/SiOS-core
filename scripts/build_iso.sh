@@ -137,8 +137,10 @@ systemctl disable apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer f
 systemctl disable smartmontools.service systemd-pstore.service remote-fs.target grub-common.service 2>/dev/null || true
 
 # Everyday-task daemons on-demand (Upgrade 106 / ADR 0182): keep D-Bus activation, skip eager boot start
-rm -f /etc/systemd/system/bluetooth.target.wants/bluetooth.service \
-      /etc/systemd/system/multi-user.target.wants/bluetooth.service \
+# udev starts bluetooth.target only when a Bluetooth adapter exists, allowing paired devices to reconnect.
+mkdir -p /etc/systemd/system/bluetooth.target.wants
+ln -sf /usr/lib/systemd/system/bluetooth.service /etc/systemd/system/bluetooth.target.wants/bluetooth.service
+rm -f /etc/systemd/system/multi-user.target.wants/bluetooth.service \
       /etc/systemd/system/graphical.target.wants/power-profiles-daemon.service \
       /etc/systemd/system/multi-user.target.wants/power-profiles-daemon.service 2>/dev/null || true
 if [ -f /usr/lib/systemd/system/bluetooth.service ]; then
@@ -147,12 +149,15 @@ fi
 
 # Boot critical-chain diet (Upgrade 106 / ADR 0182): let local user session start without blocking on network.target;
 # NetworkManager still starts in parallel for Wi-Fi/Ethernet.
-mkdir -p /etc/systemd/system/systemd-user-sessions.service.d /etc/NetworkManager/conf.d
-cat > /etc/systemd/system/systemd-user-sessions.service.d/10-sios-no-network-wait.conf <<'USESS_EOF'
-[Unit]
-After=
-After=local-fs.target systemd-tmpfiles-setup.service
-USESS_EOF
+# Use a full unit override: ordering is preserved for local filesystems and user lookup,
+# while NetworkManager and wpasupplicant continue to start independently.
+mkdir -p /etc/NetworkManager/conf.d
+rm -f /etc/systemd/system/systemd-user-sessions.service.d/10-sios-no-network-wait.conf
+sed '/^After=/s/ network\.target//' /usr/lib/systemd/system/systemd-user-sessions.service > /etc/systemd/system/systemd-user-sessions.service
+if grep -Eq '^After=(.* )?network\.target( |$)' /etc/systemd/system/systemd-user-sessions.service; then
+  echo "Failed to remove network ordering from systemd-user-sessions.service" >&2
+  exit 1
+fi
 cat > /etc/NetworkManager/conf.d/10-sios-fastboot.conf <<'NM_EOF'
 [connectivity]
 enabled=false

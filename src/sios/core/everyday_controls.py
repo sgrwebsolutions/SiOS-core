@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -41,7 +42,8 @@ def set_command_runner(runner: CommandRunner | None) -> None:
     _INJECTED_RUNNER = runner
 
 
-_TOOL_PATH_CACHE: dict[tuple[str, str], str | None] = {}
+_TOOL_PATH_CACHE: dict[tuple[str, str], tuple[float, str | None]] = {}
+_TOOL_CACHE_TTL = 30.0
 _WAYLAND_ONLY_TOOLS = frozenset({"grim", "slurp", "wlsunset", "gammastep", "swaylock", "wlr-randr"})
 _X11_ONLY_TOOLS = frozenset({"scrot", "import", "redshift", "gnome-screenshot"})
 _DBUS_ONDEMAND_TOOLS = frozenset({"bluetoothctl", "powerprofilesctl", "lpstat", "lp"})
@@ -57,9 +59,13 @@ def find_tool(name: str) -> str | None:
     if not name:
         return None
     key = (name, os.environ.get("PATH", ""))
-    if key not in _TOOL_PATH_CACHE:
-        _TOOL_PATH_CACHE[key] = shutil.which(name)
-    return _TOOL_PATH_CACHE[key]
+    now = time.monotonic()
+    cached = _TOOL_PATH_CACHE.get(key)
+    if cached is not None and now - cached[0] < _TOOL_CACHE_TTL:
+        return cached[1]
+    found = shutil.which(name)
+    _TOOL_PATH_CACHE[key] = (now, found)
+    return found
 
 
 def has_injected_runner() -> bool:
@@ -87,8 +93,19 @@ def default_run_cmd(cmd: list[str], timeout: float = 1.5) -> tuple[int, str]:
     effective_timeout = timeout
     if tool == "slurp":
         effective_timeout = max(timeout, 10.0)
-    elif tool in _DBUS_ONDEMAND_TOOLS:
+    elif tool == "nmcli":
+        if cmd[1:4] == ["dev", "wifi", "connect"]:
+            effective_timeout = max(timeout, 20.0)
+        else:
+            effective_timeout = max(timeout, 4.0)
+    elif tool == "bluetoothctl" and len(cmd) > 1 and cmd[1] in ("pair", "connect"):
+        effective_timeout = max(timeout, 15.0)
+    elif tool == "flatpak":
         effective_timeout = max(timeout, 4.0)
+    elif tool in _DBUS_ONDEMAND_TOOLS or tool == "grim":
+        effective_timeout = max(timeout, 4.0)
+    elif tool in ("gnome-screenshot", "scrot") and any(a in ("-a", "-s") for a in cmd[1:]):
+        effective_timeout = max(timeout, 10.0)
     try:
         proc = subprocess.run(
             cmd,
@@ -105,6 +122,8 @@ def default_run_cmd(cmd: list[str], timeout: float = 1.5) -> tuple[int, str]:
         return 124, f"{tool}: timed out"
     except OSError as exc:
         code = 127 if exc.errno == errno.ENOENT else 126
+        if exc.errno == errno.ENOENT:
+            _TOOL_PATH_CACHE.pop((tool, os.environ.get("PATH", "")), None)
         return code, str(exc)
 
 

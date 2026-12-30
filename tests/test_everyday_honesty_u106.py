@@ -165,8 +165,32 @@ class EverydayHonestyU106Tests(unittest.TestCase):
             self.assertIn(pkg, txt, f"Missing ISO package: {pkg}")
         self.assertIn("dbus-org.bluez.service", txt)
         self.assertIn("power-profiles-daemon.service", txt)
-        self.assertIn("10-sios-no-network-wait.conf", txt)
+        self.assertIn("/etc/systemd/system/systemd-user-sessions.service", txt)
+        self.assertIn("bluetooth.target.wants/bluetooth.service", txt)
 
+
+    def test_08_tool_cache_detects_newly_installed_tools(self) -> None:
+        with (
+            patch("sios.core.everyday_controls.shutil.which", side_effect=[None, "/usr/bin/later-tool"]) as which_mock,
+            patch("sios.core.everyday_controls.time.monotonic", side_effect=[100.0, 101.0, 131.0, 131.0]),
+        ):
+            self.assertIsNone(find_tool("later-tool"))
+            self.assertIsNone(find_tool("later-tool"))
+            self.assertEqual(find_tool("later-tool"), "/usr/bin/later-tool")
+            self.assertEqual(which_mock.call_count, 2)
+
+    def test_09_connection_actions_keep_reasonable_timeouts(self) -> None:
+        done = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with (
+            patch("sios.core.everyday_controls.find_tool", return_value="/usr/bin/tool"),
+            patch("sios.core.everyday_controls.subprocess.run", return_value=done) as run_mock,
+        ):
+            default_run_cmd(["nmcli", "dev", "wifi", "connect", "StudioWiFi"])
+            self.assertEqual(run_mock.call_args.kwargs["timeout"], 20.0)
+            default_run_cmd(["bluetoothctl", "connect", "11:22:33:44:55:66"])
+            self.assertEqual(run_mock.call_args.kwargs["timeout"], 15.0)
+            default_run_cmd(["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
+            self.assertEqual(run_mock.call_args.kwargs["timeout"], 1.5)
 
 if __name__ == "__main__":
     unittest.main()
