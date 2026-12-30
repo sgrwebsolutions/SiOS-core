@@ -1,12 +1,46 @@
-# The Hive → renamed to **Ants**
+# Ants (formerly The Hive) — How Verification Works
 
-The SiOS collective learning network (built as "Hive" in v0) has been renamed
-to **Ants** in everything user-facing.
+SiOS's optional peer-to-peer sharing network is called **Ants** (originally built as "Hive"; `sios hive ...` still works as an alias for `sios ants ...`).
+It is **off by default** and opt-in. Nothing leaves your computer unless you turn Ants on.
 
-See **[docs/ANTS.md](ANTS.md)** for the full documentation (participation
-levels, consent screen, privacy audit, honey points, weighted quorum, real
-git/HTTP mirrors, and the v1→v2→v3 scaling plan).
+For the full technical reference, see **[docs/ANTS.md](ANTS.md)** and **[ADR 0186](adr/0186-ants-adaptive-verification-quorum.md)**.
 
-For backward compatibility during milestone 5, `sios hive ...` remains an
-alias for `sios ants ...` and the internal Python package remains
-`src/sios/hive/` (see [ADR 0014](adr/0014-ants-v1-integrated.md)).
+## How improvements get verified (Adaptive Quorum)
+
+When a tester shares a small improvement (a skill, prompt, or `lab/` tweak), other Ants computers re-test it in their own sandbox. An improvement is only **sealed** (trusted to apply) once enough independent machines confirm it actually helps and **zero** machines report harm.
+
+Because a brand-new network has only a handful of testers while a mature network has hundreds, the bar scales automatically with the live network size (counting only distinct, reputation-aged computers seen recently):
+
+| Network stage | Active computers | What it takes to seal a fix | Why |
+|---|---|---|---|
+| **Bootstrap** | Under ~20 | At least **2 independent computers** on **2 different hardware classes** (weak / mid / strong), **0 harm reports**, **plus a maintainer co-signature** | Lets early testers verify fixes quickly while stopping one person with 3 VMs from faking a consensus |
+| **Growing** | ~20–200 | **All 3 hardware classes** (weak, mid, strong), at least **2 computers per class**, from **diverse network prefixes**, **0 harm reports** | Spreads trust across real hardware and networks |
+| **Mature** | Over 200 (sustained diversity) | **Percentage-based quorum** + network prefix diversity, **0 harm reports**, **no maintainer co-sign needed** for small non-core fixes | Fully community-verified once the network is large enough |
+
+The phase thresholds include **hysteresis** (so the network doesn't flap back and forth) and **automatic step-down**: if the network shrinks or an attack/split-view is detected, SiOS immediately steps back to a stricter phase (all the way to Bootstrap with maintainer co-sign on an attack).
+
+## Per-tier safety
+
+A seal applies **only to the hardware classes that verified it**.
+For example, if weak and mid laptops confirm a fix during Bootstrap, weak and mid machines can use it — strong desktops wait until a strong machine confirms it too.
+
+## Staged rollout and automatic rollback
+
+Even after an improvement is sealed:
+1. Only about **10%** of matching computers try it first.
+2. It widens (10% → 50% → 100%) only if their post-apply measurements do not regress.
+3. If a computer sees a regression after applying, it **automatically rolls back** using the local snapshot journal and halts wider rollout.
+
+## What data is shared (and what is never shared)
+
+If you opt in to Ants, verification reports contain **only**:
+- Test scores (before/after)
+- Timing (milliseconds)
+- Coarse hardware class (`weak`, `mid`, or `strong`)
+- Whether it worked (`pass` / `fail`)
+
+**Never shared:** your files, chats, usernames, paths, or any personal identifier beyond your anonymous node key. Everything sent is logged locally and summarized in your **Weekly Privacy Receipt**.
+
+## Protected core never changes through Ants
+
+Core parts of SiOS — **boot, chat, voice, UI, installer, and self-improvement** — can **never** be changed by Ants packets, even in the Mature phase. They only ever change through maintainer threshold-signed releases (see [docs/SAFE_SIGNED_UPDATES.md](SAFE_SIGNED_UPDATES.md)).
