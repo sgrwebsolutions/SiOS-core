@@ -466,6 +466,11 @@ class TestOrchestratorApiCliChatAndChrome(unittest.TestCase):
             finally:
                 cdp.close()
                 proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except Exception:
+                    proc.kill()
+                    proc.wait(timeout=10)
                 srv.stop()
 
 
