@@ -396,9 +396,9 @@ class TestWebConfirmationHeadlessChrome(unittest.TestCase):
                         f"""(async () => {{
                             document.getElementById("btn-control-center").click();
                             document.querySelector('[data-cc-tab="rewind"]').click();
-                            await new Promise((r) => setTimeout(r, 350));
+                            await (async () => {{ const start = Date.now(); while (!(document.querySelector('[data-cc-rewind-restore={json.dumps(snap.id)}]') !== null) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                             document.querySelector('[data-cc-rewind-restore={json.dumps(snap.id)}]').click();
-                            await new Promise((r) => setTimeout(r, 250));
+                            await (async () => {{ const start = Date.now(); while (!(!document.getElementById("cc-confirm-modal").hidden) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                             return true;
                         }})()"""
                     )
@@ -424,7 +424,7 @@ class TestWebConfirmationHeadlessChrome(unittest.TestCase):
                         cancel_res = cdp.eval_js(
                             """(async () => {
                                 document.getElementById("cc-confirm-cancel-btn").click();
-                                await new Promise((r) => setTimeout(r, 250));
+                                await (async () => { const start = Date.now(); while (!(document.getElementById("cc-confirm-modal").hidden && /cancelled/i.test(document.getElementById("cc-rewind-status").textContent)) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); })();
                                 return {
                                     modalHidden: document.getElementById("cc-confirm-modal").hidden,
                                     status: document.getElementById("cc-rewind-status").textContent,
@@ -439,9 +439,9 @@ class TestWebConfirmationHeadlessChrome(unittest.TestCase):
                         confirm_res = cdp.eval_js(
                             f"""(async () => {{
                                 document.querySelector('[data-cc-rewind-restore={json.dumps(snap.id)}]').click();
-                                await new Promise((r) => setTimeout(r, 250));
+                                await (async () => {{ const start = Date.now(); while (!(!document.getElementById("cc-confirm-modal").hidden) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                                 document.getElementById("cc-confirm-approve-btn").click();
-                                await new Promise((r) => setTimeout(r, 500));
+                                await (async () => {{ const start = Date.now(); while (!(document.getElementById("cc-confirm-modal").hidden && /Restored|failed|error/i.test(document.getElementById("cc-rewind-status").textContent)) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); }})();
                                 return {{
                                     modalHidden: document.getElementById("cc-confirm-modal").hidden,
                                     status: document.getElementById("cc-rewind-status").textContent,
@@ -456,7 +456,7 @@ class TestWebConfirmationHeadlessChrome(unittest.TestCase):
                         cdp.eval_js(
                             """(async () => {
                                 document.getElementById("cc-confirm-cancel-btn").click();
-                                await new Promise((r) => setTimeout(r, 200));
+                                await (async () => { const start = Date.now(); while (!(document.getElementById("cc-confirm-modal").hidden) && Date.now() - start < 10000) await new Promise((r) => setTimeout(r, 25)); })();
                                 return true;
                             })()"""
                         )
