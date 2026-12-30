@@ -5,6 +5,8 @@ machine, adapts itself, and can improve its own code when you allow that.
 
 You should almost never need to think about technical details.
 
+**Wondering about safety and privacy?** Read [Is SiOS safe?](docs/IS_IT_SAFE.md), a two-minute explanation of self-improvement and the optional sharing network.
+
 ## Try SiOS as an App on Existing Linux PCs
 
 Want to try SiOS and Undo-for-Everything on your current Linux PC without wiping a disk or using `sudo`?

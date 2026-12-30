@@ -2,6 +2,8 @@
 
 Thank you for trying SiOS. This is an early beta. Please read the safety notes first.
 
+For a short overview, see [Is SiOS safe?](IS_IT_SAFE.md).
+
 ## Before you start
 
 - **Back up your files first.** SiOS changes disk partitions when you install it. A mistake, a power cut, or a bug could cost you data.
