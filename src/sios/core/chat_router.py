@@ -4377,7 +4377,35 @@ def _route_everyday_controls(text: str, low: str, base_dir: Path) -> ChatRouteRe
 
     parsed = parse_everyday_control_request(text)
     if parsed is None:
-        return None
+        from sios.core.everyday_tasks import execute_everyday_task, parse_everyday_task
+
+        task = parse_everyday_task(text)
+        if task is None or str(task.get("kind") or "").startswith("app_"):
+            return None
+        if task.get("disruptive"):
+            tid = str(task["target_id"])
+            set_pending_proposal(
+                base_dir,
+                action="everyday_control_confirm",
+                target_id=tid,
+                summary=str(task["summary"]),
+                meta=dict(task.get("meta") or {"kind": str(task["kind"])}),
+            )
+            return _result(
+                str(task["prompt"]),
+                f"everyday_control_{tid}_proposal",
+                "",
+                {"read_only": True, "mutated": False, "proposed": True, "target_id": tid},
+            )
+        res = execute_everyday_task(task, base_dir=base_dir)
+        kind_t = str(task["kind"])
+        tab = "files" if kind_t == "screenshot" and res.get("ok") else ""
+        return _result(
+            str(res.get("message") or "Done."),
+            f"everyday_control_{kind_t}",
+            tab,
+            {"read_only": not bool(res.get("mutated")), "mutated": bool(res.get("mutated")), "control": res},
+        )
 
     kind = str(parsed["kind"])
     if parsed.get("disruptive"):
@@ -4442,6 +4470,30 @@ def _route_everyday_controls(text: str, low: str, base_dir: Path) -> ChatRouteRe
         )
 
     return None
+
+
+def _route_everyday_app_lifecycle(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Confirm-first multilingual app install/uninstall/update fallback."""
+    from sios.core.everyday_tasks import parse_everyday_task
+    from sios.core.pending_confirm import set_pending_proposal
+
+    task = parse_everyday_task(text)
+    if task is None or not str(task.get("kind") or "").startswith("app_"):
+        return None
+    tid = str(task["target_id"])
+    set_pending_proposal(
+        base_dir,
+        action="everyday_control_confirm",
+        target_id=tid,
+        summary=str(task["summary"]),
+        meta=dict(task.get("meta") or {}),
+    )
+    return _result(
+        str(task["prompt"]),
+        f"everyday_control_{tid}_proposal",
+        "apps",
+        {"read_only": True, "mutated": False, "proposed": True, "target_id": tid},
+    )
 
 
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
@@ -4513,6 +4565,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_clipboard_clear,
     _route_rollback,
     _route_app_delete,
+    _route_everyday_app_lifecycle,
     _route_offline_sync,
     _route_remember,
     _route_forget,

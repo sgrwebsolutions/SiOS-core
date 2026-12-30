@@ -973,7 +973,7 @@ def execute_pending_proposal(
     if action == "everyday_control_confirm":
         from sios.core.everyday_controls import execute_confirmed_everyday_control
 
-        res = execute_confirmed_everyday_control(proposal.target_id, base_dir=base)
+        res = execute_confirmed_everyday_control(proposal.target_id, base_dir=base, meta=proposal.meta)
         msg = strip_internal_ids(str(res.get("message") or "Done."))
         return {
             "ok": bool(res.get("ok")),

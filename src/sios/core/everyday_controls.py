@@ -310,11 +310,27 @@ def adjust_brightness(
 
     rc, out = run(["brightnessctl", "set", br_arg])
     if rc != 0:
+        # Try sysfs backlight via allowlisted priv_helper when brightnessctl is missing or lacks permission
+        if Path("/sys/class/backlight").is_dir():
+            from sios.security.priv_helper import has_priv_helper, run_priv_helper
+
+            if has_priv_helper():
+                rc_ph, out_ph = run_priv_helper("backlight-set", str(target_pct), timeout=5.0)
+                if rc_ph == 0:
+                    _write_quick_settings({"brightness_pct": target_pct}, base_dir)
+                    return {
+                        "ok": True,
+                        "mutated": True,
+                        "tool": "priv_helper_backlight",
+                        "brightness_pct": target_pct,
+                        "previous": {"brightness_pct": cur_pct},
+                        "message": f"Screen brightness is now {target_pct}%.",
+                    }
         low_out = (out or "").lower()
         if "not found" in low_out or rc == 127:
-            msg = "I couldn't change screen brightness because brightnessctl isn't installed on this PC."
+            msg = "I couldn't change screen brightness because brightnessctl isn't installed on this PC. Next step: install brightnessctl or use your monitor's brightness buttons."
         else:
-            msg = "I couldn't change screen brightness — this display doesn't expose a controllable backlight."
+            msg = "I couldn't change screen brightness — this display doesn't expose a controllable backlight. Next step: use your monitor's hardware controls."
         return {
             "ok": False,
             "mutated": False,
@@ -386,11 +402,15 @@ def set_wifi_state(
 
 def take_screenshot(
     *,
+    mode: str = "full",
     base_dir: Path | str | None = None,
     runner: CommandRunner | None = None,
 ) -> dict[str, Any]:
-    """Capture a screenshot using grim, gnome-screenshot, scrot, or import without sudo."""
+    """Capture a full, area, or window screenshot using grim/slurp, gnome-screenshot, scrot, or import."""
     run = get_command_runner(runner)
+    cap_mode = (mode or "full").strip().lower()
+    if cap_mode not in ("full", "area", "window"):
+        cap_mode = "full"
     shots_dir = Path.home() / "Pictures" / "Screenshots"
     try:
         shots_dir.mkdir(parents=True, exist_ok=True)
@@ -400,32 +420,69 @@ def take_screenshot(
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     dest = shots_dir / f"sios-screenshot-{stamp}.png"
 
-    candidates: list[tuple[str, list[str]]] = [
-        ("grim", ["grim", str(dest)]),
-        ("gnome-screenshot", ["gnome-screenshot", "-f", str(dest)]),
-        ("scrot", ["scrot", str(dest)]),
-        ("import", ["import", "-window", "root", str(dest)]),
-    ]
     last_err = ""
     any_found = False
+
+    if cap_mode == "area":
+        rc_sl, out_sl = run(["slurp"])
+        geom = (out_sl or "").strip()
+        if rc_sl == 0 and geom:
+            rc_gr, out_gr = run(["grim", "-g", geom, str(dest)])
+            if rc_gr == 0:
+                return {
+                    "ok": True,
+                    "mutated": True,
+                    "tool": "grim+slurp",
+                    "mode": "area",
+                    "path": str(dest),
+                    "message": f"Saved an area screenshot to {dest}.",
+                }
+            if rc_gr != 127 and "not found" not in (out_gr or "").lower():
+                any_found = True
+                last_err = out_gr or f"grim exited with status {rc_gr}"
+        elif rc_sl != 127 and "not found" not in (out_sl or "").lower():
+            any_found = True
+            last_err = out_sl or "area selection cancelled"
+        candidates: list[tuple[str, list[str]]] = [
+            ("gnome-screenshot", ["gnome-screenshot", "-a", "-f", str(dest)]),
+            ("scrot", ["scrot", "-s", str(dest)]),
+            ("import", ["import", str(dest)]),
+        ]
+    elif cap_mode == "window":
+        candidates = [
+            ("gnome-screenshot", ["gnome-screenshot", "-w", "-f", str(dest)]),
+            ("scrot", ["scrot", "-u", str(dest)]),
+            ("grim", ["grim", str(dest)]),
+            ("import", ["import", "-window", "root", str(dest)]),
+        ]
+    else:
+        candidates = [
+            ("grim", ["grim", str(dest)]),
+            ("gnome-screenshot", ["gnome-screenshot", "-f", str(dest)]),
+            ("scrot", ["scrot", str(dest)]),
+            ("import", ["import", "-window", "root", str(dest)]),
+        ]
+
     for tool_name, cmd in candidates:
         rc, out = run(cmd)
         if rc == 0:
+            label = "window screenshot" if cap_mode == "window" else ("area screenshot" if cap_mode == "area" else "screenshot")
             return {
                 "ok": True,
                 "mutated": True,
                 "tool": tool_name,
+                "mode": cap_mode,
                 "path": str(dest),
-                "message": f"Saved a screenshot to {dest}.",
+                "message": f"Saved a {label} to {dest}.",
             }
         if rc != 127 and "not found" not in (out or "").lower():
             any_found = True
             last_err = out or f"{tool_name} exited with status {rc}"
 
     if not any_found:
-        msg = "I couldn't take a screenshot because no screenshot tool (grim, gnome-screenshot, scrot, or import) is installed on this PC."
+        msg = "I couldn't take a screenshot because no screenshot tool (grim, slurp, gnome-screenshot, scrot, or import) is installed on this PC. Next step: install grim and slurp on Wayland or scrot on X11."
     else:
-        msg = f"I couldn't take a screenshot ({last_err or 'no display was reachable'})."
+        msg = f"I couldn't take a screenshot ({last_err or 'no display was reachable'}). Next step: make sure your desktop display session is active."
     return {
         "ok": False,
         "mutated": False,
@@ -483,13 +540,37 @@ def execute_confirmed_everyday_control(
     *,
     base_dir: Path | str | None = None,
     runner: CommandRunner | None = None,
+    meta: dict[str, Any] | None = None,
+    home_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Execute a confirmed disruptive everyday control bound to target_id."""
     tid = str(target_id or "").strip().lower()
+    info = dict(meta or {})
     if tid == "wifi_off":
         return set_wifi_state(False, base_dir=base_dir, runner=runner)
     if tid in ("sleep", "restart", "shutdown"):
         return execute_power_action(tid, runner=runner)
+    if tid == "wifi_forget":
+        from sios.core.everyday_tasks import execute_forget_wifi
+
+        return execute_forget_wifi(str(info.get("ssid") or ""), base_dir=base_dir, runner=runner)
+    if tid == "print_file":
+        from sios.core.everyday_tasks import execute_print_file
+
+        return execute_print_file(
+            str(info.get("path") or ""),
+            printer=str(info.get("printer") or ""),
+            home_dir=home_dir,
+            runner=runner,
+        )
+    if tid in ("app_install", "app_uninstall", "app_update"):
+        from sios.core.everyday_tasks import execute_app_lifecycle
+
+        return execute_app_lifecycle(
+            str(info.get("app_action") or tid.replace("app_", "")),
+            str(info.get("app_name") or ""),
+            runner=runner,
+        )
     return {"ok": False, "mutated": False, "error": "unknown_target", "message": "Nothing was changed."}
 
 

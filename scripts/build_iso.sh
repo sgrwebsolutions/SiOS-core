@@ -344,6 +344,20 @@ c.close(); sys.stdout.write(d.decode())' "$sock"
   nmcli-status)
     exec /usr/bin/nmcli general status
     ;;
+  backlight-set)
+    pct="${2:?missing brightness percent}"
+    [[ "$pct" =~ ^[0-9]{1,3}$ ]] && [ "$pct" -ge 5 ] && [ "$pct" -le 100 ] || { echo "Invalid brightness percent" >&2; exit 1; }
+    for bl in /sys/class/backlight/*; do
+      [ -r "$bl/max_brightness" ] && [ -w "$bl/brightness" ] || continue
+      max_b="$(cat "$bl/max_brightness")"
+      val=$(( (max_b * pct) / 100 ))
+      [ "$val" -lt 1 ] && val=1
+      printf '%s\n' "$val" > "$bl/brightness"
+      exit 0
+    done
+    echo "No controllable backlight found" >&2
+    exit 1
+    ;;
   install-disk)
     if [ ! -f /etc/sios-live-iso ] && [ ! -d /run/live/medium ]; then
       echo "Denied: install-disk is only allowed when booted on the live ISO" >&2
@@ -386,7 +400,7 @@ cat > /etc/sudoers.d/sios-helper <<'SUDOERS_EOF'
 # Sensitive operations (disk install, password change, software install, firewall mutations) require user's account password
 sios ALL=(root) /usr/local/libexec/sios-priv-helper install-disk *, /usr/local/libexec/sios-priv-helper set-sios-password, /usr/local/libexec/sios-priv-helper apt-install *, /usr/local/libexec/sios-priv-helper kidnet-clear, /usr/local/libexec/sios-priv-helper kidnet-apply *
 # Narrow non-destructive / session / family operations
-sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
+sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper backlight-set *, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
 SUDOERS_EOF
 chmod 440 /etc/sudoers.d/sios-helper
 

@@ -574,6 +574,7 @@ def _substitute_target(prev_text: str, prev_turn: DialogueTurn, new_target: str)
         if name and name not in candidates:
             candidates.append(name)
     candidates.extend(_FOLDER_WORDS)
+    candidates.extend(("wi-fi", "wifi", "bluetooth", "night light", "do not disturb", "power saving"))
     for tok in candidates:
         if not tok:
             continue
@@ -917,6 +918,21 @@ def resolve_dialogue_followup(
             "tab": "",
             "data": {"read_only": True, "mutated": False, "clarification": True},
         }
+
+    m_lead_conj = re.match(r"^(?:and|et|и)\s+(.+)$", raw, re.IGNORECASE)
+    if m_lead_conj and reroute_fn is not None and turns:
+        from sios.core.everyday_tasks import parse_everyday_task
+
+        sub_clause = m_lead_conj.group(1).strip()
+        if parse_everyday_task(sub_clause) is not None:
+            res = reroute_fn(sub_clause)
+            if res is not None:
+                data = dict(res.get("data") or {})
+                data["rewritten_from"] = raw
+                data["rewritten_to"] = sub_clause
+                data["resolved_command"] = sub_clause
+                res["data"] = data
+                return res
 
     m_same = _SAME_FOR_RE.match(raw)
     if m_same:

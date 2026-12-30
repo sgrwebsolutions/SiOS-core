@@ -51,6 +51,7 @@ ALLOWED_OPS = frozenset(
         "set-sios-password",
         "timedatectl-set",
         "nmcli-status",
+        "backlight-set",
         "install-disk",
     }
 )

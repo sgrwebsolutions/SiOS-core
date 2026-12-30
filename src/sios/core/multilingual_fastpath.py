@@ -227,18 +227,21 @@ def is_multistep_request(text: str) -> bool:
     if _NUMBERED_STEPS_RE.search(s):
         return True
 
+    from sios.core.everyday_tasks import parse_everyday_task
+
+    def _is_actionable(part: str) -> bool:
+        return bool(_ACTION_VERB_RE.search(part) or parse_everyday_task(part) is not None)
+
     # 1. Explicit sequencer (then / puis / ensuite / затем / потом / -> / ;)
     seq_parts = [p.strip() for p in _SEQUENCER_SPLIT_RE.split(s) if p and p.strip()]
     if len(seq_parts) >= 2:
-        verb_clauses = sum(1 for p in seq_parts if _ACTION_VERB_RE.search(p))
-        if verb_clauses >= 2:
+        if sum(1 for p in seq_parts if _is_actionable(p)) >= 2:
             return True
 
-    # 2. Conjunction or comma separating >= 2 clauses that each contain an action verb
+    # 2. Conjunction or comma separating >= 2 clauses that each contain an action verb or everyday task
     conj_parts = [p.strip() for p in _CONJUNCTION_SPLIT_RE.split(s) if p and p.strip()]
     if len(conj_parts) >= 2:
-        verb_clauses = sum(1 for p in conj_parts if _ACTION_VERB_RE.search(p))
-        if verb_clauses >= 2:
+        if sum(1 for p in conj_parts if _is_actionable(p)) >= 2:
             return True
 
     return False
@@ -626,8 +629,10 @@ def _split_multilingual_clauses(text: str) -> list[str]:
     ):
         next_clauses: list[str] = []
         for clause in clauses:
+            from sios.core.everyday_tasks import parse_everyday_task
+
             parts = [p.strip(" ,.;!?") for p in sep.split(clause) if p and p.strip(" ,.;!?")]
-            if len(parts) >= 2 and all(_ACTION_VERB_RE.search(p) for p in parts):
+            if len(parts) >= 2 and all((_ACTION_VERB_RE.search(p) or parse_everyday_task(p) is not None) for p in parts):
                 next_clauses.extend(parts)
             else:
                 next_clauses.append(clause)
@@ -690,6 +695,11 @@ def _normalize_multilingual_clause(clause: str) -> str | None:
         return rem
 
     if _FOCUS_RE.search(c) or _MUTE_RE.search(c) or _THEME_RE.search(c) or _WIFI_BT_RE.search(c) or _BRIGHTNESS_RE.search(c) or _LOCK_SCREEN_RE.search(c):
+        return c
+
+    from sios.core.everyday_tasks import parse_everyday_task
+
+    if parse_everyday_task(c) is not None:
         return c
 
     return None
