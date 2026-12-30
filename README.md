@@ -245,6 +245,7 @@ See [docs/audit/self-audit-u96.md](docs/audit/self-audit-u96.md) for the full ev
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit
 - [docs/MODELS.md](docs/MODELS.md) — local models and offline import
+- [docs/TESTING.md](docs/TESTING.md) — how to test the SiOS beta (USB, install, field report)
 - [docs/INSTALLER.md](docs/INSTALLER.md) — USB installer concept and ISO path
 - [docs/OPEN_ANYTHING.md](docs/OPEN_ANYTHING.md) — open anything
 - [docs/NO_LAG.md](docs/NO_LAG.md) — no-lag comfort-budget resource scheduler
