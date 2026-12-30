@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import array
 import getpass
+import ipaddress
 import json
 import math
 import os
@@ -62,6 +63,17 @@ _IPV6_RE = re.compile(
     r"|(?<![0-9A-Fa-f:])::(?:[0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4}(?![0-9A-Fa-f:])"
     r"|(?<![0-9A-Fa-f:])fe80::[0-9A-Fa-f:]+(?:%\w+)?(?![0-9A-Fa-f:])",
     re.IGNORECASE,
+)
+_ISO_TIMESTAMP_RE = re.compile(
+    r"(?<![0-9A-Za-z:])[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]"
+    r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:(?:[0-5][0-9]|60)"
+    r"(?:[.,][0-9]+)?(?:[Zz]|[+-](?:[01][0-9]|2[0-3])(?::?[0-5][0-9])?)?"
+    r"(?![0-9A-Za-z:])"
+)
+_IPV6_CANDIDATE_RE = re.compile(
+    r"(?:(?<![0-9A-Za-z_:.])|(?<=[A-Za-z]:))(?:[0-9A-Fa-f]{0,4}:){2,7}"
+    r"(?:(?:[0-9]{1,3}\.){3}[0-9]{1,3}|[0-9A-Fa-f]{0,4})"
+    r"(?:%[A-Za-z0-9_.-]+)?(?![0-9A-Za-z_:])"
 )
 _SERIAL_KV_RE = re.compile(
     r"(?i)\b((?:product_|board_|chassis_|disk_|system_)?serial(?:[_-]?(?:no|num|number))?|s/n)\s*([:=])\s*([^\s,;\]\)]+)"
@@ -1096,13 +1108,48 @@ def _check_input_display(roots: FieldKitRoots) -> dict[str, Any]:
     }
 
 
+def _redact_ip_addresses(text: str) -> str:
+    text = _IPV6_CANDIDATE_RE.sub(_redact_extra_ipv6, text)
+    out = _IPV4_RE.sub("[REDACTED_IP]", text)
+    out = _IPV6_RE.sub("[REDACTED_IP]", out)
+    return _IPV6_CANDIDATE_RE.sub(_redact_extra_ipv6, out)
+
+
+def _redact_extra_ipv6(match: re.Match[str]) -> str:
+    candidate = match.group(0)
+    # Ignore trailing sentence colons without losing an address ending in "::".
+    trimmed = candidate
+    while trimmed.endswith(":") and not trimmed.endswith("::"):
+        trimmed = trimmed[:-1]
+    suffix = candidate[len(trimmed):]
+    if trimmed.count(":") < 2:
+        return candidate
+    try:
+        ipaddress.IPv6Address(trimmed)
+    except ValueError:
+        return candidate
+    return "[REDACTED_IP]" + suffix
+
+
 def scrub_text(text: str, *, extra_literals: Mapping[str, set[str]] | None = None) -> str:
     """Remove MACs, UUIDs, IPs, serials, hostnames, usernames, and Wi-Fi SSIDs."""
     out = text
     out = _UUID_RE.sub("[REDACTED_UUID]", out)
     out = _MAC_RE.sub("[REDACTED_MAC]", out)
-    out = _IPV4_RE.sub("[REDACTED_IP]", out)
-    out = _IPV6_RE.sub("[REDACTED_IP]", out)
+
+    pieces: list[str] = []
+    position = 0
+    for match in _ISO_TIMESTAMP_RE.finditer(out):
+        timestamp = match.group(0)
+        try:
+            datetime.fromisoformat(timestamp[:10])
+        except ValueError:
+            continue
+        pieces.append(_redact_ip_addresses(out[position:match.start()]))
+        pieces.append(timestamp)
+        position = match.end()
+    pieces.append(_redact_ip_addresses(out[position:]))
+    out = "".join(pieces)
     out = _SERIAL_KV_RE.sub(r"\1\2[REDACTED_SERIAL]", out)
     out = _HOSTNAME_KV_RE.sub(r"\1\2[REDACTED_HOSTNAME]", out)
     out = _SSID_KV_RE.sub(r"\1\2[REDACTED_SSID]", out)

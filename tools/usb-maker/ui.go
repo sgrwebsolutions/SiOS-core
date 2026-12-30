@@ -20,6 +20,7 @@ type JobState struct {
 	Percent int    `json:"percent"`
 	Message string `json:"message"`
 	Done    bool   `json:"done"`
+	Notice  string `json:"notice"`
 	Error   string `json:"error"`
 	SHA256  string `json:"sha256"`
 }
@@ -62,6 +63,7 @@ func (j *JobState) snapshot() map[string]any {
 		"message": j.Message,
 		"done":    j.Done,
 		"error":   j.Error,
+		"notice":  j.Notice,
 		"sha256":  j.SHA256,
 	}
 }
@@ -140,6 +142,7 @@ func runWebUI(defaultRepo, defaultISO string, noOpen bool) error {
 			return
 		}
 		job.Running = true
+		job.Notice = ""
 		job.Done = false
 		job.Error = ""
 		job.Stage = "starting"
@@ -160,7 +163,31 @@ func runWebUI(defaultRepo, defaultISO string, noOpen bool) error {
 			isoPath := strings.TrimSpace(req.ISO)
 			expectedSHA := strings.ToLower(strings.TrimSpace(req.SHA256))
 
-			if req.Source == "github" || (req.Source == "" && isoPath == "" && req.URL == "") {
+			beta := betaEnabled("", "")
+			betaDownload := beta && (req.Source == "github" || (req.Source == "" && isoPath == "" && req.URL == "") || (req.Source == "url" && req.URL != ""))
+			if betaDownload {
+				repo := req.Repo
+				if repo == "" {
+					repo = defaultRepo
+				}
+				directURL := ""
+				if req.Source == "url" {
+					directURL = req.URL
+				}
+				job.update("download", 5, "Downloading the latest official SiOS beta from GitHub...")
+				var err error
+				isoPath, expectedSHA, err = downloadBetaISO(repo, directURL, expectedSHA, func(done, total int64) {
+					pct := 10
+					if total > 0 {
+						pct += int(float64(done) / float64(total) * 40)
+					}
+					job.update("download", pct, fmt.Sprintf("Downloading SiOS (%s / %s)...", formatBytes(uint64(done)), formatBytes(uint64(total))))
+				})
+				if err != nil {
+					job.fail(err)
+					return
+				}
+			} else if req.Source == "github" || (req.Source == "" && isoPath == "" && req.URL == "") {
 				repo := req.Repo
 				if repo == "" {
 					repo = defaultRepo
@@ -245,9 +272,18 @@ func runWebUI(defaultRepo, defaultISO string, noOpen bool) error {
 				expectedSHA = gotSHA
 			}
 
-			if err := EnforceSignedImageBeforeWrite(isoPath, ""); err != nil {
+			writeSHA := ""
+			if beta {
+				writeSHA = expectedSHA
+			}
+			if err := EnforceSignedImageBeforeWrite(isoPath, writeSHA); err != nil {
 				job.fail(err)
 				return
+			}
+			if beta {
+				job.mu.Lock()
+				job.Notice = betaNotice
+				job.mu.Unlock()
 			}
 			job.update("write", 55, "Writing SiOS to USB and verifying (approve the one-time system prompt if asked)...")
 			if err := RunElevatedWriteHelper(isoPath, req.Device, expectedSHA, false); err != nil {
@@ -331,6 +367,7 @@ const uiHTML = `<!doctype html>
   <button id="go" class="primary" onclick="start()">Make SiOS USB</button>
   <div class="bar-wrap"><div id="bar" class="bar"></div></div>
   <div id="status" class="status">Ready.</div>
+  <div id="notice" class="status"></div>
 </div>
 <script>
 async function loadDrives() {
@@ -376,6 +413,7 @@ async function poll() {
   document.getElementById('bar').style.width = (s.percent || 0) + '%';
   const el = document.getElementById('status');
   el.textContent = s.message || '';
+  document.getElementById('notice').textContent = s.notice || '';
   el.className = 'status' + (s.done ? ' ok' : s.error ? ' err' : '');
   if (s.running) setTimeout(poll, 400);
   else document.getElementById('go').disabled = false;

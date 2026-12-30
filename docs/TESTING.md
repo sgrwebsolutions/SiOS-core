@@ -9,40 +9,36 @@ Thank you for trying SiOS. This is an early beta. Please read the safety notes f
 - SiOS runs on normal 64-bit PCs (Intel/AMD), including older Intel Macs. It does not run on Apple Silicon (M-series) Macs.
 - SiOS has mostly been tested in virtual machines. Real hardware feedback is exactly what we need.
 
-## 1. Download and check the files
+## 1. Download the USB maker
 
-From the [SiOS 0.2 beta release](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.0-beta), download:
+From the [SiOS 0.2.1 beta release](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.1-beta), download the USB maker for your computer:
 
-- `sios-0.2.0-beta-amd64.iso` (the SiOS installer image, about 1.2 GB)
-- `SHA256SUMS`
-- The USB maker for your computer:
-  - Windows: `sios-usb-maker-windows-amd64.exe`
-  - macOS (Intel): `sios-usb-maker-macos-intel`
-  - Linux: `sios-usb-maker-linux-amd64` (or `sios-usb-maker-linux-arm64`)
+- Windows: `sios-usb-maker-windows-amd64.exe`
+- macOS (Intel): `sios-usb-maker-macos-intel`
+- Linux: `sios-usb-maker-linux-amd64` (or `sios-usb-maker-linux-arm64`)
 
-Check the download before you use it:
+The USB maker automatically downloads the latest SiOS beta image (about 1.2 GB) from the official GitHub release and checks it against that release's `SHA256SUMS`. If you already downloaded `sios-0.2.1-beta-amd64.iso`, you can choose that local file instead; the maker checks it the same way. Checking files needs an internet connection.
 
-- Windows (PowerShell): `Get-FileHash .\sios-0.2.0-beta-amd64.iso -Algorithm SHA256`
-- macOS / Linux: `shasum -a 256 sios-0.2.0-beta-amd64.iso` or `sha256sum -c SHA256SUMS`
+Optional: check your downloads yourself using `SHA256SUMS` from the same release:
+
+- Windows (PowerShell): `Get-FileHash .\sios-usb-maker-windows-amd64.exe -Algorithm SHA256`
+- macOS / Linux: `shasum -a 256 sios-usb-maker-linux-amd64`, or download all files and run `sha256sum -c SHA256SUMS`
 
 The result must match the line for that file in `SHA256SUMS`. If it does not match, download again and do not use the file.
 
-**Known limit:** release signing keys have not been created yet, so the downloads are not signed. Checking the SHA-256 yourself is the way to confirm you got the right file. For the same reason, automatic self-updates from the SiOS "mother" repository stay off in this beta.
+**Known limit:** release signing keys have not been created yet, so the downloads are not signed. A matching checksum shows that the image matches the official release, but it is not a digital signature. Until signing begins, automatic self-updates from the SiOS "mother" repository stay off in this beta.
 
 ## 2. Make the USB stick
 
 You need a USB stick of 4 GB or more. **Everything on the stick will be erased.**
 
-Because the beta is not signed yet, the USB maker refuses to write it unless you allow unsigned images explicitly. Only do this after the SHA-256 check above passed.
+- **Windows**: open `sios-usb-maker-windows-amd64.exe`.
+- **macOS (Intel)** (in the download folder):
+  `chmod +x sios-usb-maker-macos-intel && ./sios-usb-maker-macos-intel`
+- **Linux** (in the download folder):
+  `chmod +x sios-usb-maker-linux-amd64 && ./sios-usb-maker-linux-amd64`
 
-- **Windows** (PowerShell, in the download folder):
-  `.\sios-usb-maker-windows-amd64.exe --allow-unsigned-dev --iso .\sios-0.2.0-beta-amd64.iso`
-- **macOS (Intel)**:
-  `chmod +x sios-usb-maker-macos-intel && ./sios-usb-maker-macos-intel --allow-unsigned-dev --iso ./sios-0.2.0-beta-amd64.iso`
-- **Linux**:
-  `chmod +x sios-usb-maker-linux-amd64 && ./sios-usb-maker-linux-amd64 --allow-unsigned-dev --iso ./sios-0.2.0-beta-amd64.iso`
-
-The maker opens a small page in your browser. Pick your USB stick (only removable USB drives are shown) and click **Make SiOS USB**. It asks for permission, writes the stick, and reads it back to check it.
+The maker opens a small page in your browser. Pick your USB stick (only removable USB drives are shown) and click **Make SiOS USB**. It downloads and checks the image, and shows **Beta build — checked against the official release checksum (not yet signed)**. Then it asks for permission, writes the stick, and reads it back to check it. If the checksum is missing or does not match, it stops without writing.
 
 Windows SmartScreen and macOS Gatekeeper may warn that the app is from an unidentified developer, because the apps are not code-signed yet.
 

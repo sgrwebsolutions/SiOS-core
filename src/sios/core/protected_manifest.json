@@ -25,7 +25,7 @@
     "src/sios/core/duplicate_finder.py": "ae0674a5b27929b4cf446879ba16e5b041105433b7b70f9ed77df2a59687179b",
     "src/sios/core/everyday_calc.py": "4132d82ba58b414e2c5f30a56daa40ff54fa54a54d5d8d4d6c83e75851d78820",
     "src/sios/core/everyday_controls.py": "cc10ebe7d94119a5bb1ef653efbed6b6f357ab1446448dfea01f95261f59ea65",
-    "src/sios/core/field_kit.py": "c75cc320d39480f5628b3f06af92214b09ef88c08240fc845a4079deb246a662",
+    "src/sios/core/field_kit.py": "33c23513fde0407ce63c0ab35fdae9ba06c392ca4a1195d8944919f025d32b9f",
     "src/sios/core/file_converter.py": "05db3cb856424db9afe3a55f32b642729dc97a4c39a0c3324a45ac71f6186799",
     "src/sios/core/file_recovery.py": "99b7b05487006206f0e6a20c91c5c0789eeaee516747b9b7f4a1ee93ff75a91f",
     "src/sios/core/focus_shield.py": "f3f971eee0bbd81ac6563ccf08aaedf416e71e01d0c53481cbc20ef773104940",

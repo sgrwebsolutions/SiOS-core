@@ -101,6 +101,10 @@ func EnforceSignedImageWithKey(isoPath, expectedSHA256, sigPath, pubKeyHex strin
 	if os.Getenv("SIOS_USB_ALLOW_UNSIGNED_DEV") == "1" {
 		AllowUnsignedDev = true
 	}
+	if betaEnabled(sigPath, pubKeyHex) {
+		_, err := enforceBetaImage(isoPath, expectedSHA256)
+		return err
+	}
 	if sigPath == "" {
 		sigPath = FindDetachedSignature(isoPath)
 	}

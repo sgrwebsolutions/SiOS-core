@@ -38,7 +38,13 @@ func main() {
 			fmt.Fprintln(os.Stderr, "--verify-only requires --iso <path>")
 			os.Exit(2)
 		}
-		actual, err := VerifyImageBeforeWrite(*isoFlag, *shaFlag, *sigFlag, *pubKeyFlag)
+		var actual string
+		var err error
+		if betaEnabled(*sigFlag, *pubKeyFlag) {
+			actual, err = enforceBetaImage(*isoFlag, *shaFlag)
+		} else {
+			actual, err = VerifyImageBeforeWrite(*isoFlag, *shaFlag, *sigFlag, *pubKeyFlag)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "VERIFY FAILED: %v\n", err)
 			os.Exit(1)
@@ -68,6 +74,7 @@ func main() {
 	}
 
 	if *writeHelper {
+		betaQuietHelper = true
 		if err := runWriteHelper(*isoFlag, *deviceFlag, *shaFlag, *allowLoopFlag); err != nil {
 			fmt.Fprintf(os.Stderr, "Write helper failed: %v\n", err)
 			os.Exit(1)
@@ -137,7 +144,13 @@ func runCLIWrite(device, isoPath, urlStr, repo, token, expectedSHA string, yes, 
 	}
 
 	expectedSHA = strings.ToLower(strings.TrimSpace(expectedSHA))
-	if isoPath == "" {
+	if isoPath == "" && betaEnabled(sigPath, pubKeyHex) {
+		var err error
+		isoPath, expectedSHA, err = downloadBetaISO(repo, urlStr, expectedSHA, nil)
+		if err != nil {
+			return err
+		}
+	} else if isoPath == "" {
 		cacheDir := filepath.Join(os.TempDir(), "sios-usb-maker")
 		if urlStr != "" {
 			isoPath = filepath.Join(cacheDir, "sios.iso")
@@ -192,6 +205,13 @@ func runCLIWrite(device, isoPath, urlStr, repo, token, expectedSHA string, yes, 
 		expectedSHA = gotSHA
 	}
 
+	beta := betaEnabled(sigPath, pubKeyHex)
+	if beta {
+		if err := EnforceSignedImageWithKey(isoPath, expectedSHA, sigPath, pubKeyHex); err != nil {
+			return err
+		}
+	}
+
 	if !yes {
 		fmt.Printf("About to ERASE %s and write %s (SHA-256 %s). Type YES to continue: ", device, isoPath, expectedSHA[:12])
 		var ans string
@@ -201,8 +221,10 @@ func runCLIWrite(device, isoPath, urlStr, repo, token, expectedSHA string, yes, 
 		}
 	}
 
-	if err := EnforceSignedImageWithKey(isoPath, "", sigPath, pubKeyHex); err != nil {
-		return err
+	if !beta {
+		if err := EnforceSignedImageWithKey(isoPath, "", sigPath, pubKeyHex); err != nil {
+			return err
+		}
 	}
 
 	fmt.Printf("Writing to %s and verifying read-back...\n", device)
