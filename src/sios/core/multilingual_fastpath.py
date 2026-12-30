@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from sios.core.text_norm import normalize_domain_typos
 from sios.security.guard import is_secret_path
 
 _UNSAFE_OR_SECRET_RE = re.compile(
@@ -27,9 +28,9 @@ _UNSAFE_OR_SECRET_RE = re.compile(
 _SINGLE_STEP_IDIOM_RE = re.compile(
     r"(?:\b(?:copy\s+and\s+paste|cut\s+and\s+paste|save\s+and\s+close|search\s+and\s+replace"
     r"|drag\s+and\s+drop|do\s+not\s+disturb|turn\s+off\s+and\s+on|back\s+and\s+forth"
-    r"|check\s+(?:system\s+)?health\s+and\s+privacy|health\s+and\s+activity)\b"
-    r"|\bne\s+pas\s+d[ée]ranger\b"
-    r"|не\s+беспокоить)",
+    r"|check\s+(?:system\s+)?health\s+and\s+privacy|health\s+and\s+activity|download\s+and\s+install)\b"
+    r"|\b(?:ne\s+pas\s+d[ée]ranger|t[ée]l[ée]charge[rz]?\s+et\s+installe[rz]?)\b"
+    r"|не\s+беспокоить|скачай\s+и\s+установи)",
     re.IGNORECASE,
 )
 
@@ -138,16 +139,16 @@ _DUPLICATES_RE = re.compile(
 )
 
 _REMINDER_SINGLE_RE = re.compile(
-    r"(?:^(?:please\s+)?remind\s+me\s+(.+)"
-    r"|^rappelle[- ]moi\s+(.+)"
-    r"|^напомни(?:\s+мне)?\s+(.+))",
+    r"(?:^(?:please\s+)?(?:remind\s+me|ping\s+me|nudge\s+me|alert\s+me|set\s+(?:an?\s+)?(?:alert|reminder))\s+(.+)"
+    r"|^(?:rappelle[- ]moi|fais[- ]moi\s+un\s+rappel)\s+(.+)"
+    r"|^(?:напомни(?:\s+мне)?|поставь\s+напоминание|маякни(?:\s+мне)?)\s+(.+))",
     re.IGNORECASE,
 )
 
 _OPEN_APP_SINGLE_RE = re.compile(
-    r"(?:^(?:please\s+)?(?:open|launch)\s+(?:the\s+)?([a-zA-Z0-9 _-]{2,32}?)\s*(?:app|for\s+me|please)?\s*[.!?]*$"
-    r"|^(?:ouvre|lance)\s+(?:l['’]|la\s+|le\s+)?([a-zA-ZÀ-ÿ0-9 _-]{2,32}?)\s*(?:s['’]il\s+te\s+pla[îi]t)?\s*[.!?]*$"
-    r"|^(?:открой|запусти)\s+([а-яА-ЯёЁa-zA-Z0-9 _-]{2,32}?)(?:,\s*пожалуйста|\s+пожалуйста)?\s*[.!?]*$)",
+    r"(?:^(?:please\s+)?(?:pop\s+open|open|launch|show\s+me|show|display)\s+(?:the\s+)?([a-zA-Z0-9 _-]{2,36}?)\s*(?:app|for\s+me|please)?\s*[.!?]*$"
+    r"|^(?:ouvre|lance|affiche|montre(?:[- ]moi)?)\s+(?:l['’]|la\s+|le\s+|mon\s+|ma\s+|mes\s+)?([a-zA-ZÀ-ÿ0-9 _-]{2,36}?)\s*(?:s['’]il\s+te\s+pla[îi]t)?\s*[.!?]*$"
+    r"|^(?:открой|запусти|покажи)\s+([а-яА-ЯёЁa-zA-Z0-9 _-]{2,36}?)(?:,\s*пожалуйста|\s+пожалуйста)?\s*[.!?]*$)",
     re.IGNORECASE,
 )
 
@@ -369,7 +370,7 @@ def _format_move_clause(what_raw: str, src_raw: str, dst_raw: str) -> str:
 def _try_normalize_move_files(c: str) -> str | None:
     # EN: move/put/transfer/shift/drop/place/send <what> from/out of <src> (over to/into/to/in <dst> | anaphora)
     m_en = re.match(
-        r"^(?:move|put|transfer|shift|drop|place|send)\s+(.+?)\s+(?:from|out\s+of)\s+(.+?)\s+(?:(?:over\s+to|into|to|in)\s+(.+)|(there|into\s+it|in\s+there|to\s+there|to\s+it))$",
+        r"^(?:move|put|transfer|shift|drop|place|send|toss)\s+(.+?)\s+(?:from|out\s+of)\s+(.+?)\s+(?:(?:over\s+to|into|to|in)\s+(.+)|(there|into\s+it|in\s+there|to\s+there|to\s+it))$",
         c,
         re.IGNORECASE,
     )
@@ -380,7 +381,7 @@ def _try_normalize_move_files(c: str) -> str | None:
 
     # FR: déplace/mets/range/transfère/envoie/pose <what> depuis/de/du/des <src> (vers/dans/en <dst> | dedans/là-dedans)
     m_fr = re.match(
-        r"^(?:d[ée]place[rz]?|mets|mettre|range[rz]?|transf[èe]re[rz]?|envoie[rz]?|pose[rz]?)\s+(.+?)\s+(?:depuis|de|du|des)\s+(.+?)\s+(?:(?:vers|dans|en)\s+(.+)|(dedans|l[àa]-dedans))$",
+        r"^(?:d[ée]place[rz]?|bouge[rz]?|mets|mettre|range[rz]?|transf[èe]re[rz]?|envoie[rz]?|pose[rz]?)\s+(.+?)\s+(?:depuis|de|du|des)\s+(.+?)\s+(?:(?:vers|dans|en)\s+(.+)|(dedans|l[àa]-dedans))$",
         c,
         re.IGNORECASE,
     )
@@ -415,10 +416,10 @@ def _try_normalize_move_files(c: str) -> str | None:
 def _try_normalize_reminder(c: str) -> str | None:
     m = re.match(
         r"^(?:(?:don['’]t\s+forget\s+to\s+)?(?:remind|ping|nudge|alert|notify)\s+me\s+(.+)"
-        r"|(?:set|add|schedule|create)\s+(?:a\s+)?(?:reminder|timer)\s+(.+)"
+        r"|(?:set|add|schedule|create)\s+(?:an?\s+)?(?:reminder|timer|alert)\s+(.+)"
         r"|(?:pense\s+[àa]\s+me\s+rappeler|rappelle[- ]moi|pr[ée]viens[- ]moi)\s+(.+)"
-        r"|(?:mets|ajoute|programme|cr[ée]e)\s+un\s+rappel\s+(.+)"
-        r"|(?:не\s+забудь\s+напомнить(?:\s+мне)?|напомни(?:\s+мне)?)\s+(.+)"
+        r"|(?:mets|ajoute|programme|cr[ée]e|fais(?:[- ]moi)?)\s+un\s+rappel\s+(.+)"
+        r"|(?:не\s+забудь\s+напомнить(?:\s+мне)?|напомни(?:\s+мне)?|маякни(?:\s+мне)?)\s+(.+)"
         r"|(?:поставь|добавь|установи|запланируй)\s+напоминание\s+(.+))$",
         c,
         re.IGNORECASE,
@@ -464,9 +465,10 @@ def try_multilingual_fastpath(
     if not cleaned or has_unsafe_or_secret_tokens(cleaned) or is_multistep_request(cleaned):
         return None
 
+    norm_q = normalize_domain_typos(cleaned)
     home = Path(home_dir) if home_dir is not None else Path.home()
 
-    if _MUTE_RE.search(cleaned):
+    if _MUTE_RE.search(norm_q):
         unmute = bool(re.search(r"\b(?:remets|r[ée]active|unmute|turn\s+on)\b|включи\s+звук|верни\s+звук", cleaned, re.I))
         action_label = "unmute audio" if unmute else "mute audio"
         return {
@@ -476,7 +478,7 @@ def try_multilingual_fastpath(
             "data": {"read_only": True, "mutated": False, "setting": "audio_mute", "value": not unmute},
         }
 
-    if _VOLUME_RE.search(cleaned):
+    if _VOLUME_RE.search(norm_q):
         m_pct = re.search(r"\b(\d{1,3})\s*(?:%|percent|pour\s*cent|процент)?", cleaned, re.I)
         pct = min(100, max(0, int(m_pct.group(1)))) if m_pct else None
         desc = f"set volume to {pct}%" if pct is not None else "adjust the audio volume"
@@ -497,7 +499,7 @@ def try_multilingual_fastpath(
             "data": {"read_only": True, "mutated": False, "setting": "theme", "value": mode},
         }
 
-    if _BRIGHTNESS_RE.search(cleaned):
+    if _BRIGHTNESS_RE.search(norm_q):
         up = bool(re.search(r"\b(?:increase|raise|augmente|monte)\b|увелич|подним", cleaned, re.I))
         direction = "increase" if up else "lower"
         return {
@@ -515,7 +517,7 @@ def try_multilingual_fastpath(
             "data": {"read_only": True, "mutated": False, "setting": "lock_screen"},
         }
 
-    if _WIFI_BT_RE.search(cleaned):
+    if _WIFI_BT_RE.search(norm_q):
         is_bt = bool(re.search(r"bluetooth|блютуз", cleaned, re.I))
         turn_on = bool(re.search(r"\b(?:turn\s+on|enable|active|allume)\b|включи", cleaned, re.I))
         target = "Bluetooth" if is_bt else "Wi-Fi"

@@ -36,6 +36,7 @@ from sios.core.everyday_controls import (
     get_command_runner,
     has_injected_runner,
 )
+from sios.core.text_norm import normalize_domain_typos
 from sios.security.guard import is_secret_path
 
 _SAFE_PKG_RE = re.compile(r"^[a-z0-9][a-z0-9.+_-]{0,63}$")
@@ -1145,9 +1146,10 @@ def _parse_audio_and_volume(low: str, raw: str) -> dict[str, Any] | None:
 
 
 def _parse_display_and_night_light(low: str) -> dict[str, Any] | None:
-    # Night light (EN/FR/RU)
+    # Night light (EN/FR/RU, accent-folded & warm-screen paraphrases)
     if re.search(
-        r"\b(?:night\s+light|night\s+shift|blue\s+light\s+filter|[ée]clairage\s+nocturne|lumi[èe]re\s+nocturne|filtre\s+(?:de\s+)?lumi[èe]re\s+bleue)\b"
+        r"\b(?:night\s+light|night\s+shift|blue\s+light\s+filter|warm\s+up\s+(?:the\s+)?screen"
+        r"|[ée]clairage\s+nocturne|lumi[èe]re\s+nocturne|filtre\s+(?:de\s+)?(?:lumi[èe]re\s+bleue|nuit)|mode\s+nuit)\b"
         r"|ночн(?:ой|ую)\s+(?:свет|режим|подсветк)",
         low,
     ):
@@ -1155,7 +1157,7 @@ def _parse_display_and_night_light(low: str) -> dict[str, Any] | None:
         return {"kind": "night_light", "enabled": not off, "disruptive": False}
 
     # Multilingual brightness
-    has_br = bool(re.search(r"\b(?:brightness|luminosit[ée])\b|яркост|подсветк|экран\s+ярче|экран\s+темн", low))
+    has_br = bool(re.search(r"\b(?:brightness|luminosit[ée]?)\b|яркост|подсветк|экран\s+ярче|экран\s+темн", low))
     m_pct = re.search(r"(\d{1,3})\s*%", low)
     if has_br and m_pct:
         return {"kind": "brightness", "action": "set", "pct": int(m_pct.group(1)), "disruptive": False}
@@ -1231,11 +1233,13 @@ def _parse_bluetooth_and_wifi(low: str, raw: str) -> dict[str, Any] | None:
 def _parse_screenshot_printer_battery(low: str, raw: str) -> dict[str, Any] | None:
     # Screenshot (full / area / window) in EN/FR/RU
     if re.search(
-        r"\b(?:screen\s*shot|screen\s+capture|capture\s+d['’][ée]cran)\b|скриншот|снимок\s+экрана",
+        r"\b(?:screen\s*shot|screen\s+capture|capture\s+(?:d['’]une\s+zone\s+de\s+l['’]|d['’])[ée]cran"
+        r"|(?:snap|grab|take)\s+(?:a\s+)?(?:quick\s+)?(?:pic|picture|shot)\s+of\s+(?:part\s+of\s+|my\s+|the\s+)?screen)\b"
+        r"|скриншот|снимок\s+экрана",
         low,
     ):
         mode = "full"
-        if re.search(r"\b(?:area|region|selection|selected|zone|partie)\b|област|фрагмент|выделен", low):
+        if re.search(r"\b(?:area|region|selection|selected|part\s+of|zone|partie)\b|област|фрагмент|выделен", low):
             mode = "area"
         elif re.search(r"\b(?:window|active\s+window|fen[êe]tre)\b|окн[ао]", low):
             mode = "window"
@@ -1276,6 +1280,16 @@ def _parse_screenshot_printer_battery(low: str, raw: str) -> dict[str, Any] | No
     if re.search(r"\b(?:printers?|imprimantes?)\b|принтер", low):
         return {"kind": "list_printers", "disruptive": False}
 
+    # Power-saving mode (check BEFORE battery_status so "battery low, enable power saving" sets profile)
+    if re.search(
+        r"\b(?:power[- ]sav(?:ing|er)|battery\s+saver|[ée]conomie\s+d['’][ée]nergie|mode\s+[ée]co)\b"
+        r"|энергосбережен|экономн(?:ый|ого)\s+режим",
+        low,
+    ):
+        off = bool(re.search(r"\b(?:off|disable|d[ée]sactive[rz]?)\b|выключ|отключ", low))
+        profile = "balanced" if off else "power-saver"
+        return {"kind": "power_profile", "profile": profile, "disruptive": False}
+
     # Battery status (keep distinct from "save battery" tuner and "battery health" checkup)
     if (
         re.search(r"\b(?:battery|batterie)\b|батаре|заряд\s+(?:батареи|аккумулятора)", low)
@@ -1283,21 +1297,16 @@ def _parse_screenshot_printer_battery(low: str, raw: str) -> dict[str, Any] | No
     ):
         return {"kind": "battery_status", "disruptive": False}
 
-    # Power-saving mode
+    # Do Not Disturb / silence notifications
     if re.search(
-        r"\b(?:power[- ]sav(?:ing|er)|battery\s+saver|[ée]conomie\s+d['’][ée]nergie)\b|энергосбережен",
+        r"\b(?:do\s+not\s+disturb|dnd|quiet\s+mode|ne\s+pas\s+d[ée]ranger"
+        r"|(?:silence|mute|pause|stop|coupe[rz]?|bloque[rz]?)\s+(?:all\s+|my\s+|les\s+)?notifications?)\b"
+        r"|не\s+беспокоить|(?:отключи|выключи|убери)\s+уведомлен",
         low,
     ):
-        off = bool(re.search(r"\b(?:off|disable|d[ée]sactive[rz]?)\b|выключ|отключ", low))
-        profile = "balanced" if off else "power-saver"
-        return {"kind": "power_profile", "profile": profile, "disruptive": False}
-
-    # Do Not Disturb
-    if re.search(
-        r"\b(?:do\s+not\s+disturb|dnd|quiet\s+mode|ne\s+pas\s+d[ée]ranger)\b|не\s+беспокоить",
-        low,
-    ):
-        off = bool(re.search(r"\b(?:off|disable|stop|d[ée]sactive[rz]?|[ée]teins)\b|выключ|отключ", low))
+        off = bool(re.search(r"\b(?:off|disable|unmute|d[ée]sactive[rz]?|[ée]teins)\b|выключ|отключ", low))
+        if re.search(r"\b(?:silence|mute|pause|coupe[rz]?)\s+(?:all\s+|my\s+|les\s+)?notifications?\b|(?:отключи|выключи|убери)\s+уведомлен", low):
+            off = False
         return {"kind": "dnd", "enabled": not off, "disruptive": False}
 
     return None
@@ -1330,19 +1339,42 @@ def _parse_defaults_and_apps(low: str, raw: str) -> dict[str, Any] | None:
         if len(groups) >= 2:
             return {"kind": "default_app", "app": groups[0].strip(), "file_type": groups[1].strip(), "disruptive": False}
 
+    # Update all apps / check for app updates (EN/FR/RU)
+    if re.search(
+        r"\b(?:(?:update|upgrade)\s+(?:all\s+)?(?:my\s+)?(?:installed\s+)?(?:apps?|applications?|programs?|packages?|software)"
+        r"|check\s+(?:if\s+any\s+of\s+my\s+installed\s+(?:apps?|programs?)\s+have\s+|for\s+(?:app|program|software)\s+)updates?"
+        r"|(?:mets|mettre)\s+[àa]\s+jour\s+(?:tous\s+mes\s+|mes\s+|les\s+)?(?:logiciels?|applis?|applications?|programmes?))\b"
+        r"|обнови(?:ть)?\s+(?:все\s+)?(?:установленные\s+)?(?:программы|приложения)",
+        low,
+    ):
+        return {
+            "kind": "app_update",
+            "app_action": "update",
+            "app_name": "all",
+            "target_id": "app_update",
+            "disruptive": True,
+            "prompt": "Update your installed apps now? Say or click Yes to update, or No to cancel.",
+            "summary": "update installed apps",
+            "meta": {"app_action": "update", "app_name": "all"},
+        }
+
     # App install / uninstall / update by name (confirmation required!)
     m_app = re.match(
-        r"^(install|uninstall|remove|update|upgrade|installe[rz]?|d[ée]sinstalle[rz]?|mets\s+[àa]\s+jour|mettre\s+[àa]\s+jour|установи(?:ть)?|удали(?:ть)?|обнови(?:ть)?)\s+(?:the\s+|l['’]|le\s+|la\s+)?(?:(?:app|application|program|package|приложение|программу)\s+)?([A-Za-z0-9][A-Za-z0-9 ._+\-]{0,40})$",
+        r"^(download\s+and\s+install|install|grab|uninstall|remove|get\s+rid\s+of|update|upgrade"
+        r"|t[ée]l[ée]charge[rz]?\s+et\s+installe[rz]?|installe[rz]?(?:\s+moi)?|d[ée]sinstalle[rz]?|supprime[rz]?|mets\s+[àa]\s+jour|mettre\s+[àa]\s+jour"
+        r"|скачай\s+и\s+установи|установи(?:ть)?|поставь(?:\s+мне)?|удали(?:ть)?|снеси|обнови(?:ть)?)"
+        r"\s+(?:the\s+|l['’]|le\s+|la\s+)?(?:(?:app|application|program|package|browser|logiciel|appli|браузер|приложение|программу)\s+)?"
+        r"([A-Za-z0-9][A-Za-z0-9 ._+\-]{0,40}?)(?:\s+(?:media\s+player|app|application|for\s+me|please|stp)|,\s*(?:i\s+don'?t|он\s+мне|je\s+m'en).*)?$",
         raw,
         re.IGNORECASE,
     )
     if m_app:
         verb = m_app.group(1).strip().lower()
-        app = m_app.group(2).strip()
-        # Guard against file deletion or unrelated nouns
-        if re.search(r"\b(?:file|folder|directory|dossier|fichier|папк|файл|all\s+apps)\b", app.lower()):
+        app = re.sub(r"\s+(?:media\s+player|app|application|for\s+me|je\s+m'en\s+sers\s+plus)$", "", m_app.group(2).strip(), flags=re.IGNORECASE).strip()
+        # Guard against file deletion or unrelated nouns or filenames with extensions
+        if not app or "." in app or re.search(r"\b(?:file|folder|directory|dossier|fichier|папк|файл|all\s+apps|system)\b", app.lower()):
             return None
-        if verb.startswith(("uninst", "remov", "désinst", "desinst", "удал")):
+        if verb.startswith(("uninst", "remov", "get rid", "désinst", "desinst", "supprim", "удал", "снес")):
             act = "uninstall"
             prompt = f"Uninstall '{app}'? Your personal files won't be touched, but the app will be removed. Say or click Yes to uninstall, or No to cancel."
         elif verb.startswith(("updat", "upgrad", "mets", "mettre", "обнов")):
@@ -1369,7 +1401,7 @@ def parse_everyday_task(text: str) -> dict[str, Any] | None:
     cleaned = _strip_politeness(text)
     if not cleaned:
         return None
-    low = cleaned.lower()
+    low = normalize_domain_typos(cleaned)
     if re.search(r"\b(?:ants|hive)\b", low):
         return None
     if re.search(r"\bvolume\s+of\s+(?:this|that|the|a|my)\b", low):

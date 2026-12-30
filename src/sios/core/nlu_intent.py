@@ -631,16 +631,18 @@ def _fuzzy_vocab_match(tok: str) -> str | None:
 
 
 def _normalize_text(text: str) -> str:
-    low = str(text or "").strip().lower()
+    from sios.core.text_norm import fold_accents
+
+    low = fold_accents(str(text or "").strip()).lower()
     for src, dst in _CONTRACTIONS:
         low = low.replace(src, dst)
-    low = re.sub(r"[^a-z0-9\s\-_.]", " ", low)
+    low = re.sub(r"[^a-z0-9а-я\s\-_.]", " ", low)
     low = re.sub(r"\s+", " ", low).strip()
     return low
 
 
 def _tokenize_with_stems(norm: str) -> set[str]:
-    raw_tokens = re.findall(r"[a-z0-9]+", norm)
+    raw_tokens = re.findall(r"[a-z0-9а-я]+", norm)
     tokens: set[str] = set()
     for tok in raw_tokens:
         tokens.add(tok)

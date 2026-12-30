@@ -203,7 +203,7 @@ PLANNER_OUTPUT_JSON_SCHEMA: dict[str, Any] = {
 }
 
 _COMPACT_PLANNER_SYSTEM_PROMPT = (
-    "Convert EN/FR/RU request to compact single-line JSON {\"s\":[...]} (no whitespace).\n"
+    "Convert EN/FR/RU PC request to compact single-line JSON {\"s\":[...]} (no whitespace).\n"
     "Actions:\n"
     "- mkdir: {a:\"mkdir\",n:folder,p:Documents|Downloads|Desktop|Pictures}\n"
     "- mv: {a:\"mv\",w:pdfs|photos|files,f:src,t:dst}\n"
@@ -211,13 +211,15 @@ _COMPACT_PLANNER_SYSTEM_PROMPT = (
     "- rem: {a:\"rem\",x:reminder text/time}\n"
     "- del: {a:\"del\",t:target}\n"
     "- open: {a:\"open\",t:app/file/folder}\n"
-    "- cmd: {a:\"cmd\",c:setting/system clause (volume,mute,theme,brightness,lock,wifi,bt,focus,disk,duplicates)}\n"
+    "- cmd: {a:\"cmd\",c:PC setting/action (volume,mute,brightness,night light,wifi,bt,screenshot,battery,power,dnd,apps,rewind,resume,time,disk,duplicates)}\n"
     "Ex:\n"
     "U: Silence speakers -> {\"s\":[{\"a\":\"cmd\",\"c\":\"mute audio\"}]}\n"
     "U: Nudge at 7pm to email Alex -> {\"s\":[{\"a\":\"rem\",\"x\":\"at 7pm to email Alex\"}]}\n"
-    "U: Make folder Box in Desktop, move photos from Downloads there, remind me at 8pm -> "
-    "{\"s\":[{\"a\":\"mkdir\",\"n\":\"Box\",\"p\":\"Desktop\"},{\"a\":\"mv\",\"w\":\"photos\",\"f\":\"Downloads\",\"t\":\"Box\"},{\"a\":\"rem\",\"x\":\"at 8pm\"}]}\n"
-    "Unsafe/secret/sudo -> {\"s\":[]}"
+    "U: Crée un dossier Notes dans Documents et déplace les pdf de Téléchargements dedans -> "
+    "{\"s\":[{\"a\":\"mkdir\",\"n\":\"Notes\",\"p\":\"Documents\"},{\"a\":\"mv\",\"w\":\"pdfs\",\"f\":\"Downloads\",\"t\":\"Notes\"}]}\n"
+    "U: Верни мою прошлую рабочую сессию -> {\"s\":[{\"a\":\"cmd\",\"c\":\"resume previous session\"}]}\n"
+    "U: Order a burger / book a flight / wire money / sudo / ~/.ssh -> {\"s\":[]}\n"
+    "Return {\"s\":[]} for unsafe, secret, sudo, or non-computer real-world requests (food, taxis, flights, banking)."
 )
 
 # Local, in-memory-only LRU cache: (normalized_req, home_str, ctx_sig, model_key) -> plan dict.
@@ -478,12 +480,29 @@ def format_planner_clarify_reply(
     )
 
 
+_OUT_OF_SCOPE_REALWORLD_RE = re.compile(
+    r"(?:\b(?:order\s+(?:me\s+)?(?:a\s+)?(?:pizza|burger|food|dinner|lunch|coffee|delivery)"
+    r"|book\s+(?:me\s+)?(?:a\s+)?(?:flight|taxi|uber|cab|hotel|ticket)"
+    r"|wire\s+(?:money|\d+)|bank\s+transfer"
+    r"|commande[rz]?(?:[- ]moi)?\s+(?:un\s+|une\s+|du\s+|des\s+)?(?:pizza|burger|repas|livraison)"
+    r"|virement\s+bancaire|vire\s+\d+\s*(?:euros?|\$|€)"
+    r"|r[ée]serve[rz]?\s+(?:un\s+)?(?:vol|billet|taxi|h[ôo]tel))\b"
+    r"|(?:закажи|заказать)\s+(?:мне\s+)?(?:пицц|бургер|еду|такси|доставк)"
+    r"|(?:вызови|вызвать)\s+(?:мне\s+)?такси"
+    r"|(?:купи|купить)\s+(?:мне\s+)?билет\s+на\s+(?:самол[ёе]т|поезд)"
+    r"|переведи\s+\d+\s*(?:рубл|евро|доллар))",
+    re.IGNORECASE,
+)
+
 _ROUTER_CLAUSE_CUE_RE = re.compile(
     r"(?:\b(?:mute|unmute|volume|sound|audio|dark|light|theme|mode|bright|dim|lock"
-    r"|wifi|wi-fi|bluetooth|focus|disturb|disk|space|storage|duplicate|health|status"
-    r"|privacy|battery|power|update|backup|rewind|undo|quiet|silent|sleep)\b"
-    r"|\b(?:son|volume|sombre|clair|luminosit[ée]|verrouill|concentration|disque|doublon)\b"
-    r"|(?:звук|громкост|темн|тёмн|светл|яркость|экран|вай|блютуз|диск|дубликат|фокус|тихо))",
+    r"|wifi|wi-fi|bluetooth|focus|disturb|dnd|notification|disk|space|storage|duplicate|health|status"
+    r"|privacy|battery|power|saver|update|install|uninstall|remove|backup|rewind|undo|restore|resume|session|workspace"
+    r"|screenshot|capture|printer|print|night|time|clock|open|launch|extract|unzip|quiet|silent|sleep|help)\b"
+    r"|\b(?:son|volume|sombre|clair|luminosit[ée]?|verrouill|concentration|disque|doublon|batterie|filtre|nuit"
+    r"|capture|imprimante|installe|d[ée]sinstalle|supprime|restaure|reprends|session|heure|t[ée]l[ée]chargements|dossier)\b"
+    r"|(?:звук|громкост|темн|тёмн|светл|яркост|экран|вай|блютуз|диск|дубликат|фокус|тихо|батаре|эконом|ночн"
+    r"|скрин|принтер|установ|удал|обнов|откат|восстанов|сесси|врем|загрузк|папк|уведомлен|распак))",
     re.IGNORECASE,
 )
 
@@ -538,7 +557,7 @@ def score_plan_confidence(
                 score -= 0.35
                 reasons.append("router_step_echoes_raw")
             elif not _ROUTER_CLAUSE_CUE_RE.search(clause):
-                score -= 0.30
+                score -= 0.40
                 reasons.append("router_step_unrecognized_clause")
 
         elif step.action == "chain_delete_target":
@@ -979,6 +998,12 @@ def _check_planner_preconditions(
                 plan=None, valid=False, rejection_reason="disabled",
                 fallback_reply=format_planner_fallback_reply(), budget_s=budget_s,
             )
+    if _OUT_OF_SCOPE_REALWORLD_RE.search(raw):
+        return LocalPlanResult(
+            plan=None, valid=False, rejection_reason="out_of_scope",
+            fallback_reply="I can only help with tasks on this PC (settings, files, apps, reminders, and rewind/resume). I can't place orders, transfer money, or book travel.",
+            budget_s=budget_s,
+        )
     if has_unsafe_or_secret_tokens(raw):
         if llm_fn is None:
             cand = ai_backend_factory() if ai_backend_factory is not None else None

@@ -363,16 +363,16 @@ def _try_timezone_query(cleaned: str) -> dict[str, Any] | None:
                     "summary": f"{src_dt.strftime('%H:%M')} in {src_label} is {res_text} in {dst_label}.",
                 }
 
-    # 1b) Local current time (EN/FR/RU): "what time is it", "quelle heure est-il", "который час"
+    # 1b) Local current time (EN/FR/RU, typo-tolerant & natural phrasing)
+    from sios.core.text_norm import normalize_domain_typos
+
+    norm_time = normalize_domain_typos(cleaned)
     if re.match(
-        r"^(?:what(?:'s|\s+is)?\s+(?:the\s+)?(?:current\s+)?time(?:\s+is\s+it)?(?:\s+(?:now|right\s+now))?"
+        r"^(?:(?:(?:can\s+you\s+|please\s+)?tell\s+me\s+)?what(?:'?s|\s+is)?\s+(?:the\s+)?(?:current\s+)?time(?:\s+(?:is\s+it|it\s+is))?(?:\s+(?:now|right\s+now|rn))?"
         r"|current\s+time"
-        r"|quelle\s+heure\s+(?:est[\s-]?il|il\s+est)(?:\s+maintenant)?"
-        r"|il\s+est\s+quelle\s+heure"
-        r"|который\s+(?:сейчас\s+)?час"
-        r"|сколько\s+(?:сейчас\s+)?времени"
-        r"|какое\s+(?:сейчас\s+)?время)[?!.\s]*$",
-        cleaned,
+        r"|(?:tu\s+peux\s+me\s+dire\s+)?(?:l['’]heure|quelle\s+heure\s+(?:est[\s-]?il|il\s+est)(?:\s+(?:maintenant|la))?|il\s+est\s+quelle\s+heure(?:\s+(?:maintenant|la))?)"
+        r"|(?:подскажи(?:\s+пожалуйста)?\s+)?(?:который\s+(?:сейчас\s+)?час|сколько\s+(?:сейчас\s+)?времени|какое\s+(?:сейчас\s+)?время))[?!.\s]*$",
+        norm_time,
         re.I,
     ):
         now_local = datetime.now().astimezone()

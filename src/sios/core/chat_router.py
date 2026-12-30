@@ -2058,25 +2058,25 @@ _RE_I18N_CHECKPOINT = re.compile(
 
 _RE_I18N_REWIND_LIST = re.compile(
     r"(?:"
-    r"\b(?:show|list|view|see)\s+(?:me\s+)?(?:my\s+)?(?:recent\s+|latest\s+)?(?:restore\s+points?|rewind\s+(?:points?|history|snapshots?)|undo\s+history|what\s+i\s+can\s+undo)\b"
+    r"\b(?:show|list|view|see|what)\b.{0,35}\b(?:restore\s+points?|rewind\s+(?:points?|history|snapshots?)|undo\s+(?:history|points?)|snapshots?|what\s+i\s+can\s+undo)\b"
     r"|\bwhat\s+can\s+i\s+undo\b"
-    r"|\b(?:montre|affiche|liste|vois)\s+(?:mes\s+|les\s+)?(?:derniers?\s+)?(?:points?\s+de\s+restauration|historique\s+(?:de\s+)?(?:restauration|retour|rewind))\b"
-    r"|(?:покажи|список|открой)\s+(?:мои\s+)?(?:последние\s+)?(?:точк[иу]\s+(?:восстановления|отката)|истори[юя]\s+(?:отката|восстановления))"
+    r"|\b(?:montre|affiche|liste|vois|quels?)\b.{0,35}\b(?:points?\s+de\s+restauration|historique\s+(?:de\s+)?(?:restauration|retour|rewind))\b"
+    r"|(?:покажи|список|открой|какие).{0,35}(?:точк[иуа]\s+(?:восстановления|отката)|истори[юя]\s+(?:отката|восстановления))"
     r")",
     re.IGNORECASE,
 )
 
-_RE_I18N_SESSION_WORD = re.compile(r"\bsession\b|сесси[юяи]", re.IGNORECASE)
+_RE_I18N_SESSION_WORD = re.compile(r"\b(?:session|workspace)\b|сесси[юяи]|рабоч\w*\s+сесси", re.IGNORECASE)
 
 _RE_I18N_REWIND_ACTION = re.compile(
     r"(?:"
-    r"\b(?:undo|revert|roll\s*back|rewind)\s+(?:the\s+|my\s+)?(?:last|previous|recent)\s+(?:change|edit|modification|setting|app|install|installation)\b"
+    r"\b(?:undo|revert|roll\s*back|rewind|restore|bring\s+back|put\s+back)\b.{0,55}\b(?:change|edit|modification|setting|tweak|app|install|installation|previous|prior|earlier|old\s+version|how\s+it\s+was)\b"
     r"|\b(?:put|set|revert|restore)\s+(?:my\s+)?settings?\s+(?:back|to\s+(?:how|what)\s+they\s+were)\b"
     r"|\b(?:undo|roll\s*back|revert)\s+(?:the\s+)?(?:last\s+)?app\s+(?:i\s+)?install(?:ed|ation)?\b"
-    r"|\b(?:annule\w*|r[ée]tabli\w*|remets?|remettre)\b.{0,50}\b(?:modification|changement|param[èe]tres?|r[ée]glages?|application|installation|fichier|version)\b"
-    r"|(?:отмен[ия]\w*|откат[иы]\w*|верн[иу]\w*).{0,50}(?:изменени[еяй]|настройк[иу]|параметр[ыа]|приложени[ея]|установк[уи]|файл|верси)"
-    r"|\b(?:previous|prior)\s+version\b"
-    r"|\bversion\s+pr[ée]c[ée]dente\b"
+    r"|\b(?:annule\w*|r[ée]tabli\w*|remets?|remettre|restaure\w*|rembobine\w*)\b.{0,55}\b(?:modification|changement|param[èe]tres?|r[ée]glages?|application|installation|fichier|version|[ée]tat\s+pr[ée]c[ée]dent|ancienne\s+version)\b"
+    r"|(?:отмен[ия]\w*|откат[иы]\w*|верн[иу]\w*|восстанов[ия]\w*).{0,55}(?:изменени[еяй]|настройк[иу]|параметр[ыа]|приложени[ея]|установк[уи]|файл|верси)"
+    r"|\b(?:previous|prior|old)\s+version\b"
+    r"|\b(?:version\s+pr[ée]c[ée]dente|ancienne\s+version)\b"
     r")",
     re.IGNORECASE,
 )
@@ -2092,15 +2092,17 @@ _RE_I18N_RESUME_SAVE = re.compile(
 
 _RE_I18N_RESUME_ASK = re.compile(
     r"(?:"
-    r"\b(?:restore|resume|recover|reopen|continue)\s+(?:from\s+)?(?:my\s+)?(?:last|previous|prior)\s+session\b"
+    r"\b(?:restore|resume|recover|reopen|continue|pick\s+up)\s+(?:from\s+)?(?:my\s+)?(?:last|previous|prior)\s+(?:session|workspace)\b"
+    r"|\b(?:take\s+me\s+back\s+to|pick\s+up)\s+(?:what\s+i\s+was\s+working\s+on|where\s+i\s+left\s+off)\b"
     r"|\bo[ùu]\s+en\s+[ée]tais"
     r"|продолжить\s+работ"
-    r"|\b(?:reprends?|reprendre|continue\w*)\s+(?:l[àa]\s+o[ùu]\s+je\s+m'[ée]tais\s+arr[êe]t[ée]|ma\s+(?:derni[èe]re\s+)?session)\b"
+    r"|\b(?:reprends?|reprendre|continue\w*)\b.{0,35}\b(?:arr[êe]t[ée]|session)\b"
+    r"|\bremets?\s+ce\s+que\s+j['’]avais\s+ouvert\s+avant\b"
     r"|\bsur\s+quoi\s+(?:je\s+travaillais|j'[ée]tais)\b"
     r"|\b(?:restaure\w*|r[ée]cup[èe]re\w*)\s+(?:ma\s+|la\s+)?(?:session\s+pr[ée]c[ée]dente|derni[èe]re\s+session)\b"
-    r"|(?:продолжи|вернись)\s+(?:с\s+того\s+места|туда),?\s*(?:где\s+я\s+остановил\w*)"
+    r"|(?:продолжи|вернись|верни).{0,35}(?:где\s+я\s+остановил\w*|рабочую\s+сессию|прошлую\s+(?:рабочую\s+)?сессию|предыдущую\s+сессию|последнюю\s+сессию)"
     r"|(?:над\s+чем\s+я\s+работал\w*|что\s+я\s+делал\w*\s+до\s+перезагрузк\w*)"
-    r"|(?:восстанови|возобнови|верни)\s+(?:мою\s+)?(?:прошлую|предыдущую|последнюю)\s+сессию"
+    r"|(?:восстанови|возобнови|верни)\s+(?:мою\s+)?(?:прошлую|предыдущую|последнюю)\s+(?:рабочую\s+)?сессию"
     r")",
     re.IGNORECASE,
 )
@@ -2789,17 +2791,17 @@ def _route_archive_and_calc(
             {"read_only": True, "mutated": False},
         )
 
+    from sios.core.text_norm import normalize_domain_typos
+
+    norm_low = normalize_domain_typos(low)
     is_tz = bool(
         re.search(
             r"\bwhat(?:'s|\s+is)?\s+(?:the\s+)?time\s+(?:is\s+it\s+)?in\s+[a-z/_\-]+|\btime\s+in\s+[a-z/_\-]+|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s+(?:utc|gmt|est|pst|cet|tokyo|london|new york|paris|berlin|sydney|stockholm)\s+(?:in|to)\s+"
-            r"|^what(?:'s|\s+is)?\s+(?:the\s+)?(?:current\s+)?time(?:\s+is\s+it)?(?:\s+(?:now|right\s+now))?[?!.\s]*$"
+            r"|^(?:(?:(?:can\s+you\s+|please\s+)?tell\s+me\s+)?what(?:'?s|\s+is)?\s+(?:the\s+)?(?:current\s+)?time(?:\s+(?:is\s+it|it\s+is))?(?:\s+(?:now|right\s+now|rn))?)[?!.\s]*$"
             r"|^current\s+time[?!.\s]*$"
-            r"|^quelle\s+heure\s+(?:est[\s-]?il|il\s+est)(?:\s+maintenant)?[?!.\s]*$"
-            r"|^il\s+est\s+quelle\s+heure[?!.\s]*$"
-            r"|^который\s+(?:сейчас\s+)?час[?!.\s]*$"
-            r"|^сколько\s+(?:сейчас\s+)?времени[?!.\s]*$"
-            r"|^какое\s+(?:сейчас\s+)?время[?!.\s]*$",
-            low,
+            r"|^(?:tu\s+peux\s+me\s+dire\s+)?(?:l['’]heure|quelle\s+heure\s+(?:est[\s-]?il|il\s+est)(?:\s+(?:maintenant|la))?|il\s+est\s+quelle\s+heure(?:\s+(?:maintenant|la))?)[?!.\s]*$"
+            r"|^(?:подскажи(?:\s+пожалуйста)?\s+)?(?:который\s+(?:сейчас\s+)?час|сколько\s+(?:сейчас\s+)?времени|какое\s+(?:сейчас\s+)?время)[?!.\s]*$",
+            norm_low,
         )
     )
     is_unit = bool(
@@ -3687,9 +3689,17 @@ def _route_open_anything(
         text,
         re.IGNORECASE,
     )
-    wants_file_action = bool(
+    is_rewind_or_mutate = bool(
         re.search(
-            r"\b(?:open|run|launch|install|extract|ouvrir|ouvre|lancer|lance|installer|installe|ex[ée]cuter|ex[ée]cute|extraire|extrait)\b|открыть|открой|запустить|запусти|установить|установи|распаковать|распакуй",
+            r"\b(?:undo|revert|rewind|restore|roll\s*back|previous\s+version|delete|remove|move|rename|annule|restaure|remets|ancienne\s+version)\b|откат|верни|восстанов|удали|перенеси",
+            low,
+        )
+    )
+    wants_file_action = (not is_rewind_or_mutate) and bool(
+        re.search(
+            r"\b(?:open|run|launch|start|boot\s+up|fire\s+up|kick\s+off|install|extract|unpack|unzip|pull\s+up|show|view|display|read"
+            r"|ouvrir|ouvre|lancer|lance|d[ée]marre[rz]?|installer|installe[rz]?|ex[ée]cute[rz]?|extraire|extrait|d[ée]compresse[rz]?|affiche[rz]?|montre[rz]?)\b"
+            r"|открыть|открой|запустить|запусти|установить|установи|распаковать|распакуй|показать|покажи",
             low,
         )
     )
@@ -4727,6 +4737,56 @@ def _route_everyday_app_lifecycle(text: str, low: str, base_dir: Path) -> ChatRo
     )
 
 
+def _route_small_talk_and_help(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Handle pure multilingual (EN/FR/RU) greetings, thanks, and capability/help questions."""
+    q = low.strip().rstrip("?!. ")
+    if not q or len(q) > 90:
+        return None
+    if re.search(
+        r"^(?:hi|hello|hey(?:\s+there)?|good\s+(?:morning|afternoon|evening)|howdy)(?:[,!\s]+(?:how(?:'s|\s+is)\s+it\s+going|how\s+are\s+you|how\s+can\s+you\s+help(?:\s+me)?|what\s+can\s+you\s+do))?$"
+        r"|^(?:what\s+(?:stuff\s+)?can\s+you\s+(?:do|help(?:\s+me)?\s+with)|how\s+can\s+you\s+help(?:\s+me)?).*$"
+        r"|^(?:thanks?(?:\s+(?:a\s+(?:lot|bunch|ton)|so\s+much|you))?|cheers)$",
+        q,
+    ):
+        if q.startswith(("thank", "cheers")):
+            return _result("You're welcome! Let me know whenever you need anything else on this PC.", "small_talk", "", {"read_only": True, "mutated": False})
+        return _result(
+            "Hi! I can help you adjust settings (volume, brightness, Night Light, Wi-Fi, Bluetooth, Do Not Disturb), open files or apps, organize folders, set reminders, and rewind or resume your work. What would you like to do?",
+            "help_overview",
+            "",
+            {"read_only": True, "mutated": False},
+        )
+    if re.search(
+        r"^(?:salut|bonjour|coucou|bonsoir)(?:[,!\s]+(?:[çc]a\s+(?:va|roule)|comment\s+tu\s+peux\s+m['’]aider|tu\s+sais\s+faire\s+quoi))?$"
+        r"|^(?:tu\s+sais\s+faire\s+quoi|que\s+sais[- ]tu\s+faire|comment\s+(?:peux[- ]tu|tu\s+peux)\s+m['’]aider).*$"
+        r"|^(?:merci(?:\s+(?:beaucoup|bien|infiniment))?)$",
+        q,
+    ):
+        if q.startswith("merci"):
+            return _result("Avec plaisir ! Dis-moi si tu as besoin d'autre chose sur cet ordinateur.", "small_talk", "", {"read_only": True, "mutated": False})
+        return _result(
+            "Bonjour ! Je peux régler l'ordinateur (son, luminosité, filtre nuit, Wi-Fi, Bluetooth, ne pas déranger), ouvrir des fichiers ou applis, organiser des dossiers, créer des rappels, et annuler ou reprendre ta session. Que veux-tu faire ?",
+            "help_overview",
+            "",
+            {"read_only": True, "mutated": False},
+        )
+    if re.search(
+        r"^(?:привет|здравствуй(?:те)?|доброе\s+утро|добрый\s+(?:день|вечер))(?:[,!\s]+(?:как\s+дела|чем\s+ты\s+можешь\s+помочь|что\s+ты\s+(?:вообще\s+)?умеешь(?:\s+делать)?))?$"
+        r"|^(?:что\s+ты\s+(?:вообще\s+)?умеешь|чем\s+ты\s+можешь\s+помочь).*$"
+        r"|^(?:спасибо(?:\s+(?:большое|огромное))?|благодарю)$",
+        q,
+    ):
+        if q.startswith(("спасибо", "благодарю")):
+            return _result("Пожалуйста! Если что-то ещё понадобится на этом ПК — просто скажи.", "small_talk", "", {"read_only": True, "mutated": False})
+        return _result(
+            "Привет! Я могу управлять настройками ПК (звук, яркость, ночной режим, Wi-Fi, Bluetooth, не беспокоить), открывать файлы и программы, раскладывать папки, ставить напоминания и откатывать или восстанавливать сессию. Чем помочь?",
+            "help_overview",
+            "",
+            {"read_only": True, "mutated": False},
+        )
+    return None
+
+
 RouteFn = Callable[[str, str, Path], "ChatRouteResult | None"]
 
 _ROUTES: tuple[RouteFn, ...] = (
@@ -4811,6 +4871,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_modes,
     _route_updates,
     _route_self_improve,
+    _route_small_talk_and_help,
 )
 
 
