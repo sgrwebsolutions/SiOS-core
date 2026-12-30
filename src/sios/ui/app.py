@@ -575,6 +575,11 @@ class _BreathAppMixin:
         self._last_timers_mtime: float = -1.0
         self._timers_has_pending: bool = True
         self._summon_reader: Any = None
+        self._last_activity_ts: float = time.monotonic()
+        self._anim_timer_id: int | None = None
+        self._anim_fps: int = 0
+        self._anim_interval_ms: int = 0
+        self._anim_software_frames: bool = True
 
     def _do_activate(self) -> None:
         provider = self._Gtk.CssProvider()
@@ -597,6 +602,10 @@ class _BreathAppMixin:
             win.fullscreen()
         win.connect("close-request", self._on_window_close)
         win.connect("notify::default-width", lambda *_a: self.apply_manual_bar_layout())
+        try:
+            win.connect("notify::is-active", self._on_window_active_changed)
+        except Exception:
+            pass
         self.win = win
 
         overlay = self._Gtk.Overlay()
@@ -674,10 +683,12 @@ class _BreathAppMixin:
         self._applied_settings_sig: tuple[Any, ...] | None = None
         self._qs_status_msg: str = ""
         self._on_demand_web_shell: Any = None
-        _weak_tier = bool(getattr(self, "_ram_gb", 8.0) <= 2.5)
+        _ram = float(getattr(self, "_ram_gb", 8.0))
+        _weak_tier = bool(_ram <= 2.5)
+        _mid_tier = bool(2.5 < _ram < 6.0)
         self._apply_display_scale(force=True)
-        self._GLib.timeout_add(5000 if _weak_tier else 3000, self._apply_display_scale)
-        self._GLib.timeout_add(5000 if _weak_tier else 2000, self._poll_timers_and_reminders)
+        self._GLib.timeout_add(5000 if (_weak_tier or _mid_tier) else 3000, self._apply_display_scale)
+        self._GLib.timeout_add(5000 if _weak_tier else (3000 if _mid_tier else 2000), self._poll_timers_and_reminders)
 
         # Local struggle signal: repeated clicks that do nothing (insensitive or non-interactive spot)
         self._failed_clicks: list[tuple[float, float, float]] = []
@@ -696,8 +707,8 @@ class _BreathAppMixin:
         key_ctrl.connect("key-released", self._on_key_released)
         win.add_controller(key_ctrl)
 
-        # Lightweight poll for labwc 'sios ui --summon' signal
-        self._GLib.timeout_add(250 if _weak_tier else 150, self._poll_summon_signal)
+        # Lightweight poll for labwc 'sios ui --summon' signal (no busy timers <250ms)
+        self._GLib.timeout_add(250, self._poll_summon_signal)
 
         # Apply initial demo screen if requested, or auto-resume a post-reboot goal
         if self._demo_screen:
@@ -723,14 +734,18 @@ class _BreathAppMixin:
             else:
                 self._sync_ui()
 
-        # Animation timer scaled by comfort budget (0 fps = no timer in minimal mode!)
-        # On software Cairo ('frames' without hardware GL), cap to 2 FPS to prevent idle CPU burn.
-        fps = fps_for_motion(self._ctrl.motion)
+        # Animation timer scaled by tier + renderer, and auto-paused when idle or unfocused (ADR 0179)
+        from sios.ui.glasswidget import effective_animation_fps
+
+        base_fps = fps_for_motion(self._ctrl.motion)
         software_frames = self.glass_renderer == "frames" or not os.path.exists("/dev/dri/renderD128")
-        if fps > 0 and software_frames:
-            fps = min(fps, 2)
-        if fps > 0:
-            self._GLib.timeout_add(int(1000 / fps), self._tick_animation)
+        fps = effective_animation_fps(base_fps=base_fps, ram_gb=_ram, software_frames=software_frames)
+        self._anim_software_frames = software_frames
+        self._anim_fps = fps
+        self._anim_interval_ms = max(250, int(1000 / fps)) if (fps > 0 and software_frames) else (int(1000 / fps) if fps > 0 else 0)
+        self._last_activity_ts = time.monotonic()
+        if fps > 0 and self._anim_interval_ms > 0:
+            self._anim_timer_id = self._GLib.timeout_add(self._anim_interval_ms, self._tick_animation)
 
         # Clock update every 15s
         self._GLib.timeout_add_seconds(15, self._update_clock)
@@ -1913,6 +1928,7 @@ class _BreathAppMixin:
             self._speak_reply_async(spoken)
 
     def _on_any_pointer_press(self, gesture: Any, _n: int, x: float, y: float) -> None:
+        self._note_user_activity()
         in_helper_mode = self._ctrl.screen == UIScreen.MANUAL or getattr(self, "_interface_mode", "talk") == "hybrid"
         if not in_helper_mode or self.win is None:
             return
@@ -2057,10 +2073,9 @@ class _BreathAppMixin:
         win.add_controller(sc_ctrl)
         self._command_shortcut_ctrl = sc_ctrl
         self._wake_listener = None
-        self._sync_wake_listener()
         self._global_htt_monitor = None
-        self._sync_global_htt_monitor()
-        self._setup_power_lock_watcher()
+        self._lock_guard = None
+        self._GLib.idle_add(self._deferred_voice_and_lock_init)
 
     def _active_command_overlays(self) -> list[Any]:
         out: list[Any] = []
@@ -2340,7 +2355,7 @@ class _BreathAppMixin:
         except Exception:
             guard.attach(None)
         try:
-            _sway_s = 5 if getattr(self, "_ram_gb", 8.0) <= 2.5 else 3
+            _sway_s = 5 if getattr(self, "_ram_gb", 8.0) < 6.0 else 3
             self._GLib.timeout_add_seconds(_sway_s, self._poll_swaylock_guard)
         except Exception:
             pass
@@ -2579,6 +2594,7 @@ class _BreathAppMixin:
         mtime, mode = reader()
         if mtime > self._last_summon_mtime:
             self._last_summon_mtime = mtime
+            self._note_user_activity()
             if mode == "htt_press":
                 self._handle_global_htt_press_event()
             elif mode == "htt_release":
@@ -2590,6 +2606,7 @@ class _BreathAppMixin:
         return True
 
     def _on_key_pressed(self, _ctrl: Any, keyval: int, _keycode: int, state: Any) -> bool:
+        self._note_user_activity()
         if keyval == self._Gdk.KEY_Escape:
             if self.is_command_overlay_open():
                 self.close_command_overlay()
@@ -4874,6 +4891,8 @@ class _BreathAppMixin:
     def _set_voice_visual_state(self, state: str) -> None:
         norm = state if state in ("idle", "listening", "thinking", "speaking") else "idle"
         self._voice_visual_state = norm
+        if norm != "idle":
+            self._note_user_activity()
         if norm == "speaking":
             self._update_voice_indicator(ListeningState.SPEAKING)
         elif norm == "listening":
@@ -5612,11 +5631,65 @@ class _BreathAppMixin:
                 pass
         return True
 
+    def _deferred_voice_and_lock_init(self) -> bool:
+        """Start wake-word, hold-to-talk, and screen-lock guard right after window present."""
+        try:
+            self._sync_wake_listener()
+        except Exception:
+            pass
+        try:
+            self._sync_global_htt_monitor()
+        except Exception:
+            pass
+        try:
+            self._setup_power_lock_watcher()
+        except Exception:
+            pass
+        return False
+
+    def _on_window_active_changed(self, *_args: Any) -> None:
+        win = getattr(self, "win", None)
+        if win is not None and bool(win.is_active()):
+            self._note_user_activity()
+
+    def _note_user_activity(self) -> None:
+        self._last_activity_ts = time.monotonic()
+        if getattr(self, "_anim_fps", 0) > 0 and getattr(self, "_anim_interval_ms", 0) > 0:
+            if getattr(self, "_anim_timer_id", None) is None and getattr(self, "_GLib", None) is not None:
+                self._anim_timer_id = self._GLib.timeout_add(self._anim_interval_ms, self._tick_animation)
+
+    def _current_animation_state(self) -> str:
+        vstate = str(getattr(self, "_voice_visual_state", "idle") or "idle")
+        if vstate in ("listening", "speaking"):
+            return vstate
+        if vstate == "thinking":
+            return "working"
+        return str(self._ctrl.screen.value)
+
     def _tick_animation(self) -> bool:
+        from sios.ui.glasswidget import idle_pause_seconds, should_animate
+
+        win = getattr(self, "win", None)
+        win_active = True if win is None else bool(win.is_active())
+        ram_gb = float(getattr(self, "_ram_gb", 8.0))
+        soft = bool(getattr(self, "_anim_software_frames", True))
+        idle_s = max(0.0, time.monotonic() - float(getattr(self, "_last_activity_ts", 0.0)))
+        if not should_animate(
+            animated=bool(getattr(self, "_anim_fps", 0) > 0),
+            idle_s=idle_s,
+            pause_after_s=idle_pause_seconds(ram_gb, software_frames=soft),
+            window_active=win_active,
+            state=self._current_animation_state(),
+        ):
+            self._anim_timer_id = None
+            return False
         self.phase += 0.08
+        now = time.monotonic()
         for da in self.draw_areas.values():
             if da.get_mapped():
-                da.queue_draw()
+                needs = getattr(da, "needs_redraw", None)
+                if needs is None or needs(now):
+                    da.queue_draw()
         return True
 
     def _update_clock(self) -> bool:

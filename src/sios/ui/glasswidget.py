@@ -26,6 +26,70 @@ FRAME_DIR = ASSET_DIR / "frames"
 # so weak PCs keep a single still frame (glass_lite) and other tiers keep at
 # most one loop per form.
 _FRAME_CACHE: dict[str, list[Any]] = {}
+_SCALED_FRAME_CACHE: dict[tuple[str, int, int, int], Any] = {}
+_SCALED_CACHE_LIMIT = 64
+
+# Per-tier animation budgets (Upgrade 103 / ADR 0179):
+# weak = still sprite (0 FPS), mid = 2 FPS software / 10 FPS GL, strong = 4 FPS software / 15 FPS GL.
+TIER_FPS_CAP: dict[str, dict[str, int]] = {
+    "weak": {"frames": 0, "gl": 0},
+    "mid": {"frames": 2, "gl": 10},
+    "strong": {"frames": 4, "gl": 15},
+}
+IDLE_PAUSE_SECONDS: dict[str, float] = {
+    "weak": 0.0,
+    "mid": 6.0,
+    "strong": 10.0,
+}
+ACTIVE_ANIM_STATES = frozenset({"working", "listening", "speaking"})
+
+
+def tier_for_ram(ram_gb: float) -> str:
+    if ram_gb < 3.0:
+        return "weak"
+    if ram_gb < 6.0:
+        return "mid"
+    return "strong"
+
+
+def effective_animation_fps(*, base_fps: int, ram_gb: float, software_frames: bool) -> int:
+    """Cap animation FPS by hardware tier and renderer."""
+    if base_fps <= 0:
+        return 0
+    tier = tier_for_ram(ram_gb)
+    cap = TIER_FPS_CAP[tier]["frames" if software_frames else "gl"]
+    return min(int(base_fps), cap)
+
+
+def idle_pause_seconds(ram_gb: float, *, software_frames: bool = True) -> float:
+    """Return idle seconds after which passive breathing animation pauses."""
+    tier = tier_for_ram(ram_gb)
+    if tier == "weak":
+        return 0.0
+    if software_frames:
+        return IDLE_PAUSE_SECONDS["mid"]
+    return IDLE_PAUSE_SECONDS[tier]
+
+
+def should_animate(
+    *,
+    animated: bool,
+    idle_s: float,
+    pause_after_s: float,
+    window_active: bool,
+    state: str,
+) -> bool:
+    """Return True only when the glass form should advance animation frames."""
+    if not animated:
+        return False
+    norm_state = (state or "home").strip().lower()
+    if norm_state in ACTIVE_ANIM_STATES:
+        return window_active or norm_state == "working"
+    if not window_active:
+        return False
+    if pause_after_s > 0.0 and idle_s >= pause_after_s:
+        return False
+    return True
 
 
 def glass_lite_enabled() -> bool:
@@ -55,8 +119,11 @@ def glass_lite_enabled() -> bool:
 def release_frame_cache(form: str | None = None) -> None:
     if form is None:
         _FRAME_CACHE.clear()
+        _SCALED_FRAME_CACHE.clear()
     else:
         _FRAME_CACHE.pop(form, None)
+        for k in [k for k in _SCALED_FRAME_CACHE if k[0] == form]:
+            _SCALED_FRAME_CACHE.pop(k, None)
 
 
 _STILL_SPRITE_FILES: dict[str, str] = {
@@ -145,6 +212,9 @@ class GlassFormView:
         self.liquid_frames: list[Any] = []
         self.frame_area: Any = None
         self.failed = False
+        self._last_render_key: tuple[Any, ...] | None = None
+        self._gdk: Any = None
+        self._gdk_pixbuf: Any = None
 
         stack = Gtk.Stack()
         stack.set_size_request(width, height)
@@ -212,12 +282,52 @@ class GlassFormView:
         files = frame_files("liquid") or [ASSET_DIR / "work_liquid.png"]
         self.liquid_frames = _cached_pixbufs("liquid", files)
 
-    def _draw_frame(self, _area: Any, cr: Any, width: int, height: int) -> None:
-        try:
+    def compute_render_key(self, now: float | None = None) -> tuple[Any, ...]:
+        """Return a comparable key for render-only-on-change dirty detection."""
+        state, progress = self.state_getter()
+        form = self._frame_form(state)
+        elapsed = max(0.0, (time.monotonic() if now is None else now) - self.t0)
+        if self.active_renderer == "gl":
+            tick = int(elapsed * 30.0) if self.animated else 0
+            return ("gl", form, state, round(float(progress), 3), tick)
+        n = len(self.frames)
+        idx = int(elapsed * FRAME_FPS) % n if (self.animated and n > 1) else 0
+        wave_tick = int(elapsed * FRAME_FPS) if (self.animated and form == "working") else 0
+        return ("frames", form, state, round(float(progress), 3), idx, wave_tick)
+
+    def needs_redraw(self, now: float | None = None) -> bool:
+        """Return True iff the visible frame, state, or progress changed since last draw."""
+        return self.compute_render_key(now) != self._last_render_key
+
+    def _get_gdk_mods(self) -> tuple[Any, Any]:
+        if self._gdk is None or self._gdk_pixbuf is None:
             import gi
 
             gi.require_version("GdkPixbuf", "2.0")
             from gi.repository import Gdk, GdkPixbuf
+
+            self._gdk = Gdk
+            self._gdk_pixbuf = GdkPixbuf
+        return self._gdk, self._gdk_pixbuf
+
+    def _scaled_pixbuf(self, form: str, idx: int, pb: Any, scale: float, GdkPixbuf: Any) -> Any:
+        sw = max(1, int(round(pb.get_width() * scale)))
+        sh = max(1, int(round(pb.get_height() * scale)))
+        key = (form, idx, sw, sh)
+        cached = _SCALED_FRAME_CACHE.get(key)
+        if cached is not None:
+            return cached
+        if len(_SCALED_FRAME_CACHE) >= _SCALED_CACHE_LIMIT:
+            _SCALED_FRAME_CACHE.clear()
+        scaled = pb.scale_simple(sw, sh, GdkPixbuf.InterpType.BILINEAR)
+        if scaled is None:
+            return pb
+        _SCALED_FRAME_CACHE[key] = scaled
+        return scaled
+
+    def _draw_frame(self, _area: Any, cr: Any, width: int, height: int) -> None:
+        try:
+            Gdk, GdkPixbuf = self._get_gdk_mods()
 
             state, progress = self.state_getter()
             form = self._frame_form(state)
@@ -227,8 +337,11 @@ class GlassFormView:
             n = len(self.frames)
             if n == 0:
                 return
-            elapsed = time.monotonic() - self.t0
+            now = time.monotonic()
+            elapsed = now - self.t0
             idx = int(elapsed * FRAME_FPS) % n if (self.animated and n > 1) else 0
+            wave_tick = int(elapsed * FRAME_FPS) if (self.animated and form == "working") else 0
+            self._last_render_key = ("frames", form, state, round(float(progress), 3), idx, wave_tick)
             pb = self.frames[idx]
             units = FORM_UNITS[form]
             scale = height / units
@@ -237,10 +350,14 @@ class GlassFormView:
             y = height / 2.0 - cy * scale
 
             def paint(p: Any) -> None:
+                sp = self._scaled_pixbuf(form, idx, p, scale, GdkPixbuf)
                 cr.save()
-                cr.translate(x, y)
-                cr.scale(scale, scale)
-                Gdk.cairo_set_source_pixbuf(cr, p, 0, 0)
+                if sp is not p:
+                    Gdk.cairo_set_source_pixbuf(cr, sp, round(x), round(y))
+                else:
+                    cr.translate(x, y)
+                    cr.scale(scale, scale)
+                    Gdk.cairo_set_source_pixbuf(cr, p, 0, 0)
                 cr.paint()
                 cr.restore()
 
@@ -344,7 +461,10 @@ class GlassFormView:
             scale_factor = area.get_scale_factor()
             w = int(area.get_width() * scale_factor)
             h = int(area.get_height() * scale_factor)
-            t = (time.monotonic() - self.t0) if self.animated else 0.0
+            now = time.monotonic()
+            t = (now - self.t0) if self.animated else 0.0
+            tick = int(t * 30.0) if self.animated else 0
+            self._last_render_key = ("gl", form, state, round(float(progress), 3), tick)
             units = FORM_UNITS[form]
             self.gl_renderer.draw(
                 w, h, mode=mode if form != "working" else 1, time_s=t, progress=progress,

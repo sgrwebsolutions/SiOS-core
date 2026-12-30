@@ -179,5 +179,109 @@ class TestWeakPcPerfDiet(unittest.TestCase):
 
 
 
+    def test_11_u103_animation_fps_caps_and_idle_pause(self) -> None:
+        """Upgrade 103: animation FPS is capped per tier and pauses when idle or unfocused."""
+        from sios.ui.glasswidget import (
+            effective_animation_fps,
+            idle_pause_seconds,
+            should_animate,
+        )
+
+        # Tier FPS caps
+        self.assertEqual(effective_animation_fps(base_fps=15, ram_gb=2.0, software_frames=True), 0)
+        self.assertEqual(effective_animation_fps(base_fps=15, ram_gb=2.0, software_frames=False), 0)
+        self.assertEqual(effective_animation_fps(base_fps=10, ram_gb=4.0, software_frames=True), 2)
+        self.assertEqual(effective_animation_fps(base_fps=10, ram_gb=4.0, software_frames=False), 10)
+        self.assertEqual(effective_animation_fps(base_fps=15, ram_gb=16.0, software_frames=True), 4)
+        self.assertEqual(effective_animation_fps(base_fps=15, ram_gb=16.0, software_frames=False), 15)
+
+        # Idle pause thresholds
+        self.assertEqual(idle_pause_seconds(2.0, software_frames=True), 0.0)
+        self.assertEqual(idle_pause_seconds(4.0, software_frames=True), 6.0)
+        self.assertEqual(idle_pause_seconds(16.0, software_frames=False), 10.0)
+
+        # Pause when idle or unfocused on passive home screen
+        self.assertTrue(should_animate(animated=True, idle_s=1.0, pause_after_s=6.0, window_active=True, state="home"))
+        self.assertFalse(should_animate(animated=True, idle_s=6.5, pause_after_s=6.0, window_active=True, state="home"))
+        self.assertFalse(should_animate(animated=True, idle_s=0.5, pause_after_s=6.0, window_active=False, state="home"))
+        # Active states keep animating while active (and working even if unfocused)
+        self.assertTrue(should_animate(animated=True, idle_s=30.0, pause_after_s=6.0, window_active=True, state="listening"))
+        self.assertTrue(should_animate(animated=True, idle_s=30.0, pause_after_s=6.0, window_active=True, state="speaking"))
+        self.assertTrue(should_animate(animated=True, idle_s=30.0, pause_after_s=6.0, window_active=False, state="working"))
+        self.assertFalse(should_animate(animated=False, idle_s=0.0, pause_after_s=6.0, window_active=True, state="home"))
+
+    def test_12_u103_no_busy_timers_and_render_on_change(self) -> None:
+        """Upgrade 103: no recurring UI timer below 250 ms, and GlassFormView skips unchanged frames."""
+        import ast
+
+        root = Path(__file__).resolve().parents[1]
+        app_src = (root / "src" / "sios" / "ui" / "app.py").read_text(encoding="utf-8")
+        tree = ast.parse(app_src)
+        bad_timers: list[tuple[int, int, str]] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "timeout_add":
+                if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, int):
+                    ms = node.args[0].value
+                    cb = ast.unparse(node.args[1]) if len(node.args) > 1 else ""
+                    if ms < 250 and "_scroll_focus" not in cb:
+                        bad_timers.append((node.lineno, ms, cb))
+        self.assertEqual(bad_timers, [], f"Found busy UI timers below 250 ms: {bad_timers}")
+
+        from sios.ui.glasswidget import GlassFormView
+
+        v = object.__new__(GlassFormView)
+        v.form = "home"
+        v.animated = False
+        v.t0 = 100.0
+        v.frames = [object()]
+        v.stack = type("_S", (), {"get_visible_child_name": lambda self: "frames"})()
+        state = ["home", 0.0]
+        v.state_getter = lambda: (state[0], state[1])
+        v._last_render_key = None
+        self.assertTrue(v.needs_redraw(101.0))
+        v._last_render_key = v.compute_render_key(101.0)
+        self.assertFalse(v.needs_redraw(102.0))
+        state[0] = "listening"
+        self.assertTrue(v.needs_redraw(102.0))
+
+    def test_13_u103_boot_diet_iso_and_fast_session_prepare(self) -> None:
+        """Upgrade 103: ISO disables non-essential boot units, uses Type=simple autologin, precompiles .pyc."""
+        root = Path(__file__).resolve().parents[1]
+        iso_sh = (root / "scripts" / "build_iso.sh").read_text(encoding="utf-8")
+        self.assertIn("systemctl mask NetworkManager-wait-online.service", iso_sh)
+        self.assertIn("systemctl mask ModemManager.service", iso_sh)
+        self.assertIn("apt-daily.timer", iso_sh)
+        self.assertIn("Type=simple", iso_sh)
+        self.assertIn("python3 -m compileall -q /opt/sios/src", iso_sh)
+
+        sess_sh = (root / "scripts" / "sios-session").read_text(encoding="utf-8")
+        self.assertIn("python3 -m sios.ui.session --prepare-session", sess_sh)
+
+    def test_14_u103_fast_swaylock_scanner_and_grub_timeout(self) -> None:
+        """Upgrade 103: fast /proc swaylock scanner stays fail-closed, single-OS GRUB timeout is 2s."""
+        import os
+
+        from sios.install.grub import generate_grub_cfg, parse_menu_entries
+        from sios.ui.lock_watcher import default_swaylock_running
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            (p / "123").mkdir()
+            (p / "123" / "comm").write_text("python3\n", encoding="utf-8")
+            self.assertFalse(default_swaylock_running(proc_root=p, uid=os.getuid()))
+            (p / "456").mkdir()
+            (p / "456" / "comm").write_text("swaylock\n", encoding="utf-8")
+            self.assertTrue(default_swaylock_running(proc_root=p, uid=os.getuid()))
+            with self.assertRaises(OSError):
+                default_swaylock_running(proc_root=p / "missing", uid=os.getuid())
+
+        cfg_single = generate_grub_cfg(root_uuid="UUID-1", dual_boot=False)
+        self.assertIn("set timeout=2", cfg_single)
+        self.assertEqual(parse_menu_entries(cfg_single), ["SiOS"])
+        cfg_dual = generate_grub_cfg(root_uuid="UUID-1", dual_boot=True)
+        self.assertIn("set timeout=5", cfg_dual)
+        self.assertEqual(parse_menu_entries(cfg_dual), ["SiOS", "Your old OS"])
+
+
 if __name__ == "__main__":
     unittest.main()

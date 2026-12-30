@@ -5,7 +5,7 @@ set -euo pipefail
 export PYTHONPATH="/opt/sios/src${PYTHONPATH:+:$PYTHONPATH}"
 
 # Prepare XDG_RUNTIME_DIR, labwc/rc.xml, and safe-graphics/software-GL env, then exit Python.
-if _exports="$(python3 -m sios ui --prepare-session 2>/dev/null)"; then
+if _exports="$(python3 -m sios.ui.session --prepare-session 2>/dev/null)"; then
   eval "$_exports"
 else
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"

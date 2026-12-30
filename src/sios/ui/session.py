@@ -233,3 +233,11 @@ def run_live_session() -> int:
         on_clean_exit=_on_clean_exit,
     )
     return 0 if decision.mode == "ui_exited_clean" else 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    if "--prepare-session" in sys.argv[1:]:
+        raise SystemExit(prepare_session_env())
+    raise SystemExit(run_live_session())

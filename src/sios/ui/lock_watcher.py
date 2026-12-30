@@ -27,23 +27,22 @@ def default_swaylock_running(*, proc_root: Path | None = None, uid: int | None =
     """
     root = proc_root if proc_root is not None else Path("/proc")
     target_uid = os.getuid() if uid is None else int(uid)
-    if not root.exists():
-        raise OSError(f"{root} does not exist")
-    for entry in root.iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            comm = (entry / "comm").read_text(encoding="utf-8", errors="ignore").strip()
-        except OSError:
-            continue
-        if comm != "swaylock":
-            continue
-        try:
-            st = entry.stat()
-            if st.st_uid == target_uid:
-                return True
-        except OSError:
-            continue
+    with os.scandir(root) as it:
+        for entry in it:
+            if not entry.name.isdigit():
+                continue
+            try:
+                with open(f"{entry.path}/comm", "rb") as fh:
+                    comm = fh.read(16).strip()
+            except OSError:
+                continue
+            if comm != b"swaylock":
+                continue
+            try:
+                if entry.stat().st_uid == target_uid:
+                    return True
+            except OSError:
+                continue
     return False
 
 

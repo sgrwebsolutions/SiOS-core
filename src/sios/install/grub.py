@@ -53,7 +53,7 @@ def generate_grub_cfg(
     old_os_linux_initrd: str = "/boot/initrd.img",
     kernel_path: str = "/@/boot/vmlinuz",
     initrd_path: str = "/@/boot/initrd.img",
-    timeout: int = 5,
+    timeout: int | None = None,
     extra_cmdline: str = "quiet",
     theme_path: str | None = None,
     serial_console: bool = False,
@@ -65,11 +65,12 @@ def generate_grub_cfg(
     sios_offer_safe_graphics=1 in grubenv after 2 failed graphical starts,
     GRUB automatically defaults to the safe graphics entry.
     """
+    effective_timeout = (5 if dual_boot else 2) if timeout is None else int(timeout)
     lines = [
         "# SiOS Boot Menu — managed by SiOS installer",
         "# Top-level shows only 'SiOS' and 'Your old OS'. Press 'S' for safe graphics.",
         "set timeout_style=menu",
-        f"set timeout={timeout}",
+        f"set timeout={effective_timeout}",
         "if [ -s $prefix/grubenv ]; then",
         "  load_env",
         "fi",

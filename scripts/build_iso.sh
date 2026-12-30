@@ -129,6 +129,13 @@ apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot sys
 # Enable NetworkManager so ethernet and Wi-Fi work on live ISO and installed system
 systemctl enable NetworkManager.service || ln -sf /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
 
+# Boot-time diet (Upgrade 103 / ADR 0179): disable/mask non-essential boot waiters & background timers
+systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
+systemctl mask NetworkManager-wait-online.service 2>/dev/null || true
+systemctl mask ModemManager.service 2>/dev/null || true
+systemctl disable apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer fstrim.timer 2>/dev/null || true
+systemctl disable smartmontools.service systemd-pstore.service remote-fs.target grub-common.service 2>/dev/null || true
+
 # Weak-PC Performance Diet (ADR 0055 / ADR 0178): zram swap (zstd, 50% RAM up to 4 GiB), sysctl, and earlyoom protecting SiOS UI
 mkdir -p /etc/systemd /etc/sysctl.d /etc/default
 cat > /etc/systemd/zram-generator.conf <<'ZRAM_EOF'
@@ -387,6 +394,7 @@ chmod 440 /etc/sudoers.d/sios-helper
 mkdir -p /etc/systemd/system/getty@tty1.service.d
 cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'EOF'
 [Service]
+Type=simple
 ExecStart=
 ExecStart=-/sbin/agetty --autologin sios --noclear %I $TERM
 EOF
@@ -405,6 +413,7 @@ echo "==> [3/6] Installing SiOS package and Ollama CPU/Vulkan runtime..."
 mkdir -p "$ROOTFS/opt/sios" "$ROOTFS/opt/sios/voice/piper" "$ROOTFS/usr/local/bin" "$ROOTFS/usr/local/lib/ollama" "$ROOTFS/var/lib/ollama/models"
 cp -a "$REPO_ROOT/src" "$REPO_ROOT/pyproject.toml" "$ROOTFS/opt/sios/"
 find "$ROOTFS/opt/sios" -name "__pycache__" -type d -exec rm -rf {} +
+chroot "$ROOTFS" python3 -m compileall -q /opt/sios/src || true
 
 cat > "$ROOTFS/usr/local/bin/sios" <<'EOF'
 #!/usr/bin/env bash
