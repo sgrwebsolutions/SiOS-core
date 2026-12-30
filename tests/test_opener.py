@@ -11,6 +11,7 @@ from sios.hive import node, quorum, settings
 from sios.hive.log import HiveLog
 from sios.hive.packet import make_packet, packet_id
 from sios.hive.signing import Signer
+from tests.test_hive import seal_adaptively
 from sios.hive.verifier import sandbox_retest
 from sios.journal import read_entries, undo_last
 from sios.modes import set_mode
@@ -229,7 +230,10 @@ class HiveRecipeTests(OpenerTestCase):
     def test_sealed_recipe_is_used_on_demand(self) -> None:
         self.join()
         pid = self.seal(self.recipe_packet(Signer.generate()))
-        self.assertEqual(quorum.cell_status(self.log)[pid]["status"], "sealed")
+        seal_adaptively(self, self.log, pid)
+        from sios.ants.adaptive_live import live_cell_status
+
+        self.assertEqual(live_cell_status(self.log)[pid]["status"], "sealed")
         r = self.opener().open("setup.exe")
         self.assertTrue(r.ok, r.reply)
         self.assertEqual(r.tried, ["recipe (hive): wine"])
@@ -264,7 +268,8 @@ class HiveRecipeTests(OpenerTestCase):
 
     def test_recipe_is_never_applied_as_files(self) -> None:
         self.join()
-        self.seal(self.recipe_packet(Signer.generate()))
+        pid = self.seal(self.recipe_packet(Signer.generate()))
+        seal_adaptively(self, self.log, pid)
         self.assertEqual(node.apply_sealed(self.log), [])
 
 

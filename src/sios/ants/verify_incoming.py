@@ -110,7 +110,27 @@ def verify_incoming_packet(
             reputation.reward(peer_key, "valid_packet")
         return VerificationResult(True, pid, ptype, "passed static checks (ready for local sandbox_retest)", trust_weight=weight)
 
-    # Other signed Hive packet types (verification, recipe, applied, bulletin, delete)
+    if ptype == "verification":
+        from sios.ants.adaptive_quorum import check_verification_privacy
+
+        ok_v, issues = check_verification_privacy(body)
+        if not ok_v:
+            if reputation:
+                reputation.penalize(peer_key, "privacy_or_injection")
+            return VerificationResult(False, pid, ptype, f"verification rejected by adaptive privacy allowlist: {issues}", trust_weight=weight)
+        if reputation:
+            reputation.reward(peer_key, "valid_packet")
+        return VerificationResult(True, pid, ptype, "verified privacy-safe verification report", trust_weight=weight)
+
+    if ptype == "cosign":
+        from sios.ants.adaptive_live import check_cosign_packet
+
+        ok_c, why_c = check_cosign_packet(packet)
+        if not ok_c:
+            return VerificationResult(False, pid, ptype, f"cosign rejected: {why_c}", trust_weight=weight)
+        return VerificationResult(True, pid, ptype, "verified maintainer co-signature packet", trust_weight=weight)
+
+    # Other signed Hive packet types (recipe, applied, bulletin, delete)
     if reputation:
         reputation.reward(peer_key, "valid_packet")
     return VerificationResult(True, pid, ptype, f"verified signed {ptype} packet", trust_weight=weight)

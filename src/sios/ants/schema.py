@@ -219,7 +219,7 @@ def _validate_body(op: str, body: dict[str, Any]) -> tuple[bool, str]:
     elif op == "STORE":
         if "key" not in body or not is_valid_hex(body["key"], 64):
             return False, "STORE.key must be 64 hex chars"
-        if body.get("packet_type") not in ("improvement", "verification", "bulletin", "delete", "recipe", "applied", "model_fit", "goal_recipe"):
+        if body.get("packet_type") not in ("improvement", "verification", "bulletin", "delete", "recipe", "applied", "model_fit", "goal_recipe", "cosign"):
             return False, "STORE.packet_type disallowed"
         if body.get("tier") not in ("weak", "mid", "strong"):
             return False, "STORE.tier invalid"

@@ -22,6 +22,7 @@ from sios.hive.scrub import injection_findings
 from sios.hive.signing import Signer
 from sios.improve import DEMO_PATCH_WORKLOAD, run_improvement_cycle
 from tests.helpers import copy_project, isolate_home
+from tests.test_hive import seal_adaptively
 
 LAB = "src/sios/lab/workload.py"
 
@@ -202,6 +203,7 @@ class ImpactAndWeightedQuorumTests(HiveV1TestCase):
         # Two other ants send anonymous 'applied' acknowledgements.
         for _ in range(2):
             self.log.append(make_packet(Signer.generate(), "applied", "mid", {"target": pid}))
+        seal_adaptively(self, self.log, pid)
 
         stats = impact.compute_all(self.log)
         st = stats[author.public]
@@ -220,6 +222,7 @@ class ImpactAndWeightedQuorumTests(HiveV1TestCase):
             p1 = _imp(a1, "weak", {LAB: "x = 1\n"})
             self.log.append(p1)  # index 1 (inside genesis window)
             pid1 = packet_id(p1)
+            seal_adaptively(self, self.log, pid1)
             for t in ("weak", "mid", "strong"):
                 self.log.append(_ver(Signer.generate(), t, pid1, "pass"))  # indices 2,3,4
             a2 = Signer.generate()

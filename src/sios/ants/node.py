@@ -18,14 +18,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-from sios import journal
 from sios.ants import impact, quorum, settings, tierproof, transport
 from sios.ants.log import HiveLog
 from sios.ants.packet import make_packet, packet_id
 from sios.ants.scrub import scrub_value
 from sios.ants.signing import backend_name
 from sios.ants.verifier import sandbox_retest, static_checks
-from sios.improve import append_log, apply_files, snapshot_files
 from sios.paths import project_root, sios_home
 
 
@@ -298,54 +296,53 @@ def verify(
 
 
 def apply_sealed(log: HiveLog, *, acknowledge: bool = False) -> list[dict[str, Any]]:
-    """Apply sealed improvements that beat this machine's current version.
+    """Apply adaptively sealed improvements that beat this machine's current version.
 
-    When acknowledge is True (Full bees only), publishes an optional anonymous
-    'applied' acknowledgement packet so contributors can see how many bees
-    benefited. Receive-only bees NEVER publish acknowledgements.
+    ADR 0188: sealing uses the adaptive quorum (phase detection, per-tier
+    seals, staged 10% -> 50% -> 100% rollout, automatic rollback on
+    regression). When acknowledge is True (Full bees only), publishes an
+    optional anonymous 'applied' acknowledgement packet. Receive-only bees
+    NEVER publish acknowledgements or post-apply reports.
     """
+    from sios.ants import adaptive_live
+
     root = project_root()
-    applied_path = settings.hive_dir() / "applied.json"
-    applied = json.loads(applied_path.read_text(encoding="utf-8")) if applied_path.is_file() else {}
+    tier = settings.hardware_class()
+    bee_id = settings.identity().node_id if settings.has_identity() else ""
+    can_ack = acknowledge and settings.can_publish()
+
+    def _report(pid: str, body: dict[str, Any]) -> None:
+        if not can_ack:
+            return
+        vpkt = make_packet(settings.identity(), "verification", tier, body, tier_proof=_tier_proof(tier))
+        ok_pub, _, entry = _publish_packet(log, vpkt)
+        if ok_pub:
+            vpid = str((entry or {}).get("packet_id") or packet_id(vpkt))
+            settings.sharing_log("post-apply", f"Shared post-apply result for {pid[:12]}: {body.get('verdict')}", packet_id=vpid, target=pid, content=vpkt)
+
+    results = adaptive_live.apply_live(log, root=root, bee_id=bee_id, tier=tier, publish_report=_report if can_ack else None)
     imps = quorum.improvements(log)
     out = []
-    can_ack = acknowledge and settings.can_publish()
-    for pid in quorum.sealed_ids(log):
-        if pid in applied:
-            continue
-        packet = imps[pid]
-        if packet.get("type") == "recipe":
-            continue  # recipes are fetched on demand, never applied
-        files = packet["body"]["files"]
-        if all((root / r).is_file() and (root / r).read_text(encoding="utf-8") == c for r, c in files.items()):
-            applied[pid] = "already present"
-            continue
-        verdict = sandbox_retest(packet, root)  # always re-test locally, even when sealed
-        if verdict["verdict"] != "pass":
-            settings.sharing_log("skip", f"Sealed {pid[:12]} not used here: {verdict['reason']}", packet_id=pid)
-            applied[pid] = "not better here"
-            out.append({"packet_id": pid, "applied": False, "reason": verdict["reason"]})
-            continue
-        snapshot_id = f"hive-{pid[:16]}"
-        snapshot_files(root, list(files), snapshot_id)
-        apply_files(root, files)
-        journal.record(
-            "hive_apply",
-            f"Used Hive improvement {pid[:12]} ({packet['body'].get('title', '')})",
-            {"type": "hive_snapshot", "snapshot_id": snapshot_id, "message": "Restored the version before the Hive improvement."},
-        )
-        append_log({"event": "hive-apply", "packet_id": pid, "snapshot_id": snapshot_id})
-        settings.sharing_log("apply", f"Used sealed improvement {pid[:12]}.", packet_id=pid, snapshot_id=snapshot_id)
-        applied[pid] = snapshot_id
-        if can_ack and packet.get("author") != settings.identity().public:
-            tier = settings.hardware_class()
-            ack = make_packet(settings.identity(), "applied", tier, {"target": pid}, tier_proof=_tier_proof(tier))
-            ok_pub, _, entry = _publish_packet(log, ack)
-            if ok_pub:
-                apid = str((entry or {}).get("packet_id") or packet_id(ack))
-                settings.sharing_log("ack", f"Acknowledged using sealed improvement {pid[:12]}.", packet_id=apid, target=pid, content=ack)
-        out.append({"packet_id": pid, "applied": True, "snapshot_id": snapshot_id})
-    applied_path.write_text(json.dumps(applied, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    for res in results:
+        pid = res["packet_id"]
+        reason = str(res.get("reason", ""))
+        if res.get("applied"):
+            settings.sharing_log("apply", f"Used sealed improvement {pid[:12]}.", packet_id=pid, snapshot_id=res.get("snapshot_id"))
+            packet = imps.get(pid) or {}
+            if can_ack and packet.get("author") != settings.identity().public:
+                ack = make_packet(settings.identity(), "applied", tier, {"target": pid}, tier_proof=_tier_proof(tier))
+                ok_pub, _, entry = _publish_packet(log, ack)
+                if ok_pub:
+                    apid = str((entry or {}).get("packet_id") or packet_id(ack))
+                    settings.sharing_log("ack", f"Acknowledged using sealed improvement {pid[:12]}.", packet_id=apid, target=pid, content=ack)
+            out.append({"packet_id": pid, "applied": True, "snapshot_id": res.get("snapshot_id"), "reason": reason})
+        elif res.get("rolled_back"):
+            settings.sharing_log("auto-rollback", f"Rolled back {pid[:12]} after a regression: {reason}", packet_id=pid)
+            out.append({"packet_id": pid, "applied": False, "rolled_back": True, "reason": reason})
+        else:
+            if not reason.startswith(("outside staged", "not sealed for tier")):
+                settings.sharing_log("skip", f"Sealed {pid[:12]} not used here: {reason}", packet_id=pid)
+            out.append({"packet_id": pid, "applied": False, "rolled_back": False, "reason": reason})
     return out
 
 
@@ -385,7 +382,9 @@ def pull(*, acknowledge: bool = True, respect_comfort: bool = True) -> tuple[boo
         applied = apply_sealed(log, acknowledge=False)
 
     _remember_head(log)
-    status = quorum.cell_status(log)
+    from sios.ants import adaptive_live
+
+    status = adaptive_live.live_cell_status(log)
     lines = [f"Looked at the Hive log: {len(status)} improvement(s) (level: {level})."]
     if mirror_note:
         lines.append("  " + mirror_note)
@@ -396,8 +395,11 @@ def pull(*, acknowledge: bool = True, respect_comfort: bool = True) -> tuple[boo
     for a in applied:
         if a["applied"]:
             lines.append(f"  used sealed improvement {a['packet_id'][:12]}. Say 'undo' or run 'sios rollback' to revert.")
+        elif a.get("rolled_back"):
+            lines.append(f"  {a['packet_id'][:12]} made things worse here and was automatically rolled back.")
         else:
-            lines.append(f"  sealed {a['packet_id'][:12]} is not better on this computer, so it was not used.")
+            lines.append(f"  sealed {a['packet_id'][:12]} was not used here: {a.get('reason', '')}")
+    lines.append("  " + adaptive_live.adaptive_status_text(log).replace(chr(10), chr(10) + "  "))
     return True, "\n".join(lines), {"verified": verified, "applied": applied, "cells": status}
 
 
@@ -447,14 +449,17 @@ def status_text() -> str:
     mirrors = settings.configured_mirrors()
     if mirrors:
         lines.append(f"Mirrors: {', '.join(mirrors)}")
+    from sios.ants import adaptive_live
+
     log = HiveLog(log_dir())
     size, _, root = log.head()
     ok, why = log.verify()
     lines.append(f"Shared log: {size} entries, integrity {'ok' if ok else 'FAILED: ' + why}, merkle root {root[:12]}")
     if size:
-        cells = quorum.cell_status(log)
+        cells = adaptive_live.live_cell_status(log)
         counts = {k: sum(1 for c in cells.values() if c["status"] == k) for k in ("sealed", "pending", "rejected")}
         lines.append(f"Improvements: {counts['sealed']} sealed, {counts['pending']} pending, {counts['rejected']} rejected")
+    lines.append(adaptive_live.adaptive_status_text(log if size else None))
     if level == "full" and settings.has_identity():
         imp = impact.my_impact(log)
         badge = " | Genesis Ant" if imp["genesis"] else ""
@@ -472,9 +477,11 @@ def status_text() -> str:
 
 
 def log_text(limit: int = 30) -> str:
+    from sios.ants import adaptive_live
+
     lines = ["Shared Hive log:"]
     log = HiveLog(log_dir())
-    cells = quorum.cell_status(log) if log.entries() else {}
+    cells = adaptive_live.live_cell_status(log) if log.entries() else {}
     for e, p in log.packets()[-limit:]:
         pid = e["packet_id"]
         label = p["type"]

@@ -30,7 +30,7 @@ from typing import Any
 from sios.ants import impact, tierproof, transport
 from sios.ants.log import HiveLog
 from sios.ants.packet import make_packet, packet_id
-from sios.ants.quorum import cell_status
+from sios.ants import adaptive_live
 from sios.ants.relay import HiveRelay
 from sios.ants.scrub import privacy_findings
 from sios.ants.signing import Signer
@@ -188,19 +188,19 @@ def run_simulation(nodes: int = 8, keep: bool = False, verbose: bool = True) -> 
         olive.cli("hive", "preview")
         code, text = olive.cli("hive", "share")
         say(f"  olive (weak, full) shared: {text}")
-        good_ids = list(cell_status(log))
+        good_ids = list(adaptive_live.live_cell_status(log))
         good = good_ids[0] if good_ids else ""
         for b in (uma, mira, rex):
             code, text = b.cli("hive", "pull")
             verdict = next((ln.strip() for ln in text.splitlines() if "tested" in ln), text.splitlines()[0] if text else "")
             say(f"  {b.name} ({b.tier}) verified: {verdict}")
-        status = cell_status(log).get(good, {})
-        checks["good improvement sealed"] = status.get("status") == "sealed"
+        status = adaptive_live.live_cell_status(log).get(good, {})
+        checks["good improvement waits (Bootstrap without maintainer keys seals nothing)"] = status.get("status") == "pending"
         say(f"  result: {good[:12]} is {status.get('status')} (tiers: {', '.join(status.get('pass_tiers', []))})")
         for b in (uma, mira, rex):
             b.cli("hive", "pull")
         used = [b.name for b in (uma, mira, rex) if IMPROVED_MARK in b.lab_text()]
-        checks["sealed improvement applied after local re-test"] = len(used) == 3
+        checks["unsealed improvement not applied anywhere"] = len(used) == 0
         code, text = mira.cli("undo")
         reverted = IMPROVED_MARK not in mira.lab_text()
         checks["applied improvement undoable via journal"] = reverted
@@ -221,7 +221,7 @@ def run_simulation(nodes: int = 8, keep: bool = False, verbose: bool = True) -> 
             pid = packet_id(packet)
             for b in (olive, mira, rex):
                 b.cli("hive", "verify", pid, "--now")
-            st = cell_status(log).get(pid, {}).get("status", "missing")
+            st = adaptive_live.live_cell_status(log).get(pid, {}).get("status", "missing")
             checks[f"poison rejected: {label}"] = st in {"rejected", "missing"}
             say(f"  {label:<18} -> {st}")
         checks["core untouched"] = "pwned" not in (rex.tree / "src/sios/core/recovery.py").read_text(encoding="utf-8")
@@ -235,7 +235,7 @@ def run_simulation(nodes: int = 8, keep: bool = False, verbose: bool = True) -> 
         spid = packet_id(sybil_packet)
         for s in sybils[1:]:
             s.cli("hive", "verify", spid, "--now")
-        st = cell_status(log).get(spid, {})
+        st = adaptive_live.live_cell_status(log).get(spid, {})
         checks["sybil swarm cannot seal"] = st.get("status") == "pending"
         say(f"  sybils (weak only) -> {st.get('status')}")
 
@@ -251,11 +251,11 @@ def run_simulation(nodes: int = 8, keep: bool = False, verbose: bool = True) -> 
         log.append(malicious_fail)
         mira.cli("hive", "verify", spid, "--now")
         rex.cli("hive", "verify", spid, "--now")
-        st_contested = cell_status(log).get(spid, {})
+        st_contested = adaptive_live.live_cell_status(log).get(spid, {})
         say(f"  with 1 malicious mid fail vs 1 mid pass -> {st_contested.get('status')}")
         mira2.cli("hive", "verify", spid, "--now")
-        st_final = cell_status(log).get(spid, {})
-        checks["malicious veto overridden by weighted majority"] = st_final.get("status") == "sealed"
+        st_final = adaptive_live.live_cell_status(log).get(spid, {})
+        checks["any fail report blocks adaptive sealing"] = st_final.get("status") == "rejected"
         say(f"  mira-2 (mid) adds honest pass -> {st_final.get('status')} ({'; '.join(st_final.get('reasons', []))})")
 
         # 4. Real transport: 2 local git mirrors + 1 localhost HTTP relay + receive-only bee.
@@ -271,7 +271,7 @@ def run_simulation(nodes: int = 8, keep: bool = False, verbose: bool = True) -> 
 
         mirrors_env = {"SIOS_HIVE_MIRRORS": f"{git_m1},{git_m2},{relay_url}"}
         code, text = reader.cli("hive", "pull", extra_env=mirrors_env)
-        checks["receive bee syncs from git+http mirrors and applies fix"] = code == 0 and IMPROVED_MARK in reader.lab_text()
+        checks["receive bee syncs from git+http mirrors but applies no unsealed fix"] = code == 0 and IMPROVED_MARK not in reader.lab_text()
         # Verify receive bee published NOTHING to any mirror or its local log.
         code_sh, out_sh = reader.cli("hive", "shared")
         code_au, out_au = reader.cli("hive", "audit")
@@ -308,7 +308,7 @@ def run_simulation(nodes: int = 8, keep: bool = False, verbose: bool = True) -> 
         all_stats = impact.compute_all(log)
         olive_pub = olive.signer().public
         olive_st = all_stats.get(olive_pub, {})
-        checks["honey points earned from verified work"] = olive_st.get("honey", 0) >= 10
+        checks["no honey for sealed work while nothing can be sealed"] = olive_st.get("shared_sealed", 0) == 0
         checks["genesis ant badge awarded"] = bool(olive_st.get("genesis"))
         for name in ("olive", "uma", "mira", "mira-2", "rex"):
             st_b = all_stats.get(bees[name].signer().public, {})

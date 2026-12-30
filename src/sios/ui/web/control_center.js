@@ -575,6 +575,20 @@
         tr.style.marginTop = "8px";
         frag.appendChild(tr);
       }
+      const adaptive = data.adaptive_verification;
+      if (adaptive && typeof adaptive === "object") {
+        const c = adaptive.counts || {};
+        const line = el("div", "cc-meta", "Adaptive verification: phase " + String(adaptive.phase || "unknown")
+          + " • " + String(c.sealed || 0) + " sealed, " + String(c.pending || 0) + " pending, " + String(c.rejected || 0) + " rejected");
+        line.id = "cc-ants-adaptive-phase";
+        line.style.marginTop = "8px";
+        frag.appendChild(line);
+        if (adaptive.note) {
+          const note = el("div", "cc-meta", String(adaptive.note));
+          note.id = "cc-ants-adaptive-note";
+          frag.appendChild(note);
+        }
+      }
       box.replaceChildren(frag);
     } catch (err) {
       renderError(box, "Ants Hive live status unavailable", err);

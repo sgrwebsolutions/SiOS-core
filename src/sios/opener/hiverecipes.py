@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sios.ants import node, quorum, settings
+from sios.ants import node, settings
 from sios.ants.log import HiveLog
 from sios.ants.packet import check_signature, make_packet, packet_id
 from sios.ants.scrub import injection_findings, privacy_findings, scrub_value
@@ -72,27 +72,15 @@ def share_recipe(key: str) -> tuple[bool, str]:
 
 
 def recipe_cells(log: HiveLog) -> dict[str, dict[str, Any]]:
-    """Recipe packets in the log with their quorum status (same rules as improvements)."""
-    ignored = quorum.rate_limited(log)
-    gone = quorum.deleted_authors(log)
-    withdrawn = quorum.withdrawn_targets(log)
-    verifs = quorum.collect_verifications(log)
-    rep = quorum.reputation(log)
+    """Recipe packets in the log with their adaptive verification status (ADR 0188)."""
+    from sios.ants import adaptive_live
+
+    status = adaptive_live.live_cell_status(log)
     out = {}
     for _, p in log.packets("recipe"):
         pid = packet_id(p)
-        if pid in ignored or p["author"] in gone or pid in withdrawn:
-            continue
-        _, groups = quorum._votes(pid, p["author"], verifs.get(pid, []), rep)
-        pw, fw = groups["pass_weights"], groups["fail_weights"]
-        outcomes = {t: quorum.tier_outcome(pw[t], fw[t]) for t in quorum.TIERS}
-        if any(outcomes[t] == "fail" for t in quorum.TIERS):
-            status = "rejected"
-        elif all(outcomes[t] == "pass" for t in quorum.TIERS):
-            status = "sealed"
-        else:
-            status = "pending"
-        out[pid] = {"status": status, "packet": p}
+        if pid in status:
+            out[pid] = {"status": status[pid]["status"], "packet": p}
     return out
 
 

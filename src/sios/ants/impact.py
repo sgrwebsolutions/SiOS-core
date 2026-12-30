@@ -23,7 +23,7 @@ import os
 from collections import defaultdict
 from typing import Any
 
-from sios.ants import quorum, settings
+from sios.ants import adaptive_live, quorum, settings
 from sios.ants.log import HiveLog
 from sios.ants.packet import packet_id
 
@@ -71,7 +71,7 @@ def _genesis_cutoff_day() -> str:
 
 def genesis_bees(log: HiveLog, cells: dict[str, dict[str, Any]] | None = None) -> set[str]:
     """Identities whose first verified useful contribution sits in the Genesis window."""
-    cells = cells if cells is not None else quorum.cell_status(log)
+    cells = cells if cells is not None else adaptive_live.live_cell_status(log)
     limit = _genesis_cutoff_entries()
     cutoff_day = _genesis_cutoff_day()
     gone = quorum.deleted_authors(log)
@@ -107,7 +107,7 @@ def compute_all(log: HiveLog) -> dict[str, dict[str, Any]]:
     imps = quorum.improvements(log)
     verifs = quorum.collect_verifications(log)
     applied = collect_applied(log)
-    cells = quorum.cell_status(log)
+    cells = adaptive_live.live_cell_status(log)
     rep = quorum.reputation(log)
     genesis = genesis_bees(log, cells)
 

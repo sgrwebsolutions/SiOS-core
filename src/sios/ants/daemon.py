@@ -60,7 +60,7 @@ from sios.ants.schema import (
 from sios.ants.seeds import DEFAULT_MCAST_GROUP, DEFAULT_MCAST_PORT, PeerCache, SeedPeer, resolve_dns_seeds
 from sios.ants.verify_incoming import VerificationResult, verify_incoming_packet
 from sios.ants.log import HiveLog
-from sios.ants.packet import packet_id
+from sios.ants.packet import make_packet, packet_id
 from sios.ants.signing import Signer
 
 
@@ -998,15 +998,15 @@ class AntsNode:
             msg, _ = res
             body = msg["body"]
             if body.get("found") and body.get("packet"):
-                return self._accept_incoming_packet(body["packet"], msg["sender_id"])
+                return self._accept_incoming_packet(body["packet"], msg["sender_id"], peer_ip=peer.addr[0])
             if body.get("found") and body.get("providers"):
                 for prov in body["providers"]:
                     pr = await self.send_rpc("GET_PACKET", {"packet_id": pid}, (prov["ip"], int(prov["port"])), timeout=timeout)
                     if pr is not None and pr[0]["body"].get("found"):
-                        return self._accept_incoming_packet(pr[0]["body"]["packet"], pr[0]["sender_id"])
+                        return self._accept_incoming_packet(pr[0]["body"]["packet"], pr[0]["sender_id"], peer_ip=prov["ip"])
         return None
 
-    def _accept_incoming_packet(self, packet: dict[str, Any], peer_key: str) -> VerificationResult:
+    def _accept_incoming_packet(self, packet: dict[str, Any], peer_key: str, *, peer_ip: str = "") -> VerificationResult:
         vr = verify_incoming_packet(
             packet,
             peer_key=peer_key,
@@ -1017,6 +1017,10 @@ class AntsNode:
             if vr.packet_id not in self.packets:
                 self.packets[vr.packet_id] = packet
                 self.log.append(packet)
+            if peer_ip:
+                from sios.ants.adaptive_live import record_peer_observation
+
+                record_peer_observation(self.log.root, str(packet.get("author_id", "")), peer_ip)
         else:
             self.rejected_packets.append({"peer": peer_key, "packet_id": vr.packet_id, "reason": vr.reason})
         return vr
@@ -1047,7 +1051,7 @@ class AntsNode:
                     continue
                 pkt_msg, _ = pkt_res
                 if pkt_msg["body"].get("found") and pkt_msg["body"].get("packet"):
-                    vr = self._accept_incoming_packet(pkt_msg["body"]["packet"], pkt_msg["sender_id"])
+                    vr = self._accept_incoming_packet(pkt_msg["body"]["packet"], pkt_msg["sender_id"], peer_ip=peer.addr[0])
                     if vr.accepted:
                         fetched += 1
                     else:
@@ -1164,6 +1168,42 @@ class AntsNode:
                 self.reputation.penalize(rid, "relay_drop")
 
         return {"connected": False, "mode": "failed", "addr": None, "circuit_id": None}
+
+    def adaptive_status(self) -> dict[str, Any]:
+        """Adaptive verification status of this node's stored Ants log (production path)."""
+        from sios.ants import adaptive_live
+
+        summary = adaptive_live.adaptive_status_summary(self.log)
+        summary["cells"] = adaptive_live.live_cell_status(self.log) if self.log.entries() else {}
+        summary["level"] = self.level
+        return summary
+
+    def apply_adaptive(self, root: Path, *, tier: str) -> list[dict[str, Any]]:
+        """Apply adaptively sealed improvements from this node's log (production path).
+
+        Off nodes and local (offline) mode never apply anything. Receive-only
+        nodes apply but publish no post-apply report.
+        """
+        from sios.ants import adaptive_live
+
+        if self.level == "off" or self.os_mode == "local":
+            return []
+
+        def _report(pid: str, body: dict[str, Any]) -> None:
+            if self.level != "full":
+                return
+            vpkt = make_packet(self.signer, "verification", tier, body)
+            if packet_id(vpkt) not in self.packets:
+                self.packets[packet_id(vpkt)] = vpkt
+                self.log.append(vpkt)
+
+        return adaptive_live.apply_live(
+            self.log,
+            root=Path(root),
+            bee_id=self.node_id,
+            tier=tier,
+            publish_report=_report if self.level == "full" else None,
+        )
 
     def verify_privacy_ledger(self) -> dict[str, Any]:
         """Prove that every single byte sent on the UDP socket is in the outgoing ledger."""

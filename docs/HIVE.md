@@ -3,7 +3,7 @@
 SiOS's optional peer-to-peer sharing network is called **Ants** (originally built as "Hive"; `sios hive ...` still works as an alias for `sios ants ...`).
 It is **off by default** and opt-in. Nothing leaves your computer unless you turn Ants on.
 
-For the full technical reference, see **[docs/ANTS.md](ANTS.md)** and **[ADR 0186](adr/0186-ants-adaptive-verification-quorum.md)**.
+For the full technical reference, see **[docs/ANTS.md](ANTS.md)** and **[ADR 0186](adr/0186-ants-adaptive-verification-quorum.md)** and **[ADR 0188](adr/0188-adaptive-verification-live-ants-path.md)** (how it is wired into the live update path).
 
 ## How improvements get verified (Adaptive Quorum)
 
@@ -44,3 +44,11 @@ If you opt in to Ants, verification reports contain **only**:
 ## Protected core never changes through Ants
 
 Core parts of SiOS — **boot, chat, voice, UI, installer, and self-improvement** — can **never** be changed by Ants packets, even in the Mature phase. They only ever change through maintainer threshold-signed releases (see [docs/SAFE_SIGNED_UPDATES.md](SAFE_SIGNED_UPDATES.md)).
+
+## Connected to real Ants updates
+
+Since Upgrade 113, these adaptive checks decide real Ants updates: incoming packets, sealing, applying, staged rollout, automatic rollback, `sios ants status`, the Control Center Ants & Power tab, and the weekly privacy receipt. The older rule (confirmation from weak, mid and strong hardware) is kept only as a fallback for the rare case where the network stage cannot be determined, and that fallback never seals anything.
+
+**Maintainer keys are not set up yet.** Maintainer approval in the Bootstrap stage needs maintainer keys, which will be created in a later key ceremony. Until then, Bootstrap approves **no** Ants improvements, so your computer will not apply fixes from other Ants computers. `sios ants status` says so plainly. Ants stays off by default.
+
+Full ants also share the small improvements they kept (small add-ons and lab tweaks, scrubbed of personal details), not only test results. Receive-only ants share nothing.

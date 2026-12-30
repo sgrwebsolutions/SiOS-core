@@ -396,6 +396,10 @@ def check_verification_privacy(body: dict[str, Any]) -> tuple[bool, list[str]]:
 
 def _is_non_core_improvement(packet: dict[str, Any]) -> tuple[bool, str]:
     """Enforce Protected Core invariant: only lab/ and skills/ files may ever be sealed."""
+    if packet.get("type") == "recipe":
+        # Opener recipes carry no files, so they cannot touch the protected core.
+        ok_r, why_r = static_checks(packet)
+        return (True, "") if ok_r else (False, why_r)
     if packet.get("type") != "improvement":
         return False, "packet is not an improvement"
     files = (packet.get("body") or {}).get("files")

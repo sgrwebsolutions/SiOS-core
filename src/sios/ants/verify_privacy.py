@@ -286,6 +286,18 @@ def ants_privacy_receipt_section(base_dir: Path | None = None) -> dict[str, Any]
     bundle = build_privacy_proof_bundle(base_dir=base_dir)
     p = bundle["payload"]
     aq = adaptive_quorum_receipt_summary()
+    try:
+        from sios.ants import adaptive_live
+        from sios.ants import node as hive_node
+
+        live = adaptive_live.adaptive_status_summary(hive_node.HiveLog(hive_node.log_dir()))
+        aq = dict(aq)
+        aq["adaptive_quorum_phase"] = live["phase"]
+        aq["maintainer_keys_configured"] = live["maintainer_keys_configured"]
+        aq["bootstrap_seals_without_maintainer_keys"] = False
+        aq["shared_improvements"] = "small scrubbed improvements (lab/ and skills/ only) plus test results"
+    except Exception:
+        pass
     return {
         "ants_level": p["ants_level"],
         "ants_default_off": True,

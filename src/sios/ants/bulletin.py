@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from sios.ants import node, quorum, settings
+from sios.ants import adaptive_live, node, quorum, settings
 from sios.ants.packet import make_packet, packet_id
 from sios.ants.scrub import injection_findings, privacy_findings, scrub_text
 
@@ -62,7 +62,7 @@ def board() -> list[dict[str, Any]]:
     log = node.open_log()
     ignored = quorum.rate_limited(log)
     gone = quorum.deleted_authors(log)
-    cells = quorum.cell_status(log)
+    cells = adaptive_live.live_cell_status(log)
     out = []
     for _, p in log.packets("bulletin"):
         pid = packet_id(p)

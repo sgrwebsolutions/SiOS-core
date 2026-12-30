@@ -785,6 +785,19 @@ def _ants_sync_dir(base_dir: Path | None = None) -> Path:
     return root / "ants" / "sync"
 
 
+def _adaptive_live_summary(base_dir: Path | None = None) -> dict[str, Any]:
+    """Adaptive verification phase and seal counts for Control Center (read-only)."""
+    try:
+        from sios.ants import adaptive_live
+        from sios.ants.log import HiveLog
+
+        root = Path(base_dir) if base_dir is not None else sios_home()
+        log_root = Path(os.environ["SIOS_HIVE_LOG"]).expanduser() if os.environ.get("SIOS_HIVE_LOG") else root / "hive" / "log"
+        return adaptive_live.adaptive_status_summary(HiveLog(log_root))
+    except Exception:
+        return {"adaptive_verification": True, "phase": "unknown", "note": "Adaptive verification status unavailable; nothing is sealed."}
+
+
 def get_ants_live_status(base_dir: Path | None = None) -> dict[str, Any]:
     """Read-only honest telemetry snapshot for /api/ants/live and CLI."""
     sync_dir = _ants_sync_dir(base_dir)
@@ -829,4 +842,5 @@ def get_ants_live_status(base_dir: Path | None = None) -> dict[str, Any]:
         "quarantined_peers_count": len(quarantined_peers),
         "quarantined_peers": quarantined_peers,
         "transport": "x25519+ed25519+hkdf-sha256+chacha20poly1305",
+        "adaptive_verification": _adaptive_live_summary(base_dir),
     }

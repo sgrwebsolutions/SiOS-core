@@ -49,6 +49,35 @@ class HiveTestCase(unittest.TestCase):
         settings.join(confirm=True)
 
 
+def seal_adaptively(testcase, log, pid, tier_for_bee="mid"):
+    """U113: make pid sealed under adaptive Bootstrap rules and widen rollout to 100%.
+
+    Adds a maintainer co-signature packet and trusts that maintainer through the
+    release root keys (patched for this test only), plus two healthy post-apply
+    reports so the staged rollout reaches 100%.
+    """
+    from unittest import mock
+
+    from sios.ants.adaptive_live import make_cosign_packet
+    from sios.ants.adaptive_quorum import rollout_bucket  # noqa: F401
+    from sios.updates import tuf
+
+    maintainer = Signer.generate()
+    patcher = mock.patch.object(tuf, "DEFAULT_RELEASE_ROOT_KEYS", {"test-root": maintainer.public})
+    patcher.start()
+    testcase.addCleanup(patcher.stop)
+    log.append(make_cosign_packet(maintainer, pid))
+    for _ in range(2):
+        log.append(
+            make_packet(
+                Signer.generate(),
+                "verification",
+                tier_for_bee,
+                {"target": pid, "verdict": "pass", "worked": True, "post_apply": True, "stage": "post_apply", "score_before": 0.5, "score_after": 0.6},
+            )
+        )
+
+
 class PacketTests(HiveTestCase):
     def test_sign_and_verify(self) -> None:
         p = improvement(Signer.generate(), "weak", {LAB: "x = 1\n"})
@@ -346,6 +375,8 @@ class SettingsAndCliTests(HiveTestCase):
                 self.log.append(verification(Signer.generate(), tier, pid))
             self.assertEqual(node.apply_sealed(self.log), [])  # not sealed yet
             self.log.append(verification(Signer.generate(), "strong", pid))
+            self.assertEqual(node.apply_sealed(self.log), [])  # Bootstrap without maintainer keys seals nothing
+            seal_adaptively(self, self.log, pid, "strong")
             applied = node.apply_sealed(self.log)
             self.assertTrue(applied and applied[0]["applied"])
             self.assertIn("Return a tidy display name", (root / LAB).read_text())
