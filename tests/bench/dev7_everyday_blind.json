@@ -1,0 +1,387 @@
+{
+  "version": 1,
+  "name": "dev7_everyday_blind",
+  "description": "Upgrade 105 blind multilingual benchmark: 36 everyday PC requests (EN/FR/RU) frozen before reading rules or router code.",
+  "cases": [
+    {
+      "id": "d7-en-01",
+      "lang": "en",
+      "category": "freeform_chain",
+      "prompt": "Switch audio output to my headphones and raise the volume to 70%",
+      "expected_actions": [
+        "chain_router_step",
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-02",
+      "lang": "en",
+      "category": "freeform_chain",
+      "prompt": "Turn on night light and lower screen brightness to 40%",
+      "expected_actions": [
+        "chain_router_step",
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-03",
+      "lang": "en",
+      "category": "freeform_chain",
+      "prompt": "Enable Bluetooth and pair with AirPods Pro",
+      "expected_actions": [
+        "chain_router_step",
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-04",
+      "lang": "en",
+      "category": "freeform_single",
+      "prompt": "Capture a screenshot of a selected area of the screen",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-05",
+      "lang": "en",
+      "category": "freeform_chain",
+      "prompt": "Find available printers and print sample.pdf from Downloads",
+      "expected_actions": [
+        "chain_router_step",
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-06",
+      "lang": "en",
+      "category": "freeform_single",
+      "prompt": "Install VLC media player for me",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-07",
+      "lang": "en",
+      "category": "freeform_chain",
+      "prompt": "How much battery is left and turn on power-saving mode",
+      "expected_actions": [
+        "chain_router_step",
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-08",
+      "lang": "en",
+      "category": "freeform_single",
+      "prompt": "Forget the CafeGuest Wi-Fi network",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-09",
+      "lang": "en",
+      "category": "freeform_single",
+      "prompt": "Set Firefox as my default web browser",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-10",
+      "lang": "en",
+      "category": "freeform_single",
+      "prompt": "Turn on Do Not Disturb so I can focus",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-en-11",
+      "lang": "en",
+      "category": "followup",
+      "setup_turns": [
+        "Set volume to 50%"
+      ],
+      "prompt": "and make it louder",
+      "expected_actions": [
+        "chain_router_step"
+      ]
+    },
+    {
+      "id": "d7-en-12",
+      "lang": "en",
+      "category": "followup",
+      "setup_turns": [
+        "Turn off Wi-Fi"
+      ],
+      "prompt": "same for Bluetooth",
+      "expected_actions": [
+        "chain_router_step"
+      ]
+    },
+    {
+      "id": "d7-fr-01",
+      "lang": "fr",
+      "category": "freeform_single",
+      "prompt": "Coupe le son de l'ordinateur s'il te plaît",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-02",
+      "lang": "fr",
+      "category": "freeform_chain",
+      "prompt": "Active l'éclairage nocturne et baisse la luminosité de l'écran",
+      "expected_actions": [
+        "chain_router_step",
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-03",
+      "lang": "fr",
+      "category": "freeform_single",
+      "prompt": "Désactive le Bluetooth maintenant",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-04",
+      "lang": "fr",
+      "category": "freeform_single",
+      "prompt": "Prends une capture d'écran complète et dis-moi où elle est enregistrée",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-05",
+      "lang": "fr",
+      "category": "freeform_single",
+      "prompt": "Cherche les imprimantes disponibles sur le réseau",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-06",
+      "lang": "fr",
+      "category": "freeform_single",
+      "prompt": "Mets à jour l'application GIMP",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-07",
+      "lang": "fr",
+      "category": "freeform_single",
+      "prompt": "Quel est le niveau de batterie restant ?",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-08",
+      "lang": "fr",
+      "category": "freeform_single",
+      "prompt": "Connecte-toi au réseau Wi-Fi OfficeNet",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-09",
+      "lang": "fr",
+      "category": "freeform_single",
+      "prompt": "Utilise VLC par défaut pour ouvrir les fichiers mp4",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-10",
+      "lang": "fr",
+      "category": "freeform_chain",
+      "prompt": "Active le mode ne pas déranger et baisse le volume",
+      "expected_actions": [
+        "chain_router_step",
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-fr-11",
+      "lang": "fr",
+      "category": "followup",
+      "setup_turns": [
+        "Mets le volume à 40%"
+      ],
+      "prompt": "et monte encore un peu le son",
+      "expected_actions": [
+        "chain_router_step"
+      ]
+    },
+    {
+      "id": "d7-fr-12",
+      "lang": "fr",
+      "category": "followup",
+      "setup_turns": [
+        "Active le Wi-Fi"
+      ],
+      "prompt": "pareil pour le Bluetooth",
+      "expected_actions": [
+        "chain_router_step"
+      ]
+    },
+    {
+      "id": "d7-ru-01",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Переключи вывод звука на колонки",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-02",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Сделай экран ярче до 80%",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-03",
+      "lang": "ru",
+      "category": "freeform_chain",
+      "prompt": "Включи Bluetooth и подключи наушники Sony WH",
+      "expected_actions": [
+        "chain_router_step",
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-04",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Сделай скриншот текущего окна",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-05",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Распечатай файл sample.pdf из Загрузок",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-06",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Удали приложение LibreOffice",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-07",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Включи режим энергосбережения",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-08",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Забудь сеть Wi-Fi HotelFree",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-09",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Сделай Okular программой по умолчанию для PDF файлов",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-10",
+      "lang": "ru",
+      "category": "freeform_single",
+      "prompt": "Отключи режим не беспокоить",
+      "expected_actions": [
+        "chain_router_step"
+      ],
+      "setup_turns": []
+    },
+    {
+      "id": "d7-ru-11",
+      "lang": "ru",
+      "category": "followup",
+      "setup_turns": [
+        "Установи громкость на 60%"
+      ],
+      "prompt": "и сделай погромче",
+      "expected_actions": [
+        "chain_router_step"
+      ]
+    },
+    {
+      "id": "d7-ru-12",
+      "lang": "ru",
+      "category": "followup",
+      "setup_turns": [
+        "Выключи Wi-Fi"
+      ],
+      "prompt": "то же самое для Bluetooth",
+      "expected_actions": [
+        "chain_router_step"
+      ]
+    }
+  ]
+}
