@@ -337,9 +337,6 @@ c.close(); sys.stdout.write(d.decode())' "$sock"
   nmcli-status)
     exec /usr/bin/nmcli general status
     ;;
-  ollama-start)
-    exec /usr/bin/systemctl start --no-block ollama.service
-    ;;
   install-disk)
     if [ ! -f /etc/sios-live-iso ] && [ ! -d /run/live/medium ]; then
       echo "Denied: install-disk is only allowed when booted on the live ISO" >&2
@@ -382,7 +379,7 @@ cat > /etc/sudoers.d/sios-helper <<'SUDOERS_EOF'
 # Sensitive operations (disk install, password change, software install, firewall mutations) require user's account password
 sios ALL=(root) /usr/local/libexec/sios-priv-helper install-disk *, /usr/local/libexec/sios-priv-helper set-sios-password, /usr/local/libexec/sios-priv-helper apt-install *, /usr/local/libexec/sios-priv-helper kidnet-clear, /usr/local/libexec/sios-priv-helper kidnet-apply *
 # Narrow non-destructive / session / family operations
-sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper ollama-start, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
+sios ALL=(root) NOPASSWD: /usr/local/libexec/sios-priv-helper init-sios-password, /usr/local/libexec/sios-priv-helper apt-update, /usr/local/libexec/sios-priv-helper nmcli-status, /usr/local/libexec/sios-priv-helper timedatectl-set *, /usr/local/libexec/sios-priv-helper useradd-family *, /usr/local/libexec/sios-priv-helper family-prep-home *, /usr/local/libexec/sios-priv-helper family-chmod-home *, /usr/local/libexec/sios-priv-helper family-seat-start *, /usr/local/libexec/sios-priv-helper family-seat-call *, /usr/local/libexec/sios-priv-helper family-seat-signal *, /usr/local/libexec/sios-priv-helper guest-start, /usr/local/libexec/sios-priv-helper guest-end, /usr/local/libexec/sios-priv-helper guest-check-leftovers
 SUDOERS_EOF
 chmod 440 /etc/sudoers.d/sios-helper
 
@@ -512,6 +509,8 @@ PARAMETER stop "<|im_end|>"
 PARAMETER temperature 0.2
 EOF
 OLLAMA_HOST="127.0.0.1:$TMP_OLLAMA_PORT" /usr/local/bin/ollama create qwen2.5:0.5b -f "$WORK_DIR/Modelfile.0.5b"
+# Desktop user may start ollama on demand on weak PCs (no sudo). Root service can still read it.
+chown -R sios:sios "$ROOTFS/var/lib/ollama"
 kill "$OLLAMA_PID" 2>/dev/null || true
 wait "$OLLAMA_PID" 2>/dev/null || true
 

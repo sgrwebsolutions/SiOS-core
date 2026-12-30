@@ -726,7 +726,8 @@ class _BreathAppMixin:
         # Animation timer scaled by comfort budget (0 fps = no timer in minimal mode!)
         # On software Cairo ('frames' without hardware GL), cap to 2 FPS to prevent idle CPU burn.
         fps = fps_for_motion(self._ctrl.motion)
-        if fps > 0 and self.glass_renderer == "frames":
+        software_frames = self.glass_renderer == "frames" or not os.path.exists("/dev/dri/renderD128")
+        if fps > 0 and software_frames:
             fps = min(fps, 2)
         if fps > 0:
             self._GLib.timeout_add(int(1000 / fps), self._tick_animation)
@@ -1864,20 +1865,9 @@ class _BreathAppMixin:
                 self._last_timers_mtime = 0.0
                 self._timers_has_pending = False
                 return True
-            _tm = _tpath.stat().st_mtime
-            if not getattr(self, "_timers_has_pending", True) and _tm == getattr(self, "_last_timers_mtime", -1.0):
-                return True
-            self._last_timers_mtime = _tm
             from sios.core.timers_reminders import check_due_items
 
             due = check_due_items()
-            if not due:
-                # Check if file is small/empty; keep polling only while active items exist
-                try:
-                    if _tpath.stat().st_size < 40:
-                        self._timers_has_pending = False
-                except OSError:
-                    pass
         except Exception:
             return True
         if not due:
@@ -5652,6 +5642,16 @@ class _BreathAppMixin:
         lbl.set_visible(True)
 
 
+def _set_ui_process_name() -> None:
+    """Name this process sios-ui so earlyoom --avoid can protect the chat shell."""
+    try:
+        import ctypes
+
+        ctypes.CDLL(None).prctl(15, b"sios-ui", 0, 0, 0)
+    except Exception:
+        pass
+
+
 def launch_breath_ui(
     *,
     demo_screen: str | None = None,
@@ -5660,6 +5660,7 @@ def launch_breath_ui(
     comfort_mode: str = "balanced",
 ) -> int:
     """Launch the Breath evolved GTK4 + Cairo application."""
+    _set_ui_process_name()
     from sios.ui.command_overlay import try_preload_gtk4_layer_shell
 
     try_preload_gtk4_layer_shell()

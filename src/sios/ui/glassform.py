@@ -180,8 +180,14 @@ def check_shape_safety(t: float, n: int = 96) -> ShapeReport:
 
 # --- renderer selection -------------------------------------------------------
 def hardware_gl_available(dri_dir: str = "/dev/dri") -> bool:
+    """True only when a DRM render node exists.
+
+    A bare card0 (QEMU std VGA and other display-only devices) is not a GPU.
+    Treating it as one made the Breath shell start the GL path, fall back to
+    software frames, and keep the mid-tier animation rate.
+    """
     try:
-        return any(name.startswith("renderD") or name.startswith("card") for name in os.listdir(dri_dir))
+        return any(name.startswith("renderD") for name in os.listdir(dri_dir))
     except OSError:
         return False
 

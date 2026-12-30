@@ -534,6 +534,41 @@ Rules:
 """
 
 
+def _maybe_start_local_ollama(base: str) -> None:
+    """Start a user-owned ollama serve once, only when local AI is actually requested.
+
+    Weak PCs do not start ollama at boot. The model store is writable by the
+    desktop user so this does not need sudo. No-op for mock backends, remote
+    bases, or when the binary is absent.
+    """
+    if os.environ.get("SIOS_LLM", "").strip().lower() == "mock":
+        return
+    if os.environ.get("SIOS_OLLAMA_ON_DEMAND", "1").strip().lower() in {"0", "false", "no"}:
+        return
+    if "127.0.0.1" not in base and "localhost" not in base:
+        return
+    import shutil
+    import subprocess
+
+    binary = shutil.which("ollama") or ("/usr/local/bin/ollama" if os.path.isfile("/usr/local/bin/ollama") else "")
+    if not binary:
+        return
+    env = dict(os.environ)
+    env.setdefault("OLLAMA_HOST", "127.0.0.1:11434")
+    env.setdefault("OLLAMA_MODELS", "/var/lib/ollama/models")
+    try:
+        subprocess.Popen(
+            [binary, "serve"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return
+
+
 def ollama_models(base: str = OLLAMA_BASE, timeout: float = 0.8) -> list[str] | None:
     """Installed Ollama model names, or None if Ollama is not running."""
     try:
@@ -1003,6 +1038,13 @@ def select_backend(force: str | None = None) -> LLMBackend:
 
     def ollama_backend(require_enabled: bool) -> LLMBackend | None:
         installed = ollama_models(ollama_base)
+        if installed is None:
+            _maybe_start_local_ollama(ollama_base)
+            for _ in range(12):
+                time.sleep(0.25)
+                installed = ollama_models(ollama_base)
+                if installed is not None:
+                    break
         if installed is None:
             return None
         if require_enabled and not adaptive.get("enable_local_llm", True):

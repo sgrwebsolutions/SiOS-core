@@ -111,5 +111,30 @@ class TestWeakPcPerfDiet(unittest.TestCase):
         self.assertIn("sios-ollama-autostart.service", iso_sh)
 
 
+    def test_07_u102_card_only_dri_is_not_gpu(self) -> None:
+        """A display-only card node must not select the GL glass renderer."""
+        from sios.ui.glassform import hardware_gl_available
+
+        with tempfile.TemporaryDirectory() as td:
+            dri = Path(td)
+            (dri / "card0").write_text("", encoding="utf-8")
+            self.assertFalse(hardware_gl_available(str(dri)))
+            (dri / "renderD128").write_text("", encoding="utf-8")
+            self.assertTrue(hardware_gl_available(str(dri)))
+
+    def test_08_u102_cli_import_budget(self) -> None:
+        import json
+        import os
+        import subprocess
+        import sys
+
+        code = "import time; t=time.monotonic(); import sios.cli; print((time.monotonic()-t)*1000)"
+        samples = []
+        for _ in range(3):
+            out = subprocess.check_output([sys.executable, "-c", code], text=True, env=dict(os.environ)).strip()
+            samples.append(float(out))
+        self.assertLessEqual(min(samples), 45.0, f"import sios.cli too slow: {samples}")
+
+
 if __name__ == "__main__":
     unittest.main()
