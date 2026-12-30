@@ -14,7 +14,9 @@ Same script and QEMU arguments as the baseline (`qemu_base_args` from `tools/e2e
 
 Baseline ISO SHA-256: `42e0fa3cad0a30a2d6ebd6a348ac94bcc2f259ba4d01f906681a03c0cb8b2b01` (HEAD `c53b964`)
 
-Final ISO SHA-256: `f622b765c83f36fb7c4455f898e5240a8ebea3f03ca5914091c43b716cb4766d` (HEAD `3b9fc54`)
+Measured after-ISO SHA-256: `f622b765c83f36fb7c4455f898e5240a8ebea3f03ca5914091c43b716cb4766d` (HEAD `3b9fc54`)
+
+After these measurements, the on-demand Ollama activation was changed to keep the system model store owned by root. Idle behavior is unchanged: Ollama remains stopped on the weak tier until local AI is requested.
 
 An intermediate optimized ISO (`409aa204…`, `ec4513c`) improved the weak tier but **regressed mid-tier memory and idle CPU**. Cause: QEMU std VGA exposes `/dev/dri/card0` but no render node, and SiOS treated any `card*` as a GPU. The GL path started, fell back to frames, and kept the mid animation rate. The final ISO treats only `renderD*` as hardware GL and caps software animation at 2 FPS.
 
@@ -71,7 +73,7 @@ An intermediate optimized ISO (`409aa204…`, `ec4513c`) improved the weak tier 
 - Display-only `card0` is no longer treated as a GPU, so mid-tier QEMU uses the frames renderer instead of llvmpipe.
 - `sios-session` prepares the environment once, then a small bash supervisor replaces the resident Python supervisor.
 - The ISO installs `systemd-zram-generator` and `earlyoom`. The UI process is named `sios-ui` so earlyoom can avoid it.
-- `ollama.service` starts at boot only when RAM is at least 3 GiB. On the weak tier it stays stopped until `select_backend` needs local AI. A guest check confirmed that request started `ollama serve` and selected `qwen2.5:0.5b`.
+- `ollama.service` starts at boot only when RAM is at least 3 GiB. On the weak tier it stays stopped until `select_backend` needs local AI. On the final image, `select_backend` creates `/run/sios-ollama/start`, and a systemd path unit starts the fixed system `ollama.service`. The system model store remains owned by root.
 - The Breath UI writes `/tmp/sios-session-ready` with guest uptime.
 
 ## Limits

@@ -24,7 +24,7 @@ The profile showed four concrete costs:
 - Treat only a DRM render node as hardware GL. A display-only `card0` uses frames.
 - Replace the resident Python session supervisor with a one-shot prepare step and a bash supervisor that still restarts the UI and falls back to TTY chat after repeated crashes.
 - Install zram (zstd, half of RAM, capped at 4 GiB) and earlyoom. Rename the UI process to `sios-ui` so earlyoom can avoid it.
-- Start Ollama at boot only when memory is at least 3 GiB. On smaller machines, start it on the first local-AI backend selection, as the desktop user, without sudo.
+- Start Ollama at boot only when memory is at least 3 GiB. On smaller machines, the first local-AI backend selection creates a trigger file in a private runtime directory; a systemd path unit then starts the fixed system Ollama service. The model store remains owned by root, and application code does not use sudo.
 - Write `/tmp/sios-session-ready` when the Breath window is presented.
 
 Features stay available. They are loaded later on weak hardware.

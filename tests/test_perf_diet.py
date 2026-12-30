@@ -123,7 +123,6 @@ class TestWeakPcPerfDiet(unittest.TestCase):
             self.assertTrue(hardware_gl_available(str(dri)))
 
     def test_08_u102_cli_import_budget(self) -> None:
-        import json
         import os
         import subprocess
         import sys
@@ -134,6 +133,50 @@ class TestWeakPcPerfDiet(unittest.TestCase):
             out = subprocess.check_output([sys.executable, "-c", code], text=True, env=dict(os.environ)).strip()
             samples.append(float(out))
         self.assertLessEqual(min(samples), 45.0, f"import sios.cli too slow: {samples}")
+
+
+    def test_09_u102_ui_import_starts_no_threads_or_processes(self) -> None:
+        import json
+        import os
+        import subprocess
+        import sys
+
+        code = (
+            "import json, os, subprocess, threading; "
+            "before=len(threading.enumerate()); "
+            "import sios.ui.app, sios.ui.session; "
+            "print(json.dumps({'extra_threads':len(threading.enumerate())-before,"
+            "'os_threads':len(os.listdir('/proc/self/task'))}))"
+        )
+        env = dict(os.environ)
+        env["SIOS_ONBOARD_TIER"] = "weak"
+        env["SIOS_LLM"] = "mock"
+        out = subprocess.check_output([sys.executable, "-c", code], text=True, env=env).strip()
+        d = json.loads(out)
+        self.assertEqual(d["extra_threads"], 0, d)
+        self.assertLessEqual(d["os_threads"], 2, d)
+
+    def test_10_u102_ollama_on_demand_keeps_model_store_root_owned(self) -> None:
+        import os
+        import tempfile
+        from unittest import mock
+
+        from sios import llm
+
+        root = Path(__file__).resolve().parents[1]
+        iso_sh = (root / "scripts" / "build_iso.sh").read_text(encoding="utf-8")
+        self.assertNotIn('chown -R sios:sios /var/lib/ollama', iso_sh)
+        self.assertIn("sios-ollama-ondemand.path", iso_sh)
+        self.assertIn("ExecStart=/usr/bin/systemctl start --no-block ollama.service", iso_sh)
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"SIOS_LLM": "mock"}):
+            self.assertFalse(llm._maybe_start_local_ollama("http://127.0.0.1:11434"))
+        with mock.patch.dict(os.environ, {"SIOS_LLM": "auto"}):
+            self.assertFalse(llm._maybe_start_local_ollama("https://example.com"))
+            if not os.path.isdir("/run/sios-ollama"):
+                with mock.patch("subprocess.Popen") as popen:
+                    self.assertFalse(llm._maybe_start_local_ollama("http://127.0.0.1:11434"))
+                    popen.assert_not_called()
+
 
 
 if __name__ == "__main__":

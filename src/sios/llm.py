@@ -534,39 +534,32 @@ Rules:
 """
 
 
-def _maybe_start_local_ollama(base: str) -> None:
-    """Start a user-owned ollama serve once, only when local AI is actually requested.
+def _maybe_start_local_ollama(base: str) -> bool:
+    """Request the system Ollama service when local AI is actually needed.
 
-    Weak PCs do not start ollama at boot. The model store is writable by the
-    desktop user so this does not need sudo. No-op for mock backends, remote
-    bases, or when the binary is absent.
+    Weak PCs do not start Ollama at boot. SiOS images provide a trigger directory;
+    a systemd path unit starts the fixed system service, and the model store stays
+    root-owned. On other hosts, or for non-default backends, this does nothing.
     """
     if os.environ.get("SIOS_LLM", "").strip().lower() == "mock":
-        return
+        return False
     if os.environ.get("SIOS_OLLAMA_ON_DEMAND", "1").strip().lower() in {"0", "false", "no"}:
-        return
-    if "127.0.0.1" not in base and "localhost" not in base:
-        return
-    import shutil
-    import subprocess
-
-    binary = shutil.which("ollama") or ("/usr/local/bin/ollama" if os.path.isfile("/usr/local/bin/ollama") else "")
-    if not binary:
-        return
-    env = dict(os.environ)
-    env.setdefault("OLLAMA_HOST", "127.0.0.1:11434")
-    env.setdefault("OLLAMA_MODELS", "/var/lib/ollama/models")
+        return False
+    if base.rstrip("/") not in {"http://127.0.0.1:11434", "http://localhost:11434"}:
+        return False
+    trigger_dir = "/run/sios-ollama"
+    if not os.path.isdir(trigger_dir):
+        return False
     try:
-        subprocess.Popen(
-            [binary, "serve"],
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
+        fd = os.open(
+            os.path.join(trigger_dir, "start"),
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+            0o600,
         )
+        os.close(fd)
     except OSError:
-        return
+        return False
+    return True
 
 
 def ollama_models(base: str = OLLAMA_BASE, timeout: float = 0.8) -> list[str] | None:
@@ -1038,9 +1031,8 @@ def select_backend(force: str | None = None) -> LLMBackend:
 
     def ollama_backend(require_enabled: bool) -> LLMBackend | None:
         installed = ollama_models(ollama_base)
-        if installed is None:
-            _maybe_start_local_ollama(ollama_base)
-            for _ in range(12):
+        if installed is None and _maybe_start_local_ollama(ollama_base):
+            for _ in range(20):
                 time.sleep(0.25)
                 installed = ollama_models(ollama_base)
                 if installed is not None:

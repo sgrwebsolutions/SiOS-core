@@ -509,8 +509,7 @@ PARAMETER stop "<|im_end|>"
 PARAMETER temperature 0.2
 EOF
 OLLAMA_HOST="127.0.0.1:$TMP_OLLAMA_PORT" /usr/local/bin/ollama create qwen2.5:0.5b -f "$WORK_DIR/Modelfile.0.5b"
-# Desktop user may start ollama on demand on weak PCs (no sudo). Root service can still read it.
-chroot "$ROOTFS" chown -R sios:sios /var/lib/ollama
+# The system model store stays owned by root. Weak PCs request the system service through a path unit.
 kill "$OLLAMA_PID" 2>/dev/null || true
 wait "$OLLAMA_PID" 2>/dev/null || true
 
@@ -548,6 +547,35 @@ ExecStart=/usr/bin/systemctl start --no-block ollama.service
 WantedBy=multi-user.target
 EOF
 ln -sf /etc/systemd/system/sios-ollama-autostart.service "$ROOTFS/etc/systemd/system/multi-user.target.wants/sios-ollama-autostart.service"
+
+# On-demand start for weak PCs: creating one trigger file starts only the fixed system service.
+# The desktop user does not get write access to the model store or a privileged helper.
+mkdir -p "$ROOTFS/etc/tmpfiles.d" "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+cat > "$ROOTFS/etc/tmpfiles.d/sios-ollama.conf" <<'EOF'
+d /run/sios-ollama 0700 sios sios -
+EOF
+cat > "$ROOTFS/etc/systemd/system/sios-ollama-ondemand.service" <<'EOF'
+[Unit]
+Description=Start Ollama Local AI on demand
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rm -f -- /run/sios-ollama/start
+ExecStart=/usr/bin/systemctl start --no-block ollama.service
+EOF
+cat > "$ROOTFS/etc/systemd/system/sios-ollama-ondemand.path" <<'EOF'
+[Unit]
+Description=Watch for on-demand Ollama start requests
+After=systemd-tmpfiles-setup.service
+
+[Path]
+PathExists=/run/sios-ollama/start
+Unit=sios-ollama-ondemand.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+ln -sf /etc/systemd/system/sios-ollama-ondemand.path "$ROOTFS/etc/systemd/system/multi-user.target.wants/sios-ollama-ondemand.path"
 
 # Also set OLLAMA_MODELS globally in /etc/environment
 echo "OLLAMA_MODELS=/var/lib/ollama/models" >> "$ROOTFS/etc/environment"
