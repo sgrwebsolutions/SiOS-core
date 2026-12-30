@@ -82,7 +82,7 @@
       // first; otherwise the POST would race the burst it is meant to avoid.
       await new Promise((r) => setTimeout(r, 0));
       // Chrome can also abort a mutation sent just after the last GET finished.
-      const recentlyFinished = lastGetFinished !== null && Date.now() - lastGetFinished < GET_SETTLE_MS;
+      const recentlyFinished = String(url) === "/api/workspaces/save" && lastGetFinished !== null && Date.now() - lastGetFinished < GET_SETTLE_MS;
       if (inFlightGets > 0 || recentlyFinished) {
         await waitForGetBurstToSettle();
       }

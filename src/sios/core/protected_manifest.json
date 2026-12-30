@@ -593,7 +593,7 @@
     "src/sios/ui/voice_comfort_api.py": "0d90064b7c03ff3803121dd34a7bf615bf082a9406f6ae937152a804cee20354",
     "src/sios/ui/voice_overlay.py": "99c6df67373d732b78f1a565a8718060bfeb69556f6d3b2bd2d57c7658b8d109",
     "src/sios/ui/web/control_center.css": "0f2c13bb0bbabcfda4c4d337fb7360db7727e176cf0f21f5076ee38f84d7ec81",
-    "src/sios/ui/web/control_center.js": "c8e2c26b9d38eadee9899705b9757acf93de88f922e1d05c1c4027b1ca9b3a8d",
+    "src/sios/ui/web/control_center.js": "aed414995b1be06df44f898439bc6ec46779e83666d3197f7682016f8b33092b",
     "src/sios/ui/web/index.html": "4dbcca995dcf8e0ebd9e9e7cea94e79dd2ded526c6aa3ea8a3eb0f846e6fdba7",
     "src/sios/ui/web_shell.py": "535485583788100dd64813fe9a4b2ba8d032c856d34acbf146c0e79995e8b41f",
     "src/sios/voice/__init__.py": "e4461fec2cf1bc9128f951ea092f9fdd04dd6c45026bd70d0426d95363c9c1bd",
