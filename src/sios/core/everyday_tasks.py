@@ -905,6 +905,84 @@ def set_default_app_for_type(
     }
 
 
+def control_media_playback(
+    action: str,
+    *,
+    runner: CommandRunner | None = None,
+) -> dict[str, Any]:
+    """Control active MPRIS media playback (play/pause/play-pause/next/previous) honestly."""
+    run = get_command_runner(runner)
+    act = action if action in {"play", "pause", "play-pause", "next", "previous", "stop"} else "play"
+    labels = {
+        "play": "Resumed media playback",
+        "pause": "Paused media playback",
+        "play-pause": "Toggled media playback",
+        "next": "Skipped to the next track",
+        "previous": "Went back to the previous track",
+        "stop": "Stopped media playback",
+    }
+    if runner is None and not find_tool("playerctl"):
+        return {
+            "ok": False,
+            "mutated": False,
+            "applied": False,
+            "kind": "media_playback",
+            "action": act,
+            "message": "Media playback control needs playerctl, which isn't installed yet. Next step: use your media player directly or install playerctl.",
+        }
+    rc, out = run(["playerctl", act])
+    if rc == 0:
+        return {
+            "ok": True,
+            "mutated": True,
+            "applied": True,
+            "kind": "media_playback",
+            "action": act,
+            "message": f"{labels[act]}.",
+        }
+    if _is_not_found(rc, out):
+        return {
+            "ok": False,
+            "mutated": False,
+            "applied": False,
+            "kind": "media_playback",
+            "action": act,
+            "message": "Media playback control needs playerctl, which isn't installed yet. Next step: use your media player directly or install playerctl.",
+        }
+    return {
+        "ok": True,
+        "mutated": False,
+        "applied": False,
+        "kind": "media_playback",
+        "action": act,
+        "message": "No active media player was found right now. Next step: open your music or video player first, then try again.",
+    }
+
+
+def _parse_media_playback(low: str) -> dict[str, Any] | None:
+    """General EN/FR/RU media playback parser (play/resume/pause/next/previous)."""
+    media_noun = r"(?:music|playback|media|audio|song|track|video|spotify|musique|lecture|m[ée]dia|morceau|chanson|музык[уаи]|воспроизведение|трек|песн[юяи]|медиа)"
+    if re.search(
+        rf"\b(?:resume|continue|unpause|start|play)\s+(?:my\s+|the\s+)?(?:playback\s+of\s+(?:my\s+|the\s+)?)?{media_noun}\b"
+        rf"|\b(?:reprends?|relance|continue|joue)\s+(?:la\s+|ma\s+)?{media_noun}\b"
+        rf"|(?:возобнови|продолжи|включи)\s+(?:воспроизведение\s+)?(?:моей\s+|мою\s+)?{media_noun}",
+        low,
+    ):
+        return {"kind": "media_playback", "action": "play", "disruptive": False}
+    if re.search(
+        rf"\b(?:pause|stop)\s+(?:my\s+|the\s+)?(?:playback\s+of\s+(?:my\s+|the\s+)?)?{media_noun}\b"
+        rf"|\b(?:mets?\s+(?:la\s+|ma\s+)?{media_noun}\s+en\s+pause|pause\s+(?:la\s+|ma\s+)?{media_noun})\b"
+        rf"|(?:поставь\s+{media_noun}\s+на\s+паузу|приостанови\s+{media_noun})",
+        low,
+    ):
+        return {"kind": "media_playback", "action": "pause", "disruptive": False}
+    if re.search(r"\b(?:next\s+(?:song|track)|skip\s+(?:this\s+)?(?:song|track)|piste\s+suivante|morceau\s+suivant)\b|следующ(?:ий|ая)\s+(?:трек|песня)", low):
+        return {"kind": "media_playback", "action": "next", "disruptive": False}
+    if re.search(r"\b(?:previous\s+(?:song|track)|piste\s+pr[ée]c[ée]dente|morceau\s+pr[ée]c[ée]dent)\b|предыдущ(?:ий|ая)\s+(?:трек|песня)", low):
+        return {"kind": "media_playback", "action": "previous", "disruptive": False}
+    return None
+
+
 def set_do_not_disturb(enabled: bool, *, base_dir: Path | str | None = None) -> dict[str, Any]:
     """Enable or disable Do Not Disturb, keeping human_settings and quick_settings in sync."""
     from sios.core.human_settings import apply_human_setting
@@ -1297,6 +1375,7 @@ def parse_everyday_task(text: str) -> dict[str, Any] | None:
         return None
 
     for fn in (
+        lambda: _parse_media_playback(low),
         lambda: _parse_audio_and_volume(low, cleaned),
         lambda: _parse_display_and_night_light(low),
         lambda: _parse_bluetooth_and_wifi(low, cleaned),
@@ -1325,6 +1404,8 @@ def execute_everyday_task(
     )
 
     kind = str(parsed.get("kind") or "")
+    if kind == "media_playback":
+        return control_media_playback(str(parsed.get("action") or "play"), runner=runner)
     if kind == "volume":
         return adjust_volume(action=str(parsed["action"]), pct=parsed.get("pct"), base_dir=base_dir, runner=runner)
     if kind == "audio_output":

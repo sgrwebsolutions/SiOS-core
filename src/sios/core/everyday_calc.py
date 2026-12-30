@@ -363,6 +363,30 @@ def _try_timezone_query(cleaned: str) -> dict[str, Any] | None:
                     "summary": f"{src_dt.strftime('%H:%M')} in {src_label} is {res_text} in {dst_label}.",
                 }
 
+    # 1b) Local current time (EN/FR/RU): "what time is it", "quelle heure est-il", "который час"
+    if re.match(
+        r"^(?:what(?:'s|\s+is)?\s+(?:the\s+)?(?:current\s+)?time(?:\s+is\s+it)?(?:\s+(?:now|right\s+now))?"
+        r"|current\s+time"
+        r"|quelle\s+heure\s+(?:est[\s-]?il|il\s+est)(?:\s+maintenant)?"
+        r"|il\s+est\s+quelle\s+heure"
+        r"|который\s+(?:сейчас\s+)?час"
+        r"|сколько\s+(?:сейчас\s+)?времени"
+        r"|какое\s+(?:сейчас\s+)?время)[?!.\s]*$",
+        cleaned,
+        re.I,
+    ):
+        now_local = datetime.now().astimezone()
+        tz_label = now_local.tzname() or "local"
+        res_text = now_local.strftime(f"%H:%M ({tz_label}, %Y-%m-%d)")
+        return {
+            "ok": True,
+            "kind": "timezone",
+            "timezone": tz_label,
+            "city": "Local",
+            "result": res_text,
+            "summary": f"Current local time: {res_text}.",
+        }
+
     # 2) Current world clock: "what time is it in Tokyo" / "time in London" / "clock Asia/Tokyo"
     m_now = re.match(
         r"^(?:what(?:'s|\s+is)?\s+(?:the\s+)?time\s+(?:is\s+it\s+)?in|time\s+in|clock\s+(?:in\s+)?)\s*(.+)$",

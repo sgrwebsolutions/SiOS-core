@@ -589,11 +589,26 @@ def try_multilingual_fastpath(
         raw_target = next((g for g in m_open.groups() if g), "").strip()
         if raw_target and "." not in raw_target and not any(w in raw_target.lower() for w in ("http://", "https://", "sudo", "/")):
             cleaned_target = re.sub(
-                r"^(?:(?:the|my|le|la|les|mon|ma|mes)\s+)?(?:folder|directory|dossier|r[ée]pertoire|папку|папка|каталог)\s+",
+                r"^(?:(?:the|my|le|la|les|mon|ma|mes|мои|мою|мой)\s+)?(?:(?:folder|directory|dossier|r[ée]pertoire|папку|папка|каталог)\s+)?",
                 "",
                 raw_target,
                 flags=re.IGNORECASE,
             ).strip() or raw_target
+            low_clean = re.sub(r"\s+(?:folder|directory|dossier|r[ée]pertoire|папка|папку)$", "", cleaned_target.lower()).strip()
+            norm_folder = _FOLDER_NAME_MAP.get(low_clean) or _FOLDER_NAME_MAP.get(cleaned_target.lower())
+            if norm_folder:
+                folder_path = home / norm_folder
+                return {
+                    "reply": f"Opening your {norm_folder} folder ({folder_path}).",
+                    "intent": "open_folder",
+                    "tab": "files",
+                    "data": {
+                        "read_only": True,
+                        "mutated": False,
+                        "folder": norm_folder,
+                        "path": str(folder_path),
+                    },
+                }
             norm_target = _APP_NAME_MAP.get(
                 cleaned_target.lower(),
                 _FOLDER_NAME_MAP.get(cleaned_target.lower(), cleaned_target),

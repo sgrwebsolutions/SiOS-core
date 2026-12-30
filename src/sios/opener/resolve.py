@@ -28,7 +28,7 @@ from sios.opener.catalog import (
     NATIVE_HANDLERS,
     WEB_APPS,
 )
-from sios.opener.detect import Target, detect, normalize_app
+from sios.opener.detect import Target, detect, inspect_windows_compatibility, normalize_app
 from sios.opener.system import RealSystem, get_system, opener_dir, simulated
 from sios.paths import sios_home
 
@@ -137,6 +137,20 @@ class Opener:
                 return self._success(target, strategy, outcome, tried, launch=launch)
             if outcome.reason:
                 notes.append(outcome.reason)
+            if outcome.how == "unsupported_windows":
+                next_step = str(outcome.settings.get("next_step") or "Look for a native Linux or Flatpak equivalent.")
+                return Result(
+                    f"{outcome.reason} Next step: {next_step}",
+                    False,
+                    strategy="unsupported_windows",
+                    target=target,
+                    tried=tried,
+                    details={
+                        "unsupported_reason": str(outcome.settings.get("unsupported_reason") or ""),
+                        "detail": str(outcome.settings.get("detail") or ""),
+                        "next_step": next_step,
+                    },
+                )
             if outcome.how == "declined":
                 return Result("Okay, I won't run it.", False, target=target, tried=tried)
         return self._fallback(target, tried, notes)
@@ -300,7 +314,9 @@ class Opener:
                 if code == 0 and apprun.is_file():
                     ok, why = self._launch_and_verify([str(apprun)], "installed", cwd=apprun.parent)
                     return Outcome(ok, "" if ok else why, how="AppImage (extracted without FUSE)")
-            ok, why = self._launch_and_verify([str(path)], "installed", cwd=path.parent)
+            ok, why = self._launch_and_verify(
+                [str(path)], "installed", env={"APPIMAGE_EXTRACT_AND_RUN": "1"}, cwd=path.parent
+            )
             return Outcome(ok, "" if ok else why, how="AppImage")
         if t.kind == "archive":
             extracted = self._extract_archive_safe(path)
@@ -663,15 +679,37 @@ class Opener:
         if t.kind == "app":
             return Outcome(False, "")  # no download of Windows apps in v1
         assert t.path is not None
+        incompat = inspect_windows_compatibility(t.path)
+        if incompat:
+            return Outcome(
+                False,
+                incompat["message"],
+                how="unsupported_windows",
+                settings={
+                    "unsupported_reason": incompat["category"],
+                    "detail": incompat["detail"],
+                    "next_step": incompat["next_step"],
+                },
+            )
         arch = t.detail.get("arch", "")
-        if not self._ask(f"{t.path.name} is a Windows program from a download. May I run it in a protected space?"):
+        wine_needed = not self.sys.wine_available()
+        ask_msg = (
+            f"{t.path.name} is a Windows program from a download. May I install Windows compatibility (Wine) once on demand and run it in a protected space?"
+            if wine_needed
+            else f"{t.path.name} is a Windows program from a download. May I run it in a protected space?"
+        )
+        if not self._ask(ask_msg):
             return Outcome(False, "", how="declined")
-        if not self.sys.wine_available():
+        installed_pkgs: list[str] = []
+        if wine_needed:
+            if not self.sys.package_available("wine"):
+                self.sys.refresh_packages()
             if not self.sys.package_available("wine"):
                 return Outcome(False, "Windows compatibility (Wine) is not installed yet — you can install Wine or use a Linux alternative")
             ok, why = self.sys.install("wine")  # trusted: Wine from the distro
             if not ok or (not simulated() and not self.sys.wine_available()):
                 return Outcome(False, f"could not install Wine: {why}")
+            installed_pkgs.append("wine")
         if arch == "x86" and not simulated() and not self._wine32_available():
             return Outcome(False, "this is an older 32-bit Windows program, and 32-bit Wine support is not installed")
 
@@ -687,20 +725,24 @@ class Opener:
         if settings.get("windows_version"):
             env["WINEDLLOVERRIDES"] = ""  # placeholder: version set with winecfg below
 
+        run_cmd = [wine, "msiexec", "/i", str(t.path)] if t.kind == "windows_msi" else [wine, str(t.path)]
         isolation = "per-app Wine prefix"
         argv: list[str]
         if self.sys.bwrap_available() and not simulated():
-            argv = self._bwrap(folder, managed) + [wine, str(t.path)]
+            bwrap_prefix = self._bwrap(folder, managed)
+            argv = bwrap_prefix + run_cmd
             isolation = "bubblewrap sandbox + per-app Wine prefix (home folder hidden)"
         elif simulated():
-            argv = [wine, str(t.path)]
+            bwrap_prefix = []
+            argv = run_cmd
             isolation = "bubblewrap sandbox + per-app Wine prefix (simulated)"
         else:
-            argv = [wine, str(t.path)]
+            bwrap_prefix = []
+            argv = run_cmd
             isolation = "per-app Wine prefix only (no bubblewrap)"
         if not simulated():
             boot_env = dict(env)
-            self.sys.run((argv[:-2] + [wine, "wineboot", "-i"]) if argv[0] == "bwrap" else [wine, "wineboot", "-i"], timeout=300, env=boot_env)
+            self.sys.run((bwrap_prefix + [wine, "wineboot", "-i"]) if bwrap_prefix else [wine, "wineboot", "-i"], timeout=300, env=boot_env)
             if settings.get("windows_version"):
                 self.sys.run([wine, "winecfg", "-v", settings["windows_version"]], timeout=120, env=boot_env)
         if new_prefix:
@@ -710,7 +752,7 @@ class Opener:
                 {"type": "opener_folder", "path": str(managed), "message": "Removed the Windows compatibility space."},
             )
         ok, why = self._launch_and_verify(argv, "wine", env=env, cwd=folder, wait=max(VERIFY_WAIT, 6))
-        return Outcome(ok, "" if ok else why, how="wine", isolation=isolation, settings=settings)
+        return Outcome(ok, "" if ok else why, how="wine", packages=installed_pkgs, isolation=isolation, settings=settings)
 
     @staticmethod
     def _wine32_available() -> bool:
@@ -729,6 +771,12 @@ class Opener:
             args += ["--bind", str(folder), str(folder)]
         if Path("/tmp/.X11-unix").exists():
             args += ["--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"]
+        wayland = os.environ.get("WAYLAND_DISPLAY")
+        if wayland:
+            rt_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+            wl_sock = Path(rt_dir) / wayland
+            if wl_sock.exists():
+                args += ["--ro-bind", str(wl_sock), str(wl_sock)]
         args += [
             "--unshare-user", "--unshare-pid", "--unshare-uts", "--die-with-parent",
             "--setenv", "HOME", str(managed), "--chdir", str(folder),

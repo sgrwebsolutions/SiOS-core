@@ -43,10 +43,16 @@ class RealSystem:
     # ---------------------------------------------------------- queries
     def has_display(self) -> bool:
         display = os.environ.get("DISPLAY")
-        if not display:
-            return False
-        sock = Path("/tmp/.X11-unix") / ("X" + display.split(":")[-1].split(".")[0])
-        return sock.exists()
+        if display:
+            sock = Path("/tmp/.X11-unix") / ("X" + display.split(":")[-1].split(".")[0])
+            if sock.exists():
+                return True
+        wayland = os.environ.get("WAYLAND_DISPLAY")
+        if wayland:
+            runtime_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+            if (Path(runtime_dir) / wayland).exists() or Path(wayland).exists():
+                return True
+        return False
 
     def which(self, cmd: str) -> str | None:
         return shutil.which(cmd)
@@ -112,20 +118,40 @@ class RealSystem:
         return {line.split(None, 3)[0] + " " + (line.split(None, 3)[3] if len(line.split(None, 3)) > 3 else "") for line in proc.stdout.splitlines()}
 
     # ---------------------------------------------------------- actions
+    def refresh_packages(self) -> bool:
+        from sios.security.priv_helper import has_priv_helper, run_priv_helper
+
+        if os.geteuid() == 0:
+            proc = subprocess.run(["apt-get", "update", "-qq"], capture_output=True, text=True, check=False, timeout=180)
+            return proc.returncode == 0
+        if has_priv_helper():
+            try:
+                proc = run_priv_helper("apt-update", timeout=180)
+                return proc.returncode == 0
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                return False
+        return False
+
     def install(self, pkg: str) -> tuple[bool, str]:
+        from sios.security.priv_helper import has_priv_helper, run_priv_helper
+
         if self.package_installed(pkg):
             return True, "already installed"
         if os.environ.get("SIOS_ALLOW_INSTALL") == "0":
             return False, "installing software is turned off right now"
-        prefix = [] if os.geteuid() == 0 else ["sudo", "-n"]
         env = os.environ.copy()
         env["DEBIAN_FRONTEND"] = "noninteractive"
         try:
-            proc = subprocess.run(
-                prefix + ["apt-get", "install", "-y", "--no-install-recommends", pkg],
-                capture_output=True, text=True, check=False, env=env, timeout=1800,
-            )
-        except (subprocess.TimeoutExpired, FileNotFoundError) as exc:
+            if os.geteuid() == 0:
+                proc = subprocess.run(
+                    ["apt-get", "install", "-y", "--no-install-recommends", pkg],
+                    capture_output=True, text=True, check=False, env=env, timeout=1800,
+                )
+            elif has_priv_helper():
+                proc = run_priv_helper("apt-install", pkg, timeout=1800)
+            else:
+                return False, "installing system packages requires sios-priv-helper"
+        except (subprocess.TimeoutExpired, FileNotFoundError, OSError, ValueError, RuntimeError) as exc:
             return False, str(exc)
         if proc.returncode != 0:
             lines = (proc.stderr or proc.stdout).strip().splitlines()
@@ -188,6 +214,9 @@ class RealSystem:
 
 
 class SimulatedSystem(RealSystem):
+    def refresh_packages(self) -> bool:
+        return True
+
     """Deterministic stand-in. State lives in $SIOS_HOME/opener/sim.json."""
 
     name = "simulated"

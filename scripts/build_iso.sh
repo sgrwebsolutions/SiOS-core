@@ -124,7 +124,7 @@ chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   network-manager wpasupplicant firmware-linux-free firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211   polkitd pkexec nftables rsync sudo zstd squashfs-tools util-linux udev kmod procps \
-  labwc gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse brightnessctl grim slurp wlsunset swaylock libdrm2 systemd-zram-generator earlyoom bluez cups-client power-profiles-daemon xdg-utils
+  labwc xwayland gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse brightnessctl grim slurp wlsunset swaylock libdrm2 systemd-zram-generator earlyoom bluez cups-client power-profiles-daemon xdg-utils
 
 # Start NetworkManager asynchronously via timers.target (Upgrade 107 / ADR 0183):
 # Ethernet and Wi-Fi start immediately in parallel with dbus/login without blocking multi-user.target (+4.4 s critical chain).
@@ -135,7 +135,7 @@ cat > /etc/systemd/system/sios-network-boot.timer <<'NMTIMER_EOF'
 Description=Start NetworkManager asynchronously on boot
 
 [Timer]
-OnActiveSec=0
+OnActiveSec=2s
 AccuracySec=50ms
 Unit=NetworkManager.service
 

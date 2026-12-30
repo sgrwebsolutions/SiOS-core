@@ -388,11 +388,85 @@ def _extract_url(text: str) -> str | None:
     return m.group(0).rstrip(".,;:!?")
 
 
-def _search_folders() -> list[Path]:
-    home = user_home()
+def inspect_windows_compatibility(path: Path) -> dict[str, str]:
+    """Inspect a Windows .exe/.msi/.sys for known unsupported Wine cases.
+
+    Returns {} when compatible/unknown, or {category, detail, message, next_step}
+    for kernel anti-cheat, Windows kernel drivers, or admin system-service installers.
+    """
+    name = path.name
+    low_name = name.lower()
+    ext = path.suffix.lower()
+    try:
+        blob = path.read_bytes()[: 2 * 1024 * 1024]
+    except OSError:
+        return {}
+    low_blob = blob.lower()
+
+    anticheat_markers = (
+        (b"vgk.sys", "Riot Vanguard kernel anti-cheat"),
+        (b"riot vanguard", "Riot Vanguard kernel anti-cheat"),
+        (b"easyanticheat.sys", "Easy Anti-Cheat kernel driver"),
+        (b"easyanticheat_eos", "Easy Anti-Cheat"),
+        (b"bedaisy.sys", "BattlEye kernel anti-cheat"),
+        (b"battleye", "BattlEye anti-cheat"),
+        (b"faceit.sys", "FACEIT kernel anti-cheat"),
+        (b"ricochet", "Ricochet kernel anti-cheat"),
+        (b"mhyprot", "kernel anti-cheat driver"),
+        (b"xhunter1.sys", "XIGNCODE3 kernel anti-cheat"),
+        (b"gameguard", "nProtect GameGuard anti-cheat"),
+    )
+    for tok, label in anticheat_markers:
+        if tok in low_blob or tok.decode("ascii", errors="ignore") in low_name:
+            return {
+                "category": "kernel_anticheat",
+                "detail": label,
+                "message": f"{name} uses {label}, which cannot run under Wine on Linux.",
+                "next_step": "Check if a native Linux or Steam/Proton-verified version exists, or run it on Windows.",
+            }
+
+    pe_subsystem = 0
+    if blob.startswith(b"MZ") and len(blob) >= 0x40:
+        try:
+            pe_off = struct.unpack_from("<I", blob, 0x3C)[0]
+            if pe_off + 24 + 70 <= len(blob) and blob[pe_off : pe_off + 4] == b"PE\x00\x00":
+                pe_subsystem = struct.unpack_from("<H", blob, pe_off + 24 + 68)[0]
+        except struct.error:
+            pe_subsystem = 0
+
+    driver_markers = (b"ntoskrnl.exe", b"hal.dll", b"wdfldr.sys", b"fltmgr.sys", b"ndis.sys")
+    if ext == ".sys" or pe_subsystem == 1 or any(tok in low_blob for tok in driver_markers):
+        detail = "Windows kernel driver (.sys / native subsystem)"
+        return {
+            "category": "kernel_driver",
+            "detail": detail,
+            "message": f"{name} is a {detail}, which cannot run on Linux.",
+            "next_step": "Linux already includes most hardware drivers; check Devices in Control Center or look for a Linux driver package.",
+        }
+
+    admin_svc_markers = (b"vssadmin", b"bcdedit", b"wuauserv", b"winmgmt", b"bitlocker")
+    has_sc_create = (b"sc.exe create" in low_blob or b"sc create" in low_blob) and b"start= auto" in low_blob
+    has_scm_driver = (
+        (b"createservicew" in low_blob or b"createservicea" in low_blob)
+        and b"requireadministrator" in low_blob
+        and b"system32\\drivers" in low_blob
+    )
+    if any(tok in low_blob for tok in admin_svc_markers) or has_sc_create or has_scm_driver:
+        return {
+            "category": "admin_service",
+            "detail": "Windows administrator system services",
+            "message": f"{name} requires Windows administrator system services that are not available under Wine.",
+            "next_step": "Look for a portable/user-space version of this app or a native Linux / Flatpak equivalent.",
+        }
+
+    return {}
+
+
+def _search_folders(home_dir: Path | str | None = None) -> list[Path]:
+    home = Path(home_dir) if home_dir is not None else user_home()
     folders: list[Path] = []
     seen: set[str] = set()
-    for folder in (Path.cwd(), home / "Downloads", home / "Documents", home / "Desktop", home):
+    for folder in (Path.cwd(), home / "Downloads", home / "Documents", home / "Desktop", home / "Pictures", home):
         try:
             key = str(folder.resolve())
         except OSError:
@@ -403,7 +477,7 @@ def _search_folders() -> list[Path]:
     return folders
 
 
-def find_matching_files(text: str) -> list[Path]:
+def find_matching_files(text: str, *, home_dir: Path | str | None = None) -> list[Path]:
     """Find matching existing files for a request, skipping secret paths on bare-name searches."""
     from sios.security.guard import is_secret_path
 
@@ -436,7 +510,7 @@ def find_matching_files(text: str) -> list[Path]:
         # Bare filename: search CWD first for exact match, then common user folders safely.
         matches: list[Path] = []
         seen_paths: set[str] = set()
-        for folder in _search_folders():
+        for folder in _search_folders(home_dir):
             if not folder.is_dir():
                 continue
             q = folder / cand
@@ -455,7 +529,7 @@ def find_matching_files(text: str) -> list[Path]:
         if not matches:
             # Case-insensitive fallback in common user folders (skipping secret paths)
             cand_low = cand.lower()
-            for folder in _search_folders():
+            for folder in _search_folders(home_dir):
                 if not folder.is_dir():
                     continue
                 try:
@@ -492,13 +566,13 @@ APP_PATTERNS = [
 ]
 
 
-def detect(request: str) -> Target:
+def detect(request: str, *, home_dir: Path | str | None = None) -> Target:
     text = (request or "").strip()
     url = _extract_url(text)
     if url:
         return Target(text, "url", None, app=url, detail={"url": url})
 
-    matches = find_matching_files(text)
+    matches = find_matching_files(text, home_dir=home_dir)
     if len(matches) > 1:
         return Target(
             text,

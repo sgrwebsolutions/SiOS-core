@@ -323,7 +323,16 @@ def _execute_open_anything_proposal(
             "data": {"read_only": True, "mutated": False, "blocked": True},
         }
 
-    approval_prompt = f"Run or install downloaded file {target_name} ({kind})?"
+    import shutil as _shutil
+
+    wine_needed = kind in {"windows_exe", "windows_msi"} and not (_shutil.which("wine") or _shutil.which("wine64"))
+    if wine_needed:
+        approval_prompt = (
+            f"Install Windows compatibility (Wine) once on demand and run {target_name} ({kind}) "
+            f"in an isolated per-app prefix?"
+        )
+    else:
+        approval_prompt = f"Run or install downloaded file {target_name} ({kind})?"
     approved = False
     deny_reason = ""
     if confirm_fn is not None:

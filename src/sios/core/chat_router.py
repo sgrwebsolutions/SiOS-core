@@ -2791,7 +2791,14 @@ def _route_archive_and_calc(
 
     is_tz = bool(
         re.search(
-            r"\bwhat(?:'s|\s+is)?\s+(?:the\s+)?time\s+(?:is\s+it\s+)?in\s+[a-z/_\-]+|\btime\s+in\s+[a-z/_\-]+|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s+(?:utc|gmt|est|pst|cet|tokyo|london|new york|paris|berlin|sydney|stockholm)\s+(?:in|to)\s+",
+            r"\bwhat(?:'s|\s+is)?\s+(?:the\s+)?time\s+(?:is\s+it\s+)?in\s+[a-z/_\-]+|\btime\s+in\s+[a-z/_\-]+|\b\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s+(?:utc|gmt|est|pst|cet|tokyo|london|new york|paris|berlin|sydney|stockholm)\s+(?:in|to)\s+"
+            r"|^what(?:'s|\s+is)?\s+(?:the\s+)?(?:current\s+)?time(?:\s+is\s+it)?(?:\s+(?:now|right\s+now))?[?!.\s]*$"
+            r"|^current\s+time[?!.\s]*$"
+            r"|^quelle\s+heure\s+(?:est[\s-]?il|il\s+est)(?:\s+maintenant)?[?!.\s]*$"
+            r"|^il\s+est\s+quelle\s+heure[?!.\s]*$"
+            r"|^который\s+(?:сейчас\s+)?час[?!.\s]*$"
+            r"|^сколько\s+(?:сейчас\s+)?времени[?!.\s]*$"
+            r"|^какое\s+(?:сейчас\s+)?время[?!.\s]*$",
             low,
         )
     )
@@ -3624,16 +3631,27 @@ _OPEN_EXEC_KINDS: frozenset[str] = frozenset(
 )
 
 
-def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+def _route_open_anything(
+    text: str,
+    low: str,
+    base_dir: Path,
+    *,
+    home_dir: Path | None = None,
+) -> ChatRouteResult | None:
     if low.strip() == "open vlc.dmg" or re.search(r"\bready\s+to\s+run\b", low):
         return None
 
     # 1. Explicit planning / educational queries stay read-only via open_anything_concierge.
-    is_plan_query = bool(re.search(r"\b(?:how\s+do\s+i|plan\s+how\s+to|what\s+is|open\s+anything)\b", low))
+    is_plan_query = bool(
+        re.search(
+            r"\b(?:how\s+do\s+i|plan\s+how\s+to|what\s+is|open\s+anything|comment\s+(?:ouvrir|lancer|ex[ée]cuter))\b|как\s+(?:открыть|запустить)",
+            low,
+        )
+    )
     file_m = _OPEN_FILE_EXT_RE.search(text)
     wants_open_any = bool(
         re.search(
-            r"\b(?:open\s+anything|how\s+do\s+i\s+(?:run|open)\s+(?:this\s+|a\s+)?(?:dmg|exe|msi|appimage|deb|pkg)|open\s+(?:my\s+|this\s+)?(?:appimage|dmg|exe|msi|deb)|plan\s+how\s+to\s+open)\b",
+            r"\b(?:open\s+anything|how\s+do\s+i\s+(?:run|open)\s+(?:this\s+|a\s+)?(?:windows\s+)?(?:\.?dmg|\.?exe|\.?msi|\.?appimage|\.?deb|\.?pkg)|open\s+(?:my\s+|this\s+)?(?:appimage|dmg|exe|msi|deb)|plan\s+how\s+to\s+open|comment\s+(?:ouvrir|lancer)\s+(?:un\s+fichier\s+)?\.?exe)\b|как\s+(?:открыть|запустить)\s+(?:файл\s+)?\.?exe",
             low,
         )
     )
@@ -3663,13 +3681,22 @@ def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult
             {"read_only": True, "mutated": False, "strategy": res.strategy, "ok": res.ok, "url": url},
         )
 
-    # 3. Direct file or explicit path open/run/extract ("open budget.pdf", "run setup.exe", "open ~/.ssh/id_rsa")
-    path_m = re.search(r"\b(?:open|run|launch|install|extract)\s+(?:the\s+file\s+)?((?:~|/)[^\s'\"]+)", text, re.IGNORECASE)
-    wants_file_action = bool(re.search(r"\b(?:open|run|launch|install|extract)\b", low))
+    # 3. Direct file or explicit path open/run/extract ("open budget.pdf", "run setup.exe", "open ~/.ssh/id_rsa", FR/RU)
+    path_m = re.search(
+        r"(?:\b(?:open|run|launch|install|extract|ouvrir|ouvre|lancer|lance|installer|installe|ex[ée]cuter|ex[ée]cute|extraire|extrait)\b|открыть|открой|запустить|запусти|установить|установи|распаковать|распакуй)\s+(?:(?:the\s+file|le\s+fichier|файл)\s+)?((?:~|/)[^\s'\"]+)",
+        text,
+        re.IGNORECASE,
+    )
+    wants_file_action = bool(
+        re.search(
+            r"\b(?:open|run|launch|install|extract|ouvrir|ouvre|lancer|lance|installer|installe|ex[ée]cuter|ex[ée]cute|extraire|extrait)\b|открыть|открой|запустить|запусти|установить|установи|распаковать|распакуй",
+            low,
+        )
+    )
     raw_target = path_m.group(1).rstrip(".,;:!?") if path_m else (file_m.group(1) if (file_m and wants_file_action) else "")
     if raw_target:
         from sios.core.pending_confirm import set_pending_proposal, strip_internal_ids
-        from sios.opener.detect import detect
+        from sios.opener.detect import detect, inspect_windows_compatibility
         from sios.opener.resolve import open_anything
         from sios.opener.security import scan_file_safety
         from sios.security.guard import is_secret_path
@@ -3678,18 +3705,18 @@ def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult
         if blocked_sec:
             return _result(
                 f"Blocked for your privacy: {why_sec}.",
-                "open_anything",
+                "blocked",
                 "apps",
                 {"read_only": True, "mutated": False, "ok": False, "blocked": True},
             )
 
-        target = detect(raw_target)
+        target = detect(raw_target, home_dir=home_dir)
         if target.path is not None:
             blocked_p, why_p = is_secret_path(target.path)
             if blocked_p:
                 return _result(
                     f"Blocked for your privacy: {why_p}.",
-                    "open_anything",
+                    "blocked",
                     "apps",
                     {"read_only": True, "mutated": False, "ok": False, "blocked": True},
                 )
@@ -3706,9 +3733,10 @@ def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult
 
             plan = plan_open_anything(raw_target)
             summary = str(plan.get("plain_summary") or "")
-            reply = f"I couldn't find {raw_target} in your folders."
             if summary:
-                reply = f"{reply} {summary}"
+                reply = f"{summary} ({raw_target} isn't in your folders yet — place it in Downloads and ask again to open it.)"
+            else:
+                reply = f"{raw_target} isn't in your folders yet. Place it in Downloads and ask again to open it."
             return _result(
                 reply,
                 "open_anything",
@@ -3724,7 +3752,25 @@ def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult
                     "apps",
                     {"read_only": True, "mutated": False, "ok": False, "strategy": "refused_safety", "safety": verdict.to_dict()},
                 )
+            if target.kind in {"windows_exe", "windows_msi"}:
+                incompat = inspect_windows_compatibility(target.path)
+                if incompat:
+                    return _result(
+                        f"{incompat['message']} Next step: {incompat['next_step']}",
+                        "open_anything",
+                        "apps",
+                        {
+                            "read_only": True,
+                            "mutated": False,
+                            "ok": False,
+                            "strategy": "unsupported_windows",
+                            "unsupported_reason": incompat["category"],
+                            "next_step": incompat["next_step"],
+                        },
+                    )
         if target.kind in _OPEN_EXEC_KINDS and target.path is not None:
+            import shutil as _shutil
+
             kind_label = target.label
             name = target.path.name
             set_pending_proposal(
@@ -3734,8 +3780,11 @@ def _route_open_anything(text: str, low: str, base_dir: Path) -> ChatRouteResult
                 summary=f"run {name}",
                 meta={"path": str(target.path), "name": name, "kind": target.kind},
             )
+            wine_note = ""
+            if target.kind in {"windows_exe", "windows_msi"} and not (_shutil.which("wine") or _shutil.which("wine64")):
+                wine_note = " Approving will also install Windows compatibility (Wine) once on demand and run it in an isolated per-app prefix."
             prompt_reply = (
-                f"{name} is {kind_label}. Because it can run code or install software, "
+                f"{name} is {kind_label}.{wine_note} Because it can run code or install software, "
                 f"do you want me to open the confirmation dialog to run it? Say yes or no."
             )
             return _result(
@@ -5113,7 +5162,7 @@ def route_chat_message(
         if phone is not None:
             return _record_chat_continuity_safe(raw, phone, base, force_record=record_continuity, input_style=style)
         for route in _ROUTES:
-            res = route(raw, low, base)
+            res = route(raw, low, base, home_dir=home_dir) if route is _route_open_anything else route(raw, low, base)
             if res is not None:
                 return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
         shortcut = _route_personal_shortcut(raw, low, base)
