@@ -47,8 +47,9 @@ class TestAppSetupU79(unittest.TestCase):
         self._td.cleanup()
 
     def test_01_goal_id_and_real_router_vlc_and_cyberpunk(self) -> None:
-        # VLC: real router -> yes (install without launch) -> yes (open)
-        r1 = route_chat_message("install VLC", base_dir=self.sios_home)
+        # VLC with automatic installs off: real router -> yes (install without launch) -> yes (open)
+        with patch("sios.security.priv_helper.is_app_install_permission_granted", return_value=False):
+            r1 = route_chat_message("install VLC", base_dir=self.sios_home)
         self.assertTrue(r1.handled)
         self.assertEqual(r1.intent, "app_goal_concierge")
         self.assertNotIn("goal-", r1.reply)
@@ -83,6 +84,17 @@ class TestAppSetupU79(unittest.TestCase):
         m2 = route_chat_message(f"confirm open goal {p['id']}", base_dir=self.sios_home)
         self.assertTrue(m2.data.get("ok"), m2.reply)
 
+    def test_01b_explicit_install_uses_one_time_permission(self) -> None:
+        from sios.core.pending_confirm import get_pending_proposal
+
+        r1 = route_chat_message("install VLC", base_dir=self.sios_home)
+        self.assertTrue(r1.handled)
+        self.assertEqual(r1.intent, "app_goal_installed", r1.reply)
+        self.assertTrue(r1.data.get("ok"), r1.reply)
+        self.assertIn("undo", r1.reply.lower())
+        self.assertNotIn("goal-", r1.reply)
+        self.assertIsNone(get_pending_proposal(self.sios_home))
+
     def test_02_goal_engine_desktop_resolution_and_no_hijack(self) -> None:
         sim = SimulatedGoalSystem(make_profile("amd_gamer"), persist=False)
         plan = resolve_native_goal_plan("I wanna run Cyberpunk", app_name="Cyberpunk 2077", system=sim)
@@ -109,7 +121,9 @@ class TestAppSetupU79(unittest.TestCase):
 
                     name = entry["app_name"]
                     req = f"I wanna run {name}" if entry["category"] == "game" else f"install {name}"
-                    r1 = route_chat_message(req, base_dir=sub_sios)
+                    # Keep the legacy confirmation path covered for users who revoked automatic installs.
+                    with patch("sios.security.priv_helper.is_app_install_permission_granted", return_value=False):
+                        r1 = route_chat_message(req, base_dir=sub_sios)
                     self.assertTrue(r1.handled, f"{entry['key']} not handled")
                     if entry["key"] == "libreoffice":
                         # Already installed -> ADR 0187 opens immediately with no popup
