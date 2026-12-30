@@ -43,6 +43,7 @@
   // the POST never reaches the server and fetch rejects with "Failed to fetch".
   // Mutating requests therefore wait (bounded) until in-flight GETs have settled.
   let inFlightGets = 0;
+  let lastGetFinished = null;
   const GET_SETTLE_MS = 250;
   const GET_WAIT_LIMIT_MS = 4000;
   const waitForGetBurstToSettle = async () => {
@@ -73,13 +74,16 @@
         }
       } finally {
         inFlightGets -= 1;
+        lastGetFinished = Date.now();
       }
     } else {
       // Tab loads are scheduled with setTimeout(0). A save clicked in the same
       // turn as opening a tab runs before those GETs start, so yield one task
       // first; otherwise the POST would race the burst it is meant to avoid.
       await new Promise((r) => setTimeout(r, 0));
-      if (inFlightGets > 0) {
+      // Chrome can also abort a mutation sent just after the last GET finished.
+      const recentlyFinished = lastGetFinished !== null && Date.now() - lastGetFinished < GET_SETTLE_MS;
+      if (inFlightGets > 0 || recentlyFinished) {
         await waitForGetBurstToSettle();
       }
       res = await fetch(url, mergedOpts);
@@ -919,16 +923,26 @@
     listBox.replaceChildren(wrap);
   };
 
+  // Workspace reads can finish out of order, especially when a mutation proceeds
+  // after the bounded wait for lazy tab loads. Never let an older response replace
+  // a newer workspace list.
+  let workspaceReadSeq = 0;
+  let workspaceRenderedSeq = 0;
+
   const loadWorkspaces = async () => {
     const listBox = $("cc-workspaces-list");
     if (!listBox) return;
+    const seq = ++workspaceReadSeq;
     try {
       const data = await fetchJson("/api/workspaces");
+      if (seq <= workspaceRenderedSeq) return;
+      workspaceRenderedSeq = seq;
       renderWorkspacesState(data);
       if (typeof renderSmartWorkspaces === "function") {
         renderSmartWorkspaces(data);
       }
     } catch (err) {
+      if (seq <= workspaceRenderedSeq) return;
       renderError(listBox, "Workspaces unavailable", err);
     }
   };
@@ -940,6 +954,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      workspaceReadSeq += 1;
+      workspaceRenderedSeq = workspaceReadSeq;
       renderWorkspacesState(data);
       const parts = [];
       if (payload.mode) parts.push("Mode: " + String(data.mode || payload.mode));
@@ -5616,11 +5632,17 @@
   }
 
   async function refreshSmartWorkspacesLive() {
+    // Called after a workspace mutation: reads started before it are stale.
+    workspaceRenderedSeq = workspaceReadSeq;
+    const seq = ++workspaceReadSeq;
     try {
       const data = await fetchJson("/api/workspaces");
+      if (seq <= workspaceRenderedSeq) return;
+      workspaceRenderedSeq = seq;
       renderWorkspacesState(data);
       renderSmartWorkspaces(data);
     } catch (err) {
+      if (seq <= workspaceRenderedSeq) return;
       setSmartWsStatus(String(err && err.message ? err.message : err), true);
     }
   }

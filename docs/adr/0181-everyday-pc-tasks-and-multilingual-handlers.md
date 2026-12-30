@@ -57,6 +57,10 @@ Upgrade 104 streamlined first-run onboarding to a single Welcome screen, but eve
 
 After resuming, a review found that both new fallback calls to `run_priv_helper` unpacked its `subprocess.CompletedProcess` result as a two-element tuple, which would raise on the backlight and apt fallback paths. Both calls now read `returncode`, `stdout`, and `stderr`, and handle helper errors. A unit test covers these paths. The recorded dev7 numbers above are from the single post-implementation run at `28271f8`; dev7 was not rerun after this fix.
 
+## Control Center Follow-up
+
+The local full test run also hit a timeout in the Chrome test that saves a Smart Workspace immediately after opening Rewind & Focus. A diagnostic rerun showed that Chrome rejected the save POST with "Failed to fetch" when it was sent immediately after the lazy GET burst had finished. The U99 code waited only if GETs were still in flight; mutating requests now also wait when a GET finished within the previous 250 ms. A separate controlled reproduction showed that an older workspace read can overwrite a newer list, so workspace reads now ignore stale responses. A Chrome regression test covers both cases.
+
 ## Honest Limits
 - The minimal live ISO does not pre-install `bluez`, `cups-client`, `slurp`, `wlsunset`, `power-profiles-daemon`, or `xdg-utils`; on hosts without them, those handlers degrade honestly with a `Next step:` hint (while `wpctl`/`pactl`, `brightnessctl`, `grim`, and `nmcli` are present on the ISO).
 - Night Light and power-saving mode persist preferences even when optional daemons (`wlsunset`/`redshift`, `power-profiles-daemon`) are not installed.

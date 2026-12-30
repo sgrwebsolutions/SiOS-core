@@ -642,6 +642,130 @@ class TestHttpCliRouterChromeAndQuality(unittest.TestCase):
                     srv.stop()
         self.assertEqual(failures, [], f"{len(failures)} of {iterations} immediate saves failed: {failures}")
 
+    def test_headless_chrome_late_workspace_read_does_not_hide_saved_workspace(self) -> None:
+        from tests.test_hybrid_mode_and_live_setup import _find_chrome, _open_cdp_session
+
+        chrome = _find_chrome()
+        if not chrome:
+            self.skipTest("Headless Chrome not installed")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base = root / "sios_home"
+            base.mkdir(parents=True, exist_ok=True)
+            home = root / "user_home"
+            (home / "Downloads").mkdir(parents=True, exist_ok=True)
+            srv = BreathShellServer(base_dir=base, user_root=home, approval_verifier=StaticApprovalVerifier(approved=True))
+            srv.start()
+            proc, cdp = _open_cdp_session(chrome, root / "chrome_profile")
+            try:
+                cdp.call("Page.navigate", {"url": srv.launch_url()})
+                ready = cdp.eval_js(
+                    _wait_js('document.readyState === "complete" && window.__siosControlCenter', "true")
+                )
+                self.assertTrue(ready)
+                time.sleep(0.35)
+                cdp.eval_js(
+                    """(() => {
+                      const original = window.fetch;
+                      window.__originalFetch = original;
+                      let hold = true;
+                      window.__oldWorkspaceReady = false;
+                      window.__oldWorkspaceReleased = false;
+                      window.fetch = async function(url, opts) {
+                        const method = String((opts && opts.method) || "GET").toUpperCase();
+                        const res = await original.call(this, url, opts);
+                        if (hold && method === "GET" && String(url) === "/api/workspaces") {
+                          hold = false;
+                          const data = await res.json();
+                          window.__oldWorkspaceReady = true;
+                          return {
+                            ok: res.ok,
+                            status: res.status,
+                            json: () => new Promise((resolve) => {
+                              window.__releaseOldWorkspace = () => {
+                                resolve(data);
+                                window.__oldWorkspaceReleased = true;
+                              };
+                            }),
+                          };
+                        }
+                        return res;
+                      };
+                      window.__siosControlCenter.openTab("rewind");
+                      return true;
+                    })()"""
+                )
+                self.assertTrue(cdp.eval_js(_wait_js("window.__oldWorkspaceReady", "true", 8000)))
+                cdp.eval_js(
+                    """(() => {
+                      document.getElementById("cc-smart-ws-name").value = "ProjectAlpha";
+                      document.getElementById("cc-smart-ws-save-btn").click();
+                      return true;
+                    })()"""
+                )
+                saved = cdp.eval_js(
+                    _wait_js(
+                        'document.getElementById("cc-smart-ws-list").textContent.includes("ProjectAlpha")',
+                        'document.getElementById("cc-smart-ws-list").textContent',
+                        8000,
+                    )
+                )
+                self.assertIn("ProjectAlpha", saved)
+                cdp.eval_js("(() => { window.__releaseOldWorkspace(); return true; })()")
+                time.sleep(0.3)
+                final = cdp.eval_js(
+                    """({list: document.getElementById("cc-smart-ws-list").textContent,
+                         count: document.getElementById("cc-smart-ws-count-badge").textContent,
+                         released: window.__oldWorkspaceReleased})"""
+                )
+                self.assertTrue(final["released"])
+                self.assertIn("ProjectAlpha", final["list"])
+                self.assertEqual(final["count"], "1 saved")
+                cdp.eval_js("(() => { window.fetch = window.__originalFetch; return true; })()")
+                time.sleep(0.4)
+                cdp.eval_js(
+                    """(() => {
+                      const original = window.fetch;
+                      window.__getDoneAt = null;
+                      window.__postStartedAt = null;
+                      window.fetch = async function(url, opts) {
+                        const method = String((opts && opts.method) || "GET").toUpperCase();
+                        if (method === "POST" && String(url) === "/api/workspaces/save") {
+                          window.__postStartedAt = performance.now();
+                        }
+                        const res = await original.call(this, url, opts);
+                        if (method === "GET" && String(url) === "/api/workspaces" && window.__getDoneAt === null) {
+                          window.__getDoneAt = performance.now();
+                          setTimeout(() => {
+                            document.getElementById("cc-smart-ws-name").value = "Alex";
+                            document.getElementById("cc-smart-ws-save-btn").click();
+                          }, 0);
+                        }
+                        return res;
+                      };
+                      window.__siosControlCenter.refreshActiveTab();
+                      return true;
+                    })()"""
+                )
+                second = cdp.eval_js(
+                    _wait_js(
+                        'document.getElementById("cc-smart-ws-list").textContent.includes("Alex")',
+                        'document.getElementById("cc-smart-ws-list").textContent',
+                        8000,
+                    )
+                )
+                self.assertIn("Alex", second)
+                timing = cdp.eval_js("""({get: window.__getDoneAt, post: window.__postStartedAt})""")
+                self.assertIsNotNone(timing["get"])
+                self.assertIsNotNone(timing["post"])
+                self.assertGreaterEqual(timing["post"] - timing["get"], 200)
+            finally:
+                cdp.close()
+                proc.terminate()
+                proc.wait(timeout=5)
+                srv.stop()
+
     def test_python310_ast_function_length_and_manifest(self) -> None:
         files = [
             Path("src/sios/core/smart_resume.py"),
