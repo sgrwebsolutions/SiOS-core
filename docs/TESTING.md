@@ -1,4 +1,4 @@
-# Testing SiOS 0.2 beta
+# Testing SiOS 0.2.3 beta
 
 Thank you for trying SiOS. This is an early beta. Please read the safety notes first.
 
@@ -13,13 +13,13 @@ For a short overview, see [Is SiOS safe?](IS_IT_SAFE.md).
 
 ## 1. Download the USB maker
 
-From the [SiOS 0.2.2 beta release](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.2-beta), download the USB maker for your computer:
+From the [SiOS 0.2.3 beta release](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.3-beta), download the USB maker for your computer:
 
 - Windows: `sios-usb-maker-windows-amd64.exe`
 - macOS (Intel): `sios-usb-maker-macos-intel`
 - Linux: `sios-usb-maker-linux-amd64` (or `sios-usb-maker-linux-arm64`)
 
-The USB maker automatically downloads the latest SiOS beta image (about 1.2 GB) from the official GitHub release and checks it against that release's `SHA256SUMS`. If you already downloaded `sios-0.2.2-beta-amd64.iso`, you can choose that local file instead; the maker checks it the same way. Checking files needs an internet connection.
+The USB maker automatically downloads the latest SiOS beta image, currently 0.2.3 beta (about 1.2 GB), from the official GitHub release and checks it against that release's `SHA256SUMS`. If you already downloaded `sios-0.2.3-beta-amd64.iso`, you can choose that local file instead; the maker checks it the same way. Checking files needs an internet connection.
 
 Optional: check your downloads yourself using `SHA256SUMS` from the same release:
 
@@ -60,6 +60,7 @@ You can also write the ISO with another tool such as balenaEtcher or Rufus (DD m
 - Answer the first-boot questions (language, voice, mic consent, "Let SiOS install and set up apps for me", local or connected mode, Ants).
 - **Talk naturally (Conversation Mode):** Tap the mic button once and speak normally across multiple turns — no need to click between turns. Say "bye", "thanks", or "stop" (or tap the mic again, or stay quiet for 45 s) to end the session.
 - **Act first, offer undo:** Try everyday actions ("open Downloads", "volume 60%", "open portable-clock.exe", "undo" / "rewind my last change"). Reversible actions run right away with zero popups and let you say "undo" anytime. Only genuinely risky actions (like permanent deletion or rebooting) ask a plain yes/no question you can answer by voice or text.
+- **Correct yourself:** say "set volume to 50", then "actually make it 30%". Ask SiOS to list files and say "open it", "the second one", or "the other one". Short corrections also work in French and Russian, and the desktop and browser view share the recent conversation.
 - Say "pick up where I left off" after doing a few things.
 - Say "I wanna use the pc manually" to switch to a normal desktop, and switch back.
 - Restart and check that SiOS (and your old OS, if you chose alongside) still boots.
