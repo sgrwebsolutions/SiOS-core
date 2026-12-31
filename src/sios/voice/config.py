@@ -70,6 +70,7 @@ SUPPORTED_LANGUAGES = ("en", "fr", "ru", "auto")
 STT_LANGUAGES = ("auto", "en", "fr", "ru")
 STT_ENGINES = ("auto", "faster-whisper", "whisper-cpp", "vosk", "off")
 GLOBAL_HOLD_TO_TALK_KEYS = ("RightAlt", "RightCtrl", "F8", "F9", "Pause", "ScrollLock")
+AEC_FALLBACK_MODES = ("auto", "half_duplex", "pause_capture", "off")
 
 
 @dataclass
@@ -101,6 +102,9 @@ class VoiceSettings:
     mic_consent_asked: bool = False  # First-run plain-language mic consent prompt shown
     mic_consent_granted: bool = False  # User granted mic consent for conversation mode
     hold_to_talk_only: bool = False  # Optional legacy push-to-talk mode instead of call-style session
+    echo_cancel_enabled: bool = True  # PipeWire WebRTC AEC + self-voice guard (ADR 0189)
+    aec_fallback_mode: str = "auto"  # "auto" | "half_duplex" | "pause_capture" | "off"
+    auto_noise_calibrate: bool = True  # Calibrate VAD noise floor on conversation start
 
     def normalized(self) -> "VoiceSettings":
         gender = self.gender if self.gender in PRESETS else "male"
@@ -110,6 +114,9 @@ class VoiceSettings:
         stt_lang = self.stt_language if self.stt_language in STT_LANGUAGES else "auto"
         speed = max(0.6, min(1.5, float(self.speed)))
         phrase = (self.wake_word_phrase or "hey sios").strip().lower() or "hey sios"
+        aec_fb = str(self.aec_fallback_mode or "auto").strip().lower()
+        if aec_fb not in AEC_FALLBACK_MODES:
+            aec_fb = "auto"
         ghtt_key = (
             str(self.global_hold_to_talk_key).strip()
             if str(self.global_hold_to_talk_key or "").strip() in GLOBAL_HOLD_TO_TALK_KEYS
@@ -143,6 +150,9 @@ class VoiceSettings:
             mic_consent_asked=bool(self.mic_consent_asked),
             mic_consent_granted=bool(self.mic_consent_granted),
             hold_to_talk_only=bool(self.hold_to_talk_only),
+            echo_cancel_enabled=bool(self.echo_cancel_enabled),
+            aec_fallback_mode=aec_fb,
+            auto_noise_calibrate=bool(self.auto_noise_calibrate),
         )
 
     def preset(self) -> VoicePreset:

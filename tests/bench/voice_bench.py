@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import os
 import resource
 import struct
@@ -431,10 +432,258 @@ def run_bench() -> dict[str, Any]:
             "within_budget": (idle_vad_cpu_pct <= 2.0 and rss_mb <= 180.0 and idle_triggers == 0),
         },
         "tier_e2e_latency": tier_results,
+        "u115_real_mic": run_u115_real_mic_bench(),
     }
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return report
 
 
+
+
+def _pack_s16(samples: list[int]) -> bytes:
+    clamped = [max(-32768, min(32767, int(s))) for s in samples]
+    return struct.pack(f"<{len(clamped)}h", *clamped)
+
+
+def _gen_tts_wave(n: int, amp: float = 6500.0) -> list[int]:
+    sr = 16000
+    return [
+        int(
+            (0.65 + 0.35 * math.sin(2.0 * math.pi * 3.8 * (i / sr)))
+            * amp
+            * (
+                0.55 * math.sin(2.0 * math.pi * 190.0 * (i / sr))
+                + 0.30 * math.sin(2.0 * math.pi * 530.0 * (i / sr))
+                + 0.15 * math.sin(2.0 * math.pi * 1120.0 * (i / sr))
+            )
+        )
+        for i in range(n)
+    ]
+
+
+def _gen_user_wave(n: int, amp: float = 7500.0, seed_phase: float = 0.0) -> list[int]:
+    sr = 16000
+    return [
+        int(
+            (0.70 + 0.30 * math.sin(2.0 * math.pi * 5.2 * (i / sr) + seed_phase))
+            * amp
+            * (
+                0.50 * math.sin(2.0 * math.pi * 317.0 * (i / sr) + seed_phase)
+                + 0.32 * math.sin(2.0 * math.pi * 783.0 * (i / sr) + 1.1)
+                + 0.18 * math.sin(2.0 * math.pi * 1640.0 * (i / sr) + 2.0)
+            )
+        )
+        for i in range(n)
+    ]
+
+
+def _gen_room_noise_frames(kind: str, n_frames: int, rng: random.Random) -> list[bytes]:
+    sr = 16000
+    fs = 480  # 30 ms
+    frames: list[bytes] = []
+    for f in range(n_frames):
+        base = f * fs
+        if kind == "fan":
+            # Steady HVAC/laptop fan hum (~0.025 RMS)
+            s = [
+                int(
+                    1050 * math.sin(2.0 * math.pi * 115.0 * (base + i) / sr)
+                    + 500 * math.sin(2.0 * math.pi * 230.0 * (base + i) / sr)
+                    + rng.randint(-450, 450)
+                )
+                for i in range(fs)
+            ]
+        elif kind == "keyboard":
+            # Quiet room with sharp 1-frame mechanical keyboard clacks every ~6 frames
+            if f % 6 == 2:
+                s = [
+                    int((1 if i % 2 == 0 else -1) * (5800 if i < 140 else 180) + rng.randint(-120, 120))
+                    for i in range(fs)
+                ]
+            else:
+                s = [rng.randint(-180, 180) for _ in range(fs)]
+        else:  # street
+            # Low-frequency traffic rumble + slow modulation (~0.022-0.032 RMS)
+            s = [
+                int(
+                    (1.0 + 0.18 * math.sin(2.0 * math.pi * 0.4 * (base + i) / sr))
+                    * (
+                        1150 * math.sin(2.0 * math.pi * 85.0 * (base + i) / sr)
+                        + 600 * math.sin(2.0 * math.pi * 170.0 * (base + i) / sr)
+                        + rng.randint(-400, 400)
+                    )
+                )
+                for i in range(fs)
+            ]
+        frames.append(_pack_s16(s))
+    return frames
+
+
+def _eval_vad_on_room(
+    *,
+    calibrated_hardened: bool,
+    tier: str,
+    noise_kind: str,
+    seed: int = 115,
+) -> dict[str, Any]:
+    from sios.voice.vad import vad_profile_for_tier
+
+    rng = random.Random(seed)
+    fs = 480
+    # 1. Noise-only segment: 100 frames (3.0 s) divided into 10 windows of 10 frames
+    calib_frames = _gen_room_noise_frames(noise_kind, 12, rng)
+    noise_frames = _gen_room_noise_frames(noise_kind, 100, rng)
+
+    if calibrated_hardened:
+        prof = vad_profile_for_tier(tier)
+        vad = VoiceActivityDetector(
+            energy_threshold=prof.energy_threshold,
+            noise_margin=prof.noise_margin,
+            max_speech_zcr=prof.max_speech_zcr,
+            use_silero=False,
+        )
+        vad.calibrate_noise_floor(calib_frames)
+        ep = EndpointingStateMachine(
+            min_speech_ms=prof.min_speech_ms,
+            silence_timeout_ms=prof.silence_timeout_ms,
+            onset_confirm_frames=prof.onset_confirm_frames,
+            vad=vad,
+        )
+    else:
+        # Legacy baseline (pre-U115): uncalibrated, onset_confirm_frames=1, looser ZCR/margin
+        vad = VoiceActivityDetector(
+            energy_threshold=0.015,
+            noise_margin=2.4,
+            max_speech_zcr=0.55,
+            use_silero=False,
+        )
+        ep = EndpointingStateMachine(
+            min_speech_ms=180,
+            silence_timeout_ms=450,
+            onset_confirm_frames=1,
+            vad=vad,
+        )
+
+    false_speech_frames = 0
+    false_utterances = 0
+    for fr in noise_frames:
+        res, utt = ep.feed(fr)
+        if res.is_speech:
+            false_speech_frames += 1
+        if utt is not None:
+            false_utterances += 1
+
+    # 2. Speech-over-noise segment: 6 distinct 0.48 s utterances mixed over room noise
+    ep.reset()
+    if calibrated_hardened:
+        vad.calibrate_noise_floor(calib_frames)
+    n_utterances = 6
+    detected = 0
+    for u in range(n_utterances):
+        bg_speech = _gen_room_noise_frames(noise_kind, 16, rng)  # 480 ms
+        bg_trail = _gen_room_noise_frames(noise_kind, 24, rng)   # 720 ms
+        user_s = _gen_user_wave(16 * fs, amp=8500.0, seed_phase=u * 0.5)
+        got = False
+        for fi in range(16):
+            ns = struct.unpack(f"<{fs}h", bg_speech[fi])
+            mixed = [ns[i] + user_s[fi * fs + i] for i in range(fs)]
+            _, utt = ep.feed(_pack_s16(mixed))
+            if utt is not None:
+                got = True
+        for fr in bg_trail:
+            _, utt = ep.feed(fr)
+            if utt is not None:
+                got = True
+        if got:
+            detected += 1
+
+    return {
+        "false_frame_rate": round(false_speech_frames / len(noise_frames), 4),
+        "false_utterances": false_utterances,
+        "missed_speech_rate": round((n_utterances - detected) / n_utterances, 4),
+        "detected": detected,
+        "total_utterances": n_utterances,
+    }
+
+
+def run_u115_real_mic_bench() -> dict[str, Any]:
+    """Benchmark Upgrade 115: self-voice rejection + noisy-room VAD before/after per tier."""
+    from sios.voice.aec import PlaybackReference, SelfVoiceRejector
+
+    sr = 16000
+    fs = 480
+    tts = _gen_tts_wave(sr, amp=6000.0)
+    user = _gen_user_wave(sr, amp=6000.0)
+
+    # A. Self-voice rejection (TTS-only loopback vs user speech over TTS)
+    tts_only_trials = 0
+    tts_only_false_triggers = 0
+    for delay_ms in (0, 12, 28):
+        delay = int(sr * delay_ms / 1000)
+        for gain in (0.35, 1.0, 1.45):
+            tts_only_trials += 1
+            ref = PlaybackReference()
+            rej = SelfVoiceRejector(min_speech_frames=4)
+            mic = [
+                max(-32768, min(32767, int(tts[i - delay] * gain))) if i >= delay else 0
+                for i in range(sr)
+            ]
+            for off in range(0, sr - fs, fs):
+                ref.push_frame(_pack_s16(tts[off : off + fs]))
+                if rej.process_frame(_pack_s16(mic[off : off + fs]), ref_window=ref.recent_window()).triggered:
+                    tts_only_false_triggers += 1
+                    break
+
+    snr_results: dict[str, Any] = {}
+    for snr_db, scale in (("+6dB", 2.0), ("0dB", 1.0), ("-3dB", 0.71)):
+        ref = PlaybackReference()
+        rej = SelfVoiceRejector(min_speech_frames=4)
+        delay = 160  # 10 ms acoustic path
+        mic = [
+            max(-32768, min(32767, int((tts[i - delay] * 0.8 if i >= delay else 0) + user[i] * 0.8 * scale)))
+            for i in range(sr)
+        ]
+        trigger_ms = None
+        for idx, off in enumerate(range(0, sr - fs, fs)):
+            ref.push_frame(_pack_s16(tts[off : off + fs]))
+            if rej.process_frame(_pack_s16(mic[off : off + fs]), ref_window=ref.recent_window()).triggered:
+                trigger_ms = (idx + 1) * 30
+                break
+        snr_results[snr_db] = {"triggered": trigger_ms is not None, "trigger_latency_ms": trigger_ms}
+
+    # B. Noisy-room VAD (fan, keyboard, street) before vs after per tier
+    per_tier: dict[str, Any] = {}
+    for tier in ("weak", "mid", "strong"):
+        before_rooms = {k: _eval_vad_on_room(calibrated_hardened=False, tier=tier, noise_kind=k) for k in ("fan", "keyboard", "street")}
+        after_rooms = {k: _eval_vad_on_room(calibrated_hardened=True, tier=tier, noise_kind=k) for k in ("fan", "keyboard", "street")}
+        per_tier[tier] = {
+            "before": {
+                "mean_false_frame_rate": round(sum(v["false_frame_rate"] for v in before_rooms.values()) / 3.0, 4),
+                "total_false_utterances": sum(v["false_utterances"] for v in before_rooms.values()),
+                "mean_missed_speech_rate": round(sum(v["missed_speech_rate"] for v in before_rooms.values()) / 3.0, 4),
+                "rooms": before_rooms,
+            },
+            "after": {
+                "mean_false_frame_rate": round(sum(v["false_frame_rate"] for v in after_rooms.values()) / 3.0, 4),
+                "total_false_utterances": sum(v["false_utterances"] for v in after_rooms.values()),
+                "mean_missed_speech_rate": round(sum(v["missed_speech_rate"] for v in after_rooms.values()) / 3.0, 4),
+                "rooms": after_rooms,
+            },
+        }
+
+    return {
+        "self_voice_rejection": {
+            "tts_only_trials": tts_only_trials,
+            "tts_only_false_barge_ins": tts_only_false_triggers,
+            "tts_only_false_rate": round(tts_only_false_triggers / max(1, tts_only_trials), 4),
+            "user_over_tts_snr": snr_results,
+        },
+        "noisy_room_vad": per_tier,
+    }
+
+
 if __name__ == "__main__":
-    run_bench()
+    if "--u115-only" in sys.argv:
+        print(json.dumps(run_u115_real_mic_bench(), indent=2))
+    else:
+        run_bench()

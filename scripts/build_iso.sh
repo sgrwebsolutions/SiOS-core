@@ -168,7 +168,7 @@ chroot "$ROOTFS" /bin/bash -e <<'CHROOT_EOF'
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends   linux-image-amd64 live-boot systemd-sysv initramfs-tools   btrfs-progs ntfs-3g parted gdisk fdisk dosfstools os-prober smartmontools   grub-pc-bin grub-efi-amd64-bin grub-efi-amd64-signed shim-signed   bubblewrap python3 python3-minimal python3-cryptography python3-seccomp curl ca-certificates iproute2 dhcpcd-base   network-manager wpasupplicant firmware-linux-free firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211   polkitd pkexec nftables rsync sudo zstd squashfs-tools util-linux udev kmod procps \
-  labwc xwayland gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse brightnessctl grim slurp wlsunset swaylock libdrm2 systemd-zram-generator earlyoom bluez cups-client power-profiles-daemon xdg-utils
+  labwc xwayland gir1.2-gtk-4.0 gir1.2-gtk4layershell-1.0 python3-gi python3-gi-cairo librsvg2-common fonts-cantarell foot wlr-randr alsa-utils pulseaudio-utils wireplumber pipewire-pulse libpipewire-0.3-modules libspa-0.2-modules brightnessctl grim slurp wlsunset swaylock libdrm2 systemd-zram-generator earlyoom bluez cups-client power-profiles-daemon xdg-utils
 
 # Start NetworkManager asynchronously via timers.target (Upgrade 107 / ADR 0183):
 # Ethernet and Wi-Fi start immediately in parallel with dbus/login without blocking multi-user.target (+4.4 s critical chain).
@@ -583,6 +583,50 @@ EOF
 # Strip apt caches and docs to keep ISO well under 2 GB
 apt-get clean
 rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/* /usr/share/info/* /tmp/*
+# PipeWire WebRTC acoustic echo cancellation & noise suppression for SiOS (Upgrade 115 / ADR 0189)
+mkdir -p /etc/pipewire/pipewire.conf.d
+cat > /etc/pipewire/pipewire.conf.d/60-sios-echo-cancel.conf <<'PWAEC_EOF'
+# SiOS real-mic acoustic echo cancellation & noise suppression (ADR 0189)
+context.modules = [
+  { name = libpipewire-module-echo-cancel
+    args = {
+      library.name = aec/libspa-aec-webrtc
+      node.latency = 480/16000
+      aec.args = {
+        webrtc.gain_control = true
+        webrtc.extended_filter = true
+        webrtc.noise_suppression = true
+        webrtc.high_pass_filter = true
+        webrtc.voice_detection = true
+      }
+      capture.props = {
+        node.name = "sios-aec-capture"
+        node.description = "SiOS Echo-Cancel Mic Input"
+        node.passive = true
+      }
+      source.props = {
+        node.name = "sios-aec-source"
+        node.description = "SiOS Echo-Cancelled Microphone"
+        media.class = Audio/Source
+        audio.rate = 16000
+        audio.channels = 1
+      }
+      sink.props = {
+        node.name = "sios-aec-sink"
+        node.description = "SiOS Echo-Cancel Speaker Reference"
+        media.class = Audio/Sink
+      }
+      playback.props = {
+        node.name = "sios-aec-playback"
+        node.description = "SiOS Echo-Cancel Output"
+        node.passive = true
+      }
+    }
+  }
+]
+PWAEC_EOF
+chmod 0644 /etc/pipewire/pipewire.conf.d/60-sios-echo-cancel.conf
+
 CHROOT_EOF
 # The build-only proxy setting must never ship in the ISO.
 rm -f "$ROOTFS/etc/apt/apt.conf.d/01sios-build-cache"

@@ -504,9 +504,15 @@ def concat_wavs(first: Path, second: Path, out: Path, gap_ms: int = 60) -> None:
 class AudioPlaybackHandle:
     """Controllable TTS playback handle supporting immediate barge-in interruption."""
 
-    def __init__(self, proc: subprocess.Popen[bytes] | None = None, on_stop: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        proc: subprocess.Popen[bytes] | None = None,
+        on_stop: Callable[[], None] | None = None,
+        playback_ref: Any = None,
+    ) -> None:
         self._proc = proc
         self._on_stop = on_stop
+        self.playback_ref = playback_ref
         self._stopped = False
         self._lock = threading.Lock()
 
@@ -526,6 +532,13 @@ class AudioPlaybackHandle:
             self._stopped = True
             proc = self._proc
             self._proc = None
+            ref = self.playback_ref
+            self.playback_ref = None
+        if ref is not None:
+            try:
+                ref.clear()
+            except Exception:
+                pass
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
@@ -553,17 +566,38 @@ class AudioPlaybackHandle:
             return None
 
 
-def play_wav_handle(path: Path, *, blocking: bool = False) -> AudioPlaybackHandle | None:
-    """Play a WAV file via PipeWire/PulseAudio/ALSA and return a barge-in handle."""
-    for cmd in (
+def play_wav_handle(
+    path: Path,
+    *,
+    blocking: bool = False,
+    target_sink: str = "",
+    capture_ref: bool = True,
+) -> AudioPlaybackHandle | None:
+    """Play a WAV file via PipeWire/PulseAudio/ALSA and return a barge-in handle with TTS reference."""
+    cmds: list[list[str]] = []
+    if target_sink:
+        cmds.append(["pw-play", "--target", target_sink, str(path)])
+        cmds.append(["paplay", f"--device={target_sink}", str(path)])
+    cmds.extend([
         ["pw-play", str(path)],
         ["paplay", str(path)],
         ["aplay", "-q", str(path)],
-    ):
+    ])
+    for cmd in cmds:
         if shutil.which(cmd[0]):
             try:
+                ref = None
+                if capture_ref:
+                    try:
+                        from sios.voice.aec import PlaybackReference
+
+                        ref = PlaybackReference()
+                        if not ref.load_wav(path):
+                            ref = None
+                    except Exception:
+                        ref = None
                 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                handle = AudioPlaybackHandle(proc)
+                handle = AudioPlaybackHandle(proc, playback_ref=ref)
                 if blocking:
                     handle.wait(timeout=60)
                 return handle
@@ -605,11 +639,32 @@ class VoiceSynthesizer:
         self._speak_gen: int = 0
         self._speaking_inflight: bool = False
         self._barge_in_count: int = 0
+        self._aec_sink_checked: bool = False
+        self._aec_sink_name: str = ""
 
     @property
     def is_speaking(self) -> bool:
         with self._playback_lock:
             return self._speaking_inflight or (self._active_handle is not None and self._active_handle.is_playing)
+
+    @property
+    def playback_ref(self) -> Any:
+        with self._playback_lock:
+            h = self._active_handle
+            return getattr(h, "playback_ref", None) if h is not None and h.is_playing else None
+
+    def _preferred_aec_sink(self) -> str:
+        if not getattr(self.settings, "echo_cancel_enabled", True):
+            return ""
+        if not self._aec_sink_checked:
+            self._aec_sink_checked = True
+            try:
+                from sios.voice.aec import detect_pipewire_aec
+                st = detect_pipewire_aec()
+                self._aec_sink_name = st.sink_node if st.active else ""
+            except Exception:
+                self._aec_sink_name = ""
+        return self._aec_sink_name
 
     @property
     def barge_in_count(self) -> int:
@@ -798,7 +853,7 @@ class VoiceSynthesizer:
                     with self._playback_lock:
                         if self._speak_gen != gen:
                             return res
-                    handle = play_wav_handle(tmp, blocking=False)
+                    handle = play_wav_handle(tmp, blocking=False, target_sink=self._preferred_aec_sink())
                     if handle is not None:
                         self.attach_playback(handle)
                         if blocking:
@@ -821,7 +876,7 @@ class VoiceSynthesizer:
         with self._playback_lock:
             if self._speak_gen != gen:
                 return res
-        handle = play_wav_handle(p1, blocking=False)
+        handle = play_wav_handle(p1, blocking=False, target_sink=self._preferred_aec_sink())
         if handle is not None:
             self.attach_playback(handle)
         p2 = Path(tempfile.gettempdir()) / f"sios-tts-{pid}-b.wav"
@@ -836,7 +891,7 @@ class VoiceSynthesizer:
                     with self._playback_lock:
                         if self._speak_gen != gen or handle._stopped:
                             return
-                    h2 = play_wav_handle(p2, blocking=False)
+                    h2 = play_wav_handle(p2, blocking=False, target_sink=self._preferred_aec_sink())
                     if h2 is not None:
                         self.attach_playback(h2)
                         if blocking:

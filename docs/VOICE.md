@@ -104,3 +104,26 @@ Notes:
 - Streaming: first few words synthesized first for replies of 40+ characters. Short bench replies are not split.
 - Follow-up after a short pause, paced clip "Hey SiOS, play your music." then "Make it louder.", speculative STT on: pauses of 350, 500 and 700 ms now deliver the second phrase as a follow-up turn. A 250 ms pause stays one utterance and both phrases are transcribed together. "Make it louder" is not a goal intent, so that follow-up is answered by chat.
 - `voice_bench`: language-ID 45/45, false wakes 0, weak-PC budget within limits. Strong-tier wake recall is flaky on this box (8 STT threads in that bench) both before and after this change.
+
+## Real-Mic Robustness & Echo Cancellation (Upgrade 115 / ADR 0189)
+
+Jarvis conversation mode is hardened for real laptops, speakers, and noisy rooms:
+
+1. **PipeWire WebRTC Acoustic Echo Cancellation (AEC) + Noise Suppression**:
+   - The SiOS ISO installs `/etc/pipewire/pipewire.conf.d/60-sios-echo-cancel.conf`, loading `libpipewire-module-echo-cancel` with `aec/libspa-aec-webrtc` (echo cancellation, noise suppression, gain control, and high-pass filtering).
+   - Creates virtual nodes `sios-aec-source` (mic input) and `sios-aec-sink` (speaker reference). SiOS automatically routes TTS output to `sios-aec-sink` and mic capture from `sios-aec-source` when active.
+   - **Automatic fallback**: if PipeWire AEC is unavailable, mid/strong hardware automatically uses software self-voice rejection (TTS playback reference correlation + residual energy gating), and weak hardware pauses mic capture during TTS playback to guarantee zero self-interruption.
+   - Configurable via voice settings (`echo_cancel_enabled`, `aec_fallback_mode`: `auto | half_duplex | pause_capture | off`) and Control Center's Voice section.
+
+2. **Self-Voice Rejection**:
+   - During spoken replies, SiOS compares incoming mic frames against the known TTS playback reference using coarse-to-fine normalized cross-correlation and orthogonal residual energy, plus a minimum speech duration gate.
+   - Pure TTS speaker leakage (across delays and speaker volumes) does not trigger barge-in, while the user speaking over SiOS interrupts immediately.
+
+3. **Real-Mic Setup & Headset Hot-Plug**:
+   - Auto-selects the best non-monitor input: `sios-aec-source` (when AEC is enabled) -> USB/Bluetooth headset -> internal mic array -> default source. Monitor sources are never selected.
+   - Runs a quick gain, clipping, and silence check when conversation starts; if levels are too quiet or silent, SiOS shows a plain message (*"I can't hear you well — move closer or pick another mic"*).
+   - Calibrates the VAD noise floor to the current room on startup and automatically switches sources when a USB or Bluetooth headset is plugged in or unplugged.
+
+4. **Noisy-Room Endpointing & Control Center Status**:
+   - Tier-tuned VAD profiles reject steady fan/street hum (stationary noise tracking) and short keyboard clacks (onset confirmation + ZCR filtering).
+   - Control Center → Models & Voice shows plain-language audio status (echo cancellation on/off, chosen mic, and last mic levels) with zero eager fetches and zero audio bytes saved to disk.

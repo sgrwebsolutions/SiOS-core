@@ -167,9 +167,33 @@ class LiveConversation:
         self._tail_frames = 0
         self._recent: deque[bytes] = deque(maxlen=10)
         self._last_label = ""
-        from sios.voice.vad import EndpointingStateMachine, VoiceActivityDetector
+        self._hotplug: Any = None
+        self._injected_source = source is not None
+        self._calib_frames: list[bytes] = []
+        self._calibrated = False
+        self._level_frames: list[bytes] = []
+        self._level_checked = False
+        self.last_mic_check: Any = None
 
-        self.endpointer = EndpointingStateMachine(vad=VoiceActivityDetector(use_silero=False))
+        ram_gb = float(getattr(app, "_ram_gb", 8.0) or 8.0)
+        self.hardware_tier = "weak" if ram_gb < 4.5 else ("strong" if ram_gb >= 14.0 else "mid")
+        from sios.voice.aec import AECStatus, SelfVoiceRejector, choose_aec_strategy
+        from sios.voice.vad import EndpointingStateMachine, VoiceActivityDetector, vad_profile_for_tier
+
+        prof = vad_profile_for_tier(self.hardware_tier)
+        self.endpointer = EndpointingStateMachine(
+            min_speech_ms=prof.min_speech_ms,
+            silence_timeout_ms=prof.silence_timeout_ms,
+            onset_confirm_frames=prof.onset_confirm_frames,
+            vad=VoiceActivityDetector(
+                energy_threshold=prof.energy_threshold,
+                noise_margin=prof.noise_margin,
+                max_speech_zcr=prof.max_speech_zcr,
+                use_silero=False,
+            ),
+        )
+        self.aec_status: AECStatus = choose_aec_strategy(cfg, None, hardware_tier=self.hardware_tier)
+        self._rejector = SelfVoiceRejector(min_speech_frames=3)
 
     def start(self, *, run_thread: bool = True) -> bool:
         app = self.app
@@ -192,12 +216,80 @@ class LiveConversation:
             _message(app, "No microphone detected — type your request instead.")
             return False
         app._ctrl.voice_mic_available = True
+        self._refresh_aec_and_status()
         self.last_activity = self._clock()
         refresh_ui(app)
         if run_thread:
+            if not self._injected_source:
+                self._start_hotplug()
             self._thread = threading.Thread(target=self._loop, name="sios-conversation", daemon=True)
             self._thread.start()
         return True
+
+    def _refresh_aec_and_status(self) -> None:
+        from sios.voice.aec import choose_aec_strategy, detect_pipewire_aec, save_voice_runtime_status
+
+        dev = getattr(self.source, "device", None)
+        if self._injected_source:
+            detected = detect_pipewire_aec(devices=[dev] if dev is not None else [])
+        else:
+            detected = detect_pipewire_aec(devices=[dev] if dev is not None else None)
+        self.aec_status = choose_aec_strategy(self.cfg, detected, hardware_tier=self.hardware_tier)
+        mic_id = str(getattr(dev, "id", "") or "")
+        mic_name = str(getattr(dev, "name", "") or mic_id or "System default")
+        save_voice_runtime_status(
+            {
+                "aec_active": self.aec_status.active,
+                "aec_backend": self.aec_status.backend,
+                "aec_label": self.aec_status.label,
+                "chosen_mic": mic_id,
+                "mic_name": mic_name,
+                "level_status": self.last_mic_check.status if self.last_mic_check else "listening",
+                "level_label": self.last_mic_check.level_label if self.last_mic_check else "Listening",
+                "last_rms": self.last_mic_check.rms if self.last_mic_check else 0.0,
+                "last_peak": self.last_mic_check.peak if self.last_mic_check else 0.0,
+                "noise_floor": self.endpointer.vad.noise_floor,
+                "message": self.last_mic_check.message if self.last_mic_check else "",
+            }
+        )
+
+    def _start_hotplug(self) -> None:
+        try:
+            from sios.voice.capture import HotPlugMonitor
+
+            mon = HotPlugMonitor(preferred_mic=self.cfg.preferred_mic, poll_interval_s=3.0)
+            mon.on_change(self._on_mic_hotplug)
+            mon.start()
+            self._hotplug = mon
+        except Exception:
+            self._hotplug = None
+
+    def _on_mic_hotplug(self, status: Any) -> None:
+        if not self.active or self._stop.is_set() or not getattr(status, "available", False):
+            return
+        dev = getattr(status, "device", None)
+        if dev is None:
+            return
+        cur = getattr(self.source, "device", None)
+        if cur is not None and getattr(cur, "id", "") == dev.id:
+            return
+        from sios.voice.capture import LiveWakeFrameSource
+
+        new_src = LiveWakeFrameSource(preferred_mic=dev.id)
+        if not new_src.start():
+            return
+        old_src = self.source
+        self.source = new_src
+        self._calibrated = False
+        self._calib_frames.clear()
+        self._level_checked = False
+        self._level_frames.clear()
+        if old_src is not None:
+            try:
+                old_src.stop()
+            except Exception:
+                pass
+        self._refresh_aec_and_status()
 
     def begin_agent(self) -> None:
         with self._lock:
@@ -293,20 +385,25 @@ class LiveConversation:
         speaking = self.speaking()
         if speaking and not self._barge:
             self._was_speaking = True
-            self._recent.append(frame)
-            if not self.cfg.barge_in_enabled:
+            if self.aec_status.backend == "pause-capture" or not self.cfg.barge_in_enabled:
+                self._rejector.reset()
                 return
-            from sios.voice.vad import frame_rms_and_zcr
-
-            rms, _ = frame_rms_and_zcr(frame)
-            if rms >= 0.045:
-                self._barge_frames += 1
-            else:
-                self._barge_frames = 0
-            if self._barge_frames < 3:
+            self._recent.append(frame)
+            synth = getattr(self.app, "_active_synth", None)
+            ref = getattr(synth, "playback_ref", None) if synth is not None else None
+            ref_window = ref.recent_window() if ref is not None else b""
+            self._rejector.set_noise_floor(self.endpointer.vad.noise_floor)
+            decision = self._rejector.process_frame(
+                frame,
+                ref_window=ref_window,
+                pipewire_aec_active=self.aec_status.active,
+            )
+            self._barge_frames = decision.consecutive_frames
+            if not decision.triggered:
                 return
             self._barge = True
             self._was_speaking = False
+            self._rejector.reset()
             self.app._GLib.idle_add(self._interrupt)
             self.endpointer.reset()
             for prev in self._recent:
@@ -319,11 +416,34 @@ class LiveConversation:
             self._was_speaking = False
             self._tail_frames = 4
             self._barge_frames = 0
+            self._rejector.reset()
             self._recent.clear()
             self.endpointer.reset()
         if self._tail_frames > 0:
             self._tail_frames -= 1
             return
+
+        # Passive room noise-floor calibration from the first quiet frames (ADR 0189)
+        if not self._calibrated and getattr(self.cfg, "auto_noise_calibrate", True):
+            self._calib_frames.append(frame)
+            if len(self._calib_frames) >= 5:
+                self._calibrated = True
+                floor = self.endpointer.vad.calibrate_noise_floor(self._calib_frames)
+                self._rejector.set_noise_floor(floor)
+                self._calib_frames.clear()
+
+        if not self._level_checked:
+            self._level_frames.append(frame)
+            if len(self._level_frames) >= 20:
+                self._level_checked = True
+                from sios.voice.capture import analyze_mic_frames
+
+                chk = analyze_mic_frames(self._level_frames)
+                self.last_mic_check = chk
+                self._level_frames.clear()
+                self._refresh_aec_and_status()
+                if not chk.ok and chk.message:
+                    self.app._GLib.idle_add(lambda msg=chk.message: (self.app._set_overlay_transcript(msg), False)[1])
 
         vad, utterance = self.endpointer.feed(frame)
         if vad.is_speech:
@@ -469,6 +589,12 @@ class LiveConversation:
         self.active = False
         self.close_reason = reason
         self._stop.set()
+        if self._hotplug is not None:
+            try:
+                self._hotplug.stop()
+            except Exception:
+                pass
+            self._hotplug = None
         if self.source is not None:
             try:
                 self.source.stop()

@@ -145,13 +145,144 @@ def list_input_devices(
     return []
 
 
+
+_HEADSET_HINTS = (
+    "headset", "headphone", "handsfree", "hfp", "hsp", "bluez",
+    "usb", "jabra", "airpods", "plantronics", "hyperx", "logitech", "sennheiser",
+)
+_ARRAY_HINTS = (
+    "dmic", "array", "internal", "built-in", "builtin", "analog-stereo", "acp", "sof",
+)
+
+
+def _is_aec_source(dev: AudioDevice) -> bool:
+    low = (dev.id + " " + dev.name).lower()
+    return dev.id == "sios-aec-source" or "echo-cancel" in low or "echo_cancel" in low or "aec-source" in low
+
+
+def _device_priority(dev: AudioDevice, *, prefer_aec: bool = True) -> tuple[int, int, int]:
+    """Rank non-monitor input devices: AEC node > headset/USB > internal array > default > other."""
+    low = (dev.id + " " + dev.name).lower()
+    if prefer_aec and _is_aec_source(dev):
+        return (4, 1 if dev.is_default else 0, 1)
+    if any(h in low for h in _HEADSET_HINTS):
+        return (3, 1 if dev.is_default else 0, 1)
+    if any(h in low for h in _ARRAY_HINTS):
+        return (2, 1 if dev.is_default else 0, 1)
+    return (1, 1 if dev.is_default else 0, 0)
+
+
+@dataclass(frozen=True)
+class MicCheckResult:
+    ok: bool
+    status: str  # "ok" | "silent" | "too_quiet" | "clipping" | "noisy"
+    rms: float
+    peak: float
+    clipped_ratio: float
+    noise_floor: float
+    level_label: str
+    message: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def analyze_mic_frames(frames: list[bytes]) -> MicCheckResult:
+    """Quick gain/clipping/silence/noise-floor check on captured 16 kHz mono S16_LE frames."""
+    from sios.voice.vad import frame_peak_and_clipping, frame_rms_and_zcr
+
+    valid = [f for f in frames if f and len(f) >= 2]
+    if not valid:
+        return MicCheckResult(
+            ok=False,
+            status="silent",
+            rms=0.0,
+            peak=0.0,
+            clipped_ratio=0.0,
+            noise_floor=0.0,
+            level_label="No signal",
+            message="I can't hear you well — move closer or pick another mic",
+        )
+    rms_list: list[float] = []
+    max_peak = 0.0
+    clip_sum = 0.0
+    for f in valid:
+        r, _ = frame_rms_and_zcr(f)
+        p, cr = frame_peak_and_clipping(f)
+        rms_list.append(r)
+        if p > max_peak:
+            max_peak = p
+        clip_sum += cr
+    mean_rms = sum(rms_list) / len(rms_list)
+    max_rms = max(rms_list)
+    mean_clip = clip_sum / len(rms_list)
+    sorted_rms = sorted(rms_list)
+    noise_floor = sorted_rms[min(len(sorted_rms) - 1, int(len(sorted_rms) * 0.15))]
+
+    if max_rms < 0.001:
+        return MicCheckResult(
+            ok=False,
+            status="silent",
+            rms=round(mean_rms, 5),
+            peak=round(max_peak, 4),
+            clipped_ratio=round(mean_clip, 4),
+            noise_floor=round(noise_floor, 5),
+            level_label="Silent",
+            message="I can't hear you well — move closer or pick another mic",
+        )
+    if max_peak >= 0.98 and mean_clip >= 0.05:
+        return MicCheckResult(
+            ok=False,
+            status="clipping",
+            rms=round(mean_rms, 5),
+            peak=round(max_peak, 4),
+            clipped_ratio=round(mean_clip, 4),
+            noise_floor=round(noise_floor, 5),
+            level_label="Clipping (too loud)",
+            message="Your microphone is clipping — lower the mic gain or move back slightly",
+        )
+    if max_rms < 0.004:
+        return MicCheckResult(
+            ok=False,
+            status="too_quiet",
+            rms=round(mean_rms, 5),
+            peak=round(max_peak, 4),
+            clipped_ratio=round(mean_clip, 4),
+            noise_floor=round(noise_floor, 5),
+            level_label="Very quiet",
+            message="I can't hear you well — move closer or pick another mic",
+        )
+    if noise_floor >= 0.045 and max_rms < noise_floor * 1.6 and mean_rms < 0.08:
+        return MicCheckResult(
+            ok=True,
+            status="noisy",
+            rms=round(mean_rms, 5),
+            peak=round(max_peak, 4),
+            clipped_ratio=round(mean_clip, 4),
+            noise_floor=round(noise_floor, 5),
+            level_label="Noisy room",
+            message="Background noise is high — a headset or quieter spot will help",
+        )
+    return MicCheckResult(
+        ok=True,
+        status="ok",
+        rms=round(mean_rms, 5),
+        peak=round(max_peak, 4),
+        clipped_ratio=round(mean_clip, 4),
+        noise_floor=round(noise_floor, 5),
+        level_label="Good",
+        message="Microphone levels look good",
+    )
+
+
 def pick_best_input_device(
     preferred: str = "",
     *,
     devices: list[AudioDevice] | None = None,
     probe_fn: Callable[[list[str]], tuple[int, str]] | None = None,
+    prefer_aec: bool = True,
 ) -> MicrophoneStatus:
-    """Auto-pick the best non-monitor microphone, or return graceful text fallback."""
+    """Auto-pick the best non-monitor microphone (AEC > headset > internal array > default)."""
     devs = devices if devices is not None else list_input_devices(probe_fn=probe_fn)
     real_mics = [d for d in devs if d.available and not d.is_monitor]
 
@@ -174,21 +305,13 @@ def pick_best_input_device(
                     reason=f"Selected preferred microphone: {d.name}",
                 )
 
-    for d in real_mics:
-        if d.is_default:
-            return MicrophoneStatus(
-                available=True,
-                device=d,
-                fallback="none",
-                reason=f"Auto-picked default microphone ({d.backend}): {d.name}",
-            )
-
-    chosen = real_mics[0]
+    chosen = max(real_mics, key=lambda d: _device_priority(d, prefer_aec=prefer_aec))
+    tag = "echo-cancelled" if _is_aec_source(chosen) else ("default" if chosen.is_default else chosen.backend)
     return MicrophoneStatus(
         available=True,
         device=chosen,
         fallback="none",
-        reason=f"Auto-picked microphone ({chosen.backend}): {chosen.name}",
+        reason=f"Auto-picked {tag} microphone ({chosen.backend}): {chosen.name}",
     )
 
 
@@ -538,6 +661,7 @@ class LiveWakeFrameSource:
         self._pending = bytearray()
         self._running = False
         self.backend: str = "none"
+        self.device: AudioDevice | None = None
         self.available: bool = False
         self.status_text: str = "Wake word off"
         self.frames_read: int = 0
@@ -575,6 +699,7 @@ class LiveWakeFrameSource:
                 )
 
             self.backend = backend
+            self.device = status.device
             if not status.available:
                 self.available = False
                 self.status_text = status.reason

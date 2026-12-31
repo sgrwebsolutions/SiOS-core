@@ -1404,6 +1404,23 @@
     }
     const autoInstall = $("cc-auto-app-install-toggle");
     if (autoInstall) autoInstall.checked = Boolean(data.allow_auto_app_installs);
+    const aecToggle = $("cc-voice-aec-toggle");
+    if (aecToggle && data.echo_cancel_enabled !== undefined) {
+      aecToggle.checked = Boolean(data.echo_cancel_enabled);
+    }
+    const audioStatusEl = $("cc-voice-audio-status");
+    if (audioStatusEl) {
+      const aecInfo = data.aec_status || {};
+      const micInfo = data.mic_status || {};
+      const aecLabel = String(aecInfo.label || (data.echo_cancel_enabled === false ? "Off" : "Auto"));
+      const micLabel = String(micInfo.mic_name || micInfo.chosen_mic || "Auto-select on first use");
+      const lvlLabel = String(micInfo.level_label || "Not checked yet");
+      const msgPart = micInfo.message ? (" — " + String(micInfo.message)) : "";
+      audioStatusEl.textContent =
+        "Echo cancel: " + aecLabel +
+        " • Mic: " + micLabel +
+        " • Last levels: " + lvlLabel + msgPart;
+    }
     const metaEl = $("cc-voice-meta");
     if (metaEl) {
       const httOn = data.global_hold_to_talk_enabled !== false;
@@ -1510,6 +1527,12 @@
   if (autoAppInstall) {
     autoAppInstall.addEventListener("change", () => {
       saveVoiceSettings({ allow_auto_app_installs: Boolean(autoAppInstall.checked) });
+    });
+  }
+  const voiceAecToggle = $("cc-voice-aec-toggle");
+  if (voiceAecToggle) {
+    voiceAecToggle.addEventListener("change", () => {
+      saveVoiceSettings({ echo_cancel_enabled: Boolean(voiceAecToggle.checked) });
     });
   }
 

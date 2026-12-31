@@ -64,6 +64,13 @@ You can also write the ISO with another tool such as balenaEtcher or Rufus (DD m
 - Say "I wanna use the pc manually" to switch to a normal desktop, and switch back.
 - Restart and check that SiOS (and your old OS, if you chose alongside) still boots.
 
+## Real-Mic & Speaker Tips (Jarvis Mode)
+
+- **Headset vs. laptop speakers**: A USB or Bluetooth headset gives the cleanest hands-free experience and fastest barge-in, because SiOS never has to separate your voice from speaker playback. Plugging in a headset switches your mic automatically.
+- **Using laptop speakers**: PipeWire WebRTC echo cancellation is enabled by default on the ISO so SiOS does not interrupt itself. Keep speakers at a normal listening volume (avoid max volume right next to the mic) so you can interrupt mid-sentence cleanly.
+- **If SiOS says it can't hear you**: Move closer to the mic, check that no hardware mute key is active, or pick another input.
+- **Check Control Center**: Open **Control Center → Models & Voice** to see plain-language status for **Echo cancel** (On / Fallback / Off), **Mic** (which input was picked), and **Last levels** (Good / Very quiet / Clipping / Noisy room).
+
 ## 5. Ants (off by default)
 
 Ants is the optional peer-to-peer network where computers share tested improvements. It is **off by default** and never turns itself on.

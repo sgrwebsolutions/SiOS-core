@@ -398,6 +398,52 @@ def _u111_jarvis_probe_snippet() -> str:
         "    finally:\n"
         "        if _u111_old_open is None: _u111_os.environ.pop('SIOS_OPEN', None)\n"
         "        else: _u111_os.environ['SIOS_OPEN'] = _u111_old_open\n"
+        "    # Upgrade 115 (ADR 0189): PipeWire WebRTC echo-cancel drop-in + module load + conversation start with virtual source\n"
+        "    _u115_conf = Path('/etc/pipewire/pipewire.conf.d/60-sios-echo-cancel.conf')\n"
+        "    _u115_so = Path('/usr/lib/x86_64-linux-gnu/pipewire-0.3/libpipewire-module-echo-cancel.so')\n"
+        "    _u115_conf_ok = bool(_u115_conf.is_file() and 'libpipewire-module-echo-cancel' in _u115_conf.read_text(encoding='utf-8') and 'sios-aec-source' in _u115_conf.read_text(encoding='utf-8') and _u115_so.is_file())\n"
+        "    _u115_pw_loaded = False\n"
+        "    try:\n"
+        "        _u115_env = dict(_u111_os.environ, XDG_RUNTIME_DIR='/run/user/1000')\n"
+        "        _u115_dump = subprocess.run(['runuser', '-u', 'sios', '--', 'env', 'XDG_RUNTIME_DIR=/run/user/1000', 'pw-dump'], capture_output=True, text=True, timeout=10)\n"
+        "        if _u115_dump.returncode == 0 and 'sios-aec-source' in (_u115_dump.stdout or ''):\n"
+        "            _u115_pw_loaded = True\n"
+        "        else:\n"
+        "            _u115_rd = tempfile.mkdtemp(prefix='sios-pw-')\n"
+        "            _u111_os.chmod(_u115_rd, 0o777)\n"
+        "            _u115_pw = subprocess.Popen(['runuser', '-u', 'sios', '--', 'env', f'XDG_RUNTIME_DIR={_u115_rd}', 'pipewire'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "            import time as _u115_time\n"
+        "            for _ in range(15):\n"
+        "                _u115_time.sleep(0.3)\n"
+        "                _u115_d2 = subprocess.run(['runuser', '-u', 'sios', '--', 'env', f'XDG_RUNTIME_DIR={_u115_rd}', 'pw-dump'], capture_output=True, text=True, timeout=5)\n"
+        "                if _u115_d2.returncode == 0 and 'sios-aec-source' in (_u115_d2.stdout or ''):\n"
+        "                    _u115_pw_loaded = True\n"
+        "                    break\n"
+        "            _u115_pw.terminate()\n"
+        "            try: _u115_pw.wait(timeout=3)\n"
+        "            except Exception: _u115_pw.kill()\n"
+        "            shutil.rmtree(_u115_rd, ignore_errors=True)\n"
+        "    except Exception:\n"
+        "        _u115_pw_loaded = False\n"
+        "    _u115_conv_ok = False\n"
+        "    try:\n"
+        "        from types import SimpleNamespace as _u115_NS\n"
+        "        from sios.voice.capture import AudioDevice as _u115_AD\n"
+        "        from sios.voice.config import VoiceSettings as _u115_VS\n"
+        "        class _u115_VSrc:\n"
+        "            running = False\n"
+        "            device = _u115_AD(id='sios-aec-source', name='SiOS Echo-Cancelled Microphone', backend='pipewire', is_default=True)\n"
+        "            def start(self): self.running = True; return True\n"
+        "            def stop(self): self.running = False\n"
+        "        _u115_cfg = _u115_VS(mic_consent_asked=True, mic_consent_granted=True, conversation_mode_enabled=True, echo_cancel_enabled=True)\n"
+        "        _u115_app = _u115_NS(_ram_gb=8.0, _voice_cfg=_u115_cfg, _voice_visual_state='idle', _ctrl=_u115_NS(voice_mic_available=True), _GLib=_u115_NS(idle_add=lambda fn, *a: fn(*a)), _active_synth=_u115_NS(is_speaking=False, playback_ref=None), _barge_in_stop_speaking=lambda: True, _set_overlay_transcript=lambda _t: None, _set_reply_display=lambda _t, **kw: None, _set_voice_visual_state=lambda _s: None)\n"
+        "        _u115_conv = _u111_live.LiveConversation(_u115_app, _u115_cfg, source=_u115_VSrc())\n"
+        "        _u115_started = _u115_conv.start(run_thread=False)\n"
+        "        _u115_conv_ok = bool(_u115_started and _u115_conv.aec_status.active and _u115_conv.aec_status.backend == 'pipewire-webrtc')\n"
+        "        _u115_conv.stop('user_tap')\n"
+        "    except Exception:\n"
+        "        _u115_conv_ok = False\n"
+        "    u115_real_mic_aec_ok = bool(_u115_conf_ok and _u115_pw_loaded and _u115_conv_ok)\n"
     )
 
 
@@ -619,6 +665,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u100_open_anything_ok': bool(u100_open_anything_ok),\n"
         "    'u104_first_run_ok': bool(u104_first_run_ok),\n"
         "    'u111_jarvis_act_first_ok': bool(u111_jarvis_act_first_ok),\n"
+        "    'u115_real_mic_aec_ok': bool(u115_real_mic_aec_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1322,6 +1369,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u100_global_htt_sendkey_ok")),
             bool(feat.get("u100_ui_transitions_ok")),
             bool(feat.get("u111_jarvis_act_first_ok")),
+            bool(feat.get("u115_real_mic_aec_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

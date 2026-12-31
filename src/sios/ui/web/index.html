@@ -2132,6 +2132,11 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
             <span>Let SiOS install and set up apps for me</span>
           </label>
           <div class="cc-meta">Only approved apps are installed automatically. Turn this off to require manual approval again.</div>
+          <label class="cc-toggle-label" for="cc-voice-aec-toggle">
+            <input type="checkbox" id="cc-voice-aec-toggle" checked>
+            <span>Echo cancellation &amp; noise suppression (stops SiOS hearing its own voice)</span>
+          </label>
+          <div id="cc-voice-audio-status" class="cc-meta"></div>
           <div id="cc-voice-meta" class="cc-meta"></div>
           <div id="cc-voice-status" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         </div>

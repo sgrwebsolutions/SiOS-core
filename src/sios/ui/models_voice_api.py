@@ -504,6 +504,9 @@ def get_voice_settings_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
     preset = settings.preset()
     avail = sorted(available_tts_engines())
     selected_engine = select_tts_engine(settings)
+    from sios.voice.aec import load_voice_runtime_status
+
+    rt_status = load_voice_runtime_status(base_dir)
     return 200, {
         "ok": True,
         "persona": settings.gender,
@@ -542,6 +545,28 @@ def get_voice_settings_live(base_dir: Path) -> tuple[int, dict[str, Any]]:
         "global_hold_to_talk_enabled": bool(settings.global_hold_to_talk_enabled),
         "global_hold_to_talk_key": settings.global_hold_to_talk_key,
         "global_hold_to_talk_keys": _global_htt_key_choices(),
+        "echo_cancel_enabled": bool(settings.echo_cancel_enabled),
+        "aec_fallback_mode": settings.aec_fallback_mode,
+        "aec_status": {
+            "enabled": bool(settings.echo_cancel_enabled),
+            "active": bool(rt_status.get("aec_active", False)) and bool(settings.echo_cancel_enabled),
+            "backend": str(rt_status.get("aec_backend", "software-half-duplex")) if settings.echo_cancel_enabled else "off",
+            "label": (
+                str(rt_status.get("aec_label", "Auto (checked when mic opens)"))
+                if settings.echo_cancel_enabled
+                else "Off"
+            ),
+        },
+        "mic_status": {
+            "chosen_mic": str(rt_status.get("chosen_mic", "")),
+            "mic_name": str(rt_status.get("mic_name", "Auto-select on first use")),
+            "level_status": str(rt_status.get("level_status", "unchecked")),
+            "level_label": str(rt_status.get("level_label", "Not checked yet")),
+            "last_rms": round(float(rt_status.get("last_rms", 0.0)), 5),
+            "last_peak": round(float(rt_status.get("last_peak", 0.0)), 5),
+            "noise_floor": round(float(rt_status.get("noise_floor", 0.0)), 5),
+            "message": str(rt_status.get("message", "")),
+        },
         "language": settings.language,
         "enabled": bool(settings.enabled),
     }
@@ -566,6 +591,8 @@ def update_voice_settings(
         "allow_auto_app_installs",
         "global_hold_to_talk_enabled",
         "global_hold_to_talk_key",
+        "echo_cancel_enabled",
+        "aec_fallback_mode",
     }
     if not any(k in payload for k in updatable):
         return 400, {
@@ -641,6 +668,19 @@ def update_voice_settings(
         updated["mic_consent_granted"] = raw_mc
         if raw_mc and "conversation_mode_enabled" not in payload:
             updated["conversation_mode_enabled"] = True
+
+    if "echo_cancel_enabled" in payload:
+        raw_aec = payload.get("echo_cancel_enabled")
+        if not isinstance(raw_aec, bool):
+            return 400, {"ok": False, "error": "invalid_echo_cancel", "reason": "echo_cancel_enabled must be a boolean."}
+        updated["echo_cancel_enabled"] = raw_aec
+
+    if "aec_fallback_mode" in payload:
+        from sios.voice.config import AEC_FALLBACK_MODES
+        raw_fb = payload.get("aec_fallback_mode")
+        if not isinstance(raw_fb, str) or raw_fb.strip().lower() not in AEC_FALLBACK_MODES:
+            return 400, {"ok": False, "error": "invalid_aec_fallback", "reason": "aec_fallback_mode must be auto, half_duplex, pause_capture, or off."}
+        updated["aec_fallback_mode"] = raw_fb.strip().lower()
 
     if "allow_auto_app_installs" in payload:
         raw_ai = payload.get("allow_auto_app_installs")
