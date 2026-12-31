@@ -103,7 +103,16 @@ class Opener:
             from sios.opener.security import scan_file_safety
             _verdict = scan_file_safety(target.path, detected_kind=target.kind)
             if _verdict.action == "refuse":
-                return Result(_verdict.explanation, False, strategy="refused_safety", target=target, details={"safety": _verdict.to_dict()})
+                explanation = _verdict.explanation
+                if _verdict.is_mislabeled and "next step" not in explanation.lower():
+                    explanation += (
+                        " Next step: if you trust where it came from, download it again under its real name,"
+                        " or tell me what you expected it to be and I'll check it."
+                    )
+                return Result(explanation, False, strategy="refused_safety", target=target, details={"safety": _verdict.to_dict()})
+            special = self._special_kind(target)
+            if special is not None:
+                return special
             if target.detail.get("broken") == "true":
                 return self._broken_file_result(target)
         tried: list[str] = []
@@ -154,6 +163,104 @@ class Opener:
             if outcome.how == "declined":
                 return Result("Okay, I won't run it.", False, target=target, tried=tried)
         return self._fallback(target, tried, notes)
+
+    @staticmethod
+    def _mac_contents_note(t: Target) -> str:
+        """Honest note about what is inside a Mac disk image, listing only (no extraction, no running)."""
+        if t.path is None or not t.path.is_file() or t.kind == "macos_app":
+            return ""
+        from sios.opener.reliability import list_archive_members
+
+        members = [n for n, _ in list_archive_members(t.path)]
+        docs = [
+            n for n in members
+            if n.lower().endswith((".pdf", ".txt", ".rtf", ".png", ".jpg", ".jpeg", ".zip", ".docx"))
+            and not n.startswith((".", "__MACOSX"))
+        ]
+        if docs:
+            shown = ", ".join(Path(d).name for d in docs[:3])
+            return f"Inside I can see {shown}; say 'extract {t.path.name}' if you want those files unpacked."
+        if members:
+            return "I could list what is inside, but it only holds Mac program files, which can't run here."
+        return "I couldn't read what is inside this image (it may use a compressed format 7-Zip can't open)."
+
+    # ------------------------------------------------------------ reliability (ADR 0196)
+    def _special_kind(self, t: Target) -> Result | None:
+        """Clear, helpful routes for Android apps, Java apps, Windows scripts and archives with programs."""
+        if t.path is None:
+            return None
+        name = t.path.name
+        if t.kind == "android_apk":
+            return Result(
+                f"{name} is an Android app (.apk). SiOS can run Android apps through Waydroid when it is set up "
+                "on this PC; nothing was installed. Next step: say 'set up Waydroid' if you want Android apps, "
+                "or look for a Linux, Flatpak or web version of this app.",
+                False, strategy="android_offer", target=t, tried=["android_apk"],
+                details={"manual_hint": f"waydroid app install '{t.path}'", "next_step": "set up Waydroid or use a Linux/web version"},
+            )
+        if t.kind == "java_jar":
+            if self.sys.which("java") or simulated():
+                if not self._ask(f"{name} is a Java program from a download. May I run it with Java?"):
+                    return Result(f"Okay, I won't run {name}. You can run it yourself with: java -jar '{name}'.", False, strategy="declined", target=t)
+                ok, why = self._launch_and_verify(["java", "-jar", str(t.path)], "installed", cwd=t.path.parent)
+                if ok:
+                    return Result(f"Ran the Java program {name}.", True, strategy="java", target=t, tried=["java"])
+                return Result(
+                    f"I couldn't start the Java program {name} ({why}). Next step: run it yourself with java -jar '{name}', "
+                    "or tell me what it should do.",
+                    False, strategy="java", target=t, tried=["java"],
+                )
+            return Result(
+                f"{name} is a Java program (.jar), and Java isn't installed on this PC yet. Nothing was run. "
+                "Next step: say 'install Java' and I'll set it up, then open it again; or run it yourself with java -jar.",
+                False, strategy="java_missing", target=t, tried=["java"],
+                details={"manual_hint": f"java -jar '{t.path}'"},
+            )
+        if t.kind == "windows_script":
+            label = "PowerShell script" if t.path.suffix.lower() == ".ps1" else "Windows batch script"
+            return Result(
+                f"{name} is a {label}. For safety I don't run downloaded Windows scripts automatically. "
+                f"Next step: open it as text to see what it does (say 'show {name}'), or, if you trust it, "
+                "run it yourself in a Windows compatibility window. Tell me what it should install and I can look for a Linux way.",
+                False, strategy="windows_script_explained", target=t, tried=["windows_script"],
+                details={"manual_hint": f"wine cmd /c '{t.path}'"},
+            )
+        if t.kind == "archive":
+            return self._archive_with_programs(t)
+        return None
+
+    def _archive_with_programs(self, t: Target) -> Result | None:
+        from sios.opener.reliability import low_disk_for_extract, programs_in_archive
+
+        assert t.path is not None
+        path = t.path
+        progs, total, unsafe = programs_in_archive(path)
+        if unsafe:
+            return None  # the normal safety gate explains traversal refusals
+        low = low_disk_for_extract(path, total)
+        if low:
+            return Result(low, False, strategy="low_disk", target=t, tried=["archive"], details={"next_step": "free up disk space"})
+        if not progs:
+            return None
+        extracted = self._extract_archive_safe(path)
+        if extracted is None or not extracted.ok:
+            return None
+        dest = Path(extracted.settings.get("extracted_to") or "")
+        inner = dest / progs[0]
+        others = [Path(p).name for p in progs[1:4]]
+        first = Path(progs[0]).name
+        more = f" It also contains {', '.join(others)}." if others else ""
+        try:
+            from sios.core.conversation_context import set_archive_run_pending
+
+            set_archive_run_pending(str(inner), path.name)
+        except Exception:
+            pass
+        return Result(
+            f"Extracted {path.name} to {dest}. This archive contains {first} — run it?{more} Say yes or no.",
+            True, strategy="archive_peek", target=t, tried=["archive"],
+            details={"extracted_to": str(dest), "contains_program": str(inner), "programs": progs[:5]},
+        )
 
     # ------------------------------------------------------------ ladder
     def _ladder(self, t: Target) -> list[str]:
@@ -301,7 +408,8 @@ class Opener:
         if t.kind == "appimage":
             if not self._ask(f"{path.name} is a downloaded Linux program (AppImage). May I make it runnable and open it?"):
                 return Outcome(False, "", how="declined")
-            if not os.access(path, os.X_OK) and not simulated():
+            if not os.access(path, os.X_OK):
+                # Downloaded AppImages usually arrive without the executable bit; set it for the owner only.
                 try:
                     path.chmod(path.stat().st_mode | 0o100)
                 except OSError:
@@ -693,6 +801,15 @@ class Opener:
             )
         arch = t.detail.get("arch", "")
         wine_needed = not self.sys.wine_available()
+        if wine_needed:
+            blocked = self._wine_install_blocked()
+            if blocked:
+                return Outcome(False, blocked)
+        from sios.opener.reliability import low_disk_for_wine
+
+        low = low_disk_for_wine(sios_home())
+        if low:
+            return Outcome(False, low)
         ask_msg = (
             f"{t.path.name} is a Windows program from a download. May I install Windows compatibility (Wine) once on demand and run it in a protected space?"
             if wine_needed
@@ -758,6 +875,28 @@ class Opener:
             argv = [a for a in bwrap_prefix if a != "--die-with-parent"] + ["--"] + run_cmd
         ok, why = self._launch_and_verify(argv, "wine", env=env, cwd=folder, wait=max(VERIFY_WAIT, 6))
         return Outcome(ok, "" if ok else why, how="wine", packages=installed_pkgs, isolation=isolation, settings=settings)
+
+    @staticmethod
+    def _wine_install_blocked() -> str:
+        """Reason Wine must not be installed on demand right now (offline or permission off), else ''."""
+        from sios.opener.reliability import is_offline
+
+        if is_offline():
+            return (
+                "Windows compatibility (Wine) isn't installed, and this PC is offline, so I can't download it right now. "
+                "Nothing was run. Next step: connect to the internet and ask again, or look for a Linux version of this app"
+            )
+        try:
+            from sios.security.priv_helper import is_app_install_permission_granted
+
+            if not is_app_install_permission_granted() and os.environ.get("SIOS_EXPLICIT_INSTALL_APPROVED") != "1":
+                return (
+                    "Windows compatibility (Wine) isn't installed, and 'Let SiOS install and set up apps for me' is turned off. "
+                    "Nothing was installed. Next step: turn that on in Control Center, or approve installing Wine once"
+                )
+        except Exception:
+            return ""
+        return ""
 
     @staticmethod
     def _wine32_available() -> bool:
@@ -982,6 +1121,7 @@ class Opener:
         k = t.kind
         if k in {"macos_dmg", "macos_pkg", "macos_app"}:
             app = normalize_app(t.app)
+            mac_contents = self._mac_contents_note(t)
             options: list[str] = []
             if app in NATIVE_APPS:
                 options.append(f"{self._display_app_name(app)} (native Linux version)")
@@ -1002,6 +1142,8 @@ class Opener:
                     f"{base}, and I didn't recognize a Linux version of {t.app or name}. "
                     "If it contains readable documents or assets, I can help inspect or extract them, or tell me what you want to do and I'll find the closest Linux alternative."
                 )
+            if mac_contents:
+                reply += " " + mac_contents
         elif k == "app":
             app = normalize_app(t.app)
             eq = EQUIVALENTS.get(app)
@@ -1013,8 +1155,16 @@ class Opener:
                 reply = f"I couldn't find {t.app} for Linux yet. Tell me what you want to do with it and I'll suggest the closest app."
         elif k in {"windows_exe", "windows_msi"}:
             why = "; ".join(n for n in notes if n)
-            next_step = "Install Wine or look for a native Linux / Flatpak version of this app."
-            reply = f"I couldn't open {name} yet" + (f" because {why}" if why else "") + f". Next step: {next_step}"
+            if why and "next step" in why.lower():
+                reply = why[0].upper() + why[1:].rstrip()
+                if not reply.endswith((".", "!", "?")):
+                    reply += "."
+                if "turned off" in reply.lower():
+                    reply += " Once you allow it, say 'open " + name + "' again and I'll install Wine and run it. Should I leave it until then? You can say yes later."
+                next_step = ""
+            else:
+                next_step = "Install Wine or look for a native Linux / Flatpak version of this app."
+                reply = f"I couldn't open {name} yet" + (f" because {why}" if why else "") + f". Next step: {next_step}"
         elif k == "appimage":
             why = "; ".join(n for n in notes if n)
             next_step = "Check that the AppImage finished downloading, or open it manually in Manual mode with '--appimage-extract-and-run'."

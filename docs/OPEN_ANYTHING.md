@@ -120,3 +120,26 @@ folder was writable, and `/etc` was read-only.
 - **Linux packages & portables:** `.AppImage` runs safely without FUSE crashes (`--appimage-extract-and-run` + `APPIMAGE_EXTRACT_AND_RUN=1`), alongside `.deb`, `.rpm`, and `.flatpakref`.
 - **Archive & magic-byte safety:** Zip/tar path-traversal and zip-bomb caps run before extraction; magic-byte inspection catches extension mismatches; unknown formats can synthesize a sandbox-tested viewer via `SelfImprovementLoop`.
 - **Manual Mode Struggle Helper:** Gently asks **"Do you want some help?"** (EN/FR/RU) -> confirms **"<X> — is this what you wanted to do?"** -> executes with a Rewind checkpoint, zero cloud egress, suppression for DND / Privacy Mode / Family boundaries, and a `struggle_helper` section in the signed Weekly Privacy Receipt.
+
+## Reliability improvements (ADR 0196)
+
+- **Archives with programs:** when a .zip, .7z or .rar contains a program such as
+  `setup.exe`, SiOS extracts it safely and asks "This archive contains setup.exe —
+  run it?". Saying "yes" runs it through the normal safety checks.
+- **Android and Java:** .apk files are explained (Waydroid, or a Linux/web
+  version). .jar files run with Java after asking; if Java is missing, SiOS says so.
+- **Windows scripts:** .bat and .ps1 files are explained and not run automatically.
+- **Names:** files with spaces, parentheses or unicode in the name open from chat,
+  with or without quotes.
+- **"open the installer I just downloaded":** opens the newest installer in
+  Downloads or Desktop; if two were downloaded recently, SiOS asks which one.
+- **References:** "open it", "run it" and "run the other one" work after a file list.
+- **Wine missing:** SiOS installs Wine only through the approved install path. If
+  app installs are turned off, or the PC is offline, it says so and installs nothing.
+- **Low disk:** before creating a Wine space or extracting an archive, SiOS checks
+  free space and explains if there is not enough.
+- **AppImage:** a downloaded AppImage without the executable bit is made runnable
+  for the owner.
+- **Mac files:** when the contents can be listed, SiOS says what is inside and
+  whether documents can be unpacked. Mac programs still cannot run on Linux.
+- **Disguised programs:** a refusal now includes a next step.

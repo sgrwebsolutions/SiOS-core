@@ -76,7 +76,7 @@ _UNDO_RE = re.compile(
     re.IGNORECASE,
 )
 _OTHER_ONE_RE = re.compile(
-    r"^" + _POLITE + r"(?:no[,!]?\s+)?(?:the\s+other\s+(?:one|folder|file)|not\s+that\s+one[,!]?\s*(?:the\s+other\s+one)?)"
+    r"^" + _POLITE + r"(?:(?:open|run|launch|start)\s+)?(?:no[,!]?\s+)?(?:the\s+other\s+(?:one|folder|file)|not\s+that\s+one[,!]?\s*(?:the\s+other\s+one)?)"
     r"(?:\s+please)?\s*[.!?]*$",
     re.IGNORECASE,
 )
@@ -90,7 +90,7 @@ _ORDINAL_RE = re.compile(
     re.IGNORECASE,
 )
 _OPEN_IT_RE = re.compile(
-    r"^" + _POLITE + r"(?:open|show|launch|view)\s+(?:it|that|this|that\s+one|that\s+file)(?:\s+(?:for\s+me|please|now))*\s*[.!?]*$",
+    r"^" + _POLITE + r"(?:open|show|launch|view|run|start)\s+(?:it|that|this|that\s+one|that\s+file)(?:\s+(?:for\s+me|please|now))*\s*[.!?]*$",
     re.IGNORECASE,
 )
 _SEND_THAT_RE = re.compile(
@@ -404,7 +404,12 @@ def remember_turn(
         dq = _load(key)
         dq.append(turn)
         # A new, unrelated request drops a pending follow-up question (single conversation thread).
-        if intent not in ("conversation_share_confirm", "conversation_share_clarify"):
+        keep_archive = (
+            isinstance(_PENDING.get(key), dict)
+            and _PENDING[key].get("kind") == "archive_run"
+            and "run it?" in reply.lower()
+        )
+        if intent not in ("conversation_share_confirm", "conversation_share_clarify") and not keep_archive:
             _PENDING.pop(key, None)
         _save(key)
 
@@ -914,9 +919,53 @@ def _share_confirmed_reply(item: dict[str, Any], base: Path) -> dict[str, Any]:
     return out
 
 
+def set_archive_run_pending(inner_path: str, archive_name: str, base_dir: Path | str | None = None) -> None:
+    """Remember that an extracted archive contains a program the user may want to run (ADR 0196)."""
+    if not inner_path or not _safe_path(inner_path):
+        return
+    base = Path(_key(base_dir))
+    _set_pending(base, {
+        "kind": "archive_run",
+        "path": str(inner_path),
+        "archive": str(archive_name or ""),
+        "expires": time.time() + 600.0,
+    })
+
+
+def _resolve_archive_answer(raw: str, base: Path, route: Callable[[str], dict[str, Any]] | None) -> dict[str, Any] | None:
+    item = _peek_pending(base)
+    if not item or item.get("kind") != "archive_run":
+        return None
+    try:
+        from sios.core.pending_confirm import classify_confirmation_reply
+
+        kind = classify_confirmation_reply(raw)
+    except Exception:
+        return None
+    name = Path(str(item.get("path") or "")).name
+    if kind == "ambiguous":
+        return _reply(f"Just to be sure — should I run {name}? Say yes or no.", "conversation_archive_clarify", pending=True)
+    if kind not in ("yes", "no"):
+        return None
+    taken, expired = _take_pending(base)
+    if expired or taken is None:
+        if kind == "yes":
+            return _reply(f"That question expired, so I didn't run {name}. Ask me again if you still want it.", "conversation_pending_expired")
+        return None
+    if kind == "no":
+        return _reply(f"Okay, I won't run {name}. The extracted files stay where they are.", "conversation_archive_cancelled", {"cancelled": True})
+    # Yes: run it only through the normal router/opener, so every safety check still applies.
+    res = _open_via_router(str(taken.get("path") or ""), route)
+    data = dict(res.get("data") or {})
+    data["archive_confirmed"] = True
+    res["data"] = data
+    return res
+
+
 def _resolve_pending_answer(raw: str, base: Path) -> dict[str, Any] | None:
     """Handle yes/no answers to a pending follow-up question such as 'send that to Alex?'."""
-    if _peek_pending(base) is None:
+    peeked = _peek_pending(base)
+    if peeked is None or peeked.get("kind") == "archive_run":
         return None
     try:
         from sios.core.pending_confirm import classify_confirmation_reply
@@ -975,6 +1024,12 @@ def resolve_followup(
         answered = None
     if answered is not None:
         return answered
+    try:
+        archive_answer = _resolve_archive_answer(raw, base, route)
+    except Exception:
+        archive_answer = None
+    if archive_answer is not None:
+        return archive_answer
     try:
         from sios.core.send_to_people import handle_contacts_command
 

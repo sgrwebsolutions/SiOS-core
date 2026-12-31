@@ -147,3 +147,11 @@ SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=
 ```
 
 The bench was frozen before implementation (sha256 `bf7411574653e5c1ff4784ed0b5c07a47c68965d0c546af2a1d7a756eb13c56d`); before implementation it passed 1/20. All TLS, pairing, discovery and persistent-service tests run strictly on loopback (`127.0.0.1`) with no external network or speech engines. The QEMU ISO proof includes `u122_nearby_transfer_ok`.
+
+## Open Anything reliability (Upgrade 123 / ADR 0196)
+
+```bash
+python3 tests/bench/open_anything_bench_u123.py
+```
+
+The bench was frozen before implementation (sha256 `d23acc3e24ee9cb602941963c44bb8cfce29520b526a0f2014adccdde6ee2f76`); before implementation it passed 24/38. Fixtures are small synthetic files generated at run time (no committed binaries). Launches, installs and Wine use the simulated opener system (`SIOS_OPEN=simulate`), so no real Wine, network or display is needed; low disk is simulated by patching `shutil.disk_usage` in the bench process. The QEMU ISO proof includes `u123_open_anything_ok`.

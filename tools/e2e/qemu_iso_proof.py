@@ -654,6 +654,33 @@ def _u122_nearby_transfer_probe_snippet() -> str:
     )
 
 
+def _u123_open_anything_probe_snippet() -> str:
+    return (
+        '    # Upgrade 123 (ADR 0196): Open Anything reliability (archive peek, spaced names, downloaded installer phrase)\n'
+        '    u123_open_anything_ok = False\n'
+        '    try:\n'
+        '        import os as _o5, tempfile as _t5, zipfile as _z5\n'
+        '        from pathlib import Path as _P5\n'
+        '        from sios.ui.native_chat import handle_native_chat as _chat5\n'
+        '        _o5.environ["SIOS_OPEN"] = "simulate"\n'
+        '        _h5 = _P5(_t5.mkdtemp(prefix="u123-home-")); _dl5 = _h5 / "Downloads"; _dl5.mkdir()\n'
+        '        _o5.environ["HOME"] = str(_h5); _o5.environ["SIOS_HOME"] = _t5.mkdtemp(prefix="u123-sios-")\n'
+        '        _o5.chdir(_dl5)\n'
+        '        _pe5 = b"MZ" + b"\\x00" * 0x3A + (0x40).to_bytes(4, "little") + b"PE\\x00\\x00" + b"\\x64\\x86" + b"\\x00" * 300 + b"NullsoftInst"\n'
+        '        (_dl5 / "My Setup (2).exe").write_bytes(_pe5)\n'
+        '        with _z5.ZipFile(_dl5 / "bundle.zip", "w") as _zz5: _zz5.writestr("setup.exe", _pe5)\n'
+        '        _r_zip5 = str(_chat5("open bundle.zip").get("reply") or "")\n'
+        '        _r_yes5 = str(_chat5("yes").get("reply") or "")\n'
+        '        _r_sp5 = str(_chat5(\'open "My Setup (2).exe"\').get("reply") or "")\n'
+        '        (_dl5 / "bundle.zip").unlink(); import shutil as _sh5; _sh5.rmtree(_dl5 / "bundle", ignore_errors=True)\n'
+        '        (_dl5 / "My Setup (2).exe").unlink(); (_dl5 / "setup.exe").write_bytes(_pe5)\n'
+        '        _r_dl5 = str(_chat5("open the installer I just downloaded", input_style="voice").get("reply") or "")\n'
+        '        u123_open_anything_ok = bool("contains setup.exe" in _r_zip5 and "Wine" in _r_yes5 and "Wine" in _r_sp5 and "My Setup (2).exe" in _r_sp5 and "setup.exe" in _r_dl5 and "Wine" in _r_dl5)\n'
+        '    except Exception:\n'
+        '        u123_open_anything_ok = False\n'
+    )
+
+
 def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
     """Verify protected core manifest, core CLI features, and Audit 5 security/NLU checks on the installed OS."""
     import base64
@@ -767,7 +794,8 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u91_b800 = compute_manual_bar_layout(800)\n"
         "    u91_bar_ok = (u91_b1024.get('tier') == 'compact') and bool(u91_b1024.get('show_more')) and (set(u91_b1024.get('always_visible', ())) == {'ask_orb', 'mode_switcher', 'back_to_chat'}) and (u91_b800.get('tier') == 'narrow') and bool(u91_b800.get('show_more'))\n"
         + _u111_jarvis_probe_snippet()
-        + _u122_nearby_transfer_probe_snippet() +
+        + _u122_nearby_transfer_probe_snippet()
+        + _u123_open_anything_probe_snippet() +
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -880,6 +908,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u119_context_hardening_ok': bool(u119_context_hardening_ok),\n"
         "    'u121_send_to_people_ok': bool(u121_send_to_people_ok),\n"
         "    'u122_nearby_transfer_ok': bool(u122_nearby_transfer_ok),\n"
+        "    'u123_open_anything_ok': bool(u123_open_anything_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1590,6 +1619,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u119_context_hardening_ok")),
             bool(feat.get("u121_send_to_people_ok")),
             bool(feat.get("u122_nearby_transfer_ok")),
+            bool(feat.get("u123_open_anything_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

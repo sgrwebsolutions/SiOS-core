@@ -3764,6 +3764,96 @@ def _run_open_exec_target(target: Any, base_dir: Path) -> ChatRouteResult:
     )
 
 
+def _open_reliable_result(path: Path, base_dir: Path, prefix: str = "") -> ChatRouteResult:
+    from sios.core.pending_confirm import strip_internal_ids
+    from sios.opener.detect import detect
+    from sios.opener.resolve import open_anything
+    from sios.opener.security import scan_file_safety
+    from sios.security.guard import is_secret_path
+
+    blocked, why = is_secret_path(path)
+    if blocked:
+        return _result(f"Blocked for your privacy: {why}.", "blocked", "apps", {"read_only": True, "mutated": False, "ok": False, "blocked": True})
+    target = detect(str(path), home_dir=None)
+    if target.path is not None and target.path.is_file():
+        verdict = scan_file_safety(target.path, detected_kind=target.kind)
+        if verdict.action == "refuse":
+            reply = str(verdict.explanation)
+            if verdict.is_mislabeled and "next step" not in reply.lower():
+                reply += " Next step: if you trust where it came from, download it again under its real name, or tell me what you expected it to be."
+            return _result(reply, "open_anything", "apps", {"read_only": True, "mutated": False, "ok": False, "strategy": "refused_safety"})
+    if target.kind in _OPEN_EXEC_KINDS and target.path is not None:
+        res = _run_open_exec_target(target, base_dir)
+        if prefix:
+            res = _result(prefix + str(res.reply), res.intent, res.suggested_tab, dict(res.data or {}))
+        return res
+    res_open = open_anything(str(path))
+    reply = strip_internal_ids(str(res_open.reply or f"Handled {path.name}."))
+    return _result(
+        prefix + reply,
+        "open_anything",
+        "files" if target.kind in {"archive", "pdf", "office", "image", "audio", "video", "text", "folder"} else "apps",
+        {
+            "read_only": target.kind != "archive",
+            "mutated": bool(res_open.ok),
+            "ok": bool(res_open.ok),
+            "strategy": res_open.strategy,
+            "target": path.name,
+            "kind": target.kind,
+            "path": str(path),
+            "details": dict(res_open.details or {}),
+        },
+    )
+
+
+def _route_open_reliable(text: str, low: str, base_dir: Path, home_dir: Path | None) -> ChatRouteResult | None:
+    """ADR 0196: downloaded-installer phrases and file names with spaces/unicode."""
+    from sios.opener.reliability import find_named_file_in_text, is_downloaded_installer_phrase, recent_installers
+
+    if is_downloaded_installer_phrase(text):
+        found = recent_installers()
+        if not found:
+            return _result(
+                "I couldn't find an installer in your Downloads or Desktop folders. Next step: tell me the file name, or download it again.",
+                "open_anything",
+                "apps",
+                {"read_only": True, "mutated": False, "ok": False},
+            )
+        if len(found) > 1:
+            names = [p.name for p in found[:4]]
+            listed = ", ".join(names[:-1]) + f" or {names[-1]}"
+            return _result(
+                f"I found {len(found)} recent installers: {listed}. Which one should I open? You can say 'the second one'.",
+                "open_anything",
+                "apps",
+                {
+                    "read_only": True,
+                    "mutated": False,
+                    "ok": False,
+                    "needs_confirmation": True,
+                    "candidates": [str(p) for p in found[:6]],
+                },
+            )
+        newest = found[0]
+        return _open_reliable_result(newest, base_dir, prefix=f"The installer you downloaded most recently is {newest.name}. ")
+
+    if not re.search(
+        r"\b(?:open|run|launch|start|install|extract)\b|открыть|открой|запустить|запусти|ouvrir|ouvre|lancer",
+        low,
+    ):
+        return None
+    if re.search(r"\b(?:undo|rewind|restore|delete|remove|move|rename)\b", low):
+        return None
+    path = find_named_file_in_text(text)
+    if path is None:
+        return None
+    # Only step in when the plain pattern would miss or cut the name (spaces, parentheses, unicode).
+    plain = _OPEN_FILE_EXT_RE.search(text)
+    if plain and plain.group(1) == path.name:
+        return None
+    return _open_reliable_result(path, base_dir)
+
+
 def _route_open_anything(
     text: str,
     low: str,
@@ -3773,6 +3863,12 @@ def _route_open_anything(
 ) -> ChatRouteResult | None:
     if low.strip() == "open vlc.dmg" or re.search(r"\bready\s+to\s+run\b", low):
         return None
+
+    # 0. Reliability routes (ADR 0196): "open the installer I just downloaded", and file names
+    #    with spaces, parentheses or unicode that the plain filename pattern misses.
+    reliable = _route_open_reliable(text, low, base_dir, home_dir)
+    if reliable is not None:
+        return reliable
 
     # 1. Explicit planning / educational queries stay read-only via open_anything_concierge.
     is_plan_query = bool(
@@ -3887,8 +3983,14 @@ def _route_open_anything(
         if target.path is not None and target.path.is_file():
             verdict = scan_file_safety(target.path, detected_kind=target.kind)
             if verdict.action == "refuse":
+                refusal = str(verdict.explanation)
+                if verdict.is_mislabeled and "next step" not in refusal.lower():
+                    refusal += (
+                        " Next step: if you trust where it came from, download it again under its real name,"
+                        " or tell me what you expected it to be and I'll check it."
+                    )
                 return _result(
-                    str(verdict.explanation),
+                    refusal,
                     "open_anything",
                     "apps",
                     {"read_only": True, "mutated": False, "ok": False, "strategy": "refused_safety", "safety": verdict.to_dict()},
