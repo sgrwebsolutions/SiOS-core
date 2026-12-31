@@ -317,6 +317,68 @@ case "${1:-}" in
           ;;
       esac
     done
+    # Fresh installs ship with empty apt lists (build_iso removes them).
+    # Refresh missing or stale lists only in Connected mode while online.
+    # If a refresh is required but not allowed or fails, stop before install.
+    _lists_missing=1
+    _lists_stale=0
+    _newest=0
+    if [ -d /var/lib/apt/lists ]; then
+      while IFS= read -r _lf; do
+        case "$_lf" in
+          *lock|*/partial/*) continue ;;
+        esac
+        _lists_missing=0
+        _mt=$(stat -c %Y "$_lf" 2>/dev/null || echo 0)
+        if [ "$_mt" -gt "$_newest" ]; then _newest=$_mt; fi
+      done < <(find /var/lib/apt/lists -type f ! -name lock 2>/dev/null || true)
+    fi
+    if [ "$_lists_missing" -eq 0 ]; then
+      _now=$(date +%s)
+      if [ $((_now - _newest)) -gt 86400 ]; then _lists_stale=1; fi
+    fi
+    if [ "$_lists_missing" -eq 1 ] || [ "$_lists_stale" -eq 1 ]; then
+      _mode=local
+      _user="${SUDO_USER:-}"
+      if [ -z "$_user" ] && [ -n "${PKEXEC_UID:-}" ]; then
+        _user=$(getent passwd "$PKEXEC_UID" | cut -d: -f1 || true)
+      fi
+      _uhome=""
+      if [ -n "$_user" ]; then
+        _uhome=$(getent passwd "$_user" | cut -d: -f6 || true)
+      fi
+      _cfg=""
+      if [ -n "${SIOS_HOME:-}" ] && [ -f "${SIOS_HOME}/config.json" ]; then
+        _cfg="${SIOS_HOME}/config.json"
+      elif [ -n "$_uhome" ] && [ -f "$_uhome/.sios/config.json" ]; then
+        _cfg="$_uhome/.sios/config.json"
+      elif [ -f /home/sios/.sios/config.json ]; then
+        _cfg=/home/sios/.sios/config.json
+      fi
+      if [ -n "$_cfg" ]; then
+        _mode=$(python3 -c 'import json,sys
+try:
+ print(json.load(open(sys.argv[1])).get("mode","local"))
+except Exception:
+ print("local")' "$_cfg" 2>/dev/null || echo local)
+      fi
+      if [ "$_mode" != connected ]; then
+        echo "Package lists are missing or stale, and SiOS is in Local mode, so they were not refreshed. Nothing was installed." >&2
+        exit 1
+      fi
+      if [ "${SIOS_OFFLINE:-}" = 1 ]; then
+        echo "Package lists are missing or stale, and this PC is offline, so they were not refreshed. Nothing was installed." >&2
+        exit 1
+      fi
+      if ! /bin/ip route show default 2>/dev/null | /bin/grep -q .; then
+        echo "Package lists are missing or stale, and this PC is offline, so they were not refreshed. Nothing was installed." >&2
+        exit 1
+      fi
+      if ! /usr/bin/timeout 90 /usr/bin/apt-get update -qq; then
+        echo "Could not refresh package lists. Nothing was installed." >&2
+        exit 1
+      fi
+    fi
     /usr/bin/apt-get install -y --no-install-recommends -- "$@"
     /usr/bin/dpkg --configure --pending
     /usr/bin/dpkg --triggers-only --pending
