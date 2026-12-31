@@ -1287,7 +1287,7 @@ def _compile_u124_wine_exes(workdir: Path) -> tuple[bytes, bytes]:
 
 def _u126_before_first_exe_snippet() -> str:
     return """# u126: state of Windows app support BEFORE the first-ever .exe on this fresh install
-u126 = {{}}
+u126 = {}
 u126["wine_in_iso"] = bool(shutil.which("wine") or shutil.which("wine64"))
 u126["wine32_in_iso"] = Path("/usr/lib/i386-linux-gnu/wine/i386-windows").is_dir() or Path("/usr/lib/wine/i386-windows").is_dir()
 u126["shipped_bases"] = sorted(d.name for d in Path("/usr/lib/sios/wine-base").iterdir()) if Path("/usr/lib/sios/wine-base").is_dir() else []
@@ -1308,7 +1308,7 @@ def _u126_after_snippet() -> str:
     return """# u126: 32-bit Windows program through real wine32, plus base source
 try:
     _bases = base / "opener" / "wine" / "_bases"
-    u126["bases_after"] = {{d.name: (json.loads((d / "meta.json").read_text()) if (d / "meta.json").is_file() else {{}}) for d in _bases.iterdir() if d.is_dir()}} if _bases.is_dir() else {{}}
+    u126["bases_after"] = {d.name: (json.loads((d / "meta.json").read_text()) if (d / "meta.json").is_file() else {}) for d in _bases.iterdir() if d.is_dir()} if _bases.is_dir() else {}
     _log = base / "opener" / "logs" / "wine.log"
     if _log.exists():
         _log.write_text("")
@@ -1319,7 +1319,7 @@ try:
     t0 = time.monotonic()
     r32b = opener.open("/tmp/u124-bins/hello32.exe")
     dt32b = round(time.monotonic() - t0, 2)
-    u126["exe32"] = {{
+    u126["exe32"] = {
         "ok": bool(r32.ok),
         "strategy": r32.strategy,
         "reply": r32.reply,
@@ -1327,12 +1327,12 @@ try:
         "second_ok": bool(r32b.ok),
         "second_time_s": dt32b,
         "output_captured": "SIOS_WINE_32BIT_OK 32" in log32,
-        "base_id": (r32.details.get("settings") or {{}}).get("base_id"),
-        "space_mode": (r32.details.get("settings") or {{}}).get("space_mode"),
+        "base_id": (r32.details.get("settings") or {}).get("base_id"),
+        "space_mode": (r32.details.get("settings") or {}).get("space_mode"),
         "file_type": subprocess.run(["file", "-b", "/tmp/u124-bins/hello32.exe"], capture_output=True, text=True, check=False).stdout.strip(),
-    }}
+    }
 except Exception as _exc:
-    u126["exe32"] = {{"ok": False, "error": str(_exc)}}
+    u126["exe32"] = {"ok": False, "error": str(_exc)}
 u126["journal_wine"] = [e.get("description") for e in journal.read_entries() if "wine" in json.dumps(e).lower()]
 u126["first_exe_time_s"] = res["console"].get("time_s")
 res["u126"] = u126
@@ -1341,9 +1341,9 @@ res["u126_first_windows_app_ok"] = bool(
     and u126.get("wine32_in_iso")
     and res["console"].get("ok")
     and float(res["console"].get("time_s") or 9999) < 30.0
-    and u126.get("exe32", {{}}).get("ok")
-    and u126.get("exe32", {{}}).get("strategy") == "wine"
-    and u126.get("exe32", {{}}).get("output_captured")
+    and u126.get("exe32", {}).get("ok")
+    and u126.get("exe32", {}).get("strategy") == "wine"
+    and u126.get("exe32", {}).get("output_captured")
     and "Installed wine" not in (u126.get("journal_wine") or [])
 )
 """
