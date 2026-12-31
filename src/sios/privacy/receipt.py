@@ -68,6 +68,16 @@ def _workspace_and_automations_section(base_dir: Path | None = None) -> dict[str
         return {"clipboard_local_only": True, "secrets_skipped_count": 0, "active_automations": 0, "cloud_egress_bytes": 0}
 
 
+def _send_to_people_section(base_dir: Path | None = None) -> dict[str, Any]:
+    try:
+        from sios.core.send_to_people import send_to_people_receipt_section
+
+        return send_to_people_receipt_section(base_dir)
+    except (ImportError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        _LOG.debug("privacy receipt section unavailable: %s", exc)
+        return {"contacts_local_only": True, "cloud_sync": False, "sends": []}
+
+
 def _file_intelligence_section(base_dir: Path | None = None) -> dict[str, Any]:
     try:
         from sios.files.index import file_intelligence_receipt_section
@@ -245,6 +255,7 @@ def build_weekly_receipt(
         "key_sealing": _key_sealing_section(base_dir),
         "file_intelligence": _file_intelligence_section(base_dir),
         "workspace_and_automations": _workspace_and_automations_section(base_dir),
+        "send_to_people": _send_to_people_section(base_dir),
         "kernel_network": _kernel_network_section(kernel_proc_root),
         "discrepancies": [d.to_dict() for d in discrepancies],
         "ants_root_anchor": merkle_root if pol.publish_root_to_ants else "",

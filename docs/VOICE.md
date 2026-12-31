@@ -160,7 +160,17 @@ SiOS remembers the last few turns of the current conversation, in memory only, a
 ## Conversation Context Hardening (Upgrade 119 / ADR 0193)
 
 - **Safe opens:** when you refer to a file or folder ("open it", "the second one", "the other one"), SiOS opens it only through the normal opener. If that opener refuses or cannot find it, SiOS says so and does not open it another way.
-- **Confirmations that count:** "send that to Alex" asks first. A following "yes" or "do it" confirms, "no" or "cancel" cancels. The question expires after 2 minutes and works only once. SiOS cannot send files to other people, so after "yes" it says that honestly and suggests preparing a local copy for sharing.
+- **Confirmations that count:** "send that to Alex" asks first. A following "yes" or "do it" confirms, "no" or "cancel" cancels. The question expires after 2 minutes and works only once. Since Upgrade 121 (see below), a confirmed "yes" sends the file through a real channel.
 - **Choices from what you saw:** "the second one" and "no, the other one" use the files from the last search or folder listing. After opening a folder, "the other one" uses the folders next to it, and asks which one if there are several.
 - **Shared between desktop and web:** the desktop and the web screen of the same SiOS home share the recent conversation through one private file (readable only by your user) in the SiOS home. It is cleared for that home only when the conversation ends or you say "bye".
 - **French and Russian:** corrections and references also work in French and Russian, for example "en fait mets 30%", "annule ça", "ouvre-le", "вообще-то сделай 30%", "отмени это", "открой его".
+
+## Send Files to People (Upgrade 121 / ADR 0194)
+
+- **Contacts stay local:** add people yourself, for example "add Alex as a contact, email alex@example.com" (also "ajoute Alex comme contact, email alex@example.com" or "добавь Alex в контакты, email alex@example.com"), or in Control Center under Privacy & Kernel, "Contacts & Sending Files". Contacts are kept in a private file on this PC only. "list my contacts", "change Alex's email to ..." and "remove Alex from contacts" work by chat and voice.
+- **SiOS picks a channel and tells you:** first a nearby SiOS device on your local network if the contact is paired with one ("pair Alex with nearby device 192.168.1.20"), then your desktop mail app with the file attached if the contact has an email, otherwise a one-time share link on your local network (with a QR code saved privately).
+- **Always asks first:** "Send gamma_report.pdf to Alex by email to alex@example.com, using your mail app? yes/no". Nothing happens before "yes". With the mail app, SiOS opens the draft and you press Send yourself.
+- **Protected files:** secret, hidden or symlinked files, and files outside your six standard folders, are refused.
+- **Receiving:** a PC accepts files from nearby SiOS devices only after you say "start receiving files from nearby devices"; they land in Downloads/SiOS Received.
+- **Receipt:** sends appear in the weekly privacy receipt.
+

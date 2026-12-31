@@ -12430,4 +12430,96 @@
       else if (ev && ev.type === "tab" && ev.tab) setTab(ev.tab);
     });
   }
+
+  // ---------- Contacts & Sending Files (ADR 0194, lazy user-triggered) ----------
+  function setContactsStatus(msg, isErr) {
+    setBoxStatus("cc-contacts-status-msg", String(msg || ""), Boolean(isErr));
+  }
+
+  function renderContacts(list) {
+    const box = $("cc-contacts-list");
+    if (!box) return;
+    while (box.firstChild) box.removeChild(box.firstChild);
+    const items = Array.isArray(list) ? list : [];
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "cc-empty";
+      empty.textContent = "No contacts yet. Add one above, or say 'add Alex as a contact, email alex@example.com'.";
+      box.appendChild(empty);
+      return;
+    }
+    items.forEach((c) => {
+      const row = document.createElement("div");
+      row.className = "cc-item-row";
+      const main = document.createElement("div");
+      main.className = "cc-item-main";
+      const title = document.createElement("strong");
+      title.textContent = String((c && c.name) || "");
+      main.appendChild(title);
+      const meta = document.createElement("span");
+      const bits = [];
+      if (c && c.email) bits.push(String(c.email));
+      if (c && c.device && c.device.host) bits.push("nearby device " + String(c.device.host));
+      meta.textContent = bits.join(" · ") || "no email or device yet";
+      main.appendChild(meta);
+      row.appendChild(main);
+      box.appendChild(row);
+    });
+  }
+
+  async function contactsRequest(body) {
+    return fetchJson("/api/contacts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  const contactsLoadBtn = $("cc-contacts-load-btn");
+  if (contactsLoadBtn) {
+    contactsLoadBtn.addEventListener("click", async () => {
+      try {
+        const res = await contactsRequest({ action: "list" });
+        renderContacts(res && res.contacts);
+        setContactsStatus(String((res && res.message) || "Contacts loaded."), !(res && res.ok));
+      } catch (err) {
+        setContactsStatus("Could not load contacts: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const contactsSaveBtn = $("cc-contacts-save-btn");
+  if (contactsSaveBtn) {
+    contactsSaveBtn.addEventListener("click", async () => {
+      const nameEl = $("cc-contacts-name-input");
+      const emailEl = $("cc-contacts-email-input");
+      const devEl = $("cc-contacts-device-input");
+      try {
+        const res = await contactsRequest({
+          action: "save",
+          name: nameEl ? String(nameEl.value || "").trim() : "",
+          email: emailEl ? String(emailEl.value || "").trim() : "",
+          device_host: devEl ? String(devEl.value || "").trim() : "",
+        });
+        setContactsStatus(String((res && res.message) || ""), !(res && res.ok));
+        if (res && res.ok) renderContacts(res.contacts);
+      } catch (err) {
+        setContactsStatus("Could not save contact: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const contactsRemoveBtn = $("cc-contacts-remove-btn");
+  if (contactsRemoveBtn) {
+    contactsRemoveBtn.addEventListener("click", async () => {
+      const nameEl = $("cc-contacts-name-input");
+      try {
+        const res = await contactsRequest({ action: "remove", name: nameEl ? String(nameEl.value || "").trim() : "" });
+        setContactsStatus(String((res && res.message) || ""), !(res && res.ok));
+        if (res && res.ok) renderContacts(res.contacts);
+      } catch (err) {
+        setContactsStatus("Could not remove contact: " + String((err && err.message) || err), true);
+      }
+    });
+  }
 })();

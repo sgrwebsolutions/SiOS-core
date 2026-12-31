@@ -18,3 +18,8 @@ sios privacy verify
 sios privacy export --out ~/Desktop/privacy_receipt.html
 sios privacy kill-switch on
 ```
+
+## Contacts and sending files (Upgrade 121 / ADR 0194)
+
+Contacts you add are stored only in `SIOS_HOME/contacts.json` (readable only by your user) and are never synced to a cloud. Files are sent only after you confirm a question that names the recipient, the file and the channel. Secret, hidden and symlinked files are refused. Each send, mail draft, share link, refusal and received file is logged privately in `SIOS_HOME/send_to_people_log.json`, and the weekly privacy receipt shows a `send_to_people` section from that log. One-time share links work once, expire after 30 minutes, and are served only on your local network. Receiving files from nearby SiOS devices is off until you turn it on.
+

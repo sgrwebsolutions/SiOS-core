@@ -22,3 +22,8 @@ Everyday PC users regularly need to share photos or a handful of documents witho
 ## Verification
 - Unit, HTTP auth, CLI, chat router, headless Chrome (12 tabs, 0 eager fetches, XSS-safe DOM, 0 console/page errors), Python 3.10 AST, function length <= 250 lines, and `protected_manifest.json` integrity (`healthy=True`, 0 mismatches) verified in `tests/test_safe_share_and_text_helper.py`.
 - `src/sios/core/protected_manifest.json` regenerated and verified `healthy=True`.
+
+## Related: sending files to people (Upgrade 121 / ADR 0194)
+
+Safe Share still prepares private local copies and bundles. Upgrade 121 adds delivery to a person on top of the same path checks: nearby SiOS device, desktop mail app draft, or a one-time local share link, always after an explicit confirmation. See ADR 0194.
+

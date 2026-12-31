@@ -576,6 +576,41 @@ def _u111_jarvis_probe_snippet() -> str:
         '        u119_context_hardening_ok = bool(_ok_fr and _ok_fr2 and _ok_ru and _ok_ru2 and _ok_sec and _mode_ok)\n'
         '    except Exception:\n'
         '        u119_context_hardening_ok = False\n'
+        '    # Upgrade 121 (ADR 0194): send files to people\n'
+        '    u121_send_to_people_ok = False\n'
+        '    try:\n'
+        '        import os as _o3, tempfile as _t3\n'
+        '        from pathlib import Path as _P3\n'
+        '        from sios.ui.native_chat import handle_native_chat as _nc3\n'
+        '        from sios.ui.web_shell import BreathShellBridge as _B3\n'
+        '        from sios.core import conversation_context as _cc3\n'
+        '        from sios.core import send_to_people as _sp3\n'
+        '        _o3.environ["SIOS_LLM"] = "mock"\n'
+        '        _calls3 = []\n'
+        '        def _mail3(argv):\n'
+        "            _calls3.append(list(argv)); return 0, ''\n"
+        '        _mail3.mail_available = lambda: True\n'
+        '        _sp3.set_mail_launcher(_mail3)\n'
+        '        try:\n'
+        '            _h3 = _t3.mkdtemp(); _o3.environ["HOME"] = _h3; _P3(_h3, "Downloads").mkdir()\n'
+        '            _P3(_h3, "Downloads", "gamma_report.pdf").write_text("gamma")\n'
+        '            _b3 = _t3.mkdtemp(); _o3.environ["SIOS_HOME"] = _b3; _cc3.clear_conversation_context()\n'
+        '            _nc3("add Alex as a contact, email alex@example.com", base_dir=_b3)\n'
+        '            _cf3 = _P3(_b3) / "contacts.json"\n'
+        '            _ok_c = _cf3.exists() and (_cf3.stat().st_mode & 0o777) == 0o600\n'
+        '            _nc3("find gamma", base_dir=_b3); _q3 = _nc3("send that to Alex", base_dir=_b3)\n'
+        '            _ok_q = "by email" in str(_q3.get("reply")) and not _calls3\n'
+        '            _r3 = _nc3("yes", base_dir=_b3)\n'
+        '            _ok_m = len(_calls3) == 1 and "alex@example.com" in _calls3[0] and "--attach" in _calls3[0]\n'
+        '            _bb3 = _B3(base_dir=_b3); _bb3.handle_chat("find gamma"); _qw3 = _bb3.handle_chat("envoie ça à Alex")\n'
+        '            _ok_w = "by email" in str(_qw3.get("reply"))\n'
+        '            _bb3.handle_chat("non")\n'
+        '            _ok_n = len(_calls3) == 1\n'
+        '        finally:\n'
+        '            _sp3.set_mail_launcher(None)\n'
+        '        u121_send_to_people_ok = bool(_ok_c and _ok_q and _ok_m and _ok_w and _ok_n)\n'
+        '    except Exception:\n'
+        '        u121_send_to_people_ok = False\n'
     )
 
 
@@ -802,6 +837,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u117_turn_taking_ok': bool(u117_turn_taking_ok),\n"
         "    'u118_corrections_context_ok': bool(u118_corrections_context_ok),\n"
         "    'u119_context_hardening_ok': bool(u119_context_hardening_ok),\n"
+        "    'u121_send_to_people_ok': bool(u121_send_to_people_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1510,6 +1546,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u117_turn_taking_ok")),
             bool(feat.get("u118_corrections_context_ok")),
             bool(feat.get("u119_context_hardening_ok")),
+            bool(feat.get("u121_send_to_people_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

@@ -1160,6 +1160,30 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
         </div>
         <div id="cc-text-helper-output"><p class="cc-empty">Your offline text result will appear here.</p></div>
       </div>
+
+      <div class="cc-section" id="cc-contacts-card">
+        <div class="cc-section-head">
+          <h3 class="cc-section-title">Contacts &amp; Sending Files</h3>
+          <span class="badge on" id="cc-contacts-badge">LOCAL ONLY</span>
+        </div>
+        <p class="cc-meta">Contacts you add yourself, kept only on this PC (no cloud sync). To send a file, say or type "send that to Alex"; SiOS always asks you first and tells you whether it will use a nearby SiOS device, your mail app, or a one-time share link.</p>
+        <div class="cc-actions-row">
+          <button type="button" id="cc-contacts-load-btn" class="mini-btn">Show Contacts</button>
+        </div>
+        <div class="cc-app-form">
+          <div class="cc-app-row">
+            <input id="cc-contacts-name-input" class="cc-input" type="text" placeholder="Name (e.g. Alex)" aria-label="Contact name" autocomplete="off">
+            <input id="cc-contacts-email-input" class="cc-input" type="text" placeholder="Email (e.g. alex@example.com)" aria-label="Contact email" autocomplete="off">
+            <input id="cc-contacts-device-input" class="cc-input" type="text" placeholder="Nearby SiOS device address (optional)" aria-label="Nearby SiOS device address" autocomplete="off">
+          </div>
+          <div class="cc-actions-row">
+            <button type="button" id="cc-contacts-save-btn" class="glass-bar-submit">Save Contact</button>
+            <button type="button" id="cc-contacts-remove-btn" class="mini-btn">Remove Contact</button>
+          </div>
+          <div id="cc-contacts-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
+        </div>
+        <div id="cc-contacts-list"><p class="cc-empty">Press "Show Contacts" to load your contacts.</p></div>
+      </div>
     </section>
 
     <section class="cc-panel" role="tabpanel" data-cc-panel="apps" aria-label="Local Apps" hidden>

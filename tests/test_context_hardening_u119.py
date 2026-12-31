@@ -113,7 +113,9 @@ class ContextHardeningTest(unittest.TestCase):
         self.assertIn("Alex", q["reply"])
         r = self.say("yes")
         self.assertEqual(r.get("intent"), "conversation_share_confirmed")
-        self.assertIn("Nothing was sent", r["reply"])
+        # Upgrade 121 (ADR 0194): a confirmed send now uses a real channel; here a one-time link is prepared.
+        self.assertIn("nothing has been sent to them yet", r["reply"])
+        self.assertIn("one-time share link", r["reply"])
         self.assertFalse(r["data"].get("sent"))
         again = self.say("yes")
         self.assertNotEqual(again.get("intent"), "conversation_share_confirmed")

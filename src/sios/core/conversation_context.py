@@ -396,6 +396,9 @@ def remember_turn(
     if opened and _safe_path(opened):
         turn["opened_file"] = opened
         turn["kind"] = turn.get("kind") or "open_file"
+    elif opened:
+        # Remember only that the last opened file was protected, never its path (Upgrade 121).
+        turn["opened_protected"] = True
     key = _key(base_dir)
     with _LOCK, _StoreLock(key):
         dq = _load(key)
@@ -664,18 +667,47 @@ def _resolve_rules(
         elif len(cands) > 1:
             names = [Path(c).name for c in cands[:4]]
             return _reply("Which one should I send to " + who + " — " + ", ".join(names) + "?", "conversation_clarify")
-        if not target or not _safe_path(target):
+        if not target:
+            if _last(turns, lambda x: bool(x.get("opened_protected"))) is not None:
+                return _reply(
+                    f"I won't send that file to {who}: it is a protected or secret file. Nothing was sent.",
+                    "conversation_share_refused",
+                    {"recipient": who, "refused": True, "sent": False},
+                )
             return None
-        name = Path(target).name
-        _set_pending(base, {"kind": "share", "path": target, "recipient": who, "created": time.time(), "expires": time.time() + PENDING_TTL_S})
-        return _reply(
-            f"Send {name} to {who}? That would share a file outside this PC, so I'll only do it if you say yes. "
-            "Say yes to continue, or no to cancel.",
-            "conversation_share_confirm",
-            {"resolved_reference": target, "recipient": who, "requires_confirmation": True, "proposed": True},
-            pending=True,
-        )
+        return _prepare_share(target, who, base)
     return None
+
+
+def _prepare_share(target: str, who: str, base: Path) -> dict[str, Any]:
+    """Check the file, choose a channel, and store one pending send question (Upgrade 121)."""
+    from sios.core.send_to_people import check_sendable, choose_channel, confirmation_question
+
+    name = Path(target).name
+    if not _safe_path(target):
+        return _reply(
+            f"I won't send {name} to {who}: it is a protected or secret file. Nothing was sent.",
+            "conversation_share_refused",
+            {"recipient": who, "refused": True, "sent": False},
+        )
+    ok, why, real = check_sendable(target)
+    if not ok:
+        return _reply(
+            f"I won't send {name} to {who}. {why} Nothing was sent.",
+            "conversation_share_refused",
+            {"recipient": who, "refused": True, "sent": False},
+        )
+    choice = choose_channel(who, base)
+    _set_pending(base, {
+        "kind": "share", "path": real, "recipient": who, "channel": choice["channel"],
+        "created": time.time(), "expires": time.time() + PENDING_TTL_S,
+    })
+    return _reply(
+        confirmation_question(real, who, choice),
+        "conversation_share_confirm",
+        {"resolved_reference": real, "recipient": who, "channel": choice["channel"], "requires_confirmation": True, "proposed": True},
+        pending=True,
+    )
 
 
 
@@ -855,17 +887,31 @@ def _peek_pending(base: Path) -> dict[str, Any] | None:
     return dict(item) if isinstance(item, dict) else None
 
 
-def _share_confirmed_reply(item: dict[str, Any]) -> dict[str, Any]:
-    """After a yes: SiOS has no way to send a file to a person, so say honestly what is possible."""
-    name = Path(str(item.get("path") or "")).name or "that file"
+def _share_confirmed_reply(item: dict[str, Any], base: Path) -> dict[str, Any]:
+    """After a yes: send through the channel named in the confirmation question (Upgrade 121)."""
+    from sios.core.send_to_people import execute_confirmed_send
+
     who = str(item.get("recipient") or "them")
-    return _reply(
-        f"I can't send {name} to {who} myself: SiOS has no way to send files to other people. Nothing was sent. "
-        f"What I can do is prepare a copy for sharing that stays on this PC, for example with 'check photo privacy' "
-        f"or a share bundle in Safe Share, and you can then hand it to {who} yourself.",
+    try:
+        res = execute_confirmed_send(item, base)
+    except Exception:
+        res = {"ok": False, "sent": False, "message": f"Something went wrong, so nothing was sent to {who}."}
+    out = _reply(
+        str(res.get("message") or ""),
         "conversation_share_confirmed",
-        {"resolved_reference": str(item.get("path") or ""), "recipient": who, "sent": False, "mutated": False},
+        {
+            "resolved_reference": str(item.get("path") or ""),
+            "recipient": who,
+            "channel": res.get("channel"),
+            "sent": bool(res.get("sent")),
+            "handed_off": bool(res.get("handed_off")),
+            "mutated": bool(res.get("ok")),
+        },
     )
+    if res.get("link"):
+        out["data"]["share_link"] = res["link"]
+    out["data"]["read_only"] = not bool(res.get("ok"))
+    return out
 
 
 def _resolve_pending_answer(raw: str, base: Path) -> dict[str, Any] | None:
@@ -901,7 +947,7 @@ def _resolve_pending_answer(raw: str, base: Path) -> dict[str, Any] | None:
     if kind == "no":
         name = Path(str(item.get("path") or "")).name
         return _reply(f"Okay, I won't send {name} to {item.get('recipient', 'them')}. Nothing was sent.", "conversation_share_cancelled", {"cancelled": True})
-    return _share_confirmed_reply(item)
+    return _share_confirmed_reply(item, base)
 
 
 def resolve_followup(
@@ -929,6 +975,17 @@ def resolve_followup(
         answered = None
     if answered is not None:
         return answered
+    try:
+        from sios.core.send_to_people import handle_contacts_command
+
+        contacts = handle_contacts_command(raw, base)
+    except Exception:
+        contacts = None
+    if contacts is not None:
+        return contacts
+    direct = _direct_send(raw, base)
+    if direct is not None:
+        return direct
     canon = canonical_followup(raw)
     with _LOCK, _StoreLock(key):
         turns = deque(_load(key), maxlen=MAX_TURNS)
@@ -939,3 +996,61 @@ def resolve_followup(
     if res is None:
         res = _resolve_with_llm(canon, turns, base, route)
     return res
+
+
+# --- direct send requests and protected opened files (Upgrade 121) -----------
+
+_SEND_FILE_RE = re.compile(
+    r"^" + _POLITE + r"(?:send|share|email|e-mail|mail)\s+(?:the\s+file\s+|file\s+)?(.+?\.[A-Za-z0-9]{1,8})\s+(?:to|with)\s+([\w .'-]{1,60}?)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_FR_SEND_FILE_RE = re.compile(
+    r"^(?:envoie|envoyez|envoyer|partage|partagez)\s+(?:le\s+fichier\s+)?(.+?\.[A-Za-z0-9]{1,8})\s+(?:à|a)\s+([\w .'-]{1,60}?)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_RU_SEND_FILE_RE = re.compile(
+    r"^(?:отправь|отправьте|отправить|поделись|скинь)\s+(?:файл\s+)?(.+?\.[A-Za-z0-9]{1,8})\s+([\w .'-]{1,60}?)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_PRONOUNS = frozenset({"it", "that", "this", "that one", "that file", "le", "la", "ça", "ca", "cela"})
+
+
+def _locate_named_file(name: str) -> str:
+    """Find a file named by the user in the six standard folders (or an absolute path they gave)."""
+    name = name.strip().strip("'\"")
+    if name.startswith(("/", "~/")):
+        return str(Path(name).expanduser())
+    if "/" in name:
+        return ""
+    home = Path.home()
+    hits = []
+    for folder in _FOLDERS:
+        cand = home / folder / name
+        try:
+            if cand.is_file():
+                hits.append(str(cand))
+        except OSError:
+            continue
+    return hits[0] if len(hits) == 1 else ""
+
+
+def _direct_send(raw: str, base: Path) -> dict[str, Any] | None:
+    m = _SEND_FILE_RE.match(raw) or _FR_SEND_FILE_RE.match(raw) or _RU_SEND_FILE_RE.match(raw)
+    if not m:
+        return None
+    fname, who = m.group(1).strip(), m.group(2).strip()
+    if fname.lower() in _PRONOUNS:
+        return None
+    from sios.security.guard import is_secret_path
+
+    expanded = str(Path(fname).expanduser()) if fname.startswith(("/", "~/")) else fname
+    if (fname.startswith(("/", "~/")) or ".ssh" in fname) and (not _safe_path(expanded) or is_secret_path(expanded)[0]):
+        return _reply(
+            f"I won't send {Path(fname).name} to {who}: it is a protected or secret file. Nothing was sent.",
+            "conversation_share_refused",
+            {"recipient": who, "refused": True, "sent": False},
+        )
+    target = _locate_named_file(fname)
+    if not target:
+        return None
+    return _prepare_share(target, who, base)

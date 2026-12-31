@@ -128,3 +128,13 @@ SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=
 ```
 
 The bench was frozen before implementation (sha256 `30e27f6e4f8089332c137f6fa3f1f719f935af4768afc970f1e02486160e8879`). It uses a fake audio runner, needs no microphone or speech engine, starts a second process to check that context is shared, and never assumes a file listing order. The QEMU ISO proof includes `u119_context_hardening_ok`.
+
+## Send files to people (Upgrade 121 / ADR 0194)
+
+```bash
+python3 tests/bench/send_to_people_bench_u121.py
+SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=src:tests python3 -m unittest tests.test_send_to_people_u121
+```
+
+The bench was frozen before implementation (sha256 `ed9235546260401d643c4228ab9368194b9a7b8b210360948f0346c509484008`); before implementation it passed 2/24. Mail apps and nearby devices are fakes injected through `set_mail_launcher` and `set_device_sender`, so no real mail client, external network or speech engine is needed; share links are fetched over loopback only. The QEMU ISO proof includes `u121_send_to_people_ok`.
+

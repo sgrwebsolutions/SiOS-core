@@ -2830,6 +2830,12 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         return False
 
     def _handle_share_text_post(self, path: str, data: dict[str, Any]) -> bool:
+        if path == "/api/contacts":
+            from sios.core.send_to_people import contacts_api
+
+            status, payload = contacts_api(self.bridge.base_dir, data)
+            self._send_json(status, payload)
+            return True
         if path == "/api/share/inspect":
             from sios.ui.share_text_api import post_share_inspect_api
 
@@ -4141,6 +4147,12 @@ class BreathShellServer:
         self._write_runtime_token_file()
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
+        try:
+            from sios.core.send_to_people import ensure_inbox_if_enabled
+
+            ensure_inbox_if_enabled(self.bridge.base_dir)
+        except Exception:
+            pass
         return self.host, self.port
 
     def stop(self) -> None:
