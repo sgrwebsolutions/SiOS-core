@@ -79,6 +79,13 @@ You can also write the ISO with another tool such as balenaEtcher or Rufus (DD m
 - Say "bye" to end. Start again and tap **Mic** to end. Start again and stay quiet for about 45 seconds: it should end by itself.
 - Block the microphone in the browser's site settings and tap **Mic**: you should see a plain message and typing should still work.
 
+## Turn-taking polish (Upgrade 117)
+
+- Start a conversation and say "set volume to 50". While SiOS is still answering, say "actually make it 30%". Both should be handled, in that order, and the volume should end at 30%.
+- Start a conversation and stay silent for a couple of seconds before speaking normally: no "I can't hear you well" message should appear. With a muted microphone, the message should still appear after about 6 seconds.
+- In the web shell, hold **Mic** (or Space) in hold-to-talk mode and release it immediately, before the recording indicator appears. Recording should not stay on.
+- Automated check: `python3 tests/bench/turn_taking_bench_u117.py` and `python3 -m unittest tests.test_turn_taking_u117`.
+
 ## 5. Ants (off by default)
 
 Ants is the optional peer-to-peer network where computers share tested improvements. It is **off by default** and never turns itself on.

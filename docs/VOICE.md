@@ -139,3 +139,10 @@ The Breath web shell has the same call-style conversation as the desktop:
 - **Fallback:** if the browser blocks the microphone or none is found, the status line says so and you can type. If "hold-to-talk" is chosen in Control Center, hold **Mic** (or Space), speak, and release. If microphone use was revoked in Control Center, the web shell respects that.
 - **Privacy:** microphone audio is streamed only to the local SiOS server, processed in memory, and never saved.
 
+
+## Turn-Taking Polish (Upgrade 117 / ADR 0191)
+
+- **Follow-ups while thinking:** if you speak again while SiOS is still working out or answering your previous request, it keeps listening and handles what you said right after, in the order you said it. For example, say "set volume to 50" and then "actually make it 30%" while SiOS is still working: both are handled, once each. Up to 3 follow-ups (30 seconds) are kept, in memory only. Saying "bye" still ends the conversation, and talking over a reply still interrupts it.
+- **Mic check:** SiOS no longer warns "I can't hear you well" just because the call started with a quiet moment. It checks the level once you actually speak, or after about 6 seconds if nothing is heard at all.
+- **Web shell audio:** the browser uses AudioWorklet for microphone capture, loaded from SiOS itself, and falls back to the older method on browsers without it.
+- **Web hold-to-talk:** releasing Mic or Space before recording has started now always stops the recording.

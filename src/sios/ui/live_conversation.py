@@ -178,6 +178,12 @@ class LiveConversation:
         self._level_frames: list[bytes] = []
         self._level_checked = False
         self.last_mic_check: Any = None
+        # Utterances captured while the previous turn was still being transcribed or
+        # answered (ADR 0191). Kept in memory only, bounded, processed in spoken order.
+        self._held: deque[bytes] = deque()
+        self._held_bytes = 0
+        self._held_lock = threading.Lock()
+        self._level_speech_frames = 0
 
         ram_gb = float(getattr(app, "_ram_gb", 8.0) or 8.0)
         self.hardware_tier = "weak" if ram_gb < 4.5 else ("strong" if ram_gb >= 14.0 else "mid")
@@ -304,7 +310,88 @@ class LiveConversation:
         with self._lock:
             self.agent_jobs = max(0, self.agent_jobs - 1)
             self.last_activity = self._clock()
+        self._flush_held()
         return False
+
+    # --- queued turns (ADR 0191) -------------------------------------------
+    def _hold_while_busy(self, frame: bytes) -> None:
+        """Keep endpointing while the previous turn is processed; queue finished utterances."""
+        now = self._clock()
+        if self.speaking() and self.cfg.barge_in_enabled and self.aec_status.backend != "pause-capture":
+            # Barge-in semantics stay the same while a reply plays during processing.
+            if not self._barge:
+                self._was_speaking = True
+                self._recent.append(frame)
+                synth = getattr(self.app, "_active_synth", None)
+                ref = getattr(synth, "playback_ref", None) if synth is not None else None
+                ref_window = ref.recent_window() if ref is not None else b""
+                self._rejector.set_noise_floor(self.endpointer.vad.noise_floor)
+                decision = self._rejector.process_frame(
+                    frame, ref_window=ref_window, pipewire_aec_active=self.aec_status.active
+                )
+                if not decision.triggered:
+                    return
+                self._barge = True
+                self._was_speaking = False
+                self._rejector.reset()
+                self.app._GLib.idle_add(self._interrupt)
+                self.endpointer.reset()
+                for prev in self._recent:
+                    self.endpointer.feed(prev)
+                self._recent.clear()
+        elif self.speaking():
+            return
+        vad, utterance = self.endpointer.feed(frame)
+        if vad.is_speech:
+            self.last_activity = now
+        if utterance is not None:
+            self._barge = False
+            with self._held_lock:
+                if len(self._held) < 3 and self._held_bytes + len(utterance) <= 16000 * 2 * 30:
+                    self._held.append(utterance)
+                    self._held_bytes += len(utterance)
+            # The agent may have finished while this utterance was being captured.
+            self._flush_held()
+
+    def _flush_held(self) -> None:
+        """Start transcribing the oldest queued utterance once nothing else is in flight."""
+        with self._held_lock:
+            if not self._held or not self.active or self._stop.is_set():
+                return
+            if self.transcribing or (self.agent_jobs > 0 and not self._pending_confirmation()):
+                return
+            pcm = self._held.popleft()
+            self._held_bytes -= len(pcm)
+            self.transcribing = True
+        self._stt_thread = threading.Thread(
+            target=self._decode, args=(pcm, True), name="sios-conversation-stt", daemon=True
+        )
+        self._stt_thread.start()
+
+    def _check_mic_level(self, frame: bytes) -> None:
+        """Judge mic gain only after real speech energy, or after a long silent window (ADR 0191)."""
+        from sios.voice.vad import frame_rms_and_zcr
+
+        self._level_frames.append(frame)
+        if len(self._level_frames) > 400:
+            del self._level_frames[: len(self._level_frames) - 400]
+        rms, _zcr = frame_rms_and_zcr(frame)
+        if rms >= 0.0008:
+            self._level_speech_frames += 1
+        heard_speech = self._level_speech_frames >= 5 and len(self._level_frames) >= 20
+        long_silence = len(self._level_frames) >= 200  # ~6 s with no speech-like energy
+        if not (heard_speech or long_silence):
+            return
+        self._level_checked = True
+        from sios.voice.capture import analyze_mic_frames
+
+        window = self._level_frames[-100:] if heard_speech else list(self._level_frames)
+        chk = analyze_mic_frames(window)
+        self.last_mic_check = chk
+        self._level_frames.clear()
+        self._refresh_aec_and_status()
+        if not chk.ok and chk.message:
+            self.app._GLib.idle_add(lambda msg=chk.message: (self.app._set_overlay_transcript(msg), False)[1])
 
     def _pending_confirmation(self) -> bool:
         bridge = getattr(self.app, "_confirm_bridge", None)
@@ -383,8 +470,10 @@ class LiveConversation:
         if not self._check(now):
             return
         if self.busy():
-            self.endpointer.reset()
+            self._hold_while_busy(frame)
             return
+        if self._held and not self.transcribing:
+            self._flush_held()
 
         speaking = self.speaking()
         if speaking and not self._barge:
@@ -437,17 +526,7 @@ class LiveConversation:
                 self._calib_frames.clear()
 
         if not self._level_checked:
-            self._level_frames.append(frame)
-            if len(self._level_frames) >= 20:
-                self._level_checked = True
-                from sios.voice.capture import analyze_mic_frames
-
-                chk = analyze_mic_frames(self._level_frames)
-                self.last_mic_check = chk
-                self._level_frames.clear()
-                self._refresh_aec_and_status()
-                if not chk.ok and chk.message:
-                    self.app._GLib.idle_add(lambda msg=chk.message: (self.app._set_overlay_transcript(msg), False)[1])
+            self._check_mic_level(frame)
 
         vad, utterance = self.endpointer.feed(frame)
         if vad.is_speech:
@@ -530,6 +609,7 @@ class LiveConversation:
         if result is None or not getattr(result, "ok", False) or not str(getattr(result, "text", "")).strip():
             app._set_overlay_transcript("Listening…")
             refresh_ui(app)
+            self._flush_held()
             return False
         text = str(result.text).strip()
         from sios.voice.pipeline import CONVERSATION_CLOSE_REPLIES, _CONVERSATION_END_RE
@@ -561,6 +641,8 @@ class LiveConversation:
         self.turns += 1
         app._submit_voice_text(text)
         refresh_ui(app)
+        # Queued follow-ups run only after this turn was handed over, in spoken order.
+        self._flush_held()
         return False
 
     def _loop(self) -> None:
@@ -593,6 +675,9 @@ class LiveConversation:
         self.active = False
         self.close_reason = reason
         self._stop.set()
+        with self._held_lock:
+            self._held.clear()
+            self._held_bytes = 0
         if self._hotplug is not None:
             try:
                 self._hotplug.stop()

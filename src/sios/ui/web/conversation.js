@@ -25,6 +25,9 @@
   let playingUrl = null;
   let pttHeld = false;
   let starting = false;
+  let pttPressActive = false; // hold-to-talk key/button is still down
+  let pttReleasedEarly = false; // released before the recording finished starting
+  let captureKind = "";
 
   const post = async (path, body) => {
     const res = await fetch(path, {
@@ -130,10 +133,9 @@
     if (pending.length) flushSend();
   };
 
-  const onAudio = (ev) => {
-    if (!session || !ctx) return;
+  const onSamples = (input) => {
+    if (!session || !ctx || !input) return;
     if (mode === "push_to_talk" && !pttHeld) return;
-    const input = ev.inputBuffer.getChannelData(0);
     const ratio = ctx.sampleRate / 16000;
     const outLen = Math.floor(input.length / ratio);
     for (let i = 0; i < outLen; i += 1) {
@@ -144,6 +146,27 @@
       pending.push(end > start ? sum / (end - start) : input[start] || 0);
     }
     if (pending.length >= CHUNK_SAMPLES) flushSend();
+  };
+
+  const onAudio = (ev) => onSamples(ev.inputBuffer.getChannelData(0));
+
+  const attachCapture = async () => {
+    // Prefer AudioWorklet (runs off the main thread); fall back to ScriptProcessor
+    // on browsers without it or if the local worklet module cannot be loaded.
+    if (ctx.audioWorklet && typeof ctx.audioWorklet.addModule === "function" && typeof AudioWorkletNode === "function") {
+      try {
+        await ctx.audioWorklet.addModule("/web/pcm-capture-worklet.js");
+        const w = new AudioWorkletNode(ctx, "sios-pcm-capture", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
+        w.port.onmessage = (ev) => onSamples(ev.data);
+        captureKind = "audioworklet";
+        return w;
+      } catch (_e) { /* fall back below */ }
+    }
+    if (typeof ctx.createScriptProcessor !== "function") throw new Error("unsupported");
+    const sp = ctx.createScriptProcessor(4096, 1, 1);
+    sp.onaudioprocess = onAudio;
+    captureKind = "scriptprocessor";
+    return sp;
   };
 
   const openMic = async () => {
@@ -158,8 +181,13 @@
     });
     ctx = new AC();
     sourceNode = ctx.createMediaStreamSource(stream);
-    node = ctx.createScriptProcessor(4096, 1, 1);
-    node.onaudioprocess = onAudio;
+    node = await attachCapture();
+    if (!stream) {
+      // The page was closed or the mic was released while the worklet loaded.
+      try { node.disconnect(); } catch (_e) {}
+      node = null;
+      throw new Error("closed");
+    }
     // ScriptProcessor only fires while connected; a muted gain keeps the mic out of the speakers.
     muteNode = ctx.createGain();
     muteNode.gain.value = 0;
@@ -169,7 +197,7 @@
   };
 
   const closeMic = () => {
-    if (node) { node.onaudioprocess = null; try { node.disconnect(); } catch (_e) {} node = null; }
+    if (node) { node.onaudioprocess = null; if (node.port) { node.port.onmessage = null; try { node.port.close(); } catch (_e) {} } try { node.disconnect(); } catch (_e) {} node = null; }
     if (sourceNode) { try { sourceNode.disconnect(); } catch (_e) {} sourceNode = null; }
     if (muteNode) { try { muteNode.disconnect(); } catch (_e) {} muteNode = null; }
     if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
@@ -242,6 +270,7 @@
     if (starting || session) return;
     starting = true;
     mode = wantMode || "conversation";
+    if (mode === "push_to_talk") pttReleasedEarly = false;
     try {
       try {
         await openMic();
@@ -277,6 +306,13 @@
       session = d.session;
       seq = 0;
       nextEvent = 0;
+      if (mode === "push_to_talk" && (pttReleasedEarly || !pttPressActive)) {
+        pttHeld = true;
+        pttReleasedEarly = false;
+        starting = false;
+        await stopCall();
+        return;
+      }
       if (mode === "push_to_talk") {
         pttHeld = true;
         setStatus("● Recording — release to send", true);
@@ -295,20 +331,33 @@
     else if (!session) startCall("conversation");
   });
   btn.addEventListener("pointerdown", () => {
-    if (btn.dataset.fallback === "push_to_talk" && !session) startCall("push_to_talk");
+    if (btn.dataset.fallback === "push_to_talk" && !session && !starting) {
+      pttPressActive = true;
+      startCall("push_to_talk");
+    }
   });
   const releasePtt = () => {
-    if (mode === "push_to_talk" && session && pttHeld) stopCall();
+    if (!pttPressActive && !(mode === "push_to_talk" && session)) return;
+    pttPressActive = false;
+    if (mode !== "push_to_talk") return;
+    if (starting && !session) {
+      // Released while the microphone or session was still starting: stop as soon as it starts.
+      pttReleasedEarly = true;
+      return;
+    }
+    if (session && pttHeld) stopCall();
   };
   btn.addEventListener("pointerup", releasePtt);
   btn.addEventListener("pointerleave", releasePtt);
+  btn.addEventListener("pointercancel", releasePtt);
 
   document.addEventListener("keydown", (e) => {
     if (e.code !== "Space" || e.repeat) return;
     const tag = (document.activeElement && document.activeElement.tagName) || "";
     if (["INPUT", "BUTTON", "TEXTAREA", "SELECT"].includes(tag)) return;
-    if (btn.dataset.fallback === "push_to_talk" && !session) {
+    if (btn.dataset.fallback === "push_to_talk" && !session && !starting) {
       e.preventDefault();
+      pttPressActive = true;
       startCall("push_to_talk");
     }
   });

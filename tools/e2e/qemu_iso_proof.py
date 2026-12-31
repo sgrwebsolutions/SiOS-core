@@ -476,6 +476,46 @@ def _u111_jarvis_probe_snippet() -> str:
         "        u116_web_conversation_ok = bool(_u116_ui and _u116_started.get('active') and _u116_sess is not None and not _u116_sess.active and _u116_sess.close_reason == 'user_end' and _u116_calls == ['open downloads', 'turn the volume up'])\n"
         '    except Exception:\n'
         '        u116_web_conversation_ok = False\n'
+        '    # Upgrade 117 (ADR 0191): queued follow-up turns, mic-gain check after speech, AudioWorklet capture\n'
+        '    u117_turn_taking_ok = False\n'
+        '    try:\n'
+        '        import math as _u117_math, struct as _u117_st, time as _u117_time, threading as _u117_th\n'
+        '        from sios.ui import web_conversation as _u117_wc\n'
+        '        from sios.ui.web_shell import WEB_DIR as _u117_web\n'
+        '        from sios.voice.config import load_voice_settings as _u117_load, save_voice_settings as _u117_save\n'
+        '        from sios.voice.stt import STTResult as _u117_STT\n'
+        '        _u117_cfg = _u117_load(); _u117_cfg.mic_consent_asked = True; _u117_cfg.mic_consent_granted = True; _u117_cfg.hold_to_talk_only = False; _u117_cfg.conversation_mode_enabled = True; _u117_save(_u117_cfg)\n'
+        "        _u117_js = (_u117_web / 'conversation.js').read_text(encoding='utf-8')\n"
+        "        _u117_wl = (_u117_web / 'pcm-capture-worklet.js').read_text(encoding='utf-8')\n"
+        "        _u117_ui = bool('AudioWorkletNode' in _u117_js and '/web/pcm-capture-worklet.js' in _u117_js and 'createScriptProcessor' in _u117_js and 'pttReleasedEarly' in _u117_js and 'registerProcessor' in _u117_wl and 'innerHTML' not in _u117_js)\n"
+        '        _u117_gate = _u117_th.Event()\n'
+        "        _u117_words = iter(['set volume to 50', 'actually make it 30%'])\n"
+        '        _u117_calls = []\n'
+        '        def _u117_tr(_pcm):\n'
+        "            return _u117_STT(ok=True, engine='mock', model='tiny', text=next(_u117_words, ''), language='en', latency_s=0.0)\n"
+        '        def _u117_chat(text, lang):\n'
+        "            _u117_gate.wait(5.0); _u117_calls.append(text); return {'ok': True, 'reply': 'Done'}\n"
+        '        _u117_sess = _u117_wc.WebConversationSession(transcribe=_u117_tr, chat=_u117_chat)\n'
+        '        _u117_sess.start()\n'
+        "        _u117_speech = b''.join(_u117_st.pack('<h', int(9000 * _u117_math.sin(2 * _u117_math.pi * 330 * i / 16000))) for i in range(11200))\n"
+        "        _u117_utt = b'\\x00' * 4800 + _u117_speech + b'\\x00' * 28800\n"
+        '        _u117_seq = [0]\n'
+        '        def _u117_push(pcm):\n'
+        '            for _o in range(0, len(pcm), 3840):\n'
+        '                _u117_sess.push_audio(pcm[_o:_o + 3840], _u117_seq[0]); _u117_seq[0] += 1\n'
+        '        _u117_push(_u117_utt)\n'
+        '        _u117_time.sleep(0.3)\n'
+        '        _u117_push(_u117_utt)\n'
+        '        _u117_gate.set()\n'
+        '        for _i in range(8):\n'
+        '            _u117_sess.drain(); _u117_time.sleep(0.05)\n'
+        "        _u117_push(b'\\x00' * 9600)\n"
+        '        for _i in range(4):\n'
+        '            _u117_sess.drain(); _u117_time.sleep(0.05)\n'
+        "        _u117_sess.stop('user_tap')\n"
+        "        u117_turn_taking_ok = bool(_u117_ui and _u117_calls == ['set volume to 50', 'actually make it 30%'])\n"
+        '    except Exception:\n'
+        '        u117_turn_taking_ok = False\n'
     )
 
 
@@ -699,6 +739,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u111_jarvis_act_first_ok': bool(u111_jarvis_act_first_ok),\n"
         "    'u115_real_mic_aec_ok': bool(u115_real_mic_aec_ok),\n"
         "    'u116_web_conversation_ok': bool(u116_web_conversation_ok),\n"
+        "    'u117_turn_taking_ok': bool(u117_turn_taking_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1404,6 +1445,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u111_jarvis_act_first_ok")),
             bool(feat.get("u115_real_mic_aec_ok")),
             bool(feat.get("u116_web_conversation_ok")),
+            bool(feat.get("u117_turn_taking_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])
