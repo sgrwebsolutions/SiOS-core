@@ -5,6 +5,9 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import shutil
+import signal
+import time
 import tempfile
 import unittest
 import zipfile
@@ -283,7 +286,7 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
         if not chrome_bin:
             self.skipTest("Chrome/Chromium binary not installed in this environment")
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             root = Path(td)
             base = root / "sios_home"
             docs = root / "docs"
@@ -435,9 +438,27 @@ class TestSmartFilesAndOpenAnythingShell(unittest.TestCase):
                 cdp.close()
                 proc.terminate()
                 try:
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=10)
                 except Exception:
                     proc.kill()
+                    try:
+                        proc.wait(timeout=10)
+                    except Exception:
+                        pass
+                # Chrome starts its own session; make sure helper processes that still
+                # write into the profile directory are gone before it is removed.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    try:
+                        os.killpg(proc.pid, 0)
+                    except Exception:
+                        break
+                    time.sleep(0.05)
+                shutil.rmtree(root / "chrome-profile", ignore_errors=True)
                 srv.stop()
 
 

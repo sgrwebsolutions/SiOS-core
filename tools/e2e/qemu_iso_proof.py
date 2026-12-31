@@ -516,6 +516,52 @@ def _u111_jarvis_probe_snippet() -> str:
         "        u117_turn_taking_ok = bool(_u117_ui and _u117_calls == ['set volume to 50', 'actually make it 30%'])\n"
         '    except Exception:\n'
         '        u117_turn_taking_ok = False\n'
+        '    # Upgrade 118 (ADR 0192): conversational corrections and short-term context\n'
+        '    u118_corrections_context_ok = False\n'
+        '    try:\n'
+        '        import os as _u118_os, tempfile as _u118_tf\n'
+        '        from pathlib import Path as _u118_P\n'
+        '        from sios.core.everyday_controls import set_command_runner as _u118_scr\n'
+        '        from sios.ui.native_chat import handle_native_chat as _u118_native\n'
+        '        from sios.ui.web_conversation import default_chat as _u118_webvoice\n'
+        '        from sios.ui.web_shell import BreathShellBridge as _u118_Bridge\n'
+        '        from sios.core import conversation_context as _u118_cc\n'
+        "        _u118_state = {'vol': 70}\n"
+        '        def _u118_run(cmd):\n'
+        "            if cmd[0] == 'pactl':\n"
+        "                if cmd[1] == 'get-sink-volume': return 0, 'Volume: front-left: 0 / %d%%' % _u118_state['vol']\n"
+        "                if cmd[1] == 'get-sink-mute': return 0, 'Mute: no'\n"
+        "                if cmd[1] == 'set-sink-volume':\n"
+        "                    _a = cmd[3].strip('%')\n"
+        "                    if _a.endswith('+'): _u118_state['vol'] = min(100, _u118_state['vol'] + int(_a[:-1]))\n"
+        "                    elif _a.endswith('-'): _u118_state['vol'] = max(0, _u118_state['vol'] - int(_a[:-1]))\n"
+        "                    else: _u118_state['vol'] = int(_a)\n"
+        "                    return 0, ''\n"
+        "                return 0, ''\n"
+        "            return 1, 'unavailable'\n"
+        '        _u118_scr(_u118_run)\n'
+        "        _u118_os.environ['SIOS_LLM'] = 'mock'\n"
+        '        _u118_res = []\n'
+        '        try:\n'
+        "            for _u118_surface in ('typed', 'voice', 'web', 'webvoice'):\n"
+        "                _u118_base = _u118_P(_u118_tf.mkdtemp()); _u118_os.environ['SIOS_HOME'] = str(_u118_base)\n"
+        '                _u118_cc.clear_conversation_context()\n'
+        "                _u118_state['vol'] = 70\n"
+        "                if _u118_surface == 'typed': _u118_fn = lambda t: _u118_native(t, base_dir=_u118_base)\n"
+        "                elif _u118_surface == 'voice': _u118_fn = lambda t: _u118_native(t, base_dir=_u118_base, input_style='voice')\n"
+        "                elif _u118_surface == 'web': _u118_fn = _u118_Bridge(base_dir=_u118_base).handle_chat\n"
+        "                else: _u118_fn = lambda t: _u118_webvoice(t, 'en')\n"
+        "                _u118_fn('set volume to 50')\n"
+        "                _u118_r = _u118_fn('actually make it 30%')\n"
+        "                _u118_ok1 = _u118_state['vol'] == 30 and '30' in str(_u118_r.get('reply'))\n"
+        "                _u118_fn('undo that')\n"
+        "                _u118_ok2 = _u118_state['vol'] == 50\n"
+        '                _u118_res.append(bool(_u118_ok1 and _u118_ok2))\n'
+        '        finally:\n'
+        '            _u118_scr(None)\n'
+        '        u118_corrections_context_ok = bool(_u118_res and all(_u118_res) and len(_u118_res) == 4)\n'
+        '    except Exception:\n'
+        '        u118_corrections_context_ok = False\n'
     )
 
 
@@ -740,6 +786,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u115_real_mic_aec_ok': bool(u115_real_mic_aec_ok),\n"
         "    'u116_web_conversation_ok': bool(u116_web_conversation_ok),\n"
         "    'u117_turn_taking_ok': bool(u117_turn_taking_ok),\n"
+        "    'u118_corrections_context_ok': bool(u118_corrections_context_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1446,6 +1493,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u115_real_mic_aec_ok")),
             bool(feat.get("u116_web_conversation_ok")),
             bool(feat.get("u117_turn_taking_ok")),
+            bool(feat.get("u118_corrections_context_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

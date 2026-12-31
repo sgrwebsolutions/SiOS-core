@@ -346,7 +346,7 @@ def _honest_empty_reply(tools_used: list[str]) -> str:
     return "I didn't get a response back, so nothing was changed. Try asking again or rephrasing."
 
 
-def handle_native_chat(
+def _handle_native_chat_uncorrected(
     text: str,
     *,
     base_dir: Path | str | None = None,
@@ -469,6 +469,64 @@ def handle_native_chat(
     except Exception as exc:
         return _friendly_error_reply(exc, raw, base)
 
+
+
+def handle_native_chat(
+    text: str,
+    *,
+    base_dir: Path | str | None = None,
+    lang: str = "en",
+    agent: Any = None,
+    confirm_fn: Callable[[str], bool] | None = None,
+    input_style: str = "text",
+    context: Any = None,
+    on_progress: Callable[[int, int, dict[str, Any]], None] | None = None,
+    home_dir: Path | str | None = None,
+    enable_ai_planner: bool = True,
+    ai_backend_factory: Any = None,
+    llm_planner_fn: Any = None,
+) -> dict[str, Any]:
+    """Process one native GTK4 Breath desktop prompt through the shared backend.
+
+    Conversational corrections and references (ADR 0192) are resolved first against
+    the in-memory short-term context shared by typed chat, desktop voice and web voice.
+    """
+    kwargs: dict[str, Any] = dict(
+        base_dir=base_dir,
+        lang=lang,
+        agent=agent,
+        confirm_fn=confirm_fn,
+        input_style=input_style,
+        context=context,
+        on_progress=on_progress,
+        home_dir=home_dir,
+        enable_ai_planner=enable_ai_planner,
+        ai_backend_factory=ai_backend_factory,
+        llm_planner_fn=llm_planner_fn,
+    )
+    base = Path(base_dir) if base_dir is not None else sios_home()
+    raw = (text or "").strip()
+
+    def _route_plain(rewritten: str) -> dict[str, Any]:
+        return _handle_native_chat_uncorrected(rewritten, **kwargs)
+
+    follow: dict[str, Any] | None = None
+    if raw:
+        try:
+            from sios.core.conversation_context import resolve_followup
+
+            follow = resolve_followup(raw, base_dir=base, route=_route_plain)
+        except Exception:
+            follow = None
+    res = follow if follow is not None else _handle_native_chat_uncorrected(text, **kwargs)
+    if raw:
+        try:
+            from sios.core.conversation_context import remember_turn
+
+            remember_turn(raw, res, base_dir=base)
+        except Exception:
+            pass
+    return res
 
 def resolve_native_goal_plan(
     text: str,

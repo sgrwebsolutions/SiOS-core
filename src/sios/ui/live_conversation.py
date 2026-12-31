@@ -675,6 +675,12 @@ class LiveConversation:
         self.active = False
         self.close_reason = reason
         self._stop.set()
+        try:
+            from sios.core.conversation_context import clear_conversation_context
+
+            clear_conversation_context()
+        except Exception:
+            pass
         with self._held_lock:
             self._held.clear()
             self._held_bytes = 0

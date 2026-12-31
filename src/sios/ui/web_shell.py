@@ -410,7 +410,7 @@ class BreathShellBridge:
             out.update({"action": "show_card", "card": "task_plan"})
         return out
 
-    def handle_chat(self, text: str, lang: str = "en") -> dict[str, Any]:
+    def _handle_chat_uncorrected(self, text: str, lang: str = "en") -> dict[str, Any]:
         raw = (text or "").strip()
         low = raw.lower()
         if re.search(r"\b(?:manual mode|screen|manual) helper\b", low):
@@ -453,6 +453,31 @@ class BreathShellBridge:
         turn = agent.handle(raw)
         return {"ok": True, "action": "reply", "reply": turn.reply, "tools_used": turn.tools_used, "backend": turn.backend}
 
+
+    def handle_chat(self, text: str, lang: str = "en") -> dict[str, Any]:
+        """Web shell chat, with shared conversational corrections/context (ADR 0192)."""
+        raw = (text or "").strip()
+        follow: dict[str, Any] | None = None
+        if raw:
+            try:
+                from sios.core.conversation_context import resolve_followup
+
+                follow = resolve_followup(
+                    raw,
+                    base_dir=self.base_dir,
+                    route=lambda rewritten: self._handle_chat_uncorrected(rewritten, lang=lang),
+                )
+            except Exception:
+                follow = None
+        res = follow if follow is not None else self._handle_chat_uncorrected(text, lang=lang)
+        if raw:
+            try:
+                from sios.core.conversation_context import remember_turn
+
+                remember_turn(raw, res, base_dir=self.base_dir)
+            except Exception:
+                pass
+        return res
 
     def get_ants_live(self) -> dict[str, Any]:
         from sios.ants.sync import get_ants_live_status

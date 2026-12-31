@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -601,7 +602,7 @@ class TestApiCliChatAndUi(unittest.TestCase):
         if not chrome:
             self.skipTest("Headless Chrome not installed")
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             root = Path(td)
             base = root / "sios_home"
             home = root / "user_home"
@@ -666,7 +667,15 @@ class TestApiCliChatAndUi(unittest.TestCase):
                     pass
                 try:
                     proc.terminate()
-                    proc.wait(timeout=5)
+                    proc.wait(timeout=10)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=10)
+                    except Exception:
+                        pass
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
                 except Exception:
                     pass
                 srv.stop()

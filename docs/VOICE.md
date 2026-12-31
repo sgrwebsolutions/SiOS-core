@@ -146,3 +146,13 @@ The Breath web shell has the same call-style conversation as the desktop:
 - **Mic check:** SiOS no longer warns "I can't hear you well" just because the call started with a quiet moment. It checks the level once you actually speak, or after about 6 seconds if nothing is heard at all.
 - **Web shell audio:** the browser uses AudioWorklet for microphone capture, loaded from SiOS itself, and falls back to the older method on browsers without it.
 - **Web hold-to-talk:** releasing Mic or Space before recording has started now always stops the recording.
+
+## Conversational Corrections & Short-Term Context (Upgrade 118 / ADR 0192)
+
+SiOS remembers the last few turns of the current conversation, in memory only, and uses them to understand follow-ups:
+- **Corrections:** "set volume to 50" then "actually make it 30%" ends at 30%, with one change for the correction. "a bit more" / "a bit less" adjust whatever you just changed.
+- **Taking it back:** "undo that" or "never mind" right after a volume or brightness change puts it back to the earlier value.
+- **References:** "the second one", "open it", "no, the other one", "do the same for the other file" and "send that to Alex" refer to files or folders from the previous turns. If several files match, SiOS asks which one. Sending a file always asks for confirmation first.
+- **Safety:** while SiOS is waiting for a yes/no on a risky action, your answer goes to that question first.
+- **Same everywhere:** typed chat, desktop voice and web voice share this logic.
+- **Privacy:** at most 8 turns are kept, they expire after 10 minutes, and they are forgotten when the conversation ends or you say "bye". Nothing is saved to disk.

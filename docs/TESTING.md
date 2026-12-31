@@ -109,3 +109,12 @@ sios field-report --save     # save it to a USB stick or ~/Documents
 Please look through the report before sharing, then post it in the forum thread or GitHub issue where you found SiOS, together with what you tried and what went wrong.
 
 Thank you for helping test SiOS.
+
+## Conversational corrections and context (Upgrade 118 / ADR 0192)
+
+```bash
+python3 tests/bench/corrections_context_bench_u118.py
+SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=src:tests python3 -m unittest tests.test_conversation_corrections_u118
+```
+
+The bench was frozen before implementation (sha256 `80eb21057c7163fb365570cde022ca393accd75f266f1278c2f0ce4489d9ccfd`). It uses a fake audio runner, so host volume is not changed, and needs no microphone or speech engine. `test_headless_chrome_files_tab_across_viewports` now waits for headless Chrome and its helper processes to exit and tolerates late profile writes during cleanup.

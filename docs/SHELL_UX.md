@@ -18,3 +18,7 @@
 ```bash
 PYTHONPATH=src python3 tools/breath_shell_audit.py
 ```
+
+## Follow-ups in the glass bar (Upgrade 118 / ADR 0192)
+
+The web shell chat resolves corrections and references ("actually make it 30%", "undo that", "the second one", "open it") with the same short-term context as desktop chat and voice. See VOICE.md.
