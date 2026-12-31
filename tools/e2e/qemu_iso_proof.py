@@ -1285,6 +1285,70 @@ def _compile_u124_wine_exes(workdir: Path) -> tuple[bytes, bytes]:
     return console_exe.read_bytes(), gui_exe.read_bytes()
 
 
+def _u126_before_first_exe_snippet() -> str:
+    return """# u126: state of Windows app support BEFORE the first-ever .exe on this fresh install
+u126 = {{}}
+u126["wine_in_iso"] = bool(shutil.which("wine") or shutil.which("wine64"))
+u126["wine32_in_iso"] = Path("/usr/lib/i386-linux-gnu/wine/i386-windows").is_dir() or Path("/usr/lib/wine/i386-windows").is_dir()
+u126["shipped_bases"] = sorted(d.name for d in Path("/usr/lib/sios/wine-base").iterdir()) if Path("/usr/lib/sios/wine-base").is_dir() else []
+u126["dpkg_wine"] = subprocess.run(["dpkg-query", "-W", "-f", "${Package}=${Status}\n", "wine", "wine64", "wine32:i386"], capture_output=True, text=True, check=False).stdout.strip().splitlines()
+try:
+    from sios.opener import wine_ready as _wr
+    _dh = Path.home() / ".sios"
+    u126["default_home_bases"] = sorted(d.name + (":shipped" if _wr._seeded_marker(d) else "") for d in (_dh / "opener" / "wine" / "_bases").iterdir() if d.is_dir()) if (_dh / "opener" / "wine" / "_bases").is_dir() else []
+    u126["default_home_state"] = _wr.read_windows_support_state(_dh)
+    u126["status_message"] = _wr.windows_support_status(_dh).get("message")
+except Exception as _exc:
+    u126["default_home_error"] = str(_exc)
+u126["fresh_home_bases_before"] = sorted(d.name for d in (base / "opener" / "wine" / "_bases").iterdir()) if (base / "opener" / "wine" / "_bases").is_dir() else []
+"""
+
+
+def _u126_after_snippet() -> str:
+    return """# u126: 32-bit Windows program through real wine32, plus base source
+try:
+    _bases = base / "opener" / "wine" / "_bases"
+    u126["bases_after"] = {{d.name: (json.loads((d / "meta.json").read_text()) if (d / "meta.json").is_file() else {{}}) for d in _bases.iterdir() if d.is_dir()}} if _bases.is_dir() else {{}}
+    _log = base / "opener" / "logs" / "wine.log"
+    if _log.exists():
+        _log.write_text("")
+    t0 = time.monotonic()
+    r32 = opener.open("/tmp/u124-bins/hello32.exe")
+    dt32 = round(time.monotonic() - t0, 2)
+    log32 = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
+    t0 = time.monotonic()
+    r32b = opener.open("/tmp/u124-bins/hello32.exe")
+    dt32b = round(time.monotonic() - t0, 2)
+    u126["exe32"] = {{
+        "ok": bool(r32.ok),
+        "strategy": r32.strategy,
+        "reply": r32.reply,
+        "time_s": dt32,
+        "second_ok": bool(r32b.ok),
+        "second_time_s": dt32b,
+        "output_captured": "SIOS_WINE_32BIT_OK 32" in log32,
+        "base_id": (r32.details.get("settings") or {{}}).get("base_id"),
+        "space_mode": (r32.details.get("settings") or {{}}).get("space_mode"),
+        "file_type": subprocess.run(["file", "-b", "/tmp/u124-bins/hello32.exe"], capture_output=True, text=True, check=False).stdout.strip(),
+    }}
+except Exception as _exc:
+    u126["exe32"] = {{"ok": False, "error": str(_exc)}}
+u126["journal_wine"] = [e.get("description") for e in journal.read_entries() if "wine" in json.dumps(e).lower()]
+u126["first_exe_time_s"] = res["console"].get("time_s")
+res["u126"] = u126
+res["u126_first_windows_app_ok"] = bool(
+    u126.get("wine_in_iso")
+    and u126.get("wine32_in_iso")
+    and res["console"].get("ok")
+    and float(res["console"].get("time_s") or 9999) < 30.0
+    and u126.get("exe32", {{}}).get("ok")
+    and u126.get("exe32", {{}}).get("strategy") == "wine"
+    and u126.get("exe32", {{}}).get("output_captured")
+    and "Installed wine" not in (u126.get("journal_wine") or [])
+)
+"""
+
+
 def _compile_u126_wine32_exe(workdir: Path) -> bytes:
     """Cross-compile a tiny 32-bit (i686) Windows console .exe at test time."""
     cc = shutil.which("i686-w64-mingw32-gcc")
@@ -1467,21 +1531,7 @@ def dir_mb(p: Path) -> float:
 sys_real = RealSystem()
 opener = Opener(system=sys_real, assume_yes=True)
 
-# u126: state of Windows app support BEFORE the first-ever .exe on this fresh install
-u126 = {{}}
-u126["wine_in_iso"] = bool(shutil.which("wine") or shutil.which("wine64"))
-u126["wine32_in_iso"] = Path("/usr/lib/i386-linux-gnu/wine/i386-windows").is_dir() or Path("/usr/lib/wine/i386-windows").is_dir()
-u126["shipped_bases"] = sorted(d.name for d in Path("/usr/lib/sios/wine-base").iterdir()) if Path("/usr/lib/sios/wine-base").is_dir() else []
-u126["dpkg_wine"] = subprocess.run(["dpkg-query", "-W", "-f", "${Package}=${Status}\n", "wine", "wine64", "wine32:i386"], capture_output=True, text=True, check=False).stdout.strip().splitlines()
-try:
-    from sios.opener import wine_ready as _wr
-    _dh = Path.home() / ".sios"
-    u126["default_home_bases"] = sorted(d.name + (":shipped" if _wr._seeded_marker(d) else "") for d in (_dh / "opener" / "wine" / "_bases").iterdir() if d.is_dir()) if (_dh / "opener" / "wine" / "_bases").is_dir() else []
-    u126["default_home_state"] = _wr.read_windows_support_state(_dh)
-    u126["status_message"] = _wr.windows_support_status(_dh).get("message")
-except Exception as _exc:
-    u126["default_home_error"] = str(_exc)
-u126["fresh_home_bases_before"] = sorted(d.name for d in (base / "opener" / "wine" / "_bases").iterdir()) if (base / "opener" / "wine" / "_bases").is_dir() else []
+{_u126_before_first_exe_snippet()}
 
 # 3a. Console .exe (triggers real approved Wine install on first run if Wine not yet present)
 t0 = time.monotonic()
@@ -1574,47 +1624,7 @@ portable_ok = (not res["portable"].get("downloaded")) or bool(
 )
 {_u125_wine_spaces_guest_snippet()}
 
-# u126: 32-bit Windows program through real wine32, plus base source
-try:
-    _bases = base / "opener" / "wine" / "_bases"
-    u126["bases_after"] = {{d.name: (json.loads((d / "meta.json").read_text()) if (d / "meta.json").is_file() else {{}}) for d in _bases.iterdir() if d.is_dir()}} if _bases.is_dir() else {{}}
-    _log = base / "opener" / "logs" / "wine.log"
-    if _log.exists():
-        _log.write_text("")
-    t0 = time.monotonic()
-    r32 = opener.open("/tmp/u124-bins/hello32.exe")
-    dt32 = round(time.monotonic() - t0, 2)
-    log32 = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
-    t0 = time.monotonic()
-    r32b = opener.open("/tmp/u124-bins/hello32.exe")
-    dt32b = round(time.monotonic() - t0, 2)
-    u126["exe32"] = {{
-        "ok": bool(r32.ok),
-        "strategy": r32.strategy,
-        "reply": r32.reply,
-        "time_s": dt32,
-        "second_ok": bool(r32b.ok),
-        "second_time_s": dt32b,
-        "output_captured": "SIOS_WINE_32BIT_OK 32" in log32,
-        "base_id": (r32.details.get("settings") or {{}}).get("base_id"),
-        "space_mode": (r32.details.get("settings") or {{}}).get("space_mode"),
-        "file_type": subprocess.run(["file", "-b", "/tmp/u124-bins/hello32.exe"], capture_output=True, text=True, check=False).stdout.strip(),
-    }}
-except Exception as _exc:
-    u126["exe32"] = {{"ok": False, "error": str(_exc)}}
-u126["journal_wine"] = [e.get("description") for e in journal.read_entries() if "wine" in json.dumps(e).lower()]
-u126["first_exe_time_s"] = res["console"].get("time_s")
-res["u126"] = u126
-res["u126_first_windows_app_ok"] = bool(
-    u126.get("wine_in_iso")
-    and u126.get("wine32_in_iso")
-    and res["console"].get("ok")
-    and float(res["console"].get("time_s") or 9999) < 30.0
-    and u126.get("exe32", {{}}).get("ok")
-    and u126.get("exe32", {{}}).get("strategy") == "wine"
-    and u126.get("exe32", {{}}).get("output_captured")
-    and "Installed wine" not in (u126.get("journal_wine") or [])
-)
+{_u126_after_snippet()}
 res["u124_real_wine_ok"] = bool(
     res["console"].get("ok")
     and res["console"].get("strategy") == "wine"

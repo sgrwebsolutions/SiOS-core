@@ -876,6 +876,7 @@ for arch in win64 win32; do
   bdir="$ROOTFS/usr/lib/sios/wine-base/$arch"
   rm -rf "$bdir"
   mkdir -p "$bdir"
+  chroot "$ROOTFS" chown sios:sios "/usr/lib/sios/wine-base/$arch"
   chroot "$ROOTFS" /bin/bash -e -c "
     export HOME=/home/sios USER=sios LOGNAME=sios WINEPREFIX=/usr/lib/sios/wine-base/$arch/prefix
     export WINEARCH=$arch WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
