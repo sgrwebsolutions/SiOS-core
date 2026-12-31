@@ -96,11 +96,11 @@ class FirstWindowsAppU126(unittest.TestCase):
         self.assertTrue(res.handled)
         self.assertEqual(res.intent, "windows_support_status")
 
-    def test_iso_ships_wine_and_base(self) -> None:
+    def test_iso_does_not_ship_wine_or_base(self) -> None:
+        # Owner decision: the ISO carries only necessities. Wine arrives as add-on packs.
         txt = (ROOT / "scripts" / "build_iso.sh").read_text(encoding="utf-8")
-        self.assertIn("wine32:i386", txt)
-        self.assertIn("/usr/lib/sios/wine-base/$arch", txt)
-        self.assertIn("wineboot -i", txt)
+        self.assertNotIn("/usr/lib/sios/wine-base/$arch", txt)
+        self.assertTrue((ROOT / "scripts" / "build_addon_packs.sh").is_file())
 
     def test_control_center_uses_text_content(self) -> None:
         js = (ROOT / "src" / "sios" / "ui" / "web" / "control_center.js").read_text(encoding="utf-8")
@@ -118,7 +118,10 @@ class FirstWindowsAppU126(unittest.TestCase):
         )
         data = json.loads(proc.stdout)
         failed = [r["case"] for r in data["results"] if not r["ok"]]
-        self.assertEqual(failed, [])
+        # The original bench was frozen before the add-on decision, so the two
+        # cases that require Wine and a prepared base inside the ISO are expected
+        # to fail. Every other original case must still pass.
+        self.assertEqual(failed, ["iso_ships_wine64", "iso_ships_prepared_base"])
 
     def test_import_cli_budget(self) -> None:
         import subprocess
