@@ -925,6 +925,9 @@ class Opener:
             args += ["--bind", str(folder), str(folder)]
         if Path("/tmp/.X11-unix").exists():
             args += ["--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"]
+        xauth = os.environ.get("XAUTHORITY")
+        if xauth and Path(xauth).is_file():
+            args += ["--ro-bind", xauth, xauth]
         wayland = os.environ.get("WAYLAND_DISPLAY")
         if wayland:
             rt_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
@@ -1160,7 +1163,7 @@ class Opener:
                 if not reply.endswith((".", "!", "?")):
                     reply += "."
                 if "turned off" in reply.lower():
-                    reply += " Once you allow it, say 'open " + name + "' again and I'll install Wine and run it. Should I leave it until then? You can say yes later."
+                    reply += f" Once you turn it on, ask me to open {name} again and I'll set up Wine and run it for you."
                 next_step = ""
             else:
                 next_step = "Install Wine or look for a native Linux / Flatpak version of this app."

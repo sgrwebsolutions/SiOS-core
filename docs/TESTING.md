@@ -155,3 +155,12 @@ python3 tests/bench/open_anything_bench_u123.py
 ```
 
 The bench was frozen before implementation (sha256 `d23acc3e24ee9cb602941963c44bb8cfce29520b526a0f2014adccdde6ee2f76`); before implementation it passed 24/38. Fixtures are small synthetic files generated at run time (no committed binaries). Launches, installs and Wine use the simulated opener system (`SIOS_OPEN=simulate`), so no real Wine, network or display is needed; low disk is simulated by patching `shutil.disk_usage` in the bench process. The QEMU ISO proof includes `u123_open_anything_ok`.
+
+## Real Wine proof and real offline detection (Upgrade 124 / ADR 0197)
+
+```bash
+python3 tests/bench/open_anything_bench_u124.py
+SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=src:tests python3 -m unittest tests.test_u124_real_wine_and_offline
+```
+
+The bench v2 was frozen before implementation (sha256 `20a425e1a5d2ac63af723e609129a3e375d612f0cd6a5c75fa4f61b8122d2128`); before implementation it passed 2/15. It verifies meaning-based natural wording for the Wine-missing + installs-off reply and exercises real offline detection with dependency-injected probes (NetworkManager states, `/proc/net/route`, Local vs Connected mode, cache TTL, and <= 300 ms latency bound). The untouched U123 bench (`d23acc3e24ee9cb602941963c44bb8cfce29520b526a0f2014adccdde6ee2f76`) scores 37/38 because its wording test required literal `"?"` and `"yes"`. The QEMU ISO proof includes `u124_real_offline_ok` and `u124_real_wine_ok`, compiling tiny x86-64 Windows console and GUI `.exe` binaries at test time with `mingw-w64` (never committed) and running them plus pinned-SHA-256 `jq` 1.7.1 through real `Opener(system=RealSystem())` inside the installed VM.

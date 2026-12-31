@@ -58,19 +58,10 @@ def low_disk_for_wine(path: Path) -> str:
 
 
 def is_offline() -> bool:
-    """True when the user put SiOS offline (SIOS_OFFLINE=1 or offline mode enabled in settings)."""
-    if os.environ.get("SIOS_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}:
-        return True
-    try:
-        from sios.offline.config import load_offline_settings
+    """True when this PC is offline (overrides, NetworkManager, default route, or Connected-mode probe)."""
+    from sios.offline.connectivity import is_offline as _check_offline
 
-        st = load_offline_settings()
-        for attr in ("offline", "enabled", "offline_mode"):
-            if getattr(st, attr, False) is True:
-                return True
-    except Exception:
-        return False
-    return False
+    return _check_offline()
 
 
 def _safe_member(name: str) -> bool:

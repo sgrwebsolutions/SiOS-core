@@ -1227,6 +1227,290 @@ def _capture_manual_1024_in_guest(
     return bool(resized), saved, nbytes
 
 
+
+U124_JQ_URL = "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe"
+U124_JQ_SHA256 = "7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab"
+
+
+def _compile_u124_wine_exes(workdir: Path) -> tuple[bytes, bytes]:
+    """Cross-compile tiny console + GUI Windows x86-64 .exe binaries at test time with mingw-w64."""
+    cc = shutil.which("x86_64-w64-mingw32-gcc")
+    if not cc:
+        raise RuntimeError("x86_64-w64-mingw32-gcc is required on host to build u124 Windows test binaries")
+    bdir = workdir / "u124_bins"
+    bdir.mkdir(parents=True, exist_ok=True)
+    console_c = bdir / "hello_console.c"
+    gui_c = bdir / "hello_gui.c"
+    console_exe = bdir / "hello_console.exe"
+    gui_exe = bdir / "hello_gui.exe"
+
+    console_c.write_text(
+        '#include <stdio.h>\n'
+        'int main(void) {\n'
+        '    printf("SIOS_WINE_CONSOLE_OK 42\\n");\n'
+        '    fflush(stdout);\n'
+        '    return 0;\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    gui_c.write_text(
+        '#include <windows.h>\n'
+        'static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {\n'
+        '    if (msg == WM_TIMER) { PostQuitMessage(0); return 0; }\n'
+        '    if (msg == WM_DESTROY) { PostQuitMessage(0); return 0; }\n'
+        '    return DefWindowProcA(hwnd, msg, wp, lp);\n'
+        '}\n'
+        'int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {\n'
+        '    WNDCLASSA wc = {0};\n'
+        '    wc.lpfnWndProc = WndProc;\n'
+        '    wc.hInstance = hInst;\n'
+        '    wc.lpszClassName = "SiOSWineProofClass";\n'
+        '    RegisterClassA(&wc);\n'
+        '    HWND hwnd = CreateWindowA("SiOSWineProofClass", "SiOS Wine Proof Window",\n'
+        '        WS_OVERLAPPEDWINDOW, 40, 40, 320, 180, NULL, NULL, hInst, NULL);\n'
+        '    ShowWindow(hwnd, SW_SHOW);\n'
+        '    UpdateWindow(hwnd);\n'
+        '    SetTimer(hwnd, 1, 25000, NULL);\n'
+        '    MSG msg;\n'
+        '    while (GetMessageA(&msg, NULL, 0, 0) > 0) {\n'
+        '        TranslateMessage(&msg);\n'
+        '        DispatchMessageA(&msg);\n'
+        '    }\n'
+        '    return 0;\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    subprocess.run([cc, "-Os", "-s", str(console_c), "-o", str(console_exe)], check=True)
+    subprocess.run([cc, "-Os", "-s", "-mwindows", str(gui_c), "-o", str(gui_exe), "-luser32", "-lgdi32"], check=True)
+    return console_exe.read_bytes(), gui_exe.read_bytes()
+
+
+def _u124_real_wine_and_offline_probe(sc: SerialClient, workdir: Path) -> dict[str, Any]:
+    """Upgrade 124 (ADR 0197): real offline detection + real Wine run through SiOS Open Anything in VM."""
+    import base64
+    import gzip
+
+    out: dict[str, Any] = {
+        "u124_real_offline_ok": False,
+        "u124_real_wine_ok": False,
+        "u124_wine_details": {},
+    }
+    try:
+        console_bytes, gui_bytes = _compile_u124_wine_exes(workdir)
+    except Exception as exc:
+        out["u124_wine_details"] = {"error": f"host_compile_failed: {exc}"}
+        return out
+
+    # Transfer gzipped base64 binaries to guest /tmp/u124-bins
+    sc.send("rm -rf /tmp/u124-bins && mkdir -p /tmp/u124-bins && echo '__U124_DIR''_OK__'\n")
+    sc.read_until(["__U124_DIR_OK__"], timeout=15)
+
+    for fname, raw in (("hello_console.exe", console_bytes), ("hello_gui.exe", gui_bytes)):
+        gz_b64 = base64.b64encode(gzip.compress(raw, compresslevel=9)).decode("ascii")
+        sc.send(f": > /tmp/u124-bins/{fname}.gz.b64\n")
+        for i in range(0, len(gz_b64), 2048):
+            chunk = gz_b64[i : i + 2048]
+            sc.send(f"printf '%s' '{chunk}' >> /tmp/u124-bins/{fname}.gz.b64\n")
+        sc.send(
+            f"base64 -d /tmp/u124-bins/{fname}.gz.b64 | gzip -dc > /tmp/u124-bins/{fname} "
+            f"&& rm -f /tmp/u124-bins/{fname}.gz.b64 && echo '__U124_BIN_{fname}''_OK__'\n"
+        )
+        sc.read_until([f"__U124_BIN_{fname}_OK__"], timeout=30)
+
+    guest_py = f"""
+import hashlib, json, os, shutil, subprocess, time, urllib.request
+from pathlib import Path
+from sios.offline.connectivity import check_connectivity, clear_connectivity_cache, is_offline
+from sios.opener.resolve import Opener
+from sios.opener.system import RealSystem
+from sios.security.priv_helper import run_priv_helper, set_app_install_permission
+from sios import journal
+
+res = {{"offline": {{}}, "console": {{}}, "gui": {{}}, "portable": {{}}}}
+
+# 1. Real offline detection inside installed VM
+clear_connectivity_cache()
+st = check_connectivity(force_refresh=True)
+os.environ["SIOS_OFFLINE"] = "1"
+off_flag = is_offline(force_refresh=True)
+os.environ.pop("SIOS_OFFLINE", None)
+res["offline"] = {{
+    "online": st.online,
+    "source": st.source,
+    "detail": st.detail,
+    "flag_override_offline": off_flag,
+}}
+res["u124_real_offline_ok"] = bool(st.online and st.source in {{"nmcli", "local_route"}} and off_flag)
+
+# 2. Discover live XWayland DISPLAY & XAUTHORITY from running desktop
+disp = os.environ.get("DISPLAY") or ""
+xauth = os.environ.get("XAUTHORITY") or ""
+wdisp = os.environ.get("WAYLAND_DISPLAY") or ""
+for pid_dir in Path("/proc").iterdir():
+    if not pid_dir.name.isdigit():
+        continue
+    try:
+        cmd = (pid_dir / "cmdline").read_text(encoding="utf-8", errors="ignore")
+        if "labwc" not in cmd and "sios" not in cmd and "foot" not in cmd:
+            continue
+        env_raw = (pid_dir / "environ").read_bytes().split(b"\x00")
+        for kv in env_raw:
+            if kv.startswith(b"DISPLAY=") and not disp:
+                disp = kv.split(b"=", 1)[1].decode("utf-8", "ignore")
+            elif kv.startswith(b"XAUTHORITY=") and not xauth:
+                xauth = kv.split(b"=", 1)[1].decode("utf-8", "ignore")
+            elif kv.startswith(b"WAYLAND_DISPLAY=") and not wdisp:
+                wdisp = kv.split(b"=", 1)[1].decode("utf-8", "ignore")
+    except OSError:
+        continue
+if not disp and Path("/tmp/.X11-unix/X0").exists():
+    disp = ":0"
+if disp:
+    os.environ["DISPLAY"] = disp
+if xauth and Path(xauth).is_file():
+    os.environ["XAUTHORITY"] = xauth
+if wdisp:
+    os.environ["WAYLAND_DISPLAY"] = wdisp
+os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{{os.getuid()}}")
+res["display_env"] = {{"DISPLAY": disp, "XAUTHORITY": xauth, "WAYLAND_DISPLAY": wdisp}}
+
+# 3. Real Wine proof through real SiOS Open Anything path (not simulated)
+os.environ["SIOS_OPENER_SIMULATE"] = "0"
+os.environ["SIOS_PACKAGES"] = "real"
+os.environ["SIOS_LLM"] = "mock"
+os.environ["SIOS_COMFORT"] = "off"
+os.environ["SIOS_EXPLICIT_INSTALL_APPROVED"] = "1"
+base = Path.home() / ".local" / "share" / "sios-u124-proof"
+shutil.rmtree(base, ignore_errors=True)
+base.mkdir(parents=True, exist_ok=True)
+os.environ["SIOS_HOME"] = str(base)
+set_app_install_permission(True, base)
+
+def dir_mb(p: Path) -> float:
+    if not p.exists():
+        return 0.0
+    pr = subprocess.run(["du", "-sm", str(p)], capture_output=True, text=True, check=False)
+    try:
+        return float(pr.stdout.strip().split()[0])
+    except Exception:
+        return 0.0
+
+sys_real = RealSystem()
+opener = Opener(system=sys_real, assume_yes=True)
+
+# 3a. Console .exe (triggers real approved Wine install on first run if Wine not yet present)
+t0 = time.monotonic()
+r1 = opener.open("/tmp/u124-bins/hello_console.exe")
+dt1 = round(time.monotonic() - t0, 2)
+log_path = base / "opener" / "logs" / "wine.log"
+log1 = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+p1 = base / "opener" / "wine" / "hello-console" / "prefix"
+res["console"] = {{
+    "ok": bool(r1.ok),
+    "strategy": r1.strategy,
+    "reply": r1.reply,
+    "time_s": dt1,
+    "prefix_exists": p1.exists(),
+    "prefix_mb": dir_mb(p1),
+    "output_captured": "SIOS_WINE_CONSOLE_OK 42" in log1,
+    "no_raw_error": "traceback" not in (r1.reply or "").lower(),
+}}
+
+# Ensure xdotool is available via approved allowlist for real GUI window verification
+if not shutil.which("xdotool"):
+    run_priv_helper("app-install", "xdotool", timeout=180)
+
+# 3b. GUI .exe
+t0 = time.monotonic()
+r2 = opener.open("/tmp/u124-bins/hello_gui.exe")
+dt2 = round(time.monotonic() - t0, 2)
+p2 = base / "opener" / "wine" / "hello-gui" / "prefix"
+win_ids = []
+if shutil.which("xdotool") and os.environ.get("DISPLAY"):
+    for _ in range(10):
+        pr = subprocess.run(["xdotool", "search", "--name", "SiOS Wine Proof Window"], capture_output=True, text=True, check=False)
+        ids = [ln.strip() for ln in (pr.stdout or "").splitlines() if ln.strip()]
+        if ids:
+            win_ids = ids
+            break
+        time.sleep(0.5)
+res["gui"] = {{
+    "ok": bool(r2.ok),
+    "strategy": r2.strategy,
+    "reply": r2.reply,
+    "time_s": dt2,
+    "prefix_exists": p2.exists(),
+    "prefix_mb": dir_mb(p2),
+    "window_appeared": bool(win_ids),
+    "window_ids": win_ids,
+    "no_raw_error": "traceback" not in (r2.reply or "").lower(),
+}}
+
+# 3c. Well-known open-source portable Windows app (jq 1.7.1) with pinned SHA-256
+jq_path = Path("/tmp/u124-bins/jq-windows-amd64.exe")
+try:
+    urllib.request.urlretrieve("{U124_JQ_URL}", str(jq_path))
+    digest = hashlib.sha256(jq_path.read_bytes()).hexdigest()
+    sha_ok = digest == "{U124_JQ_SHA256}"
+    if sha_ok:
+        t0 = time.monotonic()
+        r3 = opener.open(str(jq_path))
+        dt3 = round(time.monotonic() - t0, 2)
+        p3 = base / "opener" / "wine" / "jq-windows-amd64" / "prefix"
+        res["portable"] = {{
+            "downloaded": True,
+            "sha256_ok": True,
+            "ok": bool(r3.ok),
+            "strategy": r3.strategy,
+            "reply": r3.reply,
+            "time_s": dt3,
+            "prefix_exists": p3.exists(),
+            "prefix_mb": dir_mb(p3),
+            "no_raw_error": "traceback" not in (r3.reply or "").lower(),
+        }}
+    else:
+        res["portable"] = {{"downloaded": True, "sha256_ok": False, "got": digest}}
+except Exception as exc:
+    res["portable"] = {{"downloaded": False, "error": str(exc)}}
+
+entries = journal.read_entries()
+wine_journal = [e.get("description") for e in entries if "wine" in json.dumps(e).lower() or "prefix" in json.dumps(e).lower() or "windows compatibility" in json.dumps(e).lower()]
+res["journal_wine"] = wine_journal
+
+portable_ok = (not res["portable"].get("downloaded")) or bool(
+    res["portable"].get("sha256_ok") and res["portable"].get("ok") and res["portable"].get("strategy") == "wine" and res["portable"].get("prefix_exists")
+)
+res["u124_real_wine_ok"] = bool(
+    res["console"].get("ok")
+    and res["console"].get("strategy") == "wine"
+    and res["console"].get("prefix_exists")
+    and res["console"].get("output_captured")
+    and res["console"].get("no_raw_error")
+    and res["gui"].get("ok")
+    and res["gui"].get("strategy") == "wine"
+    and res["gui"].get("prefix_exists")
+    and res["gui"].get("window_appeared")
+    and res["gui"].get("no_raw_error")
+    and len(wine_journal) >= 2
+    and portable_ok
+)
+print("__U124_JSON_" + "START__" + json.dumps(res) + "__U124_JSON_" + "END__")
+"""
+
+    b64 = base64.b64encode(guest_py.encode("utf-8")).decode("ascii")
+    sc.send(f"echo '{b64}' | base64 -d > /tmp/u124_probe.py && PYTHONPATH=/opt/sios/src python3 /tmp/u124_probe.py; echo '__U124_PROBE''_DONE__'\n")
+    raw_out = sc.read_until(["__U124_PROBE_DONE__"], timeout=600)
+    m = re.search(r"__U124_JSON_START__(.*?)__U124_JSON_END__", raw_out, re.S)
+    if not m:
+        out["u124_wine_details"] = {"error": "no_json_marker", "tail": raw_out[-800:]}
+        return out
+    parsed = json.loads(m.group(1))
+    out["u124_real_offline_ok"] = bool(parsed.get("u124_real_offline_ok"))
+    out["u124_real_wine_ok"] = bool(parsed.get("u124_real_wine_ok"))
+    out["u124_wine_details"] = parsed
+    return out
+
+
 def _u100_global_htt_sendkey_and_modes_probe(
     sc: SerialClient, mon: Path, workdir: Path
 ) -> dict[str, Any]:
@@ -1454,6 +1738,9 @@ def run_installed_boot_phase(
         u100_htt_res = _u100_global_htt_sendkey_and_modes_probe(sc, mon, workdir)
         features.update(u100_htt_res)
 
+        u124_res = _u124_real_wine_and_offline_probe(sc, workdir)
+        features.update(u124_res)
+
         manual_1024_ok = False
         manual_1024_saved = ""
         manual_1024_bytes = 0
@@ -1620,6 +1907,8 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u121_send_to_people_ok")),
             bool(feat.get("u122_nearby_transfer_ok")),
             bool(feat.get("u123_open_anything_ok")),
+            bool(feat.get("u124_real_offline_ok")),
+            bool(feat.get("u124_real_wine_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

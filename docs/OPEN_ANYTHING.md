@@ -143,3 +143,21 @@ folder was writable, and `/etc` was read-only.
 - **Mac files:** when the contents can be listed, SiOS says what is inside and
   whether documents can be unpacked. Mac programs still cannot run on Linux.
 - **Disguised programs:** a refusal now includes a next step.
+
+## Real Wine proof and real offline detection (Upgrade 124, ADR 0197)
+
+- **Real Wine execution:** Open Anything is verified end-to-end with real Wine inside
+  the QEMU-installed ISO (installing Wine via the real approved `app-install` path,
+  running test-time cross-compiled Windows console and GUI `.exe` binaries plus a
+  pinned-SHA-256 open-source portable Windows binary through `RealSystem` and
+  bubblewrap, verifying per-app prefix, output capture, XWayland GUI window, and undo
+  journal).
+- **Sandbox X11 auth:** bubblewrap read-only binds `$XAUTHORITY` when present so
+  sandboxed Wine GUI windows connect cleanly to X11/XWayland.
+- **Real offline detection:** before attempting an on-demand Wine install, SiOS checks
+  `sios.offline.connectivity` (explicit overrides, NetworkManager state, kernel
+  default route, and — in Connected mode only — a <=250 ms TCP check to the mother
+  repository host).
+- **Clear permission reply:** when Wine is missing and automatic app installs are
+  turned off, SiOS explains how to turn them on in Control Center and asks you to
+  open the file again once enabled, without awkward follow-up prompts.
