@@ -1289,6 +1289,7 @@ def _u124_real_wine_and_offline_probe(sc: SerialClient, workdir: Path) -> dict[s
     """Upgrade 124 (ADR 0197): real offline detection + real Wine run through SiOS Open Anything in VM."""
     import base64
     import gzip
+    import re
 
     out: dict[str, Any] = {
         "u124_real_offline_ok": False,
