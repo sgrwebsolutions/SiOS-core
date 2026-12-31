@@ -156,6 +156,11 @@ class TestWebConversationHttp(_Base):
         return resp.status, data
 
     def test_routes_require_session_token_and_validate_audio(self) -> None:
+        from unittest import mock
+
+        engine = mock.patch.object(wc, "_speech_engine_available", return_value=True)
+        engine.start()
+        self.addCleanup(engine.stop)
         with tempfile.TemporaryDirectory() as td:
             srv = BreathShellServer(host="127.0.0.1", port=0, base_dir=Path(td))
             host, port = srv.start()
@@ -183,6 +188,15 @@ class TestWebConversationHttp(_Base):
                 self.assertEqual(code, 404)
             finally:
                 srv.stop()
+
+    def test_missing_speech_engine_falls_back_with_message(self) -> None:
+        from unittest import mock
+
+        with mock.patch.object(wc, "_speech_engine_available", return_value=False):
+            res = wc.start_session()
+        self.assertFalse(res["active"])
+        self.assertEqual(res["fallback"], "no_speech_engine")
+        self.assertTrue(res["message"])
 
     def test_web_shell_has_mic_button_and_safe_client(self) -> None:
         html = (ROOT / "src/sios/ui/web/index.html").read_text(encoding="utf-8")
