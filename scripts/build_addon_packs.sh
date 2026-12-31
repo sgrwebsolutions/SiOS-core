@@ -2,7 +2,7 @@
 # Build optional SiOS add-on packs (Upgrade 126 / ADR 0199).
 #
 # Produces, in $SIOS_ADDON_OUT_DIR (default /workspace/sios-addons):
-#   sios-addon-wine-support.tar   Wine 64-bit + 32-bit .deb dependency closure extracted
+#   sios-addon-wine-support.tar   gzip-compressed tar: Wine 64-bit + 32-bit .deb dependency closure extracted
 #                                 for unprivileged use, plus sanitized prepared base prefixes
 #   sios-addons.json              manifest listing packs with SHA-256 and size
 #   SHA256SUMS                    checksums for the pack and the manifest
@@ -72,6 +72,21 @@ for arch in win64 win32; do
   WINEPREFIX="$bdir/prefix" WINEARCH="$arch" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' \
     wineboot -i > "$WORK/wineboot-$arch.log" 2>&1 || true
   wineserver -w >/dev/null 2>&1 || true
+  # wineserver rewrites the registry when it exits, which would undo the
+  # sanitization below. Wait until the registry files stop changing.
+  prev=""
+  stable=0
+  for _ in $(seq 1 90); do
+    cur="$(stat -c '%Y %s' "$bdir/prefix/system.reg" "$bdir/prefix/user.reg" 2>/dev/null || true)"
+    if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then
+      stable=$((stable + 1))
+      [ "$stable" -ge 4 ] && break
+    else
+      stable=0
+    fi
+    prev="$cur"
+    sleep 2
+  done
   for _ in $(seq 1 60); do
     [ -f "$bdir/prefix/system.reg" ] && break
     sleep 2
@@ -105,6 +120,9 @@ for name in ("system.reg", "user.reg", "userdef.reg"):
         text = text.replace(f'"{builder}"', '"sios"')
     lines = [ln for ln in text.splitlines(keepends=True) if "sand-box" not in ln]
     p.write_text("".join(lines), encoding="utf-8", errors="surrogateescape")
+    check = p.read_text(encoding="utf-8", errors="surrogateescape")
+    if "sand-box" in check or (builder != "sios" and ("users\\\\" + builder) in check):
+        raise SystemExit(f"sanitization failed for {p}")
 PY
   wver="$(wine --version 2>/dev/null | awk '{print $1}')"
   printf '{"arch": "%s", "wine_version": "%s", "ready": true, "source": "addon"}\n' "$arch" "${wver:-wine}" > "$bdir/meta.json"
@@ -115,7 +133,7 @@ done
 echo "==> Creating pack archive..."
 PACK="$OUT_DIR/sios-addon-wine-support.tar"
 rm -f "$PACK"
-tar -C "$WORK/stage" --owner=0 --group=0 --numeric-owner -cf "$PACK" root wine-base
+tar -C "$WORK/stage" --owner=0 --group=0 --numeric-owner -cf - root wine-base | gzip -6 -n > "$PACK"
 SHA="$(sha256sum "$PACK" | awk '{print $1}')"
 SIZE="$(stat -c%s "$PACK")"
 python3 - "$OUT_DIR/sios-addons.json" "$VERSION" "$SHA" "$SIZE" <<'PY'

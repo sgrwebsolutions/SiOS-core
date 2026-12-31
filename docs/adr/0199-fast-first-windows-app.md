@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted.
+Accepted (revised 31 Dec 2026: add-on packs instead of shipping Wine in the ISO).
 
 ## Context
 
@@ -12,42 +12,63 @@ QEMU-installed ISO). The first-ever Windows app on a fresh install still took
 about 249 s in QEMU, because SiOS installed Wine through the approved install
 path and initialized the shared base prefix at that moment.
 
+An earlier draft shipped Wine, wine32 and prepared base prefixes inside the ISO.
+That grew the ISO from about 1.19 GB to about 1.70 GB. The owner decided that the
+ISO carries only necessities, so Wine support is delivered as an optional add-on
+pack instead.
+
 ## Decision
 
-Chosen option: **A**, plus **B** as the fallback for systems where Wine is missing.
-
-1. **Ship Wine in the ISO** (`scripts/build_iso.sh`): `wine`, `wine64` and
-   `wine32:i386` (with i386 multiarch), without recommends. Debian 13's 64-bit
-   Wine cannot run 32-bit programs by itself (`syswow64/ntdll.dll` missing), so
-   wine32 is required for real 32-bit support.
-2. **Ship prepared base prefixes** at `/usr/lib/sios/wine-base/{win64,win32}`,
-   created during the ISO build as the `sios` user, owned by root and not
-   writable by users. Font registrations pointing outside the installed system
-   are removed.
-3. **Seed, don't initialize** (`src/sios/opener/wine_ready.py`): on first use,
-   if the per-user shared base does not exist, SiOS hardlinks the shipped base
-   into `$SIOS_HOME/opener/wine/_bases/` (copying only across filesystems) and
-   repoints per-user folder links at the current user's home. An existing base is
-   never overwritten. A shipped base built for a different Wine version is skipped.
-4. **Background readiness (B)**: shortly after session start, a detached helper
-   seeds the shipped bases. If Wine is missing, it installs Wine only through the
-   existing approved app-install path, and only when "Let SiOS install and set up
-   apps for me" is on, the PC is online, and the U125 comfort, weak-tier and
-   low-battery guards allow it. Progress is stored locally.
-5. **Join, don't duplicate**: opening a Windows program waits for in-progress
-   preparation (thread event or cross-process lock) before checking whether Wine
-   is installed.
-6. **Honest status**: Control Center (PC tuning section, loaded only when that
-   tab opens) and chat ("Is Windows app support ready?") read local state and show
-   e.g. "Getting Windows app support ready… 60%", or explain that background
-   installs are turned off.
+1. **Lean ISO**: `scripts/build_iso.sh` does not install Wine or prepared bases.
+   The ISO stays about 1.19 GB.
+2. **Add-on pack** (`scripts/build_addon_packs.sh`): builds
+   `sios-addon-wine-support.tar`, containing the `wine`, `wine64` and
+   `wine32:i386` .deb dependency closure (no recommends) extracted for
+   unprivileged use, plus sanitized prepared base prefixes for win64 and win32.
+   The build renames the build user's profile folder to `sios`, repoints links to
+   `/home/sios`, and drops font registrations that point outside the system.
+   It also writes `sios-addons.json` (pack name, file, size, SHA-256) and
+   `SHA256SUMS`.
+3. **Publishing**: the three files are attached to the same GitHub release as the
+   ISO. SiOS looks for them at
+   `https://github.com/sgrwebsolutions/SiOS-core/releases/download/v<version>-beta/`
+   (override for testing: `SIOS_ADDON_BASE_URL`). Publishing is a manual release
+   step; the build script does not upload anything.
+4. **Background fetch** (`src/sios/opener/addon_packs.py`,
+   `src/sios/opener/wine_ready.py`): shortly after session start a detached
+   helper downloads the manifest and the pack only when Connected mode is on, the
+   PC is online, "Let SiOS install and set up apps for me" is on, and the comfort,
+   weak-tier and low-battery guards allow it. The pack is accepted only if its
+   SHA-256 matches the manifest; otherwise it is discarded (fail closed).
+   Extraction rejects absolute paths, `..`, hardlinks and symlinks that escape
+   the pack, and installs atomically into `$SIOS_HOME/addons/wine-support`.
+   The prepared bases are then seeded into the per-user base folders.
+5. **Use without root**: when system Wine is absent, the sandbox overlays the
+   extracted add-on read-only over `/usr` with bubblewrap. Nothing is installed
+   system-wide.
+6. **Foreground open**: opening a Windows program first asks the user, joins any
+   background preparation, and only then fetches the add-on if it is still
+   missing and the same rules allow it.
+7. **Honest status**: Control Center and chat ("Is Windows app support ready?")
+   show progress such as "Getting Windows app support ready… 60%". When the PC
+   is offline, in Local mode, or automatic app installs are off, opening a
+   Windows program explains why support is not there yet and what to do next
+   (connect later, switch to Connected mode, or turn the setting on). Nothing is
+   run in those cases.
 
 ## Safety
 
-- No silent installs when the user turned automatic app installs off.
-- Shipped bases are read-only to users; per-app writes go to the app layer.
+- Downloads only over https (plain http only to localhost for tests).
+- SHA-256 verified before install; mismatches are deleted.
+- No download in Local mode, offline, or with automatic app installs off.
 - No sudo, shell=True, eval or exec in src; Control Center uses textContent.
 
 ## Consequences
 
-See the upgrade notes for measured ISO size and first-launch timings.
+- The ISO stays lean; Windows support costs a separate download after install.
+- Until the add-on packs are published as release assets, the background fetch
+  fails cleanly, and opening a Windows program reports that Windows app support
+  could not be fetched ("Nothing was run") instead of installing Wine through apt.
+- Users who keep Local mode never get the add-on automatically.
+
+See the upgrade notes for measured sizes and first-launch timings.
