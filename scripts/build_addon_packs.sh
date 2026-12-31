@@ -2,156 +2,131 @@
 # Build optional SiOS add-on packs (Upgrade 126 / ADR 0199).
 #
 # Produces, in $SIOS_ADDON_OUT_DIR (default /workspace/sios-addons):
-#   sios-addon-wine-support.tar   gzip-compressed tar: Wine 64-bit + 32-bit .deb dependency closure extracted
-#                                 for unprivileged use, plus sanitized prepared base prefixes
+#   sios-addon-wine-support.tar   wine64 core: tar of the wine/wine64 .deb closure
+#                                 (only packages missing from the base ISO), fetched
+#                                 in the background after install
+#   sios-addon-wine32.tar         tar of the wine32:i386 .deb closure (i386 packages),
+#                                 fetched only when a 32-bit .exe is opened
 #   sios-addons.json              manifest listing packs with SHA-256 and size
-#   SHA256SUMS                    checksums for the pack and the manifest
+#   SHA256SUMS                    checksums for the packs and the manifest
 #
-# Publishing (not done by this script): attach these three files to the GitHub release
-# that carries the ISO (e.g. v0.2.3-beta). SiOS fetches
-#   <release>/sios-addons.json and <release>/sios-addon-wine-support.tar
-# and verifies the SHA-256 from the manifest before installing.
+# The .deb files are already compressed, so the tar is stored uncompressed.
+# Prepared base prefixes are NOT shipped: the base squashfs measured ~332 MiB
+# (win64) while local wineboot -i takes ~12-14 s, so SiOS initialises the base
+# locally in the background after installing the core pack.
+#
+# SIOS_BASE_ISO: base ISO whose package list decides which dependencies the
+# target already has (default /workspace/sios-iso/sios-0.2.0-stage5-amd64.iso).
+#
+# Publishing (not done by this script): attach these files to the GitHub release
+# that carries the ISO (e.g. v0.2.3-beta).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT_DIR="${SIOS_ADDON_OUT_DIR:-/workspace/sios-addons}"
-WORK="${SIOS_ADDON_WORK_DIR:-/tmp/sios-addon-work}"
+OUT_DIR="${SIOS_ADDON_OUT_DIR:-}"
+WORK="${SIOS_ADDON_WORK_DIR:-}"
+BASE_ISO="${SIOS_BASE_ISO:-}"
+[ -n "$OUT_DIR" ] || OUT_DIR=/workspace/sios-addons
+[ -n "$WORK" ] || WORK=/tmp/sios-addon-work
+[ -n "$BASE_ISO" ] || BASE_ISO=/workspace/sios-iso/sios-0.2.0-stage5-amd64.iso
 VERSION="$(python3 -c "import sys; sys.path.insert(0, '$REPO_ROOT/src'); import sios; print(sios.__version__)")"
 
 rm -rf "$WORK"
-mkdir -p "$WORK/debs" "$WORK/stage/root" "$WORK/stage/wine-base" "$OUT_DIR"
+mkdir -p "$WORK/debs64" "$WORK/debs32" "$OUT_DIR"
 
-echo "==> Resolving Wine dependency closure (wine, wine64, wine32:i386, no recommends)..."
+echo "==> Resolving Wine dependency closures (no recommends)..."
 if ! dpkg --print-foreign-architectures | grep -qx i386; then
   echo "i386 architecture must be enabled on the build host" >&2
   exit 1
 fi
-python3 - "$WORK/closure.txt" <<'PY'
+resolve() {
+  apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
+    --no-breaks --no-replaces --no-enhances "$@" \
+    | awk '!/^ / && !/^</ {print}' | sort -u
+}
+resolve wine wine64 > "$WORK/closure64.txt"
+resolve wine32:i386 > "$WORK/closure32.txt"
+
+echo "==> Reading base ISO package list..."
+: > "$WORK/base_pkgs.txt"
+if [ -f "$BASE_ISO" ]; then
+  mkdir -p "$WORK/iso"
+  7z e -y -o"$WORK/iso" "$BASE_ISO" live/filesystem.squashfs >/dev/null
+  unsquashfs -q -f -d "$WORK/iso/root" "$WORK/iso/filesystem.squashfs" var/lib/dpkg/status >/dev/null
+  python3 - "$WORK/iso/root/var/lib/dpkg/status" "$WORK/base_pkgs.txt" <<'PY'
+import sys
+iso = set()
+for blk in open(sys.argv[1], errors="replace").read().split("\n\n"):
+    d = {}
+    for ln in blk.splitlines():
+        if ":" in ln and not ln.startswith(" "):
+            k, v = ln.split(":", 1)
+            d[k] = v.strip()
+    if d.get("Package") and "installed" in d.get("Status", ""):
+        iso.add(d["Package"])
+# Wine itself is an add-on, never part of the base.
+iso -= {"wine", "wine64", "wine32", "libwine"}
+open(sys.argv[2], "w").write("\n".join(sorted(iso)) + "\n")
+print(len(iso), "base packages")
+PY
+else
+  echo "WARNING: base ISO $BASE_ISO not found; keeping only Wine packages in the core pack" >&2
+fi
+
+python3 - "$WORK" <<'PY'
 import subprocess, sys
-# Walk hard dependencies (including Pre-Depends) so already-installed Wine is included.
-out = subprocess.run(
-    ["apt-cache", "depends", "--recurse", "--no-recommends", "--no-suggests", "--no-conflicts",
-     "--no-breaks", "--no-replaces", "--no-enhances", "wine", "wine64", "wine32:i386"],
-    capture_output=True, text=True, check=True,
-).stdout
-names = set()
-for line in out.splitlines():
-    if line.startswith(" ") or line.startswith("<"):
-        continue
-    names.add(line.strip())
-real = []
-for n in sorted(names):
-    if subprocess.run(["apt-cache", "show", n], capture_output=True, text=True).stdout.strip():
-        real.append(n)
-pkgs = real
-open(sys.argv[1], "w").write("\n".join(pkgs) + "\n")
-print(len(pkgs), "packages in closure")
+from pathlib import Path
+work = Path(sys.argv[1])
+base = set((work / "base_pkgs.txt").read_text().split())
+def real(names):
+    out = []
+    for n in names:
+        if subprocess.run(["apt-cache", "show", n], capture_output=True, text=True).stdout.strip():
+            out.append(n)
+    return out
+wine_names = {"wine", "wine64", "wine32", "libwine"}
+c64 = real((work / "closure64.txt").read_text().split())
+core = [n for n in c64 if n.split(":")[0] not in base or n.split(":")[0] in wine_names]
+c32 = real((work / "closure32.txt").read_text().split())
+# 32-bit support: every i386 package of the wine32 closure (the base ISO has no i386 libs),
+# plus any non-i386 wine32 dependency missing from the base and from the core pack.
+w32 = [n for n in c32 if n.endswith(":i386")]
+w32 += [n for n in c32 if not n.endswith(":i386") and n.split(":")[0] not in base and n not in core]
+(work / "core.txt").write_text("\n".join(sorted(set(core))) + "\n")
+(work / "w32.txt").write_text("\n".join(sorted(set(w32))) + "\n")
+print(len(set(core)), "core packages;", len(set(w32)), "wine32 packages")
 PY
 
 echo "==> Downloading .deb files..."
-(cd "$WORK/debs" && xargs -a "$WORK/closure.txt" apt-get download -qq)
+(cd "$WORK/debs64" && xargs -a "$WORK/core.txt" apt-get download -qq)
+(cd "$WORK/debs32" && xargs -a "$WORK/w32.txt" apt-get download -qq)
 
-echo "==> Extracting .deb files into the pack root..."
-for deb in "$WORK"/debs/*.deb; do
-  dpkg-deb -x "$deb" "$WORK/stage/root"
-done
-mkdir -p "$WORK/stage/root/usr/bin" "$WORK/stage/root/etc/alternatives"
-if [ ! -e "$WORK/stage/root/usr/bin/wine" ]; then
-  ln -sf /etc/alternatives/wine "$WORK/stage/root/usr/bin/wine"
-fi
-if [ -e "$WORK/stage/root/usr/bin/wine-stable" ] || [ -L "$WORK/stage/root/usr/bin/wine-stable" ]; then
-  ln -sf /usr/bin/wine-stable "$WORK/stage/root/etc/alternatives/wine"
-fi
-rm -rf "$WORK/stage/root/usr/share/doc" "$WORK/stage/root/usr/share/man" "$WORK/stage/root/usr/share/lintian"
-
-echo "==> Preparing sanitized base prefixes..."
-builder="$(id -un)"
-for arch in win64 win32; do
-  bdir="$WORK/stage/wine-base/$arch"
-  mkdir -p "$bdir"
-  WINEPREFIX="$bdir/prefix" WINEARCH="$arch" WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' \
-    wineboot -i > "$WORK/wineboot-$arch.log" 2>&1 || true
-  wineserver -w >/dev/null 2>&1 || true
-  # wineserver rewrites the registry when it exits, which would undo the
-  # sanitization below. Wait until the registry files stop changing.
-  prev=""
-  stable=0
-  for _ in $(seq 1 90); do
-    cur="$(stat -c '%Y %s' "$bdir/prefix/system.reg" "$bdir/prefix/user.reg" 2>/dev/null || true)"
-    if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then
-      stable=$((stable + 1))
-      [ "$stable" -ge 4 ] && break
-    else
-      stable=0
-    fi
-    prev="$cur"
-    sleep 2
-  done
-  for _ in $(seq 1 60); do
-    [ -f "$bdir/prefix/system.reg" ] && break
-    sleep 2
-  done
-  if [ ! -f "$bdir/prefix/system.reg" ]; then
-    echo "ERROR: base prefix $arch was not created" >&2
-    exit 1
-  fi
-  rm -f "$bdir/prefix/wineserver"
-  if [ "$builder" != "sios" ] && [ -d "$bdir/prefix/drive_c/users/$builder" ]; then
-    mv "$bdir/prefix/drive_c/users/$builder" "$bdir/prefix/drive_c/users/sios"
-  fi
-  if [ -d "$bdir/prefix/drive_c/users/sios" ]; then
-    find "$bdir/prefix/drive_c/users/sios" -type l -lname "/home/$builder/*" | while IFS= read -r link; do
-      tgt="$(readlink "$link")"
-      ln -sfn "/home/sios/${tgt#/home/$builder/}" "$link"
-    done
-  fi
-  python3 - "$bdir/prefix" "$builder" <<'PY'
-import sys
-from pathlib import Path
-prefix, builder = Path(sys.argv[1]), sys.argv[2]
-for name in ("system.reg", "user.reg", "userdef.reg"):
-    p = prefix / name
-    if not p.is_file():
-        continue
-    text = p.read_text(encoding="utf-8", errors="surrogateescape")
-    if builder != "sios":
-        text = text.replace(f"/home/{builder}/", "/home/sios/")
-        text = text.replace(f"\\\\users\\\\{builder}", "\\\\users\\\\sios")
-        text = text.replace(f'"{builder}"', '"sios"')
-    lines = [ln for ln in text.splitlines(keepends=True) if "sand-box" not in ln]
-    p.write_text("".join(lines), encoding="utf-8", errors="surrogateescape")
-    check = p.read_text(encoding="utf-8", errors="surrogateescape")
-    if "sand-box" in check or (builder != "sios" and ("users\\\\" + builder) in check):
-        raise SystemExit(f"sanitization failed for {p}")
-PY
-  wver="$(wine --version 2>/dev/null | awk '{print $1}')"
-  printf '{"arch": "%s", "wine_version": "%s", "ready": true, "source": "addon"}\n' "$arch" "${wver:-wine}" > "$bdir/meta.json"
-  chmod -R a+rX,go-w "$bdir"
-  du -sh "$bdir"
-done
-
-echo "==> Creating pack archive..."
-PACK="$OUT_DIR/sios-addon-wine-support.tar"
-rm -f "$PACK"
-tar -C "$WORK/stage" --owner=0 --group=0 --numeric-owner -cf - root wine-base | gzip -6 -n > "$PACK"
-SHA="$(sha256sum "$PACK" | awk '{print $1}')"
-SIZE="$(stat -c%s "$PACK")"
-python3 - "$OUT_DIR/sios-addons.json" "$VERSION" "$SHA" "$SIZE" <<'PY'
-import json, sys
-path, version, sha, size = sys.argv[1:5]
-manifest = {
-    "schema": 1,
-    "version": version,
-    "packs": [{
-        "name": "wine-support",
-        "file": "sios-addon-wine-support.tar",
-        "sha256": sha,
-        "size": int(size),
-        "description": "Optional Windows app support (Wine 64-bit and 32-bit, prepared base prefixes)",
-    }],
+pack() {  # pack <debdir> <stagedir> <outfile>
+  local debdir="$1" stage="$2" out="$3"
+  rm -rf "$stage"; mkdir -p "$stage/debs"
+  cp "$debdir"/*.deb "$stage/debs/"
+  tar -C "$stage" --owner=0 --group=0 --numeric-owner -cf "$out" debs
 }
-open(path, "w").write(json.dumps(manifest, indent=2) + "\n")
+echo "==> Creating pack archives..."
+pack "$WORK/debs64" "$WORK/core" "$OUT_DIR/sios-addon-wine-support.tar"
+pack "$WORK/debs32" "$WORK/w32" "$OUT_DIR/sios-addon-wine32.tar"
+
+python3 - "$OUT_DIR" "$VERSION" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+out, version = Path(sys.argv[1]), sys.argv[2]
+def info(name, fname, desc):
+    p = out / fname
+    return {"name": name, "file": fname, "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
+            "size": p.stat().st_size, "format": "deb-tar", "description": desc}
+manifest = {"schema": 1, "version": version, "packs": [
+    info("wine-support", "sios-addon-wine-support.tar",
+         "Windows app support core (Wine 64-bit .deb packages); base prefix initialised locally"),
+    info("wine32", "sios-addon-wine32.tar",
+         "32-bit Windows app support (wine32 and i386 .deb packages), fetched on first 32-bit program"),
+]}
+(out / "sios-addons.json").write_text(json.dumps(manifest, indent=2) + "\n")
 PY
-(cd "$OUT_DIR" && sha256sum sios-addon-wine-support.tar sios-addons.json > SHA256SUMS)
-echo "==> Add-on pack: $PACK ($SIZE bytes)"
+(cd "$OUT_DIR" && sha256sum sios-addon-wine-support.tar sios-addon-wine32.tar sios-addons.json > SHA256SUMS)
+ls -l "$OUT_DIR"
 cat "$OUT_DIR/SHA256SUMS"

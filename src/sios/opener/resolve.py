@@ -862,6 +862,13 @@ class Opener:
             if wine_needed and self._addon_wine_ready():
                 wine_needed = False
                 wine32_needed = is_32 and not self._addon_wine32_ready()
+            if (not wine_needed and wine32_needed and not self.sys.wine_available()
+                    and self._addon_wine_ready()):
+                # 32-bit program: fetch the wine32 add-on pack only now (ADR 0199).
+                addon_msg = self._prepare_wine32_addon()
+                if addon_msg:
+                    return Outcome(False, addon_msg)
+                wine32_needed = not self._addon_wine32_ready()
         if wine_needed:
             if not self.sys.package_available("wine"):
                 self.sys.refresh_packages()
@@ -1032,7 +1039,9 @@ class Opener:
             from sios.opener import addon_packs
 
             meta = addon_packs.addon_base_root(sios_home()) / "win64" / "meta.json"
-            return str(_json.loads(meta.read_text(encoding="utf-8")).get("wine_version") or "")
+            if meta.is_file():
+                return str(_json.loads(meta.read_text(encoding="utf-8")).get("wine_version") or "")
+            return addon_packs.addon_wine_version(sios_home())
         except Exception:
             return ""
 
@@ -1065,6 +1074,37 @@ class Opener:
         ok, why = addon_packs.fetch_and_install(home)
         if not ok:
             return f"I couldn't get Windows app support ready: {why}. Nothing was run."
+        return ""
+
+    def _prepare_wine32_addon(self) -> str:
+        """Fetch the wine32 add-on pack for a 32-bit program; explanation if unavailable, else ''."""
+        from sios.opener import addon_packs
+
+        home = sios_home()
+        if addon_packs.addon_wine32_available(home):
+            return ""
+        try:
+            from sios.security.priv_helper import is_app_install_permission_granted
+
+            allowed = is_app_install_permission_granted() or os.environ.get("SIOS_EXPLICIT_INSTALL_APPROVED") == "1"
+        except Exception:
+            allowed = False
+        if not allowed:
+            return addon_packs.addon_unavailable_message(reason="permission_off")
+        from sios.opener.reliability import is_offline
+
+        if is_offline():
+            return addon_packs.addon_unavailable_message(reason="offline")
+        try:
+            from sios.modes import current_mode
+
+            if current_mode() != "connected":
+                return addon_packs.addon_unavailable_message(reason="local_mode")
+        except Exception:
+            return addon_packs.addon_unavailable_message(reason="local_mode")
+        ok, why = addon_packs.fetch_and_install_wine32(home)
+        if not ok:
+            return f"I couldn't get 32-bit Windows app support ready: {why}. Nothing was run."
         return ""
 
     @staticmethod

@@ -1,15 +1,23 @@
 """Optional add-on packs (Upgrade 126, ADR 0199).
 
-Wine is not shipped inside the lean ISO. Instead an optional "wine-support"
-add-on pack (the Wine .deb dependency closure extracted for unprivileged use,
-plus sanitized prepared base prefixes) is published next to the ISO as a
-release asset and listed in sios-addons.json with SHA-256.
+Wine is not shipped inside the lean ISO. Optional add-on packs are published
+next to the ISO as release assets and listed in sios-addons.json with SHA-256:
 
-SiOS downloads the pack in the background only when Connected mode is on, the
-PC is online, "Let SiOS install and set up apps for me" is on, and the comfort,
-weak-tier and battery guards allow it. Downloads are verified against the
-manifest SHA-256 and fail closed. The extracted tree is used read-only through
-a bubblewrap overlay, so nothing is installed system-wide and no root is needed.
+- "wine-support": the wine64 core, a tar of the Wine .deb packages missing from
+  the base system. Fetched in the background after install.
+- "wine32": a tar of wine32 and its i386 .deb packages. Fetched only when a
+  32-bit Windows program is opened.
+
+The prepared base prefix is not downloaded: it is initialised locally in the
+background (about 12-14 s) because the compressed base was ~332 MiB.
+
+SiOS downloads packs only when Connected mode is on, the PC is online,
+"Let SiOS install and set up apps for me" is on, and the comfort, weak-tier and
+battery guards allow it (background), or after the user confirmed opening a
+Windows program (foreground). Downloads are verified against the manifest
+SHA-256 and fail closed. Packages are extracted with dpkg-deb -x into
+$SIOS_HOME/addons/wine-support/root and used read-only through a bubblewrap
+overlay, so nothing is installed system-wide and no root is needed.
 """
 
 from __future__ import annotations
@@ -18,12 +26,14 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import tarfile
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
 ADDON_NAME = "wine-support"
+WINE32_PACK = "wine32"
 MANIFEST_NAME = "sios-addons.json"
 DEFAULT_RELEASE_BASE = "https://github.com/sgrwebsolutions/SiOS-core/releases/download"
 MAX_PACK_BYTES = 1500 * 1024 * 1024
@@ -62,6 +72,15 @@ def addon_base_root(home: Path) -> Path:
     return addon_dir(home) / "wine-base"
 
 
+def addon_wine_version(home: Path) -> str:
+    """Wine version recorded from the libwine .deb in the core pack."""
+    try:
+        meta = json.loads((addon_dir(home) / "installed.json").read_text(encoding="utf-8"))
+        return str(meta.get("wine_version") or "")
+    except (OSError, ValueError):
+        return ""
+
+
 def release_base_url() -> str:
     override = os.environ.get("SIOS_ADDON_BASE_URL", "").strip()
     if override:
@@ -90,7 +109,7 @@ def find_pack(manifest: dict[str, Any], name: str) -> dict[str, Any] | None:
 
 
 def _download(url: str, dest: Path, limit: int) -> None:
-    local_http = url.startswith("http://127.0.0.1:") or url.startswith("http://localhost:")
+    local_http = url.startswith("http://127.0.0.1:") or url.startswith("http://localhost:") or url.startswith("http://10.0.2.2:")
     if not (url.startswith("https://") or local_http):
         raise ValueError("add-on downloads must use https")
     req = urllib.request.Request(url, headers={"User-Agent": "SiOS-addon"})
@@ -119,6 +138,7 @@ def fetch_pack(name: str, *, base_url: str | None = None, dest_dir: Path) -> dic
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     base = (base_url or release_base_url()).rstrip("/")
+    part: Path | None = None
     try:
         mpath = dest_dir / MANIFEST_NAME
         _download(f"{base}/{MANIFEST_NAME}", mpath, 1024 * 1024)
@@ -129,17 +149,17 @@ def fetch_pack(name: str, *, base_url: str | None = None, dest_dir: Path) -> dic
         fname = str(pack["file"])
         part = dest_dir / (fname + ".part")
         final = dest_dir / fname
-        try:
-            _download(f"{base}/{fname}", part, MAX_PACK_BYTES)
-            got = _sha256(part)
-            if got != str(pack["sha256"]).lower():
-                return {"ok": False, "reason": "SHA-256 mismatch; download discarded"}
-            os.replace(part, final)
-        finally:
-            part.unlink(missing_ok=True)
+        _download(f"{base}/{fname}", part, MAX_PACK_BYTES)
+        got = _sha256(part)
+        if got != str(pack["sha256"]).lower():
+            return {"ok": False, "reason": "SHA-256 mismatch; download discarded"}
+        os.replace(part, final)
         return {"ok": True, "path": str(final), "sha256": str(pack["sha256"]), "pack": pack}
     except Exception as exc:  # network, parse, IO
         return {"ok": False, "reason": str(exc)[:200]}
+    finally:
+        if part is not None:
+            part.unlink(missing_ok=True)
 
 
 def _safe_members(tf: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
@@ -167,19 +187,71 @@ def _safe_members(tf: tarfile.TarFile, dest: Path) -> list[tarfile.TarInfo]:
     return members
 
 
-def install_pack(home: Path, pack_path: Path) -> tuple[bool, str]:
-    """Extract a verified pack into $SIOS_HOME/addons/wine-support atomically."""
-    target = addon_dir(home)
-    tmp = target.with_name(target.name + f".extracting.{os.getpid()}")
+def _extract_debs(deb_dir: Path, root: Path) -> str:
+    """Extract .deb packages into root with dpkg-deb -x. Returns the libwine version."""
+    dpkg_deb = shutil.which("dpkg-deb") or "/usr/bin/dpkg-deb"
+    version = ""
+    debs = sorted(deb_dir.glob("*.deb"))
+    if not debs:
+        raise ValueError("pack contains no .deb packages")
+    root.mkdir(parents=True, exist_ok=True)
+    for deb in debs:
+        proc = subprocess.run([dpkg_deb, "-x", str(deb), str(root)], capture_output=True, text=True, timeout=600, check=False)
+        if proc.returncode != 0:
+            raise ValueError(f"could not extract {deb.name}: {(proc.stderr or '').strip()[:120]}")
+        if deb.name.startswith("libwine_") and not version:
+            fields = subprocess.run([dpkg_deb, "-f", str(deb), "Version"], capture_output=True, text=True, check=False)
+            version = fields.stdout.strip()
+    _fix_wine_links(root)
+    return version
+
+
+def _fix_wine_links(root: Path) -> None:
+    bindir = root / "usr" / "bin"
+    bindir.mkdir(parents=True, exist_ok=True)
+    wine = bindir / "wine"
+    if not wine.exists() and not wine.is_symlink():
+        target = bindir / "wine-stable"
+        if target.exists() or target.is_symlink():
+            wine.symlink_to("wine-stable")
+        elif (root / "usr/lib/wine/wine64").exists():
+            wine.symlink_to("../lib/wine/wine64")
+
+
+def _unpack_into(pack_path: Path, root: Path) -> str:
+    """Unpack a verified pack (deb-tar or extracted-tree tar) into root."""
+    tmp = root.parent / (root.name + f".unpack.{os.getpid()}")
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
     try:
         with tarfile.open(pack_path, "r:*") as tf:
             members = _safe_members(tf, tmp)
-            tf.extractall(tmp, members=members)
+            tf.extractall(tmp, members=members, filter="tar")
+        if (tmp / "debs").is_dir():
+            return _extract_debs(tmp / "debs", root)
+        if (tmp / "root").is_dir():
+            shutil.copytree(tmp / "root", root, symlinks=True, dirs_exist_ok=True)
+            if (tmp / "wine-base").is_dir():
+                shutil.copytree(tmp / "wine-base", root.parent / "wine-base", symlinks=True, dirs_exist_ok=True)
+            return ""
+        raise ValueError("unrecognised add-on pack layout")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def install_pack(home: Path, pack_path: Path) -> tuple[bool, str]:
+    """Install a verified core pack into $SIOS_HOME/addons/wine-support atomically."""
+    target = addon_dir(home)
+    tmp = target.with_name(target.name + f".extracting.{os.getpid()}")
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True, exist_ok=True)
+    try:
+        version = _unpack_into(Path(pack_path), tmp / "root")
         if not (tmp / "root" / "usr" / "lib" / "wine").is_dir():
             return False, "pack does not contain Wine"
-        (tmp / "installed.json").write_text(json.dumps({"name": ADDON_NAME, "sha256": _sha256(Path(pack_path))}) + "\n")
+        (tmp / "installed.json").write_text(json.dumps({
+            "name": ADDON_NAME, "sha256": _sha256(Path(pack_path)), "wine_version": _wine_tag(version),
+        }) + "\n")
         target.parent.mkdir(parents=True, exist_ok=True)
         old = target.with_name(target.name + ".old")
         if target.exists():
@@ -191,6 +263,27 @@ def install_pack(home: Path, pack_path: Path) -> tuple[bool, str]:
         return False, str(exc)[:200]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _wine_tag(version: str) -> str:
+    # Debian version "10.0~repack-6" -> "wine-10.0" (same tag detect_wine_version reports).
+    core = version.split("~")[0].split("-")[0]
+    return f"wine-{core}" if core else ""
+
+
+def install_wine32_pack(home: Path, pack_path: Path) -> tuple[bool, str]:
+    """Add the verified wine32 pack to the installed core add-on."""
+    if not addon_installed(home):
+        return False, "core Windows support add-on is not installed"
+    root = addon_root(home)
+    try:
+        _unpack_into(Path(pack_path), root)
+    except Exception as exc:
+        return False, str(exc)[:200]
+    if not addon_wine32_available(home):
+        return False, "wine32 pack did not provide 32-bit Wine"
+    (addon_dir(home) / "wine32.json").write_text(json.dumps({"sha256": _sha256(Path(pack_path))}) + "\n")
+    return True, "installed"
 
 
 def addon_bwrap_args(home: Path) -> list[str]:
@@ -268,6 +361,40 @@ def addon_unavailable_message(*, reason: str) -> str:
     return "Windows app support isn't available yet. Nothing was run."
 
 
+def _addon_base_bwrap(home: Path, bdir: Path) -> list[str] | None:
+    """Minimal sandbox for local base initialisation with the add-on overlaid."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return None
+    args = [bwrap, "--ro-bind", "/", "/"] + addon_bwrap_args(home) + ["--dev", "/dev", "--proc", "/proc"]
+    for hidden in ("/home", "/root", "/tmp", "/workspace"):
+        if Path(hidden).is_dir() and not Path(hidden).is_symlink():
+            args += ["--tmpfs", hidden]
+    args += ["--bind", str(bdir), str(bdir), "--unshare-user", "--unshare-pid", "--die-with-parent",
+             "--setenv", "HOME", str(bdir), "--chdir", str(bdir)]
+    return args
+
+
+def init_addon_bases(home: Path, *, arches: tuple[str, ...] = ("win64",)) -> dict[str, Any]:
+    """Initialise shared base prefixes locally with the add-on Wine (no base download)."""
+    from sios.opener import wine_spaces as ws
+
+    home = Path(home)
+    ver = addon_wine_version(home) or "wine"
+    out: dict[str, Any] = {}
+    for arch in arches:
+        bdir = ws.base_prefix_dir(home, arch=arch, wine_version=ver)
+        if ws.is_base_ready(bdir):
+            out[arch] = "ready"
+            continue
+        ok, why = ws.ensure_base_prefix(
+            bdir, arch=arch, wine_version=ver, wine_bin="/usr/bin/wine",
+            bwrap_prefix=_addon_base_bwrap(home, bdir), low_priority=True,
+        )
+        out[arch] = "ready" if ok else f"failed: {why}"
+    return out
+
+
 def fetch_and_install(home: Path, *, base_url: str | None = None) -> tuple[bool, str]:
     from sios.opener import wine_ready as wr
 
@@ -280,13 +407,33 @@ def fetch_and_install(home: Path, *, base_url: str | None = None) -> tuple[bool,
         return False, str(res.get("reason"))
     wr.write_windows_support_state(home, phase="installing", percent=60)
     ok, why = install_pack(home, Path(str(res["path"])))
+    Path(str(res["path"])).unlink(missing_ok=True)
     if not ok:
         wr.write_windows_support_state(home, phase="failed", percent=60, detail=why)
         return False, why
-    Path(str(res["path"])).unlink(missing_ok=True)
     wr.write_windows_support_state(home, phase="preparing_base", percent=80)
-    seed_addon_bases(home)
+    if addon_base_root(home).is_dir():
+        seed_addon_bases(home)
+    else:
+        init_addon_bases(home, arches=("win64",))
     wr.write_windows_support_state(home, phase="ready", percent=100)
+    return True, "ready"
+
+
+def fetch_and_install_wine32(home: Path, *, base_url: str | None = None) -> tuple[bool, str]:
+    """Fetch, verify and install the wine32 pack, then prepare the win32 base locally."""
+    home = Path(home)
+    if addon_wine32_available(home):
+        return True, "ready"
+    dl = home / "addons" / "downloads"
+    res = fetch_pack(WINE32_PACK, base_url=base_url, dest_dir=dl)
+    if not res.get("ok"):
+        return False, str(res.get("reason"))
+    ok, why = install_wine32_pack(home, Path(str(res["path"])))
+    Path(str(res["path"])).unlink(missing_ok=True)
+    if not ok:
+        return False, why
+    init_addon_bases(home, arches=("win32",))
     return True, "ready"
 
 
@@ -297,14 +444,6 @@ def seed_addon_bases(home: Path) -> None:
     root = addon_base_root(home)
     if not root.is_dir():
         return
-    wine = addon_wine_bin(home)
-    ver = "wine"
-    meta = root / "win64" / "meta.json"
-    try:
-        ver = str(json.loads(meta.read_text(encoding="utf-8")).get("wine_version") or "wine")
-    except (OSError, ValueError):
-        pass
-    if wine and ver == "wine":
-        ver = ws.detect_wine_version(wine)
+    ver = addon_wine_version(home) or "wine"
     for arch in ("win64", "win32"):
         wr.seed_base_from_shipped(home, arch=arch, wine_version=ver, shipped_root=root)
