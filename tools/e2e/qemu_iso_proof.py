@@ -1354,7 +1354,7 @@ for pid_dir in Path("/proc").iterdir():
         cmd = (pid_dir / "cmdline").read_text(encoding="utf-8", errors="ignore")
         if "labwc" not in cmd and "sios" not in cmd and "foot" not in cmd:
             continue
-        env_raw = (pid_dir / "environ").read_bytes().split(b"\x00")
+        env_raw = (pid_dir / "environ").read_bytes().split(bytes([0]))
         for kv in env_raw:
             if kv.startswith(b"DISPLAY=") and not disp:
                 disp = kv.split(b"=", 1)[1].decode("utf-8", "ignore")
@@ -1499,7 +1499,10 @@ print("__U124_JSON_" + "START__" + json.dumps(res) + "__U124_JSON_" + "END__")
 """
 
     b64 = base64.b64encode(guest_py.encode("utf-8")).decode("ascii")
-    sc.send(f"echo '{b64}' | base64 -d > /tmp/u124_probe.py && PYTHONPATH=/opt/sios/src python3 /tmp/u124_probe.py; echo '__U124_PROBE''_DONE__'\n")
+    sc.send(": > /tmp/u124_probe.py.b64\n")
+    for i in range(0, len(b64), 1024):
+        sc.send(f"printf '%s' '{b64[i : i + 1024]}' >> /tmp/u124_probe.py.b64\n")
+    sc.send("base64 -d /tmp/u124_probe.py.b64 > /tmp/u124_probe.py && rm -f /tmp/u124_probe.py.b64 && PYTHONPATH=/opt/sios/src python3 /tmp/u124_probe.py; echo '__U124_PROBE''_DONE__'\n")
     raw_out = sc.read_until(["__U124_PROBE_DONE__"], timeout=600)
     m = re.search(r"__U124_JSON_START__(.*?)__U124_JSON_END__", raw_out, re.S)
     if not m:
