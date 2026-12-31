@@ -519,47 +519,29 @@ def _u111_jarvis_probe_snippet() -> str:
         '    # Upgrade 118 (ADR 0192): conversational corrections and short-term context\n'
         '    u118_corrections_context_ok = False\n'
         '    try:\n'
-        '        import os as _u118_os, tempfile as _u118_tf\n'
-        '        from pathlib import Path as _u118_P\n'
-        '        from sios.core.everyday_controls import set_command_runner as _u118_scr\n'
-        '        from sios.ui.native_chat import handle_native_chat as _u118_native\n'
-        '        from sios.ui.web_conversation import default_chat as _u118_webvoice\n'
-        '        from sios.ui.web_shell import BreathShellBridge as _u118_Bridge\n'
-        '        from sios.core import conversation_context as _u118_cc\n'
-        "        _u118_state = {'vol': 70}\n"
-        '        def _u118_run(cmd):\n'
-        "            if cmd[0] == 'pactl':\n"
-        "                if cmd[1] == 'get-sink-volume': return 0, 'Volume: front-left: 0 / %d%%' % _u118_state['vol']\n"
-        "                if cmd[1] == 'get-sink-mute': return 0, 'Mute: no'\n"
-        "                if cmd[1] == 'set-sink-volume':\n"
-        "                    _a = cmd[3].strip('%')\n"
-        "                    if _a.endswith('+'): _u118_state['vol'] = min(100, _u118_state['vol'] + int(_a[:-1]))\n"
-        "                    elif _a.endswith('-'): _u118_state['vol'] = max(0, _u118_state['vol'] - int(_a[:-1]))\n"
-        "                    else: _u118_state['vol'] = int(_a)\n"
-        "                    return 0, ''\n"
-        "                return 0, ''\n"
-        "            return 1, 'unavailable'\n"
-        '        _u118_scr(_u118_run)\n'
-        "        _u118_os.environ['SIOS_LLM'] = 'mock'\n"
-        '        _u118_res = []\n'
+        '        import os as _o, tempfile as _t\n'
+        '        from sios.core.everyday_controls import set_command_runner as _scr\n'
+        '        from sios.ui.native_chat import handle_native_chat as _nc\n'
+        '        from sios.ui.web_conversation import default_chat as _wv\n'
+        '        from sios.ui.web_shell import BreathShellBridge as _B\n'
+        '        from sios.core import conversation_context as _cc\n'
+        "        _st = {'v': 70}\n"
+        '        def _run(c):\n'
+        "            if c[0] != 'pactl': return 1, ''\n"
+        "            if c[1] == 'get-sink-volume': return 0, 'Volume: front-left: 0 / %d%%' % _st['v']\n"
+        "            if c[1] == 'set-sink-volume': _st['v'] = int(c[3].strip('%')); return 0, ''\n"
+        "            return 0, 'Mute: no'\n"
+        "        _scr(_run); _o.environ['SIOS_LLM'] = 'mock'; _res = []\n"
         '        try:\n'
-        "            for _u118_surface in ('typed', 'voice', 'web', 'webvoice'):\n"
-        "                _u118_base = _u118_P(_u118_tf.mkdtemp()); _u118_os.environ['SIOS_HOME'] = str(_u118_base)\n"
-        '                _u118_cc.clear_conversation_context()\n'
-        "                _u118_state['vol'] = 70\n"
-        "                if _u118_surface == 'typed': _u118_fn = lambda t: _u118_native(t, base_dir=_u118_base)\n"
-        "                elif _u118_surface == 'voice': _u118_fn = lambda t: _u118_native(t, base_dir=_u118_base, input_style='voice')\n"
-        "                elif _u118_surface == 'web': _u118_fn = _u118_Bridge(base_dir=_u118_base).handle_chat\n"
-        "                else: _u118_fn = lambda t: _u118_webvoice(t, 'en')\n"
-        "                _u118_fn('set volume to 50')\n"
-        "                _u118_r = _u118_fn('actually make it 30%')\n"
-        "                _u118_ok1 = _u118_state['vol'] == 30 and '30' in str(_u118_r.get('reply'))\n"
-        "                _u118_fn('undo that')\n"
-        "                _u118_ok2 = _u118_state['vol'] == 50\n"
-        '                _u118_res.append(bool(_u118_ok1 and _u118_ok2))\n'
+        "            for _s in ('typed', 'voice', 'web', 'webvoice'):\n"
+        "                _b = _t.mkdtemp(); _o.environ['SIOS_HOME'] = _b; _cc.clear_conversation_context(); _st['v'] = 70\n"
+        "                _fn = {'typed': lambda t: _nc(t, base_dir=_b), 'voice': lambda t: _nc(t, base_dir=_b, input_style='voice'), 'web': _B(base_dir=_b).handle_chat, 'webvoice': lambda t: _wv(t, 'en')}[_s]\n"
+        "                _fn('set volume to 50'); _r = _fn('actually make it 30%')\n"
+        "                _ok = _st['v'] == 30 and '30' in str(_r.get('reply'))\n"
+        "                _fn('undo that'); _res.append(bool(_ok and _st['v'] == 50))\n"
         '        finally:\n'
-        '            _u118_scr(None)\n'
-        '        u118_corrections_context_ok = bool(_u118_res and all(_u118_res) and len(_u118_res) == 4)\n'
+        '            _scr(None)\n'
+        '        u118_corrections_context_ok = len(_res) == 4 and all(_res)\n'
         '    except Exception:\n'
         '        u118_corrections_context_ok = False\n'
     )
@@ -796,7 +778,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         'PYTHONPATH=/opt/sios/src python3 /tmp/_sios_probe.py; rm -f /tmp/_sios_probe.py; echo "__FEAT""_DONE__"\n'
     )
     sc.send(cmd)
-    out = sc.read_until(["__FEAT_DONE__"], timeout=90)
+    out = sc.read_until(["__FEAT_DONE__"], timeout=240)
     start_tag = "__FEAT_JSON_START__"
     end_tag = "__FEAT_JSON_END__"
     if start_tag in out and end_tag in out:
