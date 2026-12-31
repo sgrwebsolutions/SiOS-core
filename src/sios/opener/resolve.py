@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import tarfile
 import zipfile
 from dataclasses import dataclass, field
@@ -809,6 +810,13 @@ class Opener:
 
         wine_needed = not self.sys.wine_available()
         wine32_needed = is_32 and not self.sys.wine32_available()
+        if not simulated() and wine_needed:
+            addon_msg = self._prepare_wine_addon()
+            if addon_msg:
+                return Outcome(False, addon_msg)
+            if self._addon_wine_ready():
+                wine_needed = False
+                wine32_needed = is_32 and not self._addon_wine32_ready()
         if wine_needed:
             blocked = self._wine_install_blocked()
             if blocked:
@@ -853,6 +861,9 @@ class Opener:
                 pass
             wine_needed = not self.sys.wine_available()
             wine32_needed = is_32 and not self.sys.wine32_available()
+            if wine_needed and self._addon_wine_ready():
+                wine_needed = False
+                wine32_needed = is_32 and not self._addon_wine32_ready()
         if wine_needed:
             if not self.sys.package_available("wine"):
                 self.sys.refresh_packages()
@@ -877,7 +888,11 @@ class Opener:
         managed.mkdir(parents=True, exist_ok=True)
         folder = t.path.parent.resolve()
         wine = self.sys.which("wine") or self.sys.which("wine64") or "wine"
+        if not simulated() and not self.sys.wine_available() and self._addon_wine_ready():
+            wine = "/usr/bin/wine"  # provided by the add-on overlay inside the sandbox (ADR 0199)
         wine_ver = "simulated" if simulated() else ws.detect_wine_version(wine)
+        if not simulated() and wine.startswith("/usr/bin/") and not self.sys.wine_available():
+            wine_ver = self._addon_wine_version() or wine_ver
         base_dir = ws.base_prefix_dir(sios_home(), arch=wine_arch, wine_version=wine_ver)
 
         use_bwrap = self.sys.bwrap_available() and not simulated()
@@ -994,10 +1009,78 @@ class Opener:
         return self.sys.wine32_available()
 
     @staticmethod
+    def _addon_wine_ready() -> bool:
+        try:
+            from sios.opener import addon_packs
+
+            return addon_packs.addon_installed(sios_home())
+        except Exception:
+            return False
+
+    @staticmethod
+    def _addon_wine32_ready() -> bool:
+        try:
+            from sios.opener import addon_packs
+
+            return addon_packs.addon_wine32_available(sios_home())
+        except Exception:
+            return False
+
+    @staticmethod
+    def _addon_wine_version() -> str:
+        try:
+            import json as _json
+
+            from sios.opener import addon_packs
+
+            meta = addon_packs.addon_base_root(sios_home()) / "win64" / "meta.json"
+            return str(_json.loads(meta.read_text(encoding="utf-8")).get("wine_version") or "")
+        except Exception:
+            return ""
+
+    def _prepare_wine_addon(self) -> str:
+        """Use or fetch the optional Wine add-on pack; return an explanation if unavailable, else ''."""
+        from sios.opener import addon_packs
+
+        home = sios_home()
+        if addon_packs.addon_installed(home):
+            return ""
+        try:
+            from sios.security.priv_helper import is_app_install_permission_granted
+
+            allowed = is_app_install_permission_granted() or os.environ.get("SIOS_EXPLICIT_INSTALL_APPROVED") == "1"
+        except Exception:
+            allowed = False
+        if not allowed:
+            return addon_packs.addon_unavailable_message(reason="permission_off")
+        from sios.opener.reliability import is_offline
+
+        if is_offline():
+            return addon_packs.addon_unavailable_message(reason="offline")
+        try:
+            from sios.modes import current_mode
+
+            if current_mode() != "connected":
+                return addon_packs.addon_unavailable_message(reason="local_mode")
+        except Exception:
+            return addon_packs.addon_unavailable_message(reason="local_mode")
+        ok, why = addon_packs.fetch_and_install(home)
+        if not ok:
+            return f"I couldn't get Windows app support ready: {why}. Nothing was run."
+        return ""
+
+    @staticmethod
     def _bwrap(folder: Path, managed: Path, *, extra_overlay: list[str] | None = None) -> list[str]:
         """bubblewrap: system read-only, home hidden, only the file's folder and the
         managed folder writable. IPC is shared because Wine windows need X shared memory."""
         args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+        try:
+            from sios.opener import addon_packs
+
+            if not (shutil.which("wine") or shutil.which("wine64")):
+                args += addon_packs.addon_bwrap_args(sios_home())
+        except Exception:
+            pass
         # Hide existing user directories. Some systems (including the installed
         # ISO) have no /workspace, and a read-only root cannot create one there.
         for hidden in ("/home", "/root", "/tmp", "/workspace"):

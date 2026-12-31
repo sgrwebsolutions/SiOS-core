@@ -105,7 +105,7 @@ def windows_support_status(
         "percent": percent,
         "ready": False,
     }
-    if phase in {"installing", "preparing_base"} and not (present and base_ready):
+    if phase in {"downloading", "installing", "preparing_base"} and not (present and base_ready):
         shown = max(1, min(99, percent))
         out["percent"] = shown
         out["message"] = f"Getting Windows app support ready\u2026 {shown}%"
@@ -325,6 +325,25 @@ def prepare_windows_support(
                 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
                 return {"started": False, "reason": "joined other process"}
             present = present_fn()
+            if not present and installer is None:
+                # Add-on pack path (ADR 0199): Connected mode + online + consent + comfort guards.
+                from sios.opener import addon_packs
+
+                if addon_packs.addon_installed(home):
+                    present = True
+                else:
+                    ok, why = addon_packs.should_fetch_addon(
+                        home, permission=perm_fn, online=online, reading=reading, mode=mode,
+                        installed=lambda: False,
+                    )
+                    if not ok:
+                        return {"started": False, "reason": why}
+                    if not force:
+                        cok, cwhy = _comfort_allows(reading, mode, home)
+                        if not cok:
+                            return {"started": False, "reason": cwhy}
+                    fok, fwhy = addon_packs.fetch_and_install(home)
+                    return {"started": True, "ok": fok, "reason": fwhy}
             if not present:
                 if not perm_fn() and os.environ.get("SIOS_EXPLICIT_INSTALL_APPROVED") != "1":
                     write_windows_support_state(home, phase="permission_off", percent=0)
