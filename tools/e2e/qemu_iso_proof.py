@@ -766,7 +766,8 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u91_b1024 = compute_manual_bar_layout(1024)\n"
         "    u91_b800 = compute_manual_bar_layout(800)\n"
         "    u91_bar_ok = (u91_b1024.get('tier') == 'compact') and bool(u91_b1024.get('show_more')) and (set(u91_b1024.get('always_visible', ())) == {'ask_orb', 'mode_switcher', 'back_to_chat'}) and (u91_b800.get('tier') == 'narrow') and bool(u91_b800.get('show_more'))\n"
-        + _u111_jarvis_probe_snippet() +
+        + _u111_jarvis_probe_snippet()
+        + _u122_nearby_transfer_probe_snippet() +
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
