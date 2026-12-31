@@ -92,6 +92,13 @@ def windows_support_status(
 ) -> dict[str, Any]:
     """Return local Windows-app readiness for Control Center and chat."""
     present = (wine_present or _wine_present_default)()
+    if not present and wine_present is None:
+        try:
+            from sios.opener import addon_packs
+
+            present = addon_packs.addon_installed(Path(home))
+        except Exception:
+            pass
     allowed = (permission or _permission_default)()
     state = read_windows_support_state(home)
     phase = str(state.get("phase") or "")

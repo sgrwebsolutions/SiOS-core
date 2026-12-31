@@ -1327,6 +1327,20 @@ try:
         u126["addon_wine32"] = _ap.addon_wine32_available(base)
         u126["bases_after_fetch"] = sorted(d.name for d in (base / "opener" / "wine" / "_bases").iterdir()) if (base / "opener" / "wine" / "_bases").is_dir() else []
         u126["status_after_fetch"] = _wr.windows_support_status(base).get("message")
+        try:
+            _bd = base / "opener" / "wine" / "_bases" / "win64-wine-10.0"
+            u126["base_listing"] = sorted(x.name for x in (_bd / "prefix").iterdir()) if (_bd / "prefix").is_dir() else []
+            u126["base_meta_exists"] = (_bd / "meta.json").is_file()
+            _bw = _ap._addon_base_bwrap(base, _bd)
+            _dg = {}
+            for _c in (["/usr/bin/wine", "--version"], ["/bin/ls", "-la", "/usr/bin/wine", "/usr/lib/wine"], ["/usr/bin/wine", "wineboot", "-i"]):
+                _pr = subprocess.run(_bw + ["--"] + _c, capture_output=True, text=True, timeout=120, env=dict(os.environ, WINEPREFIX=str(_bd / "prefix"), WINEARCH="win64"))
+                _dg[" ".join(_c)] = [_pr.returncode, (_pr.stdout + _pr.stderr)[-400:]]
+            _pr = subprocess.run(_bw + ["--", "/usr/lib/wine/wineserver64", "-w"], capture_output=True, text=True, timeout=60, env=dict(os.environ, WINEPREFIX=str(_bd / "prefix")))
+            u126["base_listing_after_manual"] = sorted(x.name for x in (_bd / "prefix").iterdir())
+            u126["diag"] = _dg
+        except Exception as _e:
+            u126["diag_error"] = repr(_e)
         _leak = []
         for _bp in (base / "opener" / "wine" / "_bases").glob("*/prefix/drive_c/users/*"):
             _leak.append(_bp.name)
