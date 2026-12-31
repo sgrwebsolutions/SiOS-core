@@ -44,7 +44,7 @@ resolve() {
     --no-breaks --no-replaces --no-enhances "$@" \
     | awk '!/^ / && !/^</ {print}' | sort -u
 }
-resolve wine wine64 > "$WORK/closure64.txt"
+resolve wine64 > "$WORK/closure64.txt"
 resolve wine32:i386 > "$WORK/closure32.txt"
 
 echo "==> Reading base ISO package list..."
