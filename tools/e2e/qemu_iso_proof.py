@@ -1380,6 +1380,10 @@ try:
     u126["wine32_pack"] = {"available_before_first_32bit_exe": _w32_before, "available_after": _w32_after,
         "wine32_json": json.loads(_w32_meta.read_text()) if _w32_meta.is_file() else {}}
     log32 = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
+    time.sleep(20)
+    log32_later = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
+    u126["log32_later"] = log32_later[-400:]
+    u126["log32_immediate"] = log32[-400:]
     t0 = time.monotonic()
     r32b = opener.open("/tmp/u124-bins/hello32.exe")
     dt32b = round(time.monotonic() - t0, 2)
