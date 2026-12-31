@@ -1344,9 +1344,15 @@ try:
     _log = base / "opener" / "logs" / "wine.log"
     if _log.exists():
         _log.write_text("")
+    from sios.opener import addon_packs as _ap32
+    _w32_before = _ap32.addon_wine32_available(base)
     t0 = time.monotonic()
     r32 = opener.open("/tmp/u124-bins/hello32.exe")
     dt32 = round(time.monotonic() - t0, 2)
+    _w32_after = _ap32.addon_wine32_available(base)
+    _w32_meta = _ap32.addon_dir(base) / "wine32.json"
+    u126["wine32_pack"] = {"available_before_first_32bit_exe": _w32_before, "available_after": _w32_after,
+        "wine32_json": json.loads(_w32_meta.read_text()) if _w32_meta.is_file() else {}}
     log32 = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
     t0 = time.monotonic()
     r32b = opener.open("/tmp/u124-bins/hello32.exe")
@@ -1378,6 +1384,8 @@ res["u126_first_windows_app_ok"] = bool(
     and u126.get("exe32", {}).get("strategy") == "wine"
     and u126.get("exe32", {}).get("output_captured")
     and u126.get("exe32", {}).get("pe_machine") == "0x14c"
+    and not (u126.get("wine32_pack") or {}).get("available_before_first_32bit_exe")
+    and bool((u126.get("wine32_pack") or {}).get("available_after"))
     and "Installed wine" not in (u126.get("journal_wine") or [])
 )
 """
