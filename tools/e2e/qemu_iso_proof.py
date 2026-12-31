@@ -1301,6 +1301,38 @@ try:
 except Exception as _exc:
     u126["default_home_error"] = str(_exc)
 u126["fresh_home_bases_before"] = sorted(d.name for d in (base / "opener" / "wine" / "_bases").iterdir()) if (base / "opener" / "wine" / "_bases").is_dir() else []
+# u126 add-on design: background fetch/verify/install of the Wine add-on pack from the
+# local HTTP server that mimics the GitHub release URL (SIOS_ADDON_BASE_URL set by the host).
+try:
+    from sios.opener import addon_packs as _ap
+    _dh = Path.home() / ".sios"
+    u126["login_background"] = {
+        "default_home_addon_installed": _ap.addon_installed(_dh),
+        "default_home_state": _wr.read_windows_support_state(_dh),
+    }
+    u126["addon_base_url"] = os.environ.get("SIOS_ADDON_BASE_URL", "")
+    if not u126["wine_in_iso"] and u126["addon_base_url"]:
+        from sios.modes import set_mode as _set_mode
+        u126["mode_before"] = __import__("sios.modes", fromlist=["current_mode"]).current_mode()
+        _set_mode("connected")
+        _tb = time.monotonic()
+        _prep = _wr.prepare_windows_support(base, background=True)
+        _wr.join_windows_support(base, timeout=1500.0)
+        u126["background_fetch_s"] = round(time.monotonic() - _tb, 2)
+        u126["background_prepare"] = _prep
+        u126["state_after_fetch"] = _wr.read_windows_support_state(base)
+        u126["addon_installed"] = _ap.addon_installed(base)
+        _ar = _ap.addon_dir(base)
+        u126["addon_installed_json"] = json.loads((_ar / "installed.json").read_text()) if (_ar / "installed.json").is_file() else {}
+        u126["addon_wine32"] = _ap.addon_wine32_available(base)
+        u126["bases_after_fetch"] = sorted(d.name for d in (base / "opener" / "wine" / "_bases").iterdir()) if (base / "opener" / "wine" / "_bases").is_dir() else []
+        u126["status_after_fetch"] = _wr.windows_support_status(base).get("message")
+        _leak = []
+        for _bp in (base / "opener" / "wine" / "_bases").glob("*/prefix/drive_c/users/*"):
+            _leak.append(_bp.name)
+        u126["base_user_dirs"] = sorted(set(_leak))
+except Exception as _exc:
+    u126["addon_fetch_error"] = repr(_exc)
 """
 
 
@@ -1329,7 +1361,7 @@ try:
         "output_captured": "SIOS_WINE_32BIT_OK 32" in log32,
         "base_id": (r32.details.get("settings") or {}).get("base_id"),
         "space_mode": (r32.details.get("settings") or {}).get("space_mode"),
-        "file_type": subprocess.run(["file", "-b", "/tmp/u124-bins/hello32.exe"], capture_output=True, text=True, check=False).stdout.strip(),
+        "pe_machine": (lambda b: hex(int.from_bytes(b[int.from_bytes(b[0x3c:0x40], "little") + 4:][:2], "little")))(Path("/tmp/u124-bins/hello32.exe").read_bytes()),
     }
 except Exception as _exc:
     u126["exe32"] = {"ok": False, "error": str(_exc)}
@@ -1337,13 +1369,15 @@ u126["journal_wine"] = [e.get("description") for e in journal.read_entries() if 
 u126["first_exe_time_s"] = res["console"].get("time_s")
 res["u126"] = u126
 res["u126_first_windows_app_ok"] = bool(
-    u126.get("wine_in_iso")
-    and u126.get("wine32_in_iso")
+    not u126.get("wine_in_iso")
+    and u126.get("addon_installed")
+    and bool((u126.get("addon_installed_json") or {}).get("sha256"))
     and res["console"].get("ok")
     and float(res["console"].get("time_s") or 9999) < 30.0
     and u126.get("exe32", {}).get("ok")
     and u126.get("exe32", {}).get("strategy") == "wine"
     and u126.get("exe32", {}).get("output_captured")
+    and u126.get("exe32", {}).get("pe_machine") == "0x14c"
     and "Installed wine" not in (u126.get("journal_wine") or [])
 )
 """
@@ -1412,6 +1446,22 @@ modes_ok = all(m in {"overlay", "reflink", "hardlink"} for m in [res["console"].
 small_ok = u125_info["app_unique_bytes"]["console"] < 50 * 1024 * 1024 and u125_info["app_unique_bytes"]["gui"] < 50 * 1024 * 1024
 res["u125_wine_spaces_ok"] = bool(u125_info["base_ready"] and modes_ok and small_ok and u125_info["undo_removed_last"] and u125_info["base_intact_after_undo"])
 """
+
+
+def _u126_start_addon_server() -> tuple[str, Any]:
+    """Serve the locally built add-on packs over HTTP, mimicking the GitHub release URL."""
+    import functools
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    src = Path(os.environ.get("SIOS_ADDON_SERVE_DIR", "/workspace/sios-addons"))
+    if not (src / "sios-addons.json").is_file():
+        return "", None
+    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(src))
+    httpd = ThreadingHTTPServer(("0.0.0.0", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    port = httpd.server_address[1]
+    return f"SIOS_ADDON_BASE_URL=http://10.0.2.2:{port} ", httpd
 
 
 def _u124_real_wine_and_offline_probe(sc: SerialClient, workdir: Path) -> dict[str, Any]:
@@ -1646,8 +1696,11 @@ print("__U124_JSON_" + "START__" + json.dumps(res) + "__U124_JSON_" + "END__")
     sc.send(": > /tmp/u124_probe.py.b64\n")
     for i in range(0, len(b64), 1024):
         sc.send(f"printf '%s' '{b64[i : i + 1024]}' >> /tmp/u124_probe.py.b64\n")
-    sc.send("base64 -d /tmp/u124_probe.py.b64 > /tmp/u124_probe.py && rm -f /tmp/u124_probe.py.b64 && PYTHONPATH=/opt/sios/src python3 /tmp/u124_probe.py; echo '__U124_PROBE''_DONE__'\n")
-    raw_out = sc.read_until(["__U124_PROBE_DONE__"], timeout=600)
+    addon_env, httpd = _u126_start_addon_server()
+    sc.send("base64 -d /tmp/u124_probe.py.b64 > /tmp/u124_probe.py && rm -f /tmp/u124_probe.py.b64 && " + addon_env + "PYTHONPATH=/opt/sios/src python3 /tmp/u124_probe.py; echo '__U124_PROBE''_DONE__'\n")
+    raw_out = sc.read_until(["__U124_PROBE_DONE__"], timeout=2400)
+    if httpd is not None:
+        httpd.shutdown()
     m = re.search(r"__U124_JSON_START__(.*?)__U124_JSON_END__", raw_out, re.S)
     if not m:
         out["u124_wine_details"] = {"error": "no_json_marker", "tail": raw_out[-800:]}
