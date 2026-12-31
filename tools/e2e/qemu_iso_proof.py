@@ -1391,6 +1391,7 @@ try:
         "second_ok": bool(r32b.ok),
         "second_time_s": dt32b,
         "output_captured": "SIOS_WINE_32BIT_OK 32" in log32,
+        "log_tail": log32[-500:],
         "base_id": (r32.details.get("settings") or {}).get("base_id"),
         "space_mode": (r32.details.get("settings") or {}).get("space_mode"),
         "pe_machine": (lambda b: hex(int.from_bytes(b[int.from_bytes(b[0x3c:0x40], "little") + 4:][:2], "little")))(Path("/tmp/u124-bins/hello32.exe").read_bytes()),
@@ -1653,7 +1654,22 @@ if shutil.which("xdotool") and os.environ.get("DISPLAY"):
             win_ids = ids
             break
         time.sleep(0.5)
+gui_diag = {{}}
+try:
+    gui_diag["xdotool"] = shutil.which("xdotool") or ""
+    gui_diag["xdpyinfo"] = subprocess.run(["xdpyinfo"], capture_output=True, text=True, check=False).returncode if shutil.which("xdpyinfo") else "missing"
+    tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True, check=False) if shutil.which("xwininfo") else None
+    gui_diag["xwininfo_rc"] = None if tree is None else tree.returncode
+    gui_diag["xwininfo"] = "" if tree is None else ((tree.stdout or "") + (tree.stderr or ""))[-1500:]
+    wl = subprocess.run(["xdotool", "search", "--name", "SiOS Wine Proof Window"], capture_output=True, text=True, check=False) if shutil.which("xdotool") else None
+    gui_diag["xdotool_later"] = "" if wl is None else ((wl.stdout or "") + (wl.stderr or ""))[-300:]
+    gui_diag["wayland"] = os.environ.get("WAYLAND_DISPLAY", "")
+    gui_diag["display"] = os.environ.get("DISPLAY", "")
+    gui_diag["runtime"] = os.environ.get("XDG_RUNTIME_DIR", "")
+except Exception as _ge:
+    gui_diag["error"] = repr(_ge)
 res["gui"] = {{
+    "diag": gui_diag,
     "ok": bool(r2.ok),
     "strategy": r2.strategy,
     "reply": r2.reply,
