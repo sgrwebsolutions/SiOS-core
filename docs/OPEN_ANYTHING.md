@@ -180,3 +180,21 @@ folder was writable, and `/etc` was read-only.
   `wine32` is missing, SiOS asks once and installs it through the approved
   `app-install` path (enabling `i386` multiarch), using a separate `win32`
   base prefix.
+
+## Windows app support add-on (Upgrade 126, ADR 0199)
+
+The ISO does not include Wine. After install, SiOS can fetch an optional
+Windows app support add-on from the same GitHub release as the ISO.
+
+- The core pack (`sios-addon-wine-support.tar`, about 221 MB) contains the
+  wine64 packages that are not already on the ISO. It is checked with SHA-256
+  and refused if the checksum does not match.
+- The prepared Wine base is created on the computer after the pack is
+  installed, instead of being downloaded.
+- A 32-bit Windows program fetches a second pack (`sios-addon-wine32.tar`,
+  about 202 MB) the first time it is opened.
+- Background download happens only in Connected mode, when online, when
+  "Let SiOS install and set up apps for me" is on, and when the computer is
+  not a weak tier with the user active, and not on low battery. On a small
+  machine (2 CPUs or under 4 GB RAM) while someone is using it, SiOS waits.
+  Opening a Windows program can still fetch the add-on after the user agrees.

@@ -21,13 +21,21 @@ pack instead.
 
 1. **Lean ISO**: `scripts/build_iso.sh` does not install Wine or prepared bases.
    The ISO stays about 1.19 GB.
-2. **Add-on pack** (`scripts/build_addon_packs.sh`): builds
-   `sios-addon-wine-support.tar`, containing the `wine`, `wine64` and
-   `wine32:i386` .deb dependency closure (no recommends) extracted for
-   unprivileged use, plus sanitized prepared base prefixes for win64 and win32.
-   The build renames the build user's profile folder to `sios`, repoints links to
-   `/home/sios`, and drops font registrations that point outside the system.
-   It also writes `sios-addons.json` (pack name, file, size, SHA-256) and
+2. **Add-on packs** (`scripts/build_addon_packs.sh`): two uncompressed tars of
+   `.deb` files (the debs are already compressed, so recompressing the tar does
+   not shrink them usefully).
+   - `sios-addon-wine-support.tar`: the `wine64` dependency closure minus
+     packages already on the slim ISO. About 221 MB.
+   - `sios-addon-wine32.tar`: wine32 and its i386 dependencies. About 202 MB.
+     Fetched only when the first 32-bit Windows program is opened.
+   Prepared base prefixes are not shipped. A win64 base squashfs was about
+   332 MB, while local `wineboot -i` took about 12-14 s, so the base is
+   initialised locally after the core pack is installed.
+   `dpkg-deb -x` does not run maintainer scripts. After extraction SiOS writes
+   Debian's `/usr/bin/wine` launcher (a symlink straight to `wine64` fails with
+   "could not exec the wine loader") and copies `zlib1.dll` from
+   `libz-mingw-w64` the same way libwine's postinst does.
+   The build also writes `sios-addons.json` (pack name, file, size, SHA-256) and
    `SHA256SUMS`.
 3. **Publishing**: the three files are attached to the same GitHub release as the
    ISO. SiOS looks for them at
@@ -42,7 +50,7 @@ pack instead.
    SHA-256 matches the manifest; otherwise it is discarded (fail closed).
    Extraction rejects absolute paths, `..`, hardlinks and symlinks that escape
    the pack, and installs atomically into `$SIOS_HOME/addons/wine-support`.
-   The prepared bases are then seeded into the per-user base folders.
+   The win64 base prefix is then initialised locally inside the add-on sandbox.
 5. **Use without root**: when system Wine is absent, the sandbox overlays the
    extracted add-on read-only over `/usr` with bubblewrap. Nothing is installed
    system-wide.
