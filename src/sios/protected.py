@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from pathlib import Path
 
 from sios.paths import package_root, project_root, sios_home
@@ -52,6 +54,19 @@ IMPROVE_ALLOWLIST = (
 )
 
 
+_ROOT_CACHE: dict[tuple[str, str], Path] = {}
+
+
+def _resolved_project_root() -> Path:
+    """project_root().resolve(), cached per SIOS_ROOT and package location (ADR 0200)."""
+    key = (os.environ.get("SIOS_ROOT", ""), str(package_root()))
+    cached = _ROOT_CACHE.get(key)
+    if cached is None:
+        cached = project_root().resolve()
+        _ROOT_CACHE[key] = cached
+    return cached
+
+
 def _norm(path: Path | str) -> Path:
     return Path(path).expanduser().resolve()
 
@@ -65,7 +80,7 @@ def is_system_protected(path: Path | str) -> bool:
 
 
 def is_core_path(path: Path | str, root: Path | None = None) -> bool:
-    root = (root or project_root()).resolve()
+    root = root.resolve() if root is not None else _resolved_project_root()
     try:
         relative = str(_norm(path).relative_to(root)).replace("\\", "/")
     except ValueError:

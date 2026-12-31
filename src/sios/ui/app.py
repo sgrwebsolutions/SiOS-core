@@ -711,8 +711,14 @@ class _BreathAppMixin:
         key_ctrl.connect("key-released", self._on_key_released)
         win.add_controller(key_ctrl)
 
-        # Lightweight poll for labwc 'sios ui --summon' signal (no busy timers <250ms)
-        self._GLib.timeout_add(250, self._poll_summon_signal)
+        # labwc 'sios ui --summon' signal: watch the file instead of polling every
+        # 250 ms, so an idle weak PC wakes less often (ADR 0200). The poll stays as
+        # a slow safety net, and as the only path if the file monitor is unavailable.
+        self._summon_monitor = None
+        if self._watch_summon_signal():
+            self._GLib.timeout_add(2000 if _weak_tier else 1000, self._poll_summon_signal)
+        else:
+            self._GLib.timeout_add(250, self._poll_summon_signal)
 
         # Apply initial demo screen if requested, or auto-resume a post-reboot goal
         if self._demo_screen:
@@ -2710,6 +2716,35 @@ class _BreathAppMixin:
             os.replace(tmp, p)
         except OSError:
             pass
+
+    def _watch_summon_signal(self) -> bool:
+        """Watch the summon signal directory with GLib file monitoring."""
+        try:
+            from sios.ui.command_overlay import summon_signal_path
+
+            target = summon_signal_path()
+            parent = target.parent
+            parent.mkdir(parents=True, exist_ok=True)
+            gfile = self._Gio.File.new_for_path(str(parent))
+            monitor = gfile.monitor_directory(self._Gio.FileMonitorFlags.NONE, None)
+            if monitor is None:
+                return False
+
+            def _changed(_mon: Any, changed: Any, other: Any, _event: Any) -> None:
+                try:
+                    names = {changed.get_basename() if changed is not None else ""}
+                    if other is not None:
+                        names.add(other.get_basename())
+                    if target.name in names:
+                        self._poll_summon_signal()
+                except Exception:
+                    pass
+
+            monitor.connect("changed", _changed)
+            self._summon_monitor = monitor
+            return True
+        except Exception:
+            return False
 
     def _poll_summon_signal(self) -> bool:
         reader = getattr(self, "_summon_reader", None)

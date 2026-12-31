@@ -3,11 +3,18 @@
 Survives SiOS UI restarts. Starts the TLS nearby inbox ONLY if the user enabled
 receiving in SIOS_HOME/send_inbox.json. Serves persistent one-time share links
 from SIOS_HOME/share_links.json (SHA-256 token hashes only, 0600) until expiry or use.
+
+Weak-PC idle rule (ADR 0200): when receiving is off, no pairing is in progress and
+no share link is still live, the service does not stay resident. It exits at start
+(or after the last link expires) and is started again on demand by
+ensure_nearby_service_running when receiving is turned on, pairing starts or a
+share link is created.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import threading
@@ -27,6 +34,79 @@ from sios.core.nearby_transfer import (
     has_active_pairing,
 )
 from sios.core.send_to_people import _LinkServer
+
+
+def _links_file(base: Path) -> Path:
+    return base / "share_links.json"
+
+
+def has_live_share_links(base_dir: Path | str | None = None) -> bool:
+    """True if at least one one-time share link is unused and not expired."""
+    path = _links_file(_base(base_dir))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    now = time.time()
+    for item in data.values():
+        if isinstance(item, dict) and not item.get("used") and now <= float(item.get("expires", 0) or 0):
+            return True
+    return False
+
+
+def service_needed(base_dir: Path | str | None = None) -> bool:
+    """The resident service is needed only for receiving, pairing or live share links."""
+    base = _base(base_dir)
+    cfg = get_inbox_config(base)
+    return bool(cfg.get("enabled")) or has_active_pairing(base) or has_live_share_links(base)
+
+
+def ensure_nearby_service_running(base_dir: Path | str | None = None) -> bool:
+    """Start the persistent user service if it is not running. Returns True if running."""
+    import shutil
+    import subprocess
+    import sys
+
+    from sios.core.nearby_transfer import read_service_state
+
+    base = _base(base_dir)
+    if read_service_state(base) is not None:
+        return True
+    if os.environ.get("SIOS_NEARBY_SERVICE_AUTOSTART", "").lower() in {"0", "off", "false"}:
+        return False
+    systemctl = shutil.which("systemctl")
+    unit = Path("/usr/lib/systemd/user/sios-nearby.service")
+    if not unit.is_file():
+        # Not an installed SiOS session: the calling process serves links itself.
+        return False
+    if systemctl and os.environ.get("XDG_RUNTIME_DIR"):
+        try:
+            subprocess.run(
+                [systemctl, "--user", "start", "sios-nearby.service"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=10, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        for _ in range(20):
+            if read_service_state(base) is not None:
+                return True
+            time.sleep(0.1)
+    try:
+        subprocess.Popen(
+            [sys.executable, "-m", "sios.core.nearby_service"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, close_fds=True,
+        )
+    except OSError:
+        return False
+    for _ in range(40):
+        if read_service_state(base) is not None:
+            return True
+        time.sleep(0.1)
+    return False
 
 
 class NearbyUserService:
@@ -86,15 +166,42 @@ class NearbyUserService:
         self._sync_inbox()
         self._write_state()
 
-    def run_forever(self, poll_s: float = 0.5) -> None:
+    def run_forever(self, poll_s: float = 2.0, *, exit_when_idle: bool = True) -> None:
+        if exit_when_idle and not service_needed(self.base):
+            return
         self.start()
+        idle_since: float | None = None
+        links_path = _links_file(self.base)
         try:
+            last_mtime = self._mtime(links_path)
             while not self._stop.is_set():
                 self._sync_inbox()
                 self._write_state()
-                self._stop.wait(poll_s)
+                if exit_when_idle:
+                    if service_needed(self.base):
+                        idle_since = None
+                    elif idle_since is None:
+                        idle_since = time.monotonic()
+                    elif time.monotonic() - idle_since >= 10.0:
+                        break
+                waited = 0.0
+                while waited < poll_s and not self._stop.is_set():
+                    step = min(1.0, poll_s - waited)
+                    self._stop.wait(step)
+                    waited += step
+                    m = self._mtime(links_path)
+                    if m != last_mtime:
+                        last_mtime = m
+                        break
         finally:
             self.stop()
+
+    @staticmethod
+    def _mtime(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
 
     def stop(self) -> None:
         self._stop.set()

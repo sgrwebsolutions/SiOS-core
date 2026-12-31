@@ -471,7 +471,7 @@ def create_share_link(path: str, recipient: str, base_dir: Path | str | None = N
     if svc_state and int(svc_state.get("link_port") or 0) > 0:
         port = int(svc_state["link_port"])
     else:
-        port = _ensure_link_server(base).port
+        port = 0
     token = secrets.token_urlsafe(24)
     digest = hashlib.sha256(token.encode("ascii")).hexdigest()
     with _LOCK:
@@ -482,6 +482,19 @@ def create_share_link(path: str, recipient: str, base_dir: Path | str | None = N
         links = {k: v for k, v in links.items() if isinstance(v, dict) and now - float(v.get("created", 0) or 0) < 7 * 86400}
         links[digest] = {"path": str(path), "recipient": recipient, "created": now, "expires": now + float(ttl_s), "used": False}
         _write_private_json(_links_path(base), links)
+    if not (svc_state and int(svc_state.get("link_port") or 0) > 0):
+        # ADR 0200: the resident service exits while idle; bring it back for this link.
+        try:
+            from sios.core.nearby_service import ensure_nearby_service_running
+
+            if ensure_nearby_service_running(base):
+                svc_state = read_service_state(base)
+        except Exception:  # noqa: BLE001
+            svc_state = None
+    if svc_state and int(svc_state.get("link_port") or 0) > 0:
+        port = int(svc_state["link_port"])
+    elif not port:
+        port = _ensure_link_server(base).port
     url = f"http://{_lan_ip()}:{port}/s/{token}"
     qr = ""
     try:
@@ -783,6 +796,12 @@ def set_inbox_enabled(enabled: bool, base_dir: Path | str | None = None) -> dict
     cfg.setdefault("port", DEFAULT_INBOX_PORT)
     _write_private_json(base / INBOX_CONFIG_NAME, cfg)
     if enabled:
+        try:
+            from sios.core.nearby_service import ensure_nearby_service_running
+
+            ensure_nearby_service_running(base)
+        except Exception:  # noqa: BLE001
+            pass
         ok, msg = start_inbox_server(base)
         if not ok:
             return {"ok": False, "message": msg}

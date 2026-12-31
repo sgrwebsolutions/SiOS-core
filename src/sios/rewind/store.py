@@ -261,7 +261,13 @@ class RewindStore:
             with open(tmp, "rb") as fh:
                 os.fsync(fh.fileno())
             os.replace(tmp, dst)
-            fsync_dir(dst.parent)
+            pending = getattr(self, "_pending_dir_fsync", None)
+            if pending is None:
+                fsync_dir(dst.parent)
+            else:
+                # Inside create_snapshot: the directory entry is synced once,
+                # before the manifest that references the blob is written.
+                pending.add(dst.parent)
             return dst.stat().st_size
         except Exception:
             if tmp.exists():
@@ -345,6 +351,7 @@ class RewindStore:
         # Always build a compact manifest (fast stat-cached walk) so file-level browsing,
         # diff preview, and merge-mode restore work identically on btrfs and ext4!
         store_real = os.path.realpath(str(self.root))
+        self._pending_dir_fsync: set[Path] = set()
         for scope_name, root_path in sorted(roots.items()):
             if not root_path.exists():
                 continue
@@ -454,6 +461,16 @@ class RewindStore:
             "btrfs_paths": btrfs_paths,
         }
         from sios.core.atomic import write_atomic_json
+
+        from sios.core.atomic import fsync_dir
+
+        pending_dirs = self._pending_dir_fsync
+        self._pending_dir_fsync = None
+        for blob_dir in sorted(pending_dirs):
+            fsync_dir(blob_dir)
+        # New shard directories must be durable in blobs/ as well.
+        if pending_dirs:
+            fsync_dir(self.blobs_dir)
 
         mp = self.manifest_path(snap_id)
         write_atomic_json(mp, manifest, keep_backup=True, indent=None, sort_keys=True, mode=0o600)

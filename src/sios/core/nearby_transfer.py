@@ -496,6 +496,13 @@ def start_pairing(
             "peer": None,
         }
         _save_pairing_store(base, store)
+    try:
+        from sios.core.nearby_service import ensure_nearby_service_running
+
+        # ADR 0200: the resident service exits while idle; pairing needs the TLS inbox.
+        ensure_nearby_service_running(base)
+    except Exception:  # noqa: BLE001
+        pass
 
     return {
         "ok": True,

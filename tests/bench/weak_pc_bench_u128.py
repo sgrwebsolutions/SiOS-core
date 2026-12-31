@@ -34,7 +34,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parent if Path("/opt/sios/src").is_dir() and Path(__file__).resolve().parent == Path("/tmp") else Path(__file__).resolve().parents[2]
 CLK = os.sysconf("SC_CLK_TCK")
 
 
