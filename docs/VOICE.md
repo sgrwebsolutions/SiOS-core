@@ -127,3 +127,15 @@ Jarvis conversation mode is hardened for real laptops, speakers, and noisy rooms
 4. **Noisy-Room Endpointing & Control Center Status**:
    - Tier-tuned VAD profiles reject steady fan/street hum (stationary noise tracking) and short keyboard clacks (onset confirmation + ZCR filtering).
    - Control Center → Models & Voice shows plain-language audio status (echo cancellation on/off, chosen mic, and last mic levels) with zero eager fetches and zero audio bytes saved to disk.
+
+## Web Shell Continuous Conversation (Upgrade 116 / ADR 0190)
+
+The Breath web shell has the same call-style conversation as the desktop:
+
+- **Start:** tap **Mic** next to **Go** (or press Space when no text field is focused). The browser asks once for microphone permission; SiOS adds no dialog of its own.
+- **During the call:** the line under the glass bar shows "● In conversation — listening, tap to end", "thinking…", or "speaking, you can interrupt". Just keep talking; there are no clicks between turns. Speaking while SiOS talks interrupts the reply.
+- **End:** say "bye", tap **Mic** again, or stay silent for the configured timeout (default 45 s).
+- **Actions:** everyday actions run right away and the reply offers undo, exactly as on the desktop. Only real-risk actions ask, inline.
+- **Fallback:** if the browser blocks the microphone or none is found, the status line says so and you can type. If "hold-to-talk" is chosen in Control Center, hold **Mic** (or Space), speak, and release. If microphone use was revoked in Control Center, the web shell respects that.
+- **Privacy:** microphone audio is streamed only to the local SiOS server, processed in memory, and never saved.
+

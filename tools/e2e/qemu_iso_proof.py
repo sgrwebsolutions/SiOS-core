@@ -445,6 +445,37 @@ def _u111_jarvis_probe_snippet() -> str:
         "    except Exception:\n"
         "        _u115_conv_ok = False\n"
         "    u115_real_mic_aec_ok = bool(_u115_conf_ok and _u115_pw_loaded and _u115_conv_ok)\n"
+        '    # Upgrade 116 (ADR 0190): web shell continuous conversation over the shared LiveConversation pipeline\n'
+        '    u116_web_conversation_ok = False\n'
+        '    try:\n'
+        '        import math as _u116_math, struct as _u116_st\n'
+        '        from sios.ui import web_conversation as _u116_wc\n'
+        '        from sios.ui.web_shell import WEB_DIR as _u116_web\n'
+        '        from sios.voice.config import load_voice_settings as _u116_load, save_voice_settings as _u116_save\n'
+        '        from sios.voice.stt import STTResult as _u116_STT\n'
+        '        _u116_cfg = _u116_load(); _u116_cfg.mic_consent_asked = True; _u116_cfg.mic_consent_granted = True; _u116_cfg.hold_to_talk_only = False; _u116_cfg.conversation_mode_enabled = True; _u116_save(_u116_cfg)\n'
+        "        _u116_html = (_u116_web / 'index.html').read_text(encoding='utf-8')\n"
+        "        _u116_js = (_u116_web / 'conversation.js').read_text(encoding='utf-8')\n"
+        '        _u116_ui = bool(\'id="chat-mic-btn"\' in _u116_html and \'/web/conversation.js\' in _u116_html and \'getUserMedia\' in _u116_js and \'innerHTML\' not in _u116_js)\n'
+        "        _u116_words = iter(['open downloads', 'turn the volume up', 'bye'])\n"
+        '        _u116_calls = []\n'
+        '        def _u116_tr(_pcm):\n'
+        "            return _u116_STT(ok=True, engine='mock', model='tiny', text=next(_u116_words, ''), language='en', latency_s=0.0)\n"
+        '        def _u116_chat(text, lang):\n'
+        "            _u116_calls.append(text); return {'ok': True, 'reply': 'Done'}\n"
+        '        _u116_started = _u116_wc.start_session(transcribe=_u116_tr, chat=_u116_chat)\n'
+        "        _u116_sess = _u116_wc.get_session(str(_u116_started.get('session') or ''))\n"
+        "        _u116_speech = b''.join(_u116_st.pack('<h', int(9000 * _u116_math.sin(2 * _u116_math.pi * 330 * i / 16000))) for i in range(11200))\n"
+        "        _u116_utt = b'\\x00' * 4800 + _u116_speech + b'\\x00' * 28800\n"
+        '        _u116_seq = 0\n'
+        '        for _u116_turn in range(3):\n'
+        '            for _u116_off in range(0, len(_u116_utt), 3840):\n'
+        '                if _u116_sess is None or not _u116_sess.active: break\n'
+        '                _u116_sess.push_audio(_u116_utt[_u116_off:_u116_off + 3840], _u116_seq); _u116_seq += 1\n'
+        '            if _u116_sess is not None: _u116_sess.drain()\n'
+        "        u116_web_conversation_ok = bool(_u116_ui and _u116_started.get('active') and _u116_sess is not None and not _u116_sess.active and _u116_sess.close_reason == 'user_end' and _u116_calls == ['open downloads', 'turn the volume up'])\n"
+        '    except Exception:\n'
+        '        u116_web_conversation_ok = False\n'
     )
 
 
@@ -667,6 +698,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u104_first_run_ok': bool(u104_first_run_ok),\n"
         "    'u111_jarvis_act_first_ok': bool(u111_jarvis_act_first_ok),\n"
         "    'u115_real_mic_aec_ok': bool(u115_real_mic_aec_ok),\n"
+        "    'u116_web_conversation_ok': bool(u116_web_conversation_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1371,6 +1403,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u100_ui_transitions_ok")),
             bool(feat.get("u111_jarvis_act_first_ok")),
             bool(feat.get("u115_real_mic_aec_ok")),
+            bool(feat.get("u116_web_conversation_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

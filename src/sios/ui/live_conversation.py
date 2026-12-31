@@ -17,6 +17,7 @@ import time
 from typing import Any, Callable
 
 _GAME_NAMES = frozenset({"gamescope", "gamescope-wl", "steam_app", "retroarch", "supertuxkart", "minetest", "luanti", "0ad"})
+_BROWSER_NAMES = ("firefox", "chromium", "chrome", "brave")
 _CALL_NAMES = (
     "zoom", "teams", "skype", "discord", "jitsi", "linphone", "signal", "telegram",
     "firefox", "chromium", "chrome", "brave", "slack", "element", "webex", "jami",
@@ -78,7 +79,7 @@ def _game_running() -> bool:
     return False
 
 
-def _call_recording() -> bool:
+def _call_recording(ignore_browser_capture: bool = False) -> bool:
     if not shutil.which("pactl"):
         return False
     try:
@@ -111,6 +112,9 @@ def _call_recording() -> bool:
         ).lower()
         if role in ("phone", "communication"):
             return True
+        # The web shell's own browser microphone capture is not a call (ADR 0190).
+        if ignore_browser_capture and any(k in name for k in _BROWSER_NAMES):
+            continue
         if any(k in name for k in _CALL_NAMES):
             return True
     return False
@@ -121,7 +125,7 @@ def suppression_reason(app: Any, cfg: Any) -> str:
         return ""
     if _game_running():
         return "game"
-    if _call_recording():
+    if _call_recording(ignore_browser_capture=bool(getattr(app, "_web_shell_capture", False))):
         return "call"
     ctrl = getattr(app, "_ctrl", None)
     # Goals mark games and calls active; honour these while the goal is current.

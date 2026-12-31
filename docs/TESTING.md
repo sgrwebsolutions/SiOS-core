@@ -71,6 +71,14 @@ You can also write the ISO with another tool such as balenaEtcher or Rufus (DD m
 - **If SiOS says it can't hear you**: Move closer to the mic, check that no hardware mute key is active, or pick another input.
 - **Check Control Center**: Open **Control Center → Models & Voice** to see plain-language status for **Echo cancel** (On / Fallback / Off), **Mic** (which input was picked), and **Last levels** (Good / Very quiet / Clipping / Noisy room).
 
+## Web shell conversation (Upgrade 116)
+
+- Open the SiOS page, tap **Mic** next to **Go**, and allow the microphone when the browser asks. The line under the bar should say **In conversation — listening**.
+- Say two or three things in a row without clicking again, for example "open downloads" and then "turn the volume up". Each answer should come back and listening should continue.
+- Talk while SiOS is answering: the reply should stop.
+- Say "bye" to end. Start again and tap **Mic** to end. Start again and stay quiet for about 45 seconds: it should end by itself.
+- Block the microphone in the browser's site settings and tap **Mic**: you should see a plain message and typing should still work.
+
 ## 5. Ants (off by default)
 
 Ants is the optional peer-to-peer network where computers share tested improvements. It is **off by default** and never turns itself on.

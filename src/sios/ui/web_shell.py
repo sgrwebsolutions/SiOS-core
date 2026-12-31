@@ -3927,6 +3927,13 @@ class _BreathRequestHandler(BaseHTTPRequestHandler):
         if data is None:
             self._send_json(413, {"ok": False, "error": "invalid_or_oversized_body"})
             return
+        if path.startswith("/api/voice/conversation/"):
+            from sios.ui.web_conversation import handle_request
+
+            routed = handle_request(path, data)
+            if routed is not None:
+                self._send_json(routed[0], routed[1])
+                return
         if (
             self._dispatch_feature_post(path, data)
             or self._dispatch_core_chat_post(path, data)
