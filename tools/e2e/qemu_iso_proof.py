@@ -1637,8 +1637,15 @@ res["console"] = {{
 }}
 
 # Ensure xdotool is available via approved allowlist for real GUI window verification
+xdotool_install = {{"already": bool(shutil.which("xdotool"))}}
 if not shutil.which("xdotool"):
-    run_priv_helper("app-install", "xdotool", timeout=180)
+    try:
+        _xp = run_priv_helper("app-install", "xdotool", timeout=180)
+        xdotool_install["rc"] = _xp.returncode
+        xdotool_install["out"] = ((_xp.stdout or "") + (_xp.stderr or ""))[-400:]
+    except Exception as _xe:
+        xdotool_install["error"] = repr(_xe)
+    xdotool_install["after"] = shutil.which("xdotool") or ""
 
 # 3b. GUI .exe
 t0 = time.monotonic()
@@ -1666,6 +1673,38 @@ try:
     gui_diag["wayland"] = os.environ.get("WAYLAND_DISPLAY", "")
     gui_diag["display"] = os.environ.get("DISPLAY", "")
     gui_diag["runtime"] = os.environ.get("XDG_RUNTIME_DIR", "")
+    gui_diag["xdotool_install"] = xdotool_install
+    try:
+        import ctypes, ctypes.util
+        x11 = ctypes.cdll.LoadLibrary("libX11.so.6")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)), ctypes.POINTER(ctypes.c_uint)]
+        x11.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_char_p)]
+        dpy = x11.XOpenDisplay(None)
+        titles = []
+        if dpy:
+            def walk(win, depth=0):
+                if depth > 6 or len(titles) > 80:
+                    return
+                name = ctypes.c_char_p()
+                if x11.XFetchName(dpy, win, ctypes.byref(name)) and name.value:
+                    titles.append(name.value.decode("utf-8", "replace"))
+                root = ctypes.c_ulong(); parent = ctypes.c_ulong(); children = ctypes.POINTER(ctypes.c_ulong)(); n = ctypes.c_uint()
+                if x11.XQueryTree(dpy, win, ctypes.byref(root), ctypes.byref(parent), ctypes.byref(children), ctypes.byref(n)):
+                    for i in range(n.value):
+                        walk(children[i], depth+1)
+            walk(x11.XDefaultRootWindow(dpy))
+        gui_diag["x11_titles"] = titles
+        gui_diag["x11_display_opened"] = bool(dpy)
+    except Exception as _xe2:
+        gui_diag["x11_error"] = repr(_xe2)
+    try:
+        ps = subprocess.run(["ps", "-eo", "pid,cmd"], capture_output=True, text=True, check=False)
+        gui_diag["procs"] = [ln.strip()[:180] for ln in (ps.stdout or "").splitlines() if "hello_gui" in ln or "wine" in ln.lower()][:20]
+    except Exception as _pe:
+        gui_diag["proc_error"] = repr(_pe)
 except Exception as _ge:
     gui_diag["error"] = repr(_ge)
 res["gui"] = {{
