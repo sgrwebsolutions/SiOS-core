@@ -56,6 +56,14 @@ without removing features.
 6. `test_10_cli_end_to_end_and_weak_pc_performance` keeps its 5000 ms and
    1500 ms limits.
 
+7. **Nearby service import path.** The installed `sios-nearby.service` unit ran
+   `/usr/bin/python3 -m sios.core.nearby_service` without `/opt/sios/src` on the
+   Python path. The service failed with `ModuleNotFoundError` and systemd
+   restarted it about every 3 seconds. This was already present in the baseline
+   and explains the "activating" state in both recorded VM measurements. Both
+   unit definitions now set `Environment=PYTHONPATH=/opt/sios/src`. The QEMU
+   probe requires the installed unit to have succeeded without restarts.
+
 ## Consequences
 
 - Idle SiOS wakeups in the weak VM fell from about 7.7/s to about 4.2/s.

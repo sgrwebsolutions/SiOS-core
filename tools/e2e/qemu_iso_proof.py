@@ -717,7 +717,10 @@ def _u128_weak_pc_probe_snippet() -> str:
         '        _envu8.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % _o8.getuid())\n'
         '        _st8 = _sp8.run(["systemctl", "--user", "show", "-p", "ActiveState,SubState,Result,NRestarts", "sios-nearby.service"], env=_envu8, capture_output=True, text=True, timeout=20)\n'
         '        u128_nearby_unit_state = " ".join((_st8.stdout or _st8.stderr).split())[:160]\n'
-        '        u128_weak_pc_ok = bool(u128_nearby_idle_exit and _lazy8 and _exp8 and _watch8)\n'
+        '        _unit8 = _P8("/usr/lib/systemd/user/sios-nearby.service").read_text(encoding="utf-8")\n'
+        '        _unitstate8 = dict(x.split("=", 1) for x in u128_nearby_unit_state.split() if "=" in x)\n'
+        '        _unitok8 = bool("Environment=PYTHONPATH=/opt/sios/src" in _unit8.splitlines() and _unitstate8.get("Result") == "success" and _unitstate8.get("NRestarts") == "0" and _unitstate8.get("SubState") != "auto-restart")\n'
+        '        u128_weak_pc_ok = bool(u128_nearby_idle_exit and _lazy8 and _exp8 and _watch8 and _unitok8)\n'
         '    except Exception:\n'
         '        u128_weak_pc_ok = False\n'
     )

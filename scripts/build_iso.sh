@@ -893,6 +893,7 @@ After=default.target
 
 [Service]
 Type=simple
+Environment=PYTHONPATH=/opt/sios/src
 ExecStart=/usr/bin/python3 -m sios.core.nearby_service
 Restart=on-failure
 RestartSec=3

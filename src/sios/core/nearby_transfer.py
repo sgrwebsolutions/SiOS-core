@@ -1189,6 +1189,7 @@ def render_user_service_unit() -> str:
         "\n"
         "[Service]\n"
         "Type=simple\n"
+        "Environment=PYTHONPATH=/opt/sios/src\n"
         "ExecStart=/usr/bin/python3 -m sios.core.nearby_service\n"
         "Restart=on-failure\n"
         "RestartSec=3\n"

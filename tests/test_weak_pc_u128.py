@@ -14,6 +14,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class NearbyUnitTests(unittest.TestCase):
+    def test_installed_units_can_import_sios(self) -> None:
+        from sios.core.nearby_transfer import render_user_service_unit
+
+        iso = (ROOT / "scripts" / "build_iso.sh").read_text(encoding="utf-8")
+        unit = iso.split('usr/lib/systemd/user/sios-nearby.service" <<', 1)[1].split(chr(10) + "EOF", 1)[0]
+        for text in (unit, render_user_service_unit()):
+            service = text.split("[Service]", 1)[1].split("[Install]", 1)[0]
+            self.assertIn("Environment=PYTHONPATH=/opt/sios/src", service.splitlines())
+            self.assertIn("Restart=on-failure", service.splitlines())
+
+
 class NearbyIdleExitTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()

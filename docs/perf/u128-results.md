@@ -82,3 +82,10 @@ before. Profiling showed per-blob fsyncs and repeated project-root resolution.
 After batching directory fsyncs and caching the root, a 200-file snapshot took
 117 ms in a direct profile run, and the test passed in the full suite. Limits
 were not changed.
+
+## Later fix: installed nearby service
+
+The measurements above were recorded before fixing the installed
+`sios-nearby.service` import path. In both the baseline and the c8208ed VM,
+systemd repeatedly restarted that service because it could not import `sios`.
+The unit now sets `PYTHONPATH=/opt/sios/src`. The tables above are unchanged.
