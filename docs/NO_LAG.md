@@ -141,3 +141,11 @@ The same tools were chosen by the model in both cases.
   counters, which only tell whether input happened recently.
 - User activity from input is only known while SiOS can read it; chat activity
   is always known.
+
+## Background Wine base pre-warming (ADR 0198)
+
+`sios.opener.wine_spaces.prewarm_wine_base_async()` initializes the shared
+Wine base prefix in the background only when `comfort.budget.background_allowed`
+is true, explicitly refusing to run on weak hardware tiers (`<= 2` cores or
+`< 4 GB` RAM) while the user is active or when battery is below 20%. It runs
+under `ionice -c 3` (idle I/O) and `nice -n 19` (lowest CPU priority).

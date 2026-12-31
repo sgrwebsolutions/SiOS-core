@@ -800,7 +800,8 @@ def start_inbox_server(base_dir: Path | str | None = None, home_dir: Path | str 
     with _LOCK:
         if _INBOX_SERVER is not None:
             return True, "already running"
-        port = int(_inbox_config(base).get("port") or DEFAULT_INBOX_PORT)
+        raw_port = _inbox_config(base).get("port")
+        port = DEFAULT_INBOX_PORT if raw_port is None else int(raw_port)
         srv = NearbyTLSServer(base, _home(home_dir), host="0.0.0.0", port=port)
         try:
             srv.start()
@@ -808,6 +809,11 @@ def start_inbox_server(base_dir: Path | str | None = None, home_dir: Path | str 
             return False, f"I couldn't start receiving files ({exc})."
         _INBOX_SERVER = srv
     return True, "started"
+
+
+def get_inbox_server_port() -> int | None:
+    with _LOCK:
+        return _INBOX_SERVER.port if _INBOX_SERVER is not None else None
 
 
 def stop_inbox_server() -> None:

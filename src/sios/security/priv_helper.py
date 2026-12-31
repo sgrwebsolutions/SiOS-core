@@ -26,6 +26,8 @@ APP_INSTALL_ALLOWLIST = frozenset(
     {
         "wine",
         "wine64",
+        "wine32",
+        "wine32:i386",
         "vlc",
         "gimp",
         "inkscape",

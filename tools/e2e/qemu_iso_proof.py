@@ -1285,6 +1285,49 @@ def _compile_u124_wine_exes(workdir: Path) -> tuple[bytes, bytes]:
     return console_exe.read_bytes(), gui_exe.read_bytes()
 
 
+def _u125_wine_spaces_guest_snippet() -> str:
+    return """
+from sios.opener import wine_spaces as _ws
+def _du_kb(p: Path) -> int:
+    if not p.exists(): return -1
+    out = subprocess.run(["du", "-sk", str(p)], capture_output=True, text=True, check=False).stdout.strip()
+    return int(out.split()[0]) if out else -1
+wine_root = base / "opener" / "wine"
+bases_root = wine_root / "_bases"
+base_dirs = [d for d in bases_root.iterdir() if d.is_dir()] if bases_root.is_dir() else []
+base_pfx = (base_dirs[0] / "prefix") if base_dirs else None
+t_c2 = time.monotonic()
+r1_2 = opener.open(str(console_exe))
+dt1_2 = round(time.monotonic() - t_c2, 2)
+res["console"]["second_ok"] = bool(r1_2.ok)
+res["console"]["second_time_s"] = dt1_2
+res["console"]["space_mode"] = (r1.details.get("settings") or {}).get("space_mode")
+u125_info = {
+    "base_count": len(base_dirs),
+    "base_ready": bool(base_dirs and _ws.is_base_ready(base_dirs[0])),
+    "base_du_kb": _du_kb(bases_root),
+    "total_wine_du_kb": _du_kb(wine_root),
+    "app_du_kb": {
+        "console": _du_kb(wine_root / "hello-console"),
+        "gui": _du_kb(wine_root / "hello-gui"),
+        "jq": _du_kb(wine_root / "jq-windows-amd64"),
+    },
+    "app_unique_bytes": {
+        "console": _ws.measure_space_unique_bytes(wine_root / "hello-console", base_pfx),
+        "gui": _ws.measure_space_unique_bytes(wine_root / "hello-gui", base_pfx),
+        "jq": _ws.measure_space_unique_bytes(wine_root / "jq-windows-amd64", base_pfx),
+    },
+}
+journal.undo_last()
+u125_info["undo_removed_last"] = not (wine_root / "jq-windows-amd64").exists() if res["portable"].get("downloaded") else not (wine_root / "hello-gui").exists()
+u125_info["base_intact_after_undo"] = bool(base_dirs and _ws.is_base_ready(base_dirs[0]))
+res["u125"] = u125_info
+modes_ok = all(m in {"overlay", "reflink", "hardlink"} for m in [res["console"].get("space_mode"), res["gui"].get("space_mode")])
+small_ok = u125_info["app_unique_bytes"]["console"] < 50 * 1024 * 1024 and u125_info["app_unique_bytes"]["gui"] < 50 * 1024 * 1024
+res["u125_wine_spaces_ok"] = bool(u125_info["base_ready"] and modes_ok and small_ok and u125_info["undo_removed_last"] and u125_info["base_intact_after_undo"])
+"""
+
+
 def _u124_real_wine_and_offline_probe(sc: SerialClient, workdir: Path) -> dict[str, Any]:
     """Upgrade 124 (ADR 0197): real offline detection + real Wine run through SiOS Open Anything in VM."""
     import base64
@@ -1294,6 +1337,7 @@ def _u124_real_wine_and_offline_probe(sc: SerialClient, workdir: Path) -> dict[s
     out: dict[str, Any] = {
         "u124_real_offline_ok": False,
         "u124_real_wine_ok": False,
+        "u125_wine_spaces_ok": False,
         "u124_wine_details": {},
     }
     try:
@@ -1444,6 +1488,7 @@ res["gui"] = {{
     "prefix_mb": dir_mb(p2),
     "window_appeared": bool(win_ids),
     "window_ids": win_ids,
+    "space_mode": (r2.details.get("settings") or {{}}).get("space_mode"),
     "no_raw_error": "traceback" not in (r2.reply or "").lower(),
 }}
 
@@ -1458,13 +1503,19 @@ try:
         r3 = opener.open(str(jq_path))
         dt3 = round(time.monotonic() - t0, 2)
         p3 = base / "opener" / "wine" / "jq-windows-amd64" / "prefix"
+        t0_2 = time.monotonic()
+        r3_2 = opener.open(str(jq_path))
+        dt3_2 = round(time.monotonic() - t0_2, 2)
         res["portable"] = {{
             "downloaded": True,
             "sha256_ok": True,
             "ok": bool(r3.ok),
+            "second_ok": bool(r3_2.ok),
             "strategy": r3.strategy,
+            "space_mode": (r3.details.get("settings") or {{}}).get("space_mode"),
             "reply": r3.reply,
             "time_s": dt3,
+            "second_time_s": dt3_2,
             "prefix_exists": p3.exists(),
             "prefix_mb": dir_mb(p3),
             "no_raw_error": "traceback" not in (r3.reply or "").lower(),
@@ -1481,6 +1532,7 @@ res["journal_wine"] = wine_journal
 portable_ok = (not res["portable"].get("downloaded")) or bool(
     res["portable"].get("sha256_ok") and res["portable"].get("ok") and res["portable"].get("strategy") == "wine" and res["portable"].get("prefix_exists")
 )
+{_u125_wine_spaces_guest_snippet()}
 res["u124_real_wine_ok"] = bool(
     res["console"].get("ok")
     and res["console"].get("strategy") == "wine"
@@ -1511,6 +1563,7 @@ print("__U124_JSON_" + "START__" + json.dumps(res) + "__U124_JSON_" + "END__")
     parsed = json.loads(m.group(1))
     out["u124_real_offline_ok"] = bool(parsed.get("u124_real_offline_ok"))
     out["u124_real_wine_ok"] = bool(parsed.get("u124_real_wine_ok"))
+    out["u125_wine_spaces_ok"] = bool(parsed.get("u125_wine_spaces_ok"))
     out["u124_wine_details"] = parsed
     return out
 
@@ -1913,6 +1966,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u123_open_anything_ok")),
             bool(feat.get("u124_real_offline_ok")),
             bool(feat.get("u124_real_wine_ok")),
+            bool(feat.get("u125_wine_spaces_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

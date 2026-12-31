@@ -940,6 +940,7 @@ class _DynamicTLSHTTPServer(ThreadingHTTPServer):
 
     def get_request(self) -> tuple[Any, Any]:
         raw_sock, addr = super().get_request()
+        raw_sock.settimeout(DEVICE_TIMEOUT_S)
         ctx = _build_server_ssl_context(self._sios_base)
         try:
             tls_sock = ctx.wrap_socket(raw_sock, server_side=True)
@@ -978,10 +979,14 @@ class NearbyTLSServer:
 
     def stop(self) -> None:
         srv = self._httpd
+        thr = self._thread
         self._httpd = None
+        self._thread = None
         if srv is not None:
             srv.shutdown()
             srv.server_close()
+        if thr is not None and thr.is_alive():
+            thr.join(timeout=5.0)
 
 
 # --- Opt-in LAN discovery (off by default, never auto-pairs) -----------------

@@ -164,3 +164,12 @@ SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=
 ```
 
 The bench v2 was frozen before implementation (sha256 `20a425e1a5d2ac63af723e609129a3e375d612f0cd6a5c75fa4f61b8122d2128`); before implementation it passed 2/15. It verifies meaning-based natural wording for the Wine-missing + installs-off reply and exercises real offline detection with dependency-injected probes (NetworkManager states, `/proc/net/route`, Local vs Connected mode, cache TTL, and <= 300 ms latency bound). The untouched U123 bench (`d23acc3e24ee9cb602941963c44bb8cfce29520b526a0f2014adccdde6ee2f76`) scores 37/38 because its wording test required literal `"?"` and `"yes"`. The QEMU ISO proof includes `u124_real_offline_ok` and `u124_real_wine_ok`, compiling tiny x86-64 Windows console and GUI `.exe` binaries at test time with `mingw-w64` (never committed) and running them plus pinned-SHA-256 `jq` 1.7.1 through real `Opener(system=RealSystem())` inside the installed VM.
+
+## Lightweight Wine spaces (Upgrade 125 / ADR 0198)
+
+```bash
+python3 tests/bench/wine_spaces_bench_u125.py
+SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=src:tests python3 -m unittest tests.test_wine_spaces_u125
+```
+
+The bench was frozen before implementation (sha256 `5fd1197669bcc5bf9d612b85cf9b1d162c048673e2eb6351b0d5181024e187f9`); before implementation it passed 1/21 and after implementation 21/21. Real Wine measurements run on the host under Xvfb and inside the QEMU-installed ISO (`u125_wine_spaces_ok`), measuring per-app unique disk usage, CoW mode, first/second launch times, and undo cleanup.

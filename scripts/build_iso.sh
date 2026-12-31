@@ -273,6 +273,14 @@ case "${1:-}" in
     for pkg in "$@"; do
       [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]{0,63}$ ]] || { echo "Invalid package name: $pkg" >&2; exit 1; }
     done
+    for pkg in "$@"; do
+      if [ "$pkg" = wine32 ] || [ "$pkg" = "wine32:i386" ]; then
+        if ! /usr/bin/dpkg --print-foreign-architectures 2>/dev/null | /bin/grep -qx i386; then
+          /usr/bin/dpkg --add-architecture i386
+          /usr/bin/apt-get update -qq
+        fi
+      fi
+    done
     /usr/bin/apt-get install -y --no-install-recommends -- "$@"
     # Finish deferred package triggers before returning: Wine creates its
     # /usr/bin/wine alternative and copies required DLLs in these triggers.
@@ -301,7 +309,7 @@ case "${1:-}" in
     [ "$#" -ge 1 ] || { echo "missing package" >&2; exit 1; }
     for pkg in "$@"; do
       case "$pkg" in
-        wine|wine64|vlc|gimp|inkscape|libreoffice|firefox-esr|chromium|audacity|obs-studio|blender|kdenlive|krita|thunderbird|evince|file-roller|p7zip-full|unrar-free|ffmpeg|imagemagick|fuse|libfuse2|squashfs-tools|flatpak|mpv|shotwell|rhythmbox|simple-scan|transmission-gtk|htop|wmctrl|xdotool|xclip|wl-clipboard|grim|slurp|scrot|flameshot)
+        wine|wine64|wine32|wine32:i386|vlc|gimp|inkscape|libreoffice|firefox-esr|chromium|audacity|obs-studio|blender|kdenlive|krita|thunderbird|evince|file-roller|p7zip-full|unrar-free|ffmpeg|imagemagick|fuse|libfuse2|squashfs-tools|flatpak|mpv|shotwell|rhythmbox|simple-scan|transmission-gtk|htop|wmctrl|xdotool|xclip|wl-clipboard|grim|slurp|scrot|flameshot)
           ;;
         *)
           echo "Package not in SiOS app-install allowlist: $pkg" >&2

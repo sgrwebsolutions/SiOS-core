@@ -7,6 +7,7 @@ as a local recipe, and reuse it next time.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import tarfile
@@ -799,24 +800,48 @@ class Opener:
                     "next_step": incompat["next_step"],
                 },
             )
-        arch = t.detail.get("arch", "")
+        from sios.opener import wine_spaces as ws
+
+        pe_info = ws.detect_pe_arch(t.path)
+        arch = t.detail.get("arch") or pe_info["arch"]
+        is_32 = arch == "x86" or t.detail.get("pe_format") == "PE32" or pe_info["wine_arch"] == "win32"
+        wine_arch = "win32" if is_32 else "win64"
+
         wine_needed = not self.sys.wine_available()
+        wine32_needed = is_32 and not self.sys.wine32_available()
         if wine_needed:
             blocked = self._wine_install_blocked()
             if blocked:
                 return Outcome(False, blocked)
+        if wine32_needed:
+            blocked32 = self._wine_install_blocked(label="32-bit Windows compatibility (wine32)")
+            if blocked32:
+                return Outcome(False, blocked32)
         from sios.opener.reliability import low_disk_for_wine
 
         low = low_disk_for_wine(sios_home())
         if low:
             return Outcome(False, low)
-        ask_msg = (
-            f"{t.path.name} is a Windows program from a download. May I install Windows compatibility (Wine) once on demand and run it in a protected space?"
-            if wine_needed
-            else f"{t.path.name} is a Windows program from a download. May I run it in a protected space?"
-        )
+        if wine_needed and wine32_needed:
+            ask_msg = (
+                f"{t.path.name} is a 32-bit Windows program from a download. "
+                "May I install Windows compatibility (Wine and 32-bit wine32) once on demand and run it in a protected space?"
+            )
+        elif wine32_needed:
+            ask_msg = (
+                f"{t.path.name} is a 32-bit Windows program and needs 32-bit Wine support (wine32). "
+                "May I install wine32 once on demand and run it in a protected space?"
+            )
+        elif wine_needed:
+            ask_msg = (
+                f"{t.path.name} is a Windows program from a download. "
+                "May I install Windows compatibility (Wine) once on demand and run it in a protected space?"
+            )
+        else:
+            ask_msg = f"{t.path.name} is a Windows program from a download. May I run it in a protected space?"
         if not self._ask(ask_msg):
             return Outcome(False, "", how="declined")
+
         installed_pkgs: list[str] = []
         if wine_needed:
             if not self.sys.package_available("wine"):
@@ -827,42 +852,92 @@ class Opener:
             if not ok or (not simulated() and not self.sys.wine_available()):
                 return Outcome(False, f"could not install Wine: {why}")
             installed_pkgs.append("wine")
-        if arch == "x86" and not simulated() and not self._wine32_available():
-            return Outcome(False, "this is an older 32-bit Windows program, and 32-bit Wine support is not installed")
+        if wine32_needed:
+            ok32, why32 = self.sys.install("wine32")
+            if not ok32 or (not simulated() and not self.sys.wine32_available()):
+                return Outcome(
+                    False,
+                    f"this is an older 32-bit Windows program, and 32-bit Wine support (wine32) could not be installed: {why32}",
+                )
+            installed_pkgs.append("wine32")
 
         slug = _slug(t.app or t.path.stem)
         managed = sios_home() / "opener" / "wine" / slug
-        prefix = managed / "prefix"
-        new_prefix = not prefix.exists()
+        new_space = not managed.exists() or not (managed / "prefix").exists()
         managed.mkdir(parents=True, exist_ok=True)
         folder = t.path.parent.resolve()
         wine = self.sys.which("wine") or self.sys.which("wine64") or "wine"
+        wine_ver = "simulated" if simulated() else ws.detect_wine_version(wine)
+        base_dir = ws.base_prefix_dir(sios_home(), arch=wine_arch, wine_version=wine_ver)
+
+        use_bwrap = self.sys.bwrap_available() and not simulated()
+        if simulated():
+            (base_dir / "prefix").mkdir(parents=True, exist_ok=True)
+            if not (base_dir / "meta.json").is_file():
+                (base_dir / "meta.json").write_text(
+                    json.dumps({"arch": wine_arch, "wine_version": wine_ver, "ready": True}),
+                    encoding="utf-8",
+                )
+        else:
+            base_bwrap = self._bwrap(base_dir, base_dir) if use_bwrap else None
+            base_ok, base_why = ws.ensure_base_prefix(
+                base_dir,
+                arch=wine_arch,
+                wine_version=wine_ver,
+                wine_bin=wine,
+                run_fn=self.sys.run,
+                bwrap_prefix=base_bwrap,
+            )
+            if not base_ok:
+                return Outcome(False, f"could not prepare Windows compatibility base: {base_why}")
+
+        bwrap_bin = self.sys.which("bwrap") if use_bwrap else None
+        space = ws.prepare_app_space(managed, base_dir, arch=wine_arch, bwrap_bin=bwrap_bin)
+        prefix = space.prefix
+
         settings = dict((recipe or {}).get("wine") or {})
-        env = {"WINEPREFIX": str(prefix), "WINEDEBUG": "-all"}
-        if settings.get("windows_version"):
-            env["WINEDLLOVERRIDES"] = ""  # placeholder: version set with winecfg below
+        settings["space_mode"] = space.mode
+        settings["wine_arch"] = wine_arch
+        settings["base_id"] = base_dir.name
+        env = {
+            "WINEPREFIX": str(prefix),
+            "WINEARCH": wine_arch,
+            "WINEDEBUG": "-all",
+            "WINEDLLOVERRIDES": "mscoree,mshtml=",
+        }
 
         run_cmd = [wine, "msiexec", "/i", str(t.path)] if t.kind == "windows_msi" else [wine, str(t.path)]
-        isolation = "per-app Wine prefix"
-        argv: list[str]
-        if self.sys.bwrap_available() and not simulated():
-            bwrap_prefix = self._bwrap(folder, managed)
+        overlay_args = ws.overlay_bwrap_args(space)
+        if use_bwrap:
+            bwrap_prefix = self._bwrap(folder, managed, extra_overlay=overlay_args)
             argv = bwrap_prefix + run_cmd
-            isolation = "bubblewrap sandbox + per-app Wine prefix (home folder hidden)"
+            isolation = f"bubblewrap sandbox + {space.mode} Wine space (home folder hidden)"
         elif simulated():
             bwrap_prefix = []
             argv = run_cmd
-            isolation = "bubblewrap sandbox + per-app Wine prefix (simulated)"
+            isolation = f"bubblewrap sandbox + {space.mode} Wine space (simulated)"
         else:
             bwrap_prefix = []
             argv = run_cmd
-            isolation = "per-app Wine prefix only (no bubblewrap)"
+            isolation = f"{space.mode} Wine space only (no bubblewrap)"
+
         if not simulated():
             boot_env = dict(env)
-            self.sys.run((bwrap_prefix + [wine, "wineboot", "-i"]) if bwrap_prefix else [wine, "wineboot", "-i"], timeout=300, env=boot_env)
+            if space.mode == "legacy" and not (prefix / "system.reg").is_file():
+                self.sys.run(
+                    (bwrap_prefix + ["--", wine, "wineboot", "-i"]) if bwrap_prefix else [wine, "wineboot", "-i"],
+                    timeout=300,
+                    env=boot_env,
+                )
             if settings.get("windows_version"):
-                self.sys.run([wine, "winecfg", "-v", settings["windows_version"]], timeout=120, env=boot_env)
-        if new_prefix:
+                cfg_cmd = (
+                    (bwrap_prefix + ["--", wine, "winecfg", "-v", settings["windows_version"]])
+                    if bwrap_prefix
+                    else [wine, "winecfg", "-v", settings["windows_version"]]
+                )
+                self.sys.run(cfg_cmd, timeout=120, env=boot_env)
+
+        if new_space:
             journal.record(
                 "wine_prefix",
                 f"Created a Windows compatibility space for {slug}",
@@ -877,13 +952,13 @@ class Opener:
         return Outcome(ok, "" if ok else why, how="wine", packages=installed_pkgs, isolation=isolation, settings=settings)
 
     @staticmethod
-    def _wine_install_blocked() -> str:
-        """Reason Wine must not be installed on demand right now (offline or permission off), else ''."""
+    def _wine_install_blocked(label: str = "Windows compatibility (Wine)") -> str:
+        """Reason Wine/wine32 must not be installed on demand right now (offline or permission off), else ''."""
         from sios.opener.reliability import is_offline
 
         if is_offline():
             return (
-                "Windows compatibility (Wine) isn't installed, and this PC is offline, so I can't download it right now. "
+                f"{label} isn't installed, and this PC is offline, so I can't download it right now. "
                 "Nothing was run. Next step: connect to the internet and ask again, or look for a Linux version of this app"
             )
         try:
@@ -891,19 +966,18 @@ class Opener:
 
             if not is_app_install_permission_granted() and os.environ.get("SIOS_EXPLICIT_INSTALL_APPROVED") != "1":
                 return (
-                    "Windows compatibility (Wine) isn't installed, and 'Let SiOS install and set up apps for me' is turned off. "
-                    "Nothing was installed. Next step: turn that on in Control Center, or approve installing Wine once"
+                    f"{label} isn't installed, and 'Let SiOS install and set up apps for me' is turned off. "
+                    f"Nothing was installed. Next step: turn that on in Control Center, or approve installing {label} once"
                 )
         except Exception:
             return ""
         return ""
 
-    @staticmethod
-    def _wine32_available() -> bool:
-        return Path("/usr/lib/wine/i386-windows").exists() or Path("/usr/lib/i386-linux-gnu/wine").exists()
+    def _wine32_available(self) -> bool:
+        return self.sys.wine32_available()
 
     @staticmethod
-    def _bwrap(folder: Path, managed: Path) -> list[str]:
+    def _bwrap(folder: Path, managed: Path, *, extra_overlay: list[str] | None = None) -> list[str]:
         """bubblewrap: system read-only, home hidden, only the file's folder and the
         managed folder writable. IPC is shared because Wine windows need X shared memory."""
         args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
@@ -921,6 +995,8 @@ class Opener:
         if private_runtime:
             args += ["--perms", "0700", "--tmpfs", str(rt)]
         args += ["--bind", str(managed), str(managed)]
+        if extra_overlay:
+            args += list(extra_overlay)
         if folder != managed and str(folder) not in {"/", "/home", "/tmp", "/workspace"}:
             args += ["--bind", str(folder), str(folder)]
         if Path("/tmp/.X11-unix").exists():

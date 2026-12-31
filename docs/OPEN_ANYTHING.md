@@ -161,3 +161,22 @@ folder was writable, and `/etc` was read-only.
 - **Clear permission reply:** when Wine is missing and automatic app installs are
   turned off, SiOS explains how to turn them on in Control Center and asks you to
   open the file again once enabled, without awkward follow-up prompts.
+
+## Lightweight Wine spaces (Upgrade 125, ADR 0198)
+
+- **Shared base + CoW layers:** SiOS initializes one shared read-only Wine base
+  prefix per `(arch, wine_version)` under `$SIOS_HOME/opener/wine/_bases/`,
+  and gives each Windows app a thin copy-on-write layer (preferring unprivileged
+  bubblewrap `overlayfs`, then `reflink` on btrfs/xfs, then a `hardlink`
+  farm with `0444` system DLLs and per-app mutable registry copies, else a
+  full `copy`). Existing legacy prefixes keep working untouched.
+- **Per-app isolation & undo:** Apps cannot modify the shared base or each
+  other's files. `sios undo` removes only the app's layer and keeps the base
+  and other apps intact.
+- **Background pre-warming:** When Wine is installed and the computer is idle
+  and comfortable (never on weak PCs while active, never on low battery), SiOS
+  can pre-warm the base prefix at `ionice -c 3` and `nice -n 19`.
+- **32-bit Windows programs:** PE32 headers are detected automatically; if
+  `wine32` is missing, SiOS asks once and installs it through the approved
+  `app-install` path (enabling `i386` multiarch), using a separate `win32`
+  base prefix.

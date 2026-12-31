@@ -93,6 +93,9 @@ class RealSystem:
     def wine_available(self) -> bool:
         return bool(shutil.which("wine") or shutil.which("wine64"))
 
+    def wine32_available(self) -> bool:
+        return Path("/usr/lib/wine/i386-windows").exists() or Path("/usr/lib/i386-linux-gnu/wine").exists()
+
     def bwrap_available(self) -> bool:
         if not shutil.which("bwrap"):
             return False
@@ -156,6 +159,11 @@ class RealSystem:
         env["DEBIAN_FRONTEND"] = "noninteractive"
         try:
             if os.geteuid() == 0:
+                if pkg in {"wine32", "wine32:i386"}:
+                    arch_out = subprocess.run(["dpkg", "--print-foreign-architectures"], capture_output=True, text=True, check=False).stdout
+                    if "i386" not in arch_out.split():
+                        subprocess.run(["dpkg", "--add-architecture", "i386"], capture_output=True, check=False, timeout=60)
+                        subprocess.run(["apt-get", "update", "-qq"], capture_output=True, check=False, timeout=180, env=env)
                 proc = subprocess.run(
                     ["apt-get", "install", "-y", "--no-install-recommends", pkg],
                     capture_output=True, text=True, check=False, env=env, timeout=1800,
@@ -311,6 +319,12 @@ class SimulatedSystem(RealSystem):
     def wine_available(self) -> bool:
         return bool(self.which("wine"))
 
+    def wine32_available(self) -> bool:
+        state = self._state()
+        if "wine32" in state.get("installed", []) or "wine32:i386" in state.get("installed", []):
+            return True
+        return bool(state.get("wine32", True))
+
     def bwrap_available(self) -> bool:
         return bool(self._state().get("bwrap"))
 
@@ -327,6 +341,8 @@ class SimulatedSystem(RealSystem):
         if not self.package_available(pkg):
             return False, f"no package called {pkg}"
         state.setdefault("installed", []).append(pkg)
+        if pkg in {"wine32", "wine32:i386"}:
+            state["wine32"] = True
         self._save(state)
         journal.record("install", f"Installed {pkg}", {"type": "opener_sim_package", "package": pkg})
         return True, "installed"

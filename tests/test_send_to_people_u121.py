@@ -11,6 +11,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
 import time
@@ -284,18 +285,20 @@ class SendToPeopleTest(unittest.TestCase):
         from sios.core import nearby_transfer as nt
 
         self.assertFalse(self.sp.inbox_enabled(self.base))
-        port = 47899
-        (self.base / "send_inbox.json").write_text(json.dumps({"enabled": True, "port": port}))
+        (self.base / "send_inbox.json").write_text(json.dumps({"enabled": True, "port": 0}))
         ok, _msg = self.sp.start_inbox_server(self.base, self.home)
         self.assertTrue(ok)
+        port = self.sp.get_inbox_server_port()
+        self.assertIsNotNone(port)
+        assert port is not None
         # Plain HTTP is rejected by the TLS inbox
         with self.assertRaises(Exception):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
             conn.request("POST", "/sios-inbox", body=b"hello", headers={"X-SiOS-Filename": "..%2F..%2Fevil.txt"})
             conn.getresponse()
         # Paired TLS peer delivers safely with path traversal blocked
-        sender_base = self.base.parent / "sender_a"
-        sender_base.mkdir(parents=True, exist_ok=True)
+        sender_base = Path(tempfile.mkdtemp(prefix="sios_sender_a_"))
+        self.addCleanup(shutil.rmtree, sender_base, ignore_errors=True)
         sess = nt.start_pairing("Sam", base_dir=self.base, host="127.0.0.1", port=port)
         req = nt.request_pairing("Alex", "127.0.0.1", port, sess["code"], base_dir=sender_base)
         self.assertTrue(req.get("ok"), req)
@@ -317,9 +320,11 @@ class SendToPeopleTest(unittest.TestCase):
     def test_real_device_sender_roundtrip(self) -> None:
         from sios.core import nearby_transfer as nt
 
-        port = 47898
-        (self.base / "send_inbox.json").write_text(json.dumps({"enabled": True, "port": port}))
+        (self.base / "send_inbox.json").write_text(json.dumps({"enabled": True, "port": 0}))
         self.assertTrue(self.sp.start_inbox_server(self.base, self.home)[0])
+        port = self.sp.get_inbox_server_port()
+        self.assertIsNotNone(port)
+        assert port is not None
         # Unpinned device is refused fail-closed
         ok_unpinned, _ = self.sp._default_device_sender(
             {"host": "127.0.0.1", "port": port},
@@ -327,8 +332,8 @@ class SendToPeopleTest(unittest.TestCase):
         )
         self.assertFalse(ok_unpinned)
         # Paired peer succeeds over mutual TLS
-        sender_base = self.base.parent / "sender_b"
-        sender_base.mkdir(parents=True, exist_ok=True)
+        sender_base = Path(tempfile.mkdtemp(prefix="sios_sender_b_"))
+        self.addCleanup(shutil.rmtree, sender_base, ignore_errors=True)
         sess = nt.start_pairing("Sam", base_dir=self.base, host="127.0.0.1", port=port)
         req = nt.request_pairing("Alex", "127.0.0.1", port, sess["code"], base_dir=sender_base)
         self.assertTrue(req.get("ok"), req)

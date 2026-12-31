@@ -172,6 +172,14 @@ def _apply_undo(undo: dict[str, Any]) -> str:
         except ValueError:
             raise ValueError("that folder is not managed by SiOS")
         if target.is_dir():
+            for dirpath, dirnames, _ in os.walk(target, topdown=True, followlinks=False):
+                for d in dirnames:
+                    dp = os.path.join(dirpath, d)
+                    if not os.path.islink(dp):
+                        try:
+                            os.chmod(dp, 0o700)
+                        except OSError:
+                            pass
             shutil.rmtree(target, ignore_errors=True)
         return undo.get("message") or "Removed."
     if kind == "hive_snapshot":
