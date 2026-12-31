@@ -1391,7 +1391,6 @@ try:
         "second_ok": bool(r32b.ok),
         "second_time_s": dt32b,
         "output_captured": "SIOS_WINE_32BIT_OK 32" in log32,
-        "log_tail": log32[-500:],
         "base_id": (r32.details.get("settings") or {}).get("base_id"),
         "space_mode": (r32.details.get("settings") or {}).get("space_mode"),
         "pe_machine": (lambda b: hex(int.from_bytes(b[int.from_bytes(b[0x3c:0x40], "little") + 4:][:2], "little")))(Path("/tmp/u124-bins/hello32.exe").read_bytes()),
@@ -1637,15 +1636,9 @@ res["console"] = {{
 }}
 
 # Ensure xdotool is available via approved allowlist for real GUI window verification
-xdotool_install = {{"already": bool(shutil.which("xdotool"))}}
 if not shutil.which("xdotool"):
-    try:
-        _xp = run_priv_helper("app-install", "xdotool", timeout=180)
-        xdotool_install["rc"] = _xp.returncode
-        xdotool_install["out"] = ((_xp.stdout or "") + (_xp.stderr or ""))[-400:]
-    except Exception as _xe:
-        xdotool_install["error"] = repr(_xe)
-    xdotool_install["after"] = shutil.which("xdotool") or ""
+    run_priv_helper("apt-update", timeout=180)
+    run_priv_helper("app-install", "xdotool", timeout=180)
 
 # 3b. GUI .exe
 t0 = time.monotonic()
@@ -1661,54 +1654,7 @@ if shutil.which("xdotool") and os.environ.get("DISPLAY"):
             win_ids = ids
             break
         time.sleep(0.5)
-gui_diag = {{}}
-try:
-    gui_diag["xdotool"] = shutil.which("xdotool") or ""
-    gui_diag["xdpyinfo"] = subprocess.run(["xdpyinfo"], capture_output=True, text=True, check=False).returncode if shutil.which("xdpyinfo") else "missing"
-    tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True, check=False) if shutil.which("xwininfo") else None
-    gui_diag["xwininfo_rc"] = None if tree is None else tree.returncode
-    gui_diag["xwininfo"] = "" if tree is None else ((tree.stdout or "") + (tree.stderr or ""))[-1500:]
-    wl = subprocess.run(["xdotool", "search", "--name", "SiOS Wine Proof Window"], capture_output=True, text=True, check=False) if shutil.which("xdotool") else None
-    gui_diag["xdotool_later"] = "" if wl is None else ((wl.stdout or "") + (wl.stderr or ""))[-300:]
-    gui_diag["wayland"] = os.environ.get("WAYLAND_DISPLAY", "")
-    gui_diag["display"] = os.environ.get("DISPLAY", "")
-    gui_diag["runtime"] = os.environ.get("XDG_RUNTIME_DIR", "")
-    gui_diag["xdotool_install"] = xdotool_install
-    try:
-        import ctypes, ctypes.util
-        x11 = ctypes.cdll.LoadLibrary("libX11.so.6")
-        x11.XOpenDisplay.restype = ctypes.c_void_p
-        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-        x11.XDefaultRootWindow.restype = ctypes.c_ulong
-        x11.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)), ctypes.POINTER(ctypes.c_uint)]
-        x11.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_char_p)]
-        dpy = x11.XOpenDisplay(None)
-        titles = []
-        if dpy:
-            def walk(win, depth=0):
-                if depth > 6 or len(titles) > 80:
-                    return
-                name = ctypes.c_char_p()
-                if x11.XFetchName(dpy, win, ctypes.byref(name)) and name.value:
-                    titles.append(name.value.decode("utf-8", "replace"))
-                root = ctypes.c_ulong(); parent = ctypes.c_ulong(); children = ctypes.POINTER(ctypes.c_ulong)(); n = ctypes.c_uint()
-                if x11.XQueryTree(dpy, win, ctypes.byref(root), ctypes.byref(parent), ctypes.byref(children), ctypes.byref(n)):
-                    for i in range(n.value):
-                        walk(children[i], depth+1)
-            walk(x11.XDefaultRootWindow(dpy))
-        gui_diag["x11_titles"] = titles
-        gui_diag["x11_display_opened"] = bool(dpy)
-    except Exception as _xe2:
-        gui_diag["x11_error"] = repr(_xe2)
-    try:
-        ps = subprocess.run(["ps", "-eo", "pid,cmd"], capture_output=True, text=True, check=False)
-        gui_diag["procs"] = [ln.strip()[:180] for ln in (ps.stdout or "").splitlines() if "hello_gui" in ln or "wine" in ln.lower()][:20]
-    except Exception as _pe:
-        gui_diag["proc_error"] = repr(_pe)
-except Exception as _ge:
-    gui_diag["error"] = repr(_ge)
 res["gui"] = {{
-    "diag": gui_diag,
     "ok": bool(r2.ok),
     "strategy": r2.strategy,
     "reply": r2.reply,
