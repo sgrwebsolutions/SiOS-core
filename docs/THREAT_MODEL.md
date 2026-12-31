@@ -30,3 +30,9 @@
 - **Kid or guest UID:** homes are mode 0700, seat sockets 0600. Kid DNS redirect covers IPv4 and IPv6. Guest wipe also clears guest-owned files in `/tmp`, `/var/tmp`, and `/dev/shm`.
 - **Audio prompt injection:** risky voice actions need a spoken confirmation that includes a one-time challenge word. Replaying the prompt does not confirm.
 - **Malicious USB / MTP:** autorun files are not executed. MTP copy skips symlinks.
+
+## 6. Nearby File Transfer & Share Links (Upgrade 122 / ADR 0195)
+- **LAN eavesdropper / MITM on SiOS-to-SiOS transfers:** Mitigated by per-device ECDSA P-256 X.509 certs (`0600`), mutual TLSv1.2+/1.3, and pinned SHA-256 certificate fingerprints verified in constant time before sending or accepting file bytes. Plain HTTP and unpaired peers fail closed.
+- **Unauthorized pairing / brute force:** Mitigated by single-use 6-digit pairing codes with 3-minute TTL, lockout after 3 failed attempts, and mutual confirmation on both PCs before pinning keys.
+- **Silent LAN scanning / auto-pairing:** Discovery is opt-in (off by default), uses local-only `TTL=1` beacons or Avahi, and never auto-pairs.
+- **One-time share links (residual risk):** Served over plain HTTP on the LAN because browsers distrust self-signed HTTPS certs on raw LAN IPs. Mitigated by 192-bit random single-use tokens (only SHA-256 stored, `0600`), 30-minute expiry, LAN-only reachability, and Safe Share re-checks on download.

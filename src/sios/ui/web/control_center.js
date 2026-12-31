@@ -12509,16 +12509,76 @@
     });
   }
 
+  let contactsDiscoveryOn = false;
+  let contactsInboxOn = false;
+
+  function syncContactsFlags(res) {
+    if (!res) return;
+    if (typeof res.discovery_enabled === "boolean") contactsDiscoveryOn = res.discovery_enabled;
+    if (typeof res.inbox_enabled === "boolean") contactsInboxOn = res.inbox_enabled;
+  }
+
   const contactsRemoveBtn = $("cc-contacts-remove-btn");
   if (contactsRemoveBtn) {
     contactsRemoveBtn.addEventListener("click", async () => {
       const nameEl = $("cc-contacts-name-input");
       try {
         const res = await contactsRequest({ action: "remove", name: nameEl ? String(nameEl.value || "").trim() : "" });
+        syncContactsFlags(res);
         setContactsStatus(String((res && res.message) || ""), !(res && res.ok));
         if (res && res.ok) renderContacts(res.contacts);
       } catch (err) {
         setContactsStatus("Could not remove contact: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const contactsPairBtn = $("cc-contacts-pair-code-btn");
+  if (contactsPairBtn) {
+    contactsPairBtn.addEventListener("click", async () => {
+      const nameEl = $("cc-contacts-name-input");
+      const box = $("cc-contacts-pairing-box");
+      const qr = $("cc-contacts-pairing-qr");
+      try {
+        const res = await contactsRequest({ action: "start_pairing", name: nameEl ? String(nameEl.value || "").trim() : "" });
+        syncContactsFlags(res);
+        setContactsStatus(String((res && res.message) || ""), !(res && res.ok));
+        if (box && res && res.ok) {
+          box.textContent = "Pairing code: " + String(res.code || "") + " · Key: " + String(res.fingerprint || "").slice(0, 12);
+          box.hidden = false;
+        }
+        if (qr && res && res.qr_svg_b64) {
+          qr.src = "data:image/svg+xml;base64," + String(res.qr_svg_b64);
+          qr.hidden = false;
+        }
+      } catch (err) {
+        setContactsStatus("Could not start pairing: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const contactsDiscBtn = $("cc-contacts-discovery-btn");
+  if (contactsDiscBtn) {
+    contactsDiscBtn.addEventListener("click", async () => {
+      try {
+        const res = await contactsRequest({ action: "discovery_toggle", enabled: !contactsDiscoveryOn });
+        syncContactsFlags(res);
+        setContactsStatus(String((res && res.message) || ""), !(res && res.ok));
+      } catch (err) {
+        setContactsStatus("Could not toggle discovery: " + String((err && err.message) || err), true);
+      }
+    });
+  }
+
+  const contactsInboxBtn = $("cc-contacts-inbox-btn");
+  if (contactsInboxBtn) {
+    contactsInboxBtn.addEventListener("click", async () => {
+      try {
+        const res = await contactsRequest({ action: "inbox_toggle", enabled: !contactsInboxOn });
+        syncContactsFlags(res);
+        setContactsStatus(String((res && res.message) || ""), !(res && res.ok));
+      } catch (err) {
+        setContactsStatus("Could not toggle receiving: " + String((err && err.message) || err), true);
       }
     });
   }

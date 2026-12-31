@@ -23,3 +23,7 @@ sios privacy kill-switch on
 
 Contacts you add are stored only in `SIOS_HOME/contacts.json` (readable only by your user) and are never synced to a cloud. Files are sent only after you confirm a question that names the recipient, the file and the channel. Secret, hidden and symlinked files are refused. Each send, mail draft, share link, refusal and received file is logged privately in `SIOS_HOME/send_to_people_log.json`, and the weekly privacy receipt shows a `send_to_people` section from that log. One-time share links work once, expire after 30 minutes, and are served only on your local network. Receiving files from nearby SiOS devices is off until you turn it on.
 
+
+## Encrypted nearby file transfer (Upgrade 122 / ADR 0195)
+
+Per-device TLS keys (`SIOS_HOME/nearby_identity/`) and paired peer certificates (`SIOS_HOME/nearby_peers/`) are stored locally with mode `0600`. Nearby SiOS transfers use mutual TLS with pinned SHA-256 certificate fingerprints and fail closed on unpaired or mismatched keys. LAN discovery is off by default and never auto-pairs. The per-user `sios-nearby.service` keeps one-time share links (SHA-256 token hashes only, `0600`) alive across UI restarts and opens the TLS inbox only when receiving is enabled. One-time share links remain plain HTTP on the LAN because browsers reject self-signed HTTPS certs on raw LAN IPs; use paired nearby-device transfer for encrypted LAN delivery.

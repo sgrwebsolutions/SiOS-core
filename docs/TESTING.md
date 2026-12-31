@@ -138,3 +138,12 @@ SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=
 
 The bench was frozen before implementation (sha256 `ed9235546260401d643c4228ab9368194b9a7b8b210360948f0346c509484008`); before implementation it passed 2/24. Mail apps and nearby devices are fakes injected through `set_mail_launcher` and `set_device_sender`, so no real mail client, external network or speech engine is needed; share links are fetched over loopback only. The QEMU ISO proof includes `u121_send_to_people_ok`.
 
+
+## Encrypted nearby file transfer (Upgrade 122 / ADR 0195)
+
+```bash
+python3 tests/bench/nearby_transfer_bench_u122.py
+SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=src:tests python3 -m unittest tests.test_nearby_transfer_u122
+```
+
+The bench was frozen before implementation (sha256 `bf7411574653e5c1ff4784ed0b5c07a47c68965d0c546af2a1d7a756eb13c56d`); before implementation it passed 1/20. All TLS, pairing, discovery and persistent-service tests run strictly on loopback (`127.0.0.1`) with no external network or speech engines. The QEMU ISO proof includes `u122_nearby_transfer_ok`.

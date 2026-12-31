@@ -30,7 +30,6 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import quote
 
 CONTACTS_NAME = "contacts.json"
 LOG_NAME = "send_to_people_log.json"
@@ -50,7 +49,7 @@ _MAIL_LAUNCHER: MailLauncher | None = None
 _DEVICE_SENDER: DeviceSender | None = None
 _LOCK = threading.RLock()
 _LINK_SERVER: "_LinkServer | None" = None
-_INBOX_SERVER: ThreadingHTTPServer | None = None
+_INBOX_SERVER: Any = None
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
 _NAME_RE = re.compile(r"^[\w][\w .'-]{0,59}$")
@@ -338,34 +337,19 @@ def _send_by_email(path: str, contact: dict[str, Any], recipient: str) -> dict[s
     }
 
 
-def _default_device_sender(device: dict[str, Any], path: str) -> tuple[bool, str]:
-    import http.client
+def _default_device_sender(device: dict[str, Any], path: str, base_dir: Path | str | None = None) -> tuple[bool, str]:
+    from sios.core.nearby_transfer import send_file_encrypted
 
-    host = str(device.get("host") or "")
-    port = int(device.get("port") or DEFAULT_INBOX_PORT)
-    if not _valid_lan_host(host):
-        return False, "device is not on the local network"
-    data = Path(path).read_bytes()
-    headers = {"Content-Type": "application/octet-stream", "X-SiOS-Filename": quote(Path(path).name)}
-    token = str(device.get("token") or "")
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    try:
-        conn = http.client.HTTPConnection(host, port, timeout=DEVICE_TIMEOUT_S)
-        conn.request("POST", "/sios-inbox", body=data, headers=headers)
-        resp = conn.getresponse()
-        resp.read()
-        conn.close()
-    except OSError as exc:
-        return False, str(exc)
-    return (resp.status == 200), f"status {resp.status}"
+    return send_file_encrypted(device, path, base_dir=base_dir)
 
 
-def _send_to_device(path: str, contact: dict[str, Any], recipient: str) -> dict[str, Any]:
+def _send_to_device(path: str, contact: dict[str, Any], recipient: str, base_dir: Path | str | None = None) -> dict[str, Any]:
     device = dict(contact.get("device") or {})
-    sender = _DEVICE_SENDER if _DEVICE_SENDER is not None else _default_device_sender
     try:
-        ok, why = sender(device, path)
+        if _DEVICE_SENDER is not None:
+            ok, why = _DEVICE_SENDER(device, path)
+        else:
+            ok, why = _default_device_sender(device, path, base_dir=base_dir)
     except Exception as exc:  # noqa: BLE001
         ok, why = False, str(exc)
     name = Path(path).name
@@ -396,8 +380,12 @@ def _links_path(base: Path) -> Path:
     return base / LINKS_NAME
 
 
+class _ReusableHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
 class _LinkServer:
-    def __init__(self, base: Path) -> None:
+    def __init__(self, base: Path, host: str = "0.0.0.0", port: int = 0) -> None:
         self.base = base
         outer = self
 
@@ -425,10 +413,14 @@ class _LinkServer:
                 self.end_headers()
                 self.wfile.write(data)
 
-        self.httpd = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
+        self.httpd = _ReusableHTTPServer((host, int(port)), Handler)
         self.port = int(self.httpd.server_address[1])
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
+
+    def stop(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
 
     def serve_token(self, token: str) -> tuple[int, bytes, str]:
         digest = hashlib.sha256(token.encode("ascii")).hexdigest()
@@ -473,7 +465,13 @@ def _ensure_link_server(base: Path) -> _LinkServer:
 
 def create_share_link(path: str, recipient: str, base_dir: Path | str | None = None, ttl_s: float = LINK_TTL_S) -> dict[str, Any]:
     base = _base(base_dir)
-    srv = _ensure_link_server(base)
+    from sios.core.nearby_transfer import read_service_state
+
+    svc_state = read_service_state(base)
+    if svc_state and int(svc_state.get("link_port") or 0) > 0:
+        port = int(svc_state["link_port"])
+    else:
+        port = _ensure_link_server(base).port
     token = secrets.token_urlsafe(24)
     digest = hashlib.sha256(token.encode("ascii")).hexdigest()
     with _LOCK:
@@ -484,7 +482,7 @@ def create_share_link(path: str, recipient: str, base_dir: Path | str | None = N
         links = {k: v for k, v in links.items() if isinstance(v, dict) and now - float(v.get("created", 0) or 0) < 7 * 86400}
         links[digest] = {"path": str(path), "recipient": recipient, "created": now, "expires": now + float(ttl_s), "used": False}
         _write_private_json(_links_path(base), links)
-    url = f"http://{_lan_ip()}:{srv.port}/s/{token}"
+    url = f"http://{_lan_ip()}:{port}/s/{token}"
     qr = ""
     try:
         from sios.phone.pairing import render_qr_svg
@@ -629,7 +627,11 @@ def _clean_email(raw: str | None) -> str:
 def handle_contacts_command(text: str, base_dir: Path | str | None = None) -> dict[str, Any] | None:
     """Handle add/list/edit/remove/pair contact requests (EN/FR/RU). Returns None if unrelated."""
     raw = (text or "").strip()
-    if not raw or len(raw) > 200 or "contact" not in raw.lower() and "контакт" not in raw.lower() and "email" not in raw.lower() and "почт" not in raw.lower() and "nearby" not in raw.lower() and "receiving files" not in raw.lower() and "recevoir" not in raw.lower() and "принима" not in raw.lower():
+    low = raw.lower()
+    if not raw or len(raw) > 200 or not any(
+        k in low
+        for k in ("contact", "контакт", "email", "почт", "nearby", "receiving files", "recevoir", "принима", "pairing", "jumelage", "сопряж", "discovery")
+    ):
         return None
     base = _base(base_dir)
     res: dict[str, Any] | None = None
@@ -668,6 +670,21 @@ def handle_contacts_command(text: str, base_dir: Path | str | None = None) -> di
     if res is None and _RECEIVE_OFF_RE.match(raw):
         res = set_inbox_enabled(False, base)
         intent = "contacts_receive_off"
+    if res is None and _PAIR_CODE_RE.match(raw):
+        from sios.core.nearby_transfer import start_pairing
+
+        res = start_pairing("Nearby PC", base_dir=base)
+        intent = "contacts_pairing_code"
+    if res is None and _DISC_ON_RE.match(raw):
+        from sios.core.nearby_transfer import set_discovery_enabled
+
+        res = set_discovery_enabled(True, base)
+        intent = "contacts_discovery_on"
+    if res is None and _DISC_OFF_RE.match(raw):
+        from sios.core.nearby_transfer import set_discovery_enabled
+
+        res = set_discovery_enabled(False, base)
+        intent = "contacts_discovery_off"
     if res is None:
         return None
     return {
@@ -682,10 +699,21 @@ def handle_contacts_command(text: str, base_dir: Path | str | None = None) -> di
 
 
 def contacts_api(base_dir: Path | str | None, data: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    """Control Center contacts: list, save (add or edit) and remove. Local only."""
+    """Control Center contacts, pairing, discovery and inbox controls. Local only."""
+    from sios.core.nearby_transfer import (
+        complete_pairing,
+        confirm_pairing,
+        discovery_enabled,
+        ensure_device_identity,
+        request_pairing,
+        set_discovery_enabled,
+        start_pairing,
+    )
+
     base = _base(base_dir)
     action = str((data or {}).get("action") or "list").strip().lower()
     name = str((data or {}).get("name") or "").strip()
+    extra: dict[str, Any] = {}
     if action == "list":
         res: dict[str, Any] = {"ok": True, "message": "Contacts loaded. They stay on this PC only."}
     elif action == "save":
@@ -694,13 +722,44 @@ def contacts_api(base_dir: Path | str | None, data: dict[str, Any]) -> tuple[int
         res = add_contact(name, email, device_host=host, base_dir=base)
     elif action == "remove":
         res = remove_contact(name, base)
+    elif action == "start_pairing":
+        res = start_pairing(name or "Nearby PC", base_dir=base)
+        extra = {k: res.get(k) for k in ("session_id", "code", "qr_svg_b64", "host", "port", "fingerprint")}
+    elif action == "request_pairing":
+        res = request_pairing(
+            name or "Nearby PC",
+            str((data or {}).get("peer_host") or ""),
+            int((data or {}).get("peer_port") or DEFAULT_INBOX_PORT),
+            str((data or {}).get("code") or ""),
+            base_dir=base,
+        )
+        extra = {k: res.get(k) for k in ("session_id", "confirm_code", "peer_fingerprint")}
+    elif action == "confirm_pairing":
+        res = confirm_pairing(str((data or {}).get("session_id") or ""), str((data or {}).get("code") or ""), base_dir=base)
+    elif action == "complete_pairing":
+        res = complete_pairing(str((data or {}).get("session_id") or ""), str((data or {}).get("code") or ""), base_dir=base)
+    elif action == "discovery_toggle":
+        res = set_discovery_enabled(bool((data or {}).get("enabled")), base_dir=base)
+    elif action == "inbox_toggle":
+        res = set_inbox_enabled(bool((data or {}).get("enabled")), base_dir=base)
     else:
         return 400, {"ok": False, "error": "unknown_action", "contacts": load_contacts(base)}
     contacts = [
         {"name": c.get("name"), "email": c.get("email", ""), "device": c.get("device") or None}
         for c in load_contacts(base)
     ]
-    return (200 if res.get("ok") else 400), {"ok": bool(res.get("ok")), "message": res.get("message", ""), "contacts": contacts, "local_only": True}
+    ident = ensure_device_identity(base)
+    payload: dict[str, Any] = {
+        "ok": bool(res.get("ok")),
+        "message": res.get("message", ""),
+        "contacts": contacts,
+        "local_only": True,
+        "inbox_enabled": inbox_enabled(base),
+        "discovery_enabled": discovery_enabled(base),
+        "device_fingerprint": ident["fingerprint"][:16],
+    }
+    payload.update(extra)
+    return (200 if res.get("ok") else 400), payload
 
 
 
@@ -732,78 +791,21 @@ def set_inbox_enabled(enabled: bool, base_dir: Path | str | None = None) -> dict
     return {"ok": True, "message": "Okay, this PC no longer receives files from nearby SiOS devices."}
 
 
-def _safe_received_name(raw: str) -> str:
-    from urllib.parse import unquote
-
-    name = Path(unquote(raw or "")).name.strip()
-    name = re.sub(r"[^\w .()'-]", "_", name)
-    if not name or name.startswith("."):
-        name = "received_file"
-    return name[:120]
-
-
-class _InboxHandler(BaseHTTPRequestHandler):
-    base: Path
-    home: Path
-
-    def log_message(self, _fmt: str, *_args: Any) -> None:
-        pass
-
-    def do_POST(self) -> None:  # noqa: N802
-        if self.path != "/sios-inbox" or not inbox_enabled(self.base):
-            self.send_error(404)
-            return
-        try:
-            peer = ipaddress.ip_address(self.client_address[0])
-        except ValueError:
-            self.send_error(403)
-            return
-        if not (peer.is_private or peer.is_loopback or peer.is_link_local):
-            self.send_error(403)
-            return
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = -1
-        if length <= 0 or length > MAX_SEND_BYTES:
-            self.send_error(413)
-            return
-        data = self.rfile.read(length)
-        folder = self.home / "Downloads" / "SiOS Received"
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            name = _safe_received_name(self.headers.get("X-SiOS-Filename", ""))
-            target = folder / name
-            stem, suffix = target.stem, target.suffix
-            n = 1
-            while target.exists():
-                target = folder / f"{stem} ({n}){suffix}"
-                n += 1
-            fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-        except OSError:
-            self.send_error(500)
-            return
-        _log(self.base, {"event": "received", "file": target.name, "recipient": "", "channel": "device"})
-        self.send_response(200)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-
 def start_inbox_server(base_dir: Path | str | None = None, home_dir: Path | str | None = None) -> tuple[bool, str]:
+    """Start the encrypted mutual-TLS nearby inbox server."""
     global _INBOX_SERVER
+    from sios.core.nearby_transfer import NearbyTLSServer
+
     base = _base(base_dir)
     with _LOCK:
         if _INBOX_SERVER is not None:
             return True, "already running"
         port = int(_inbox_config(base).get("port") or DEFAULT_INBOX_PORT)
-        handler = type("InboxHandler", (_InboxHandler,), {"base": base, "home": _home(home_dir)})
+        srv = NearbyTLSServer(base, _home(home_dir), host="0.0.0.0", port=port)
         try:
-            srv = ThreadingHTTPServer(("0.0.0.0", port), handler)
+            srv.start()
         except OSError as exc:
             return False, f"I couldn't start receiving files ({exc})."
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
         _INBOX_SERVER = srv
     return True, "started"
 
@@ -814,13 +816,27 @@ def stop_inbox_server() -> None:
         srv = _INBOX_SERVER
         _INBOX_SERVER = None
     if srv is not None:
-        srv.shutdown()
-        srv.server_close()
+        srv.stop()
 
 
 def ensure_inbox_if_enabled(base_dir: Path | str | None = None) -> None:
     if inbox_enabled(base_dir) and _INBOX_SERVER is None:
         start_inbox_server(base_dir)
+
+
+_PAIR_CODE_RE = re.compile(
+    r"^(?:please\s+)?(?:show\s+(?:my\s+)?pairing\s+code|pair\s+a\s+nearby\s+(?:sios\s+)?device|"
+    r"start\s+nearby\s+pairing|montre\s+mon\s+code\s+de\s+jumelage|покажи\s+код\s+сопряжения)\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_DISC_ON_RE = re.compile(
+    r"^(?:please\s+)?(?:turn\s+on|enable|start)\s+nearby\s+(?:device\s+)?discovery\s*[.!?]*$",
+    re.IGNORECASE,
+)
+_DISC_OFF_RE = re.compile(
+    r"^(?:please\s+)?(?:turn\s+off|disable|stop)\s+nearby\s+(?:device\s+)?discovery\s*[.!?]*$",
+    re.IGNORECASE,
+)
 
 
 _RECEIVE_ON_RE = re.compile(

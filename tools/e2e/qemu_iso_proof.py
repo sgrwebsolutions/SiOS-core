@@ -614,6 +614,46 @@ def _u111_jarvis_probe_snippet() -> str:
     )
 
 
+def _u122_nearby_transfer_probe_snippet() -> str:
+    return (
+        '    # Upgrade 122 (ADR 0195): encrypted nearby transfer + short-code pairing + systemd user unit\n'
+        '    u122_nearby_transfer_ok = False\n'
+        '    try:\n'
+        '        import http.client as _hc4, socket as _sk4, tempfile as _t4\n'
+        '        from pathlib import Path as _P4\n'
+        '        from sios.core import nearby_transfer as _nt4\n'
+        '        from sios.core import send_to_people as _sp4\n'
+        '        _td4 = _t4.TemporaryDirectory()\n'
+        '        _r4 = _P4(_td4.name)\n'
+        '        _ha4, _ba4, _hb4, _bb4 = _r4/"ha", _r4/"ba", _r4/"hb", _r4/"bb"\n'
+        '        for _d4 in (_ha4/"Downloads", _hb4/"Downloads", _ba4, _bb4): _d4.mkdir(parents=True, exist_ok=True)\n'
+        '        (_ha4/"Downloads"/"alpha.txt").write_bytes(b"u122-vm-tls")\n'
+        '        with _sk4.socket() as _s4: _s4.bind(("127.0.0.1", 0)); _p4 = int(_s4.getsockname()[1])\n'
+        '        _nt4.set_inbox_config(_bb4, enabled=True, port=_p4)\n'
+        '        _srv4 = _nt4.NearbyTLSServer(_bb4, _hb4, host="127.0.0.1", port=_p4)\n'
+        '        _srv4.start()\n'
+        '        try:\n'
+        '            _plain_rej = False\n'
+        '            try:\n'
+        '                _c4 = _hc4.HTTPConnection("127.0.0.1", _p4, timeout=2); _c4.request("POST", "/sios-inbox", body=b"x"); _c4.getresponse()\n'
+        '            except Exception:\n'
+        '                _plain_rej = True\n'
+        '            _se4 = _nt4.start_pairing("Sam", base_dir=_bb4, host="127.0.0.1", port=_p4)\n'
+        '            _rq4 = _nt4.request_pairing("Alex", "127.0.0.1", _p4, _se4["code"], base_dir=_ba4)\n'
+        '            _cf4 = _nt4.confirm_pairing(_se4["session_id"], _se4["code"], base_dir=_bb4)\n'
+        '            _cp4 = _nt4.complete_pairing(_rq4["session_id"], _se4["code"], base_dir=_ba4)\n'
+        '            _dv4 = (_sp4.find_contact("Alex", _ba4) or {}).get("device") or {}\n'
+        '            _ok_tx4, _ = _nt4.send_file_encrypted(_dv4, str(_ha4/"Downloads"/"alpha.txt"), base_dir=_ba4)\n'
+        '            _got4 = _hb4/"Downloads"/"SiOS Received"/"alpha.txt"\n'
+        '            _unit4 = _P4("/usr/lib/systemd/user/sios-nearby.service").is_file()\n'
+        '            u122_nearby_transfer_ok = bool(_plain_rej and _rq4.get("ok") and _cf4.get("ok") and _cp4.get("ok") and _ok_tx4 and _got4.is_file() and _got4.read_bytes() == b"u122-vm-tls" and _unit4)\n'
+        '        finally:\n'
+        '            _srv4.stop(); _td4.cleanup()\n'
+        '    except Exception:\n'
+        '        u122_nearby_transfer_ok = False\n'
+    )
+
+
 def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
     """Verify protected core manifest, core CLI features, and Audit 5 security/NLU checks on the installed OS."""
     import base64
@@ -838,6 +878,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u118_corrections_context_ok': bool(u118_corrections_context_ok),\n"
         "    'u119_context_hardening_ok': bool(u119_context_hardening_ok),\n"
         "    'u121_send_to_people_ok': bool(u121_send_to_people_ok),\n"
+        "    'u122_nearby_transfer_ok': bool(u122_nearby_transfer_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1547,6 +1588,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u118_corrections_context_ok")),
             bool(feat.get("u119_context_hardening_ok")),
             bool(feat.get("u121_send_to_people_ok")),
+            bool(feat.get("u122_nearby_transfer_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

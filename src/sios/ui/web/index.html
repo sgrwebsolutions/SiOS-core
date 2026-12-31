@@ -1179,7 +1179,12 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
           <div class="cc-actions-row">
             <button type="button" id="cc-contacts-save-btn" class="glass-bar-submit">Save Contact</button>
             <button type="button" id="cc-contacts-remove-btn" class="mini-btn">Remove Contact</button>
+            <button type="button" id="cc-contacts-pair-code-btn" class="mini-btn">Show Pairing Code</button>
+            <button type="button" id="cc-contacts-discovery-btn" class="mini-btn">Toggle Nearby Discovery</button>
+            <button type="button" id="cc-contacts-inbox-btn" class="mini-btn">Toggle Receiving</button>
           </div>
+          <div id="cc-contacts-pairing-box" class="cc-meta" hidden></div>
+          <img id="cc-contacts-pairing-qr" alt="Nearby pairing QR code" width="160" height="160" hidden>
           <div id="cc-contacts-status-msg" class="cc-status-msg" role="status" aria-live="polite" hidden></div>
         </div>
         <div id="cc-contacts-list"><p class="cc-empty">Press "Show Contacts" to load your contacts.</p></div>

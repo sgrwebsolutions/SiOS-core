@@ -279,32 +279,70 @@ class SendToPeopleTest(unittest.TestCase):
         self.say("да")
         self.assertEqual(len(self.mail.calls), 2)
 
-    # inbox
+    # inbox (Upgrade 122: mutual TLS with pinned keys; plain HTTP & unpinned sends rejected)
     def test_inbox_off_by_default_and_receives_when_enabled(self) -> None:
+        from sios.core import nearby_transfer as nt
+
         self.assertFalse(self.sp.inbox_enabled(self.base))
         port = 47899
         (self.base / "send_inbox.json").write_text(json.dumps({"enabled": True, "port": port}))
         ok, _msg = self.sp.start_inbox_server(self.base, self.home)
         self.assertTrue(ok)
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request("POST", "/sios-inbox", body=b"hello", headers={"X-SiOS-Filename": "..%2F..%2Fevil.txt"})
-        resp = conn.getresponse()
-        resp.read()
-        conn.close()
-        self.assertEqual(resp.status, 200)
+        # Plain HTTP is rejected by the TLS inbox
+        with self.assertRaises(Exception):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+            conn.request("POST", "/sios-inbox", body=b"hello", headers={"X-SiOS-Filename": "..%2F..%2Fevil.txt"})
+            conn.getresponse()
+        # Paired TLS peer delivers safely with path traversal blocked
+        sender_base = self.base.parent / "sender_a"
+        sender_base.mkdir(parents=True, exist_ok=True)
+        sess = nt.start_pairing("Sam", base_dir=self.base, host="127.0.0.1", port=port)
+        req = nt.request_pairing("Alex", "127.0.0.1", port, sess["code"], base_dir=sender_base)
+        self.assertTrue(req.get("ok"), req)
+        self.assertTrue(nt.confirm_pairing(sess["session_id"], sess["code"], base_dir=self.base).get("ok"))
+        self.assertTrue(nt.complete_pairing(req["session_id"], sess["code"], base_dir=sender_base).get("ok"))
+        id_b = nt.ensure_device_identity(self.base)
+        ok_tls, why = nt.send_file_encrypted(
+            {"host": "127.0.0.1", "port": port, "fingerprint": id_b["fingerprint"]},
+            str(self.home / "Downloads" / "gamma_report.pdf"),
+            base_dir=sender_base,
+            filename_override="../../evil.txt",
+        )
+        self.assertTrue(ok_tls, why)
         got = self.home / "Downloads" / "SiOS Received" / "evil.txt"
         self.assertTrue(got.is_file())
-        self.assertEqual(got.read_bytes(), b"hello")
+        self.assertEqual(got.read_bytes(), b"gamma")
         self.assertFalse((self.home / "evil.txt").exists())
 
     def test_real_device_sender_roundtrip(self) -> None:
+        from sios.core import nearby_transfer as nt
+
         port = 47898
         (self.base / "send_inbox.json").write_text(json.dumps({"enabled": True, "port": port}))
         self.assertTrue(self.sp.start_inbox_server(self.base, self.home)[0])
-        ok, why = self.sp._default_device_sender({"host": "127.0.0.1", "port": port}, str(self.home / "Downloads" / "gamma_report.pdf"))
+        # Unpinned device is refused fail-closed
+        ok_unpinned, _ = self.sp._default_device_sender(
+            {"host": "127.0.0.1", "port": port},
+            str(self.home / "Downloads" / "gamma_report.pdf"),
+        )
+        self.assertFalse(ok_unpinned)
+        # Paired peer succeeds over mutual TLS
+        sender_base = self.base.parent / "sender_b"
+        sender_base.mkdir(parents=True, exist_ok=True)
+        sess = nt.start_pairing("Sam", base_dir=self.base, host="127.0.0.1", port=port)
+        req = nt.request_pairing("Alex", "127.0.0.1", port, sess["code"], base_dir=sender_base)
+        self.assertTrue(req.get("ok"), req)
+        self.assertTrue(nt.confirm_pairing(sess["session_id"], sess["code"], base_dir=self.base).get("ok"))
+        self.assertTrue(nt.complete_pairing(req["session_id"], sess["code"], base_dir=sender_base).get("ok"))
+        dev = (self.sp.find_contact("Alex", sender_base) or {}).get("device") or {}
+        ok, why = self.sp._default_device_sender(dev, str(self.home / "Downloads" / "gamma_report.pdf"), base_dir=sender_base)
         self.assertTrue(ok, why)
         self.assertTrue((self.home / "Downloads" / "SiOS Received" / "gamma_report.pdf").is_file())
-        ok, _why = self.sp._default_device_sender({"host": "8.8.8.8", "port": port}, str(self.home / "Downloads" / "gamma_report.pdf"))
+        ok, _why = self.sp._default_device_sender(
+            {"host": "8.8.8.8", "port": port, "fingerprint": dev.get("fingerprint")},
+            str(self.home / "Downloads" / "gamma_report.pdf"),
+            base_dir=sender_base,
+        )
         self.assertFalse(ok)
 
     # static invariants

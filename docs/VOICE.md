@@ -174,3 +174,10 @@ SiOS remembers the last few turns of the current conversation, in memory only, a
 - **Receiving:** a PC accepts files from nearby SiOS devices only after you say "start receiving files from nearby devices"; they land in Downloads/SiOS Received.
 - **Receipt:** sends appear in the weekly privacy receipt.
 
+
+## Encrypted Nearby Transfer & Easy Pairing (Upgrade 122 / ADR 0195)
+
+- **Encrypted & authenticated:** nearby SiOS-to-SiOS file transfers use mutual TLS with pinned per-device certificate fingerprints. Plain HTTP and unpaired devices are rejected.
+- **Short pairing code & QR:** say "show my pairing code" (French: "montre mon code de jumelage", Russian: "покажи код сопряжения") or press "Show Pairing Code" in Control Center. Confirm the same 6-digit single-use code on both PCs.
+- **Opt-in discovery:** say "turn on nearby device discovery" / "turn off nearby device discovery" (off by default; never auto-pairs).
+- **Persistent service:** one-time share links and an enabled inbox survive SiOS UI restarts via the per-user `sios-nearby.service` daemon.

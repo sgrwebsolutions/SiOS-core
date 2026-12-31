@@ -813,6 +813,27 @@ WantedBy=multi-user.target
 EOF
 ln -sf /etc/systemd/system/sios-ollama-ondemand.path "$ROOTFS/etc/systemd/system/multi-user.target.wants/sios-ollama-ondemand.path"
 
+# Persistent per-user service for encrypted nearby transfer & one-time share links (ADR 0195)
+# Inbox autostarts ONLY if the user enabled receiving in SIOS_HOME/send_inbox.json.
+mkdir -p "$ROOTFS/usr/lib/systemd/user/default.target.wants"
+cat > "$ROOTFS/usr/lib/systemd/user/sios-nearby.service" <<'EOF'
+[Unit]
+Description=SiOS Nearby Encrypted Transfer and Share-Link Service
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m sios.core.nearby_service
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target
+EOF
+ln -sf /usr/lib/systemd/user/sios-nearby.service "$ROOTFS/usr/lib/systemd/user/default.target.wants/sios-nearby.service"
+
 # Also set OLLAMA_MODELS globally in /etc/environment
 echo "OLLAMA_MODELS=/var/lib/ollama/models" >> "$ROOTFS/etc/environment"
 echo "OLLAMA_HOST=127.0.0.1:11434" >> "$ROOTFS/etc/environment"
