@@ -843,6 +843,16 @@ class Opener:
             return Outcome(False, "", how="declined")
 
         installed_pkgs: list[str] = []
+        if not simulated():
+            # Join background Windows-app preparation instead of starting a second install (ADR 0199).
+            try:
+                from sios.opener import wine_ready as wr
+
+                wr.join_windows_support(sios_home(), timeout=1800.0)
+            except Exception:
+                pass
+            wine_needed = not self.sys.wine_available()
+            wine32_needed = is_32 and not self.sys.wine32_available()
         if wine_needed:
             if not self.sys.package_available("wine"):
                 self.sys.refresh_packages()
@@ -879,6 +889,13 @@ class Opener:
                     encoding="utf-8",
                 )
         else:
+            if not ws.is_base_ready(base_dir):
+                try:
+                    from sios.opener import wine_ready as wr
+
+                    wr.seed_base_from_shipped(sios_home(), arch=wine_arch, wine_version=wine_ver)
+                except Exception:
+                    pass
             base_bwrap = self._bwrap(base_dir, base_dir) if use_bwrap else None
             base_ok, base_why = ws.ensure_base_prefix(
                 base_dir,

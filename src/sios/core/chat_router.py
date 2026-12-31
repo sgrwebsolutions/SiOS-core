@@ -2442,6 +2442,26 @@ def _route_safe_share_and_text_helper(text: str, low: str, base_dir: Path) -> Ch
     return None
 
 
+def _route_windows_support_status(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
+    """Answer 'is Windows app support ready?' from local state only (ADR 0199, read-only)."""
+    pat = (
+        r"\bwindows\s+(?:app|apps|program|programs)\s+(?:support\s+)?(?:status|ready)\b"
+        r"|\bis\s+windows\s+(?:app\s+)?support\s+ready\b"
+        r"|\bwindows\s+support\s+status\b"
+    )
+    if not re.search(pat, low):
+        return None
+    from sios.opener.wine_ready import windows_support_status
+
+    st = windows_support_status(base_dir)
+    return _result(
+        str(st.get("message") or "Windows app support status unavailable."),
+        "windows_support_status",
+        "health",
+        {"read_only": True, "mutated": False, "windows_support": st},
+    )
+
+
 def _route_os_checkup(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route Unified Plain-English OS Checkup intents (ADR 0114, strictly read-only)."""
     pat = (
@@ -5022,6 +5042,7 @@ _ROUTES: tuple[RouteFn, ...] = (
     _route_manual_helper,
     _route_human_shortcuts,
     _route_devices_and_phrasebook,
+    _route_windows_support_status,
     _route_os_checkup,
     _route_focus_and_converter,
     _route_clipboard_and_doc_reader,

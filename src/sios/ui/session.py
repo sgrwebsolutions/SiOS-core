@@ -162,6 +162,18 @@ def print_session_env_exports() -> int:
     import shlex
 
     env = prepare_live_session_env()
+    try:
+        # Detached, low-priority windows_support readiness (ADR 0199); never blocks login.
+        import subprocess
+        import sys as _sys
+
+        subprocess.Popen(
+            [_sys.executable, "-m", "sios.opener.wine_ready"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True, close_fds=True,
+        )
+    except Exception:
+        pass
     keys = (
         "XDG_RUNTIME_DIR",
         "GTK_A11Y",

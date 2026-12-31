@@ -1285,6 +1285,28 @@ def _compile_u124_wine_exes(workdir: Path) -> tuple[bytes, bytes]:
     return console_exe.read_bytes(), gui_exe.read_bytes()
 
 
+def _compile_u126_wine32_exe(workdir: Path) -> bytes:
+    """Cross-compile a tiny 32-bit (i686) Windows console .exe at test time."""
+    cc = shutil.which("i686-w64-mingw32-gcc")
+    if not cc:
+        raise RuntimeError("i686-w64-mingw32-gcc is required on host to build the u126 32-bit Windows test binary")
+    bdir = workdir / "u124_bins"
+    bdir.mkdir(parents=True, exist_ok=True)
+    src = bdir / "hello32.c"
+    exe = bdir / "hello32.exe"
+    src.write_text(
+        '#include <stdio.h>\n'
+        'int main(void) {\n'
+        '    printf(\"SIOS_WINE_32BIT_OK 32\\n\");\n'
+        '    fflush(stdout);\n'
+        '    return 0;\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    subprocess.run([cc, "-Os", "-s", str(src), "-o", str(exe)], check=True)
+    return exe.read_bytes()
+
+
 def _u125_wine_spaces_guest_snippet() -> str:
     return """
 from sios.opener import wine_spaces as _ws
@@ -1338,10 +1360,12 @@ def _u124_real_wine_and_offline_probe(sc: SerialClient, workdir: Path) -> dict[s
         "u124_real_offline_ok": False,
         "u124_real_wine_ok": False,
         "u125_wine_spaces_ok": False,
+        "u126_first_windows_app_ok": False,
         "u124_wine_details": {},
     }
     try:
         console_bytes, gui_bytes = _compile_u124_wine_exes(workdir)
+        u126_32_bytes = _compile_u126_wine32_exe(workdir)
     except Exception as exc:
         out["u124_wine_details"] = {"error": f"host_compile_failed: {exc}"}
         return out
@@ -1350,7 +1374,7 @@ def _u124_real_wine_and_offline_probe(sc: SerialClient, workdir: Path) -> dict[s
     sc.send("rm -rf /tmp/u124-bins && mkdir -p /tmp/u124-bins && echo '__U124_DIR''_OK__'\n")
     sc.read_until(["__U124_DIR_OK__"], timeout=15)
 
-    for fname, raw in (("hello_console.exe", console_bytes), ("hello_gui.exe", gui_bytes)):
+    for fname, raw in (("hello_console.exe", console_bytes), ("hello_gui.exe", gui_bytes), ("hello32.exe", u126_32_bytes)):
         gz_b64 = base64.b64encode(gzip.compress(raw, compresslevel=9)).decode("ascii")
         sc.send(f": > /tmp/u124-bins/{fname}.gz.b64\n")
         for i in range(0, len(gz_b64), 2048):
@@ -1443,6 +1467,22 @@ def dir_mb(p: Path) -> float:
 sys_real = RealSystem()
 opener = Opener(system=sys_real, assume_yes=True)
 
+# u126: state of Windows app support BEFORE the first-ever .exe on this fresh install
+u126 = {{}}
+u126["wine_in_iso"] = bool(shutil.which("wine") or shutil.which("wine64"))
+u126["wine32_in_iso"] = Path("/usr/lib/i386-linux-gnu/wine/i386-windows").is_dir() or Path("/usr/lib/wine/i386-windows").is_dir()
+u126["shipped_bases"] = sorted(d.name for d in Path("/usr/lib/sios/wine-base").iterdir()) if Path("/usr/lib/sios/wine-base").is_dir() else []
+u126["dpkg_wine"] = subprocess.run(["dpkg-query", "-W", "-f", "${Package}=${Status}\n", "wine", "wine64", "wine32:i386"], capture_output=True, text=True, check=False).stdout.strip().splitlines()
+try:
+    from sios.opener import wine_ready as _wr
+    _dh = Path.home() / ".sios"
+    u126["default_home_bases"] = sorted(d.name + (":shipped" if _wr._seeded_marker(d) else "") for d in (_dh / "opener" / "wine" / "_bases").iterdir() if d.is_dir()) if (_dh / "opener" / "wine" / "_bases").is_dir() else []
+    u126["default_home_state"] = _wr.read_windows_support_state(_dh)
+    u126["status_message"] = _wr.windows_support_status(_dh).get("message")
+except Exception as _exc:
+    u126["default_home_error"] = str(_exc)
+u126["fresh_home_bases_before"] = sorted(d.name for d in (base / "opener" / "wine" / "_bases").iterdir()) if (base / "opener" / "wine" / "_bases").is_dir() else []
+
 # 3a. Console .exe (triggers real approved Wine install on first run if Wine not yet present)
 t0 = time.monotonic()
 r1 = opener.open("/tmp/u124-bins/hello_console.exe")
@@ -1533,6 +1573,48 @@ portable_ok = (not res["portable"].get("downloaded")) or bool(
     res["portable"].get("sha256_ok") and res["portable"].get("ok") and res["portable"].get("strategy") == "wine" and res["portable"].get("prefix_exists")
 )
 {_u125_wine_spaces_guest_snippet()}
+
+# u126: 32-bit Windows program through real wine32, plus base source
+try:
+    _bases = base / "opener" / "wine" / "_bases"
+    u126["bases_after"] = {{d.name: (json.loads((d / "meta.json").read_text()) if (d / "meta.json").is_file() else {{}}) for d in _bases.iterdir() if d.is_dir()}} if _bases.is_dir() else {{}}
+    _log = base / "opener" / "logs" / "wine.log"
+    if _log.exists():
+        _log.write_text("")
+    t0 = time.monotonic()
+    r32 = opener.open("/tmp/u124-bins/hello32.exe")
+    dt32 = round(time.monotonic() - t0, 2)
+    log32 = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
+    t0 = time.monotonic()
+    r32b = opener.open("/tmp/u124-bins/hello32.exe")
+    dt32b = round(time.monotonic() - t0, 2)
+    u126["exe32"] = {{
+        "ok": bool(r32.ok),
+        "strategy": r32.strategy,
+        "reply": r32.reply,
+        "time_s": dt32,
+        "second_ok": bool(r32b.ok),
+        "second_time_s": dt32b,
+        "output_captured": "SIOS_WINE_32BIT_OK 32" in log32,
+        "base_id": (r32.details.get("settings") or {{}}).get("base_id"),
+        "space_mode": (r32.details.get("settings") or {{}}).get("space_mode"),
+        "file_type": subprocess.run(["file", "-b", "/tmp/u124-bins/hello32.exe"], capture_output=True, text=True, check=False).stdout.strip(),
+    }}
+except Exception as _exc:
+    u126["exe32"] = {{"ok": False, "error": str(_exc)}}
+u126["journal_wine"] = [e.get("description") for e in journal.read_entries() if "wine" in json.dumps(e).lower()]
+u126["first_exe_time_s"] = res["console"].get("time_s")
+res["u126"] = u126
+res["u126_first_windows_app_ok"] = bool(
+    u126.get("wine_in_iso")
+    and u126.get("wine32_in_iso")
+    and res["console"].get("ok")
+    and float(res["console"].get("time_s") or 9999) < 30.0
+    and u126.get("exe32", {{}}).get("ok")
+    and u126.get("exe32", {{}}).get("strategy") == "wine"
+    and u126.get("exe32", {{}}).get("output_captured")
+    and "Installed wine" not in (u126.get("journal_wine") or [])
+)
 res["u124_real_wine_ok"] = bool(
     res["console"].get("ok")
     and res["console"].get("strategy") == "wine"
@@ -1564,6 +1646,7 @@ print("__U124_JSON_" + "START__" + json.dumps(res) + "__U124_JSON_" + "END__")
     out["u124_real_offline_ok"] = bool(parsed.get("u124_real_offline_ok"))
     out["u124_real_wine_ok"] = bool(parsed.get("u124_real_wine_ok"))
     out["u125_wine_spaces_ok"] = bool(parsed.get("u125_wine_spaces_ok"))
+    out["u126_first_windows_app_ok"] = bool(parsed.get("u126_first_windows_app_ok"))
     out["u124_wine_details"] = parsed
     return out
 
@@ -1967,6 +2050,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u124_real_offline_ok")),
             bool(feat.get("u124_real_wine_ok")),
             bool(feat.get("u125_wine_spaces_ok")),
+            bool(feat.get("u126_first_windows_app_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

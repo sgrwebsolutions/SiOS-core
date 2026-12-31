@@ -28,7 +28,18 @@ def get_compat_profile(
         **tuning,
         "detected_runtimes": runtimes,
         "available_runtimes": detected_list,
+        "windows_support": _windows_support(base_dir),
     }
+
+
+def _windows_support(base_dir: Path) -> dict[str, Any]:
+    """Local Windows app support readiness (read on tab open only, ADR 0199)."""
+    try:
+        from sios.opener.wine_ready import windows_support_status
+
+        return windows_support_status(base_dir)
+    except Exception:
+        return {"message": "Windows app support status unavailable."}
 
 
 def update_compat_profile(

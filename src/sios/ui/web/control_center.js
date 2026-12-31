@@ -4682,11 +4682,29 @@
     });
   };
 
+  const renderWindowsSupportStatus = (data) => {
+    // Local Windows app support readiness (ADR 0199), shown only when this tab is opened.
+    const statusEl = $("cc-tune-status");
+    const anchor = statusEl || $("cc-compat-result");
+    if (!anchor || !anchor.parentNode) return;
+    let el = $("cc-windows-support-status");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "cc-windows-support-status";
+      el.className = "cc-status-msg";
+      anchor.parentNode.insertBefore(el, anchor.nextSibling);
+    }
+    const ws = data && data.windows_support ? data.windows_support : null;
+    el.textContent = ws && ws.message ? "Windows apps: " + String(ws.message) : "";
+    el.hidden = !el.textContent;
+  };
+
   const loadCompatTunerLive = async () => {
     const statusEl = $("cc-tune-status");
     try {
       const data = await fetchJson("/api/compat/profile");
       renderTuningProfile(data);
+      renderWindowsSupportStatus(data);
       if (statusEl) statusEl.hidden = true;
     } catch (err) {
       if (statusEl) {

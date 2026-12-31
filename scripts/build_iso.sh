@@ -856,6 +856,49 @@ cat > "$ROOTFS/etc/motd" <<'EOF'
 
 EOF
 
+# Upgrade 126 / ADR 0199: ship Wine (64-bit + 32-bit) and a prepared, sanitized
+# shared Wine base prefix so the first-ever Windows app does not wait for a
+# download or for wineboot.
+echo "==> [4b/6] Shipping Wine and a prepared Windows compatibility base..."
+chroot "$ROOTFS" /bin/bash -e <<'WINE_EOF'
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends wine wine64
+dpkg --add-architecture i386
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends wine32:i386
+dpkg --configure --pending
+dpkg --triggers-only --pending
+test -x /usr/bin/wine
+WINE_EOF
+mkdir -p "$ROOTFS/usr/lib/sios/wine-base"
+for arch in win64 win32; do
+  bdir="$ROOTFS/usr/lib/sios/wine-base/$arch"
+  rm -rf "$bdir"
+  mkdir -p "$bdir"
+  chroot "$ROOTFS" /bin/bash -e -c "
+    export HOME=/home/sios USER=sios LOGNAME=sios WINEPREFIX=/usr/lib/sios/wine-base/$arch/prefix
+    export WINEARCH=$arch WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
+    cd /home/sios
+    runuser -u sios -- wineboot -i >/tmp/wineboot-$arch.log 2>&1 || true
+    runuser -u sios -- wineserver -w >/dev/null 2>&1 || true
+  "
+  if [ ! -f "$bdir/prefix/system.reg" ]; then
+    echo "ERROR: prepared Wine base $arch missing system.reg" >&2
+    tail -20 "$ROOTFS/tmp/wineboot-$arch.log" >&2 || true
+    exit 1
+  fi
+  rm -f "$bdir/prefix/wineserver" "$ROOTFS/tmp/wineboot-$arch.log"
+  # Drop font registrations that point outside the installed system.
+  sed -i '/sand-box/d' "$bdir/prefix/system.reg" "$bdir/prefix/user.reg" 2>/dev/null || true
+  wver="$(chroot "$ROOTFS" wine --version 2>/dev/null | awk '{print $1}')"
+  printf '{"arch": "%s", "wine_version": "%s", "ready": true, "source": "iso"}\n' "$arch" "${wver:-wine}" > "$bdir/meta.json"
+  chown -R root:root "$bdir"
+  chmod -R a+rX,go-w "$bdir"
+  du -sh "$bdir"
+done
+chroot "$ROOTFS" /bin/bash -e -c 'apt-get clean; rm -rf /var/lib/apt/lists/* /usr/share/doc/* /usr/share/man/*'
+
 cleanup_mounts
 
 echo "==> [5/6] Building SquashFS image (zstd)..."
