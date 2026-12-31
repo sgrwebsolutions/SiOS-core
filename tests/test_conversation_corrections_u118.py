@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,11 +110,28 @@ class ConversationCorrectionsTest(unittest.TestCase):
         self.assertNotEqual(res.get("intent"), "conversation_undo")
 
     def test_references_second_one_and_ambiguity(self) -> None:
-        self.say("find alpha")
+        # Directory listing order differs between machines; use the order the user was shown.
+        found = re.findall(r"- (\S+alpha\.txt)", self.say("find alpha")["reply"])
+        self.assertEqual(len(found), 2)
         res = self.say("open it")
         self.assertEqual(res.get("intent"), "conversation_clarify")
         res = self.say("the second one")
-        self.assertIn("notes_alpha.txt", res["reply"])
+        self.assertEqual(res["data"].get("resolved_reference"), found[1])
+        self.assertIn(Path(found[1]).name, res["reply"])
+        res = self.say("do the same for the other file")
+        self.assertEqual(res["data"].get("resolved_reference"), found[0])
+
+    def test_headless_open_reply_is_remembered(self) -> None:
+        found = re.findall(r"- (\S+alpha\.txt)", self.say("find alpha")["reply"])
+        self.say("open report_alpha.txt")
+        cc.remember_turn(
+            "open notes_alpha.txt",
+            {"intent": "open_anything", "reply": "Checked notes_alpha.txt: it opens fine. There is no screen here to show it.", "data": {}},
+            base_dir=self.base,
+        )
+        res = self.say("do the same for the other file")
+        self.assertEqual(Path(res["data"]["resolved_reference"]).name, "report_alpha.txt")
+        self.assertIn(res["data"]["resolved_reference"], found)
 
     def test_send_that_asks_and_sends_nothing(self) -> None:
         (self.home / "Downloads" / "gamma_report.pdf").write_text("c", encoding="utf-8")

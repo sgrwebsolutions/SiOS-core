@@ -245,10 +245,17 @@ def remember_turn(
     cands = _extract_candidates(reply, data)
     if cands:
         turn["candidates"] = cands
-    m_open = re.match(r"^Opened\s+(.+?)\s+(?:with|in)\b", reply)
+    opened = ""
+    m_open = re.match(r"^(?:Opened\s+(.+?)\s+(?:with|in)\b|Checked\s+(.+?):)", reply)
     if m_open:
-        name = m_open.group(1).strip()
-        turn["opened_file"] = name
+        opened = (m_open.group(1) or m_open.group(2) or "").strip()
+    resolved = data.get("resolved_reference")
+    if intent == "open_anything" and isinstance(resolved, str) and resolved and _safe_path(resolved):
+        opened = resolved
+    elif not opened and intent == "open_anything" and isinstance(data.get("opened_file"), str):
+        opened = data["opened_file"]
+    if opened and _safe_path(opened):
+        turn["opened_file"] = opened
         turn["kind"] = turn.get("kind") or "open_file"
     with _LOCK:
         _turns(_key(base_dir)).append(turn)
