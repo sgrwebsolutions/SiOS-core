@@ -22,6 +22,7 @@ overlay, so nothing is installed system-wide and no root is needed.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -375,6 +376,52 @@ def _addon_base_bwrap(home: Path, bdir: Path) -> list[str] | None:
     return args
 
 
+def _init_base_in_sandbox(home: Path, bdir: Path, arch: str, wine_version: str) -> tuple[bool, str]:
+    """Run wineboot inside the add-on sandbox and wait for wineserver there.
+
+    The sandbox has its own PID namespace, so its wineserver dies when the
+    sandbox exits. Waiting for it inside the sandbox lets it save system.reg.
+    """
+    import time
+
+    from sios.opener import wine_spaces as ws
+
+    bwrap = _addon_base_bwrap(home, bdir)
+    if not bwrap:
+        return False, "bubblewrap not available"
+    pfx = bdir / "prefix"
+    pfx.mkdir(parents=True, exist_ok=True)
+    lock_path = bdir.with_name(bdir.name + ".lock")
+    code = (
+        "import subprocess\n"
+        "subprocess.run(['/usr/bin/wine', 'wineboot', '-i'])\n"
+        "subprocess.run(['/usr/lib/wine/wineserver64', '-w'])\n"
+    )
+    env = dict(os.environ, WINEPREFIX=str(pfx), WINEARCH="win32" if arch == "win32" else "win64",
+               WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
+    with lock_path.open("a+", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            try:
+                proc = subprocess.run(bwrap + ["--", "/usr/bin/python3", "-c", code], env=env,
+                                      capture_output=True, text=True, timeout=600, check=False)
+            except (OSError, subprocess.SubprocessError) as exc:
+                return False, str(exc)[:200]
+            for _ in range(30):
+                if (pfx / "system.reg").is_file():
+                    break
+                time.sleep(1)
+            if not (pfx / "system.reg").is_file():
+                return False, (proc.stderr or "").strip()[-200:] or "base prefix was not created"
+            ws._write_json_atomic(bdir / "meta.json", {
+                "arch": "win32" if arch == "win32" else "win64",
+                "wine_version": wine_version, "ready": True, "created_at": time.time(),
+            })
+            return True, "initialized"
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
 def init_addon_bases(home: Path, *, arches: tuple[str, ...] = ("win64",)) -> dict[str, Any]:
     """Initialise shared base prefixes locally with the add-on Wine (no base download)."""
     from sios.opener import wine_spaces as ws
@@ -387,10 +434,9 @@ def init_addon_bases(home: Path, *, arches: tuple[str, ...] = ("win64",)) -> dic
         if ws.is_base_ready(bdir):
             out[arch] = "ready"
             continue
-        ok, why = ws.ensure_base_prefix(
-            bdir, arch=arch, wine_version=ver, wine_bin="/usr/bin/wine",
-            bwrap_prefix=_addon_base_bwrap(home, bdir), low_priority=True,
-        )
+        if bdir.exists() and not (bdir / "prefix" / "system.reg").is_file():
+            shutil.rmtree(bdir, ignore_errors=True)  # incomplete base from an interrupted init
+        ok, why = _init_base_in_sandbox(home, bdir, arch, ver)
         out[arch] = "ready" if ok else f"failed: {why}"
     return out
 
