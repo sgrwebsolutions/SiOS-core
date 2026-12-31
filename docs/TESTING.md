@@ -173,3 +173,15 @@ SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=
 ```
 
 The bench was frozen before implementation (sha256 `5fd1197669bcc5bf9d612b85cf9b1d162c048673e2eb6351b0d5181024e187f9`); before implementation it passed 1/21 and after implementation 21/21. Real Wine measurements run on the host under Xvfb and inside the QEMU-installed ISO (`u125_wine_spaces_ok`), measuring per-app unique disk usage, CoW mode, first/second launch times, and undo cleanup.
+
+## Weak-PC responsiveness (Upgrade 128 / ADR 0200)
+
+```bash
+PYTHONPATH=src python3 tests/bench/weak_pc_bench_u128.py --out host.json
+python3 tools/e2e/qemu_weak_pc_bench_u128.py --iso path/to/sios.iso --disk /tmp/u128/installed.qcow2 --boots 2 --out vm.json
+python3 -m unittest tests.test_weak_pc_u128
+```
+
+The QEMU proof also runs a u128 probe: the idle nearby service exits, core
+preview exports stay available without being imported by the nearby service,
+and the summon file watch is present.

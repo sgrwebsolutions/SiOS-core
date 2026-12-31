@@ -24,3 +24,10 @@ SiOS runs comfortably on a **2 GB RAM, 2-core old x86_64 CPU, HDD, no-GPU** floo
 PYTHONPATH=src python3 tests/perf/run_perf_bench.py
 bash tests/real/19_weak_pc_real.sh
 ```
+
+## Upgrade 128 weak-PC pass (ADR 0200)
+
+Weak VM (2 vCPU / 2 GiB, TCG, mean of 2 boots): SiOS idle wakeups fell from about
+7.7/s to about 4.2/s, and chat router import from about 595 ms to about 235 ms.
+Boot to glass bar (about 49 s guest uptime), idle CPU (about 5.9%) and SiOS PSS
+(about 123 MiB) stayed the same. See [perf/u128-results.md](perf/u128-results.md).

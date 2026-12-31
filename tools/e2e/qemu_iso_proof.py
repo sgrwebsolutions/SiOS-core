@@ -693,6 +693,36 @@ def _u123_open_anything_probe_snippet() -> str:
     )
 
 
+def _u128_weak_pc_probe_snippet() -> str:
+    return (
+        '    # Upgrade 128 (ADR 0200): weak-PC pass - idle nearby service exits, lazy core exports, summon watch\n'
+        '    u128_weak_pc_ok = False\n'
+        '    u128_nearby_idle_exit = False\n'
+        '    u128_nearby_unit_state = ""\n'
+        '    try:\n'
+        '        import os as _o8, subprocess as _sp8, sys as _sy8, tempfile as _t8, time as _tm8\n'
+        '        from pathlib import Path as _P8\n'
+        '        _b8 = _t8.mkdtemp(prefix="u128-home-")\n'
+        '        _env8 = dict(_o8.environ, SIOS_HOME=_b8, PYTHONPATH="/opt/sios/src")\n'
+        '        _t08 = _tm8.monotonic()\n'
+        '        _pr8 = _sp8.run([_sy8.executable, "-m", "sios.core.nearby_service", "--host", "127.0.0.1", "--link-port", "0", "--inbox-port", "0"], env=_env8, capture_output=True, text=True, timeout=30)\n'
+        '        u128_nearby_idle_exit = bool(_pr8.returncode == 0 and _tm8.monotonic() - _t08 < 15 and not (_P8(_b8) / "nearby_service.json").exists())\n'
+        '        _lz8 = _sp8.run([_sy8.executable, "-c", "import sys, sios.core.nearby_service; print(\'sios.core.preview\' in sys.modules)"], env=_env8, capture_output=True, text=True, timeout=30)\n'
+        '        _lazy8 = _lz8.stdout.strip() == "False"\n'
+        '        import sios.core as _core8\n'
+        '        _exp8 = hasattr(_core8, "ActionPreview")\n'
+        '        _src8 = _P8("/opt/sios/src/sios/ui/app.py").read_text(encoding="utf-8")\n'
+        '        _watch8 = "_watch_summon_signal" in _src8\n'
+        '        _envu8 = dict(_o8.environ)\n'
+        '        _envu8.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % _o8.getuid())\n'
+        '        _st8 = _sp8.run(["systemctl", "--user", "show", "-p", "ActiveState,SubState,Result,NRestarts", "sios-nearby.service"], env=_envu8, capture_output=True, text=True, timeout=20)\n'
+        '        u128_nearby_unit_state = " ".join((_st8.stdout or _st8.stderr).split())[:160]\n'
+        '        u128_weak_pc_ok = bool(u128_nearby_idle_exit and _lazy8 and _exp8 and _watch8)\n'
+        '    except Exception:\n'
+        '        u128_weak_pc_ok = False\n'
+    )
+
+
 def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
     """Verify protected core manifest, core CLI features, and Audit 5 security/NLU checks on the installed OS."""
     import base64
@@ -807,7 +837,8 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    u91_bar_ok = (u91_b1024.get('tier') == 'compact') and bool(u91_b1024.get('show_more')) and (set(u91_b1024.get('always_visible', ())) == {'ask_orb', 'mode_switcher', 'back_to_chat'}) and (u91_b800.get('tier') == 'narrow') and bool(u91_b800.get('show_more'))\n"
         + _u111_jarvis_probe_snippet()
         + _u122_nearby_transfer_probe_snippet()
-        + _u123_open_anything_probe_snippet() +
+        + _u123_open_anything_probe_snippet()
+        + _u128_weak_pc_probe_snippet() +
         "ssrf_ok, ssrf_why = validate_safe_url('http://localtest.me/')\n"
         "sec_blocked, sec_why = is_secret_path(Path.home() / 'Documents' / 'passwords.txt')\n"
         "nlu_slow = match_clause('why is my laptop so slow lately')\n"
@@ -921,6 +952,9 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u121_send_to_people_ok': bool(u121_send_to_people_ok),\n"
         "    'u122_nearby_transfer_ok': bool(u122_nearby_transfer_ok),\n"
         "    'u123_open_anything_ok': bool(u123_open_anything_ok),\n"
+        "    'u128_weak_pc_ok': bool(u128_weak_pc_ok),\n"
+        "    'u128_nearby_idle_exit': bool(u128_nearby_idle_exit),\n"
+        "    'u128_nearby_unit_state': str(u128_nearby_unit_state),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -2152,6 +2186,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u121_send_to_people_ok")),
             bool(feat.get("u122_nearby_transfer_ok")),
             bool(feat.get("u123_open_anything_ok")),
+            bool(feat.get("u128_weak_pc_ok")),
             bool(feat.get("u124_real_offline_ok")),
             bool(feat.get("u124_real_wine_ok")),
             bool(feat.get("u125_wine_spaces_ok")),

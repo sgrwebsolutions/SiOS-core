@@ -149,3 +149,14 @@ Wine base prefix in the background only when `comfort.budget.background_allowed`
 is true, explicitly refusing to run on weak hardware tiers (`<= 2` cores or
 `< 4 GB` RAM) while the user is active or when battery is below 20%. It runs
 under `ionice -c 3` (idle I/O) and `nice -n 19` (lowest CPU priority).
+
+## Weak-PC responsiveness pass (ADR 0200)
+
+- The nearby transfer service exits when receiving is off, no pairing is active
+  and no share link is live. Creating a link, turning receiving on or starting
+  pairing starts it again.
+- The Breath UI watches the summon signal file instead of polling it every
+  250 ms, with a slow safety poll (2 s on the weak tier).
+- `sios.core` loads its preview helpers lazily.
+- Measurement: `tests/bench/weak_pc_bench_u128.py` and
+  `tools/e2e/qemu_weak_pc_bench_u128.py`. Results: [perf/u128-results.md](perf/u128-results.md).
