@@ -12,7 +12,6 @@ Nothing here launches or installs anything.
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import subprocess
