@@ -616,6 +616,11 @@ class LiveConversation:
 
         pending = self._pending_confirmation() or bool(getattr(app, "_pending_router_proposal", False))
         end_phrase = bool(_CONVERSATION_END_RE.match(text))
+        if end_phrase:
+            # Drop follow-ups queued after "bye" before anything else can start them.
+            with self._held_lock:
+                self._held.clear()
+                self._held_bytes = 0
         # A pending risky action must still receive a "stop" as a refusal.
         if end_phrase and pending and text.lower().strip(" .!?") in ("stop", "arrête", "arrete", "стоп", "хватит"):
             self.begin_agent()
@@ -675,15 +680,15 @@ class LiveConversation:
         self.active = False
         self.close_reason = reason
         self._stop.set()
+        with self._held_lock:
+            self._held.clear()
+            self._held_bytes = 0
         try:
             from sios.core.conversation_context import clear_conversation_context
 
             clear_conversation_context()
         except Exception:
             pass
-        with self._held_lock:
-            self._held.clear()
-            self._held_bytes = 0
         if self._hotplug is not None:
             try:
                 self._hotplug.stop()

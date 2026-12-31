@@ -163,6 +163,25 @@ class TestQueuedTurns(_Base):
         self.assertEqual(conv.close_reason, "user_end")
         self.assertEqual(app.submitted, [])
 
+    def test_bye_drops_later_queue_before_stop_completes(self) -> None:
+        conv, app = self.desktop(["open downloads"])
+        with conv._held_lock:
+            conv._held.append(utterance())
+        original_stop = conv.stop
+
+        def delayed_stop(reason: str = "user_tap") -> None:
+            # Another audio frame arriving during shutdown must not start a later queued turn.
+            conv._flush_held()
+            t = conv._stt_thread
+            if t is not None:
+                t.join(timeout=5)
+            original_stop(reason)
+
+        with mock.patch.object(conv, "stop", side_effect=delayed_stop):
+            conv.handle_transcript(STTResult(ok=True, engine="mock", model="tiny", text="bye", language="en", latency_s=0.0))
+        self.assertFalse(conv.active)
+        self.assertEqual(app.submitted, [])
+
     def test_web_follow_up_while_thinking(self) -> None:
         gate = threading.Event()
         calls: list[str] = []
