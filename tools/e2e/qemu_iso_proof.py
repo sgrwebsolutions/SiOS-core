@@ -134,9 +134,21 @@ def wait_for_sock(path: Path, timeout: float = 30.0) -> None:
     raise RuntimeError(f"QEMU socket did not appear: {path}")
 
 
+def _kvm_usable() -> bool:
+    """True only if /dev/kvm can actually be opened. A stale device node is not enough."""
+    if not (os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK)):
+        return False
+    try:
+        fd = os.open("/dev/kvm", os.O_RDWR)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
+
+
 def qemu_base_args(mon: Path, ser: Path, *, memory_mb: int = 2048, cpus: int = 2) -> list[str]:
     args = ["qemu-system-x86_64", "-m", str(memory_mb), "-smp", str(cpus)]
-    if os.path.exists("/dev/kvm") and os.access("/dev/kvm", os.R_OK | os.W_OK):
+    if _kvm_usable():
         args.extend(["-enable-kvm", "-cpu", "host"])
     args.extend([
         "-nic", "user,model=virtio-net-pci",

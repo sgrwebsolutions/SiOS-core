@@ -207,16 +207,75 @@ def _extract_debs(deb_dir: Path, root: Path) -> str:
     return version
 
 
+_WINE_WRAPPER = """#!/bin/sh
+# Debian's wine launcher, reproduced for the add-on tree (ADR 0199).
+# Calling /usr/lib/wine/wine64 through a /usr/bin/wine symlink fails with
+# "could not exec the wine loader"; the launcher sets WINELOADER instead.
+wine32=/usr/lib/wine/wine
+wine64=/usr/lib/wine/wine64
+if [ -x "$wine32" ]; then
+    wine=$wine32
+elif [ -x "$wine64" ]; then
+    wine=$wine64
+    if [ -z "$WINELOADER" ]; then
+        export WINELOADER=$wine64
+    fi
+else
+    echo "error: unable to find wine executable." >&2
+    exit 1
+fi
+exec "$wine" "$@"
+"""
+
+
 def _fix_wine_links(root: Path) -> None:
     bindir = root / "usr" / "bin"
     bindir.mkdir(parents=True, exist_ok=True)
     wine = bindir / "wine"
-    if not wine.exists() and not wine.is_symlink():
-        target = bindir / "wine-stable"
-        if target.exists() or target.is_symlink():
+    stable = bindir / "wine-stable"
+    if stable.exists() or stable.is_symlink():
+        if wine.is_symlink() and os.readlink(wine) in ("../lib/wine/wine64", "wine-stable"):
+            wine.unlink()
+        if not wine.exists() and not wine.is_symlink():
             wine.symlink_to("wine-stable")
-        elif (root / "usr/lib/wine/wine64").exists():
-            wine.symlink_to("../lib/wine/wine64")
+    elif (root / "usr/lib/wine/wine64").exists():
+        if wine.is_symlink() or wine.exists():
+            # Replace a direct symlink to the loader; keep an existing launcher script.
+            if wine.is_symlink():
+                wine.unlink()
+            elif wine.is_file() and wine.read_bytes()[:2] == b"#!":
+                _install_zlib_builtins(root)
+                return
+            else:
+                wine.unlink()
+        wine.write_text(_WINE_WRAPPER, encoding="utf-8")
+        wine.chmod(0o755)
+    _install_zlib_builtins(root)
+
+
+def _wine_builtin_dll(src: Path, dest: Path) -> None:
+    """Same transform as Debian libwine postinst: mark the mingw DLL as a Wine builtin."""
+    data = src.read_bytes()
+    if len(data) < 97:
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data[:64] + b"Wine builtin DLL" + b"\0" * 16 + data[96:])
+
+
+def _install_zlib_builtins(root: Path) -> None:
+    """dpkg-deb -x skips maintainer scripts, and libwine's postinst copies zlib1.dll
+    from libz-mingw-w64 into the Wine DLL directories. Without it user32 fails to load.
+    """
+    for mingw_arch, wine_arch in (("i686", "i386"), ("x86_64", "x86_64")):
+        src = root / "usr" / f"{mingw_arch}-w64-mingw32" / "lib" / "zlib1.dll"
+        if not src.is_file():
+            continue
+        for libdir in ("x86_64-linux-gnu", "i386-linux-gnu"):
+            wine_lib = root / "usr" / "lib" / libdir / "wine"
+            if not wine_lib.is_dir():
+                continue
+            dest_dir = wine_lib / f"{wine_arch}-windows"
+            _wine_builtin_dll(src, dest_dir / "zlib1.dll")
 
 
 def _unpack_into(pack_path: Path, root: Path) -> str:
@@ -291,7 +350,12 @@ def addon_bwrap_args(home: Path) -> list[str]:
     """Read-only overlay of the extracted add-on over /usr inside the sandbox."""
     if not addon_installed(home):
         return []
-    src = addon_root(home) / "usr"
+    root = addon_root(home)
+    try:
+        _fix_wine_links(root)
+    except OSError:
+        pass
+    src = root / "usr"
     return ["--overlay-src", "/usr", "--overlay-src", str(src), "--ro-overlay", "/usr"]
 
 
