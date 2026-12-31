@@ -1291,7 +1291,7 @@ u126 = {{}}
 u126["wine_in_iso"] = bool(shutil.which("wine") or shutil.which("wine64"))
 u126["wine32_in_iso"] = Path("/usr/lib/i386-linux-gnu/wine/i386-windows").is_dir() or Path("/usr/lib/wine/i386-windows").is_dir()
 u126["shipped_bases"] = sorted(d.name for d in Path("/usr/lib/sios/wine-base").iterdir()) if Path("/usr/lib/sios/wine-base").is_dir() else []
-u126["dpkg_wine"] = subprocess.run(["dpkg-query", "-W", "-f", "${Package}=${Status}\n", "wine", "wine64", "wine32:i386"], capture_output=True, text=True, check=False).stdout.strip().splitlines()
+u126["dpkg_wine"] = subprocess.run(["dpkg-query", "-W", "-f", "${Package}=${Status}|", "wine", "wine64", "wine32:i386"], capture_output=True, text=True, check=False).stdout.strip().splitlines()
 try:
     from sios.opener import wine_ready as _wr
     _dh = Path.home() / ".sios"
