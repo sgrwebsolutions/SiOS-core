@@ -435,6 +435,13 @@ def _addon_base_bwrap(home: Path, bdir: Path) -> list[str] | None:
     for hidden in ("/home", "/root", "/tmp", "/workspace"):
         if Path(hidden).is_dir() and not Path(hidden).is_symlink():
             args += ["--tmpfs", hidden]
+    # Wine's wineserver creates $XDG_RUNTIME_DIR/wine. On the installed desktop
+    # that is /run/user/<uid>, which is read-only inside this sandbox unless we
+    # give it a private writable tmpfs (same rule as the app launcher).
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    rt = Path(runtime)
+    if rt == Path(f"/run/user/{os.getuid()}") and rt.is_dir() and not rt.is_symlink():
+        args += ["--perms", "0700", "--tmpfs", str(rt)]
     args += ["--bind", str(bdir), str(bdir), "--unshare-user", "--unshare-pid", "--die-with-parent",
              "--setenv", "HOME", str(bdir), "--chdir", str(bdir)]
     return args
@@ -524,8 +531,15 @@ def fetch_and_install(home: Path, *, base_url: str | None = None) -> tuple[bool,
     wr.write_windows_support_state(home, phase="preparing_base", percent=80)
     if addon_base_root(home).is_dir():
         seed_addon_bases(home)
+        base_ok = True
+        base_why = "seeded"
     else:
-        init_addon_bases(home, arches=("win64",))
+        bases = init_addon_bases(home, arches=("win64",))
+        base_ok = bases.get("win64") == "ready"
+        base_why = str(bases.get("win64") or "base prefix was not created")
+    if not base_ok:
+        wr.write_windows_support_state(home, phase="failed", percent=80, detail=base_why[:200])
+        return False, base_why
     wr.write_windows_support_state(home, phase="ready", percent=100)
     return True, "ready"
 
