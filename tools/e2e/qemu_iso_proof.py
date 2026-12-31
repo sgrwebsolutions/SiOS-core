@@ -1327,6 +1327,10 @@ try:
         from sios.modes import set_mode as _set_mode
         u126["mode_before"] = __import__("sios.modes", fromlist=["current_mode"]).current_mode()
         _set_mode("connected")
+        _saved_home = os.environ.pop("SIOS_HOME", None)
+        _set_mode("connected")
+        if _saved_home is not None:
+            os.environ["SIOS_HOME"] = _saved_home
         _tb = time.monotonic()
         _prep = _wr.prepare_windows_support(base, background=True)
         _wr.join_windows_support(base, timeout=1500.0)
@@ -1380,10 +1384,10 @@ try:
     u126["wine32_pack"] = {"available_before_first_32bit_exe": _w32_before, "available_after": _w32_after,
         "wine32_json": json.loads(_w32_meta.read_text()) if _w32_meta.is_file() else {}}
     log32 = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
-    time.sleep(20)
-    log32_later = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
-    u126["log32_later"] = log32_later[-400:]
-    u126["log32_immediate"] = log32[-400:]
+    _deadline = time.monotonic() + 30
+    while "SIOS_WINE_32BIT_OK 32" not in log32 and time.monotonic() < _deadline:
+        time.sleep(0.5)
+        log32 = _log.read_text(encoding="utf-8", errors="replace") if _log.exists() else ""
     t0 = time.monotonic()
     r32b = opener.open("/tmp/u124-bins/hello32.exe")
     dt32b = round(time.monotonic() - t0, 2)
@@ -1641,7 +1645,6 @@ res["console"] = {{
 
 # Ensure xdotool is available via approved allowlist for real GUI window verification
 if not shutil.which("xdotool"):
-    run_priv_helper("apt-update", timeout=180)
     run_priv_helper("app-install", "xdotool", timeout=180)
 
 # 3b. GUI .exe
