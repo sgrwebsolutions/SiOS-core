@@ -544,6 +544,38 @@ def _u111_jarvis_probe_snippet() -> str:
         '        u118_corrections_context_ok = len(_res) == 4 and all(_res)\n'
         '    except Exception:\n'
         '        u118_corrections_context_ok = False\n'
+        '    # Upgrade 119 (ADR 0193): conversation context hardening\n'
+        '    u119_context_hardening_ok = False\n'
+        '    try:\n'
+        '        import os as _o2, tempfile as _t2\n'
+        '        from pathlib import Path as _P2\n'
+        '        from sios.core.everyday_controls import set_command_runner as _scr2\n'
+        '        from sios.ui.native_chat import handle_native_chat as _nc2\n'
+        '        from sios.core import conversation_context as _cc2\n'
+        "        _s2 = {'v': 70}\n"
+        '        def _run2(c):\n'
+        "            if c[0] != 'pactl': return 1, ''\n"
+        "            if c[1] == 'get-sink-volume': return 0, 'Volume: front-left: 0 / %d%%' % _s2['v']\n"
+        "            if c[1] == 'set-sink-volume': _s2['v'] = int(c[3].strip('%')); return 0, ''\n"
+        "            return 0, 'Mute: no'\n"
+        "        _scr2(_run2); _o2.environ['SIOS_LLM'] = 'mock'\n"
+        '        try:\n'
+        "            _b2 = _t2.mkdtemp(); _o2.environ['SIOS_HOME'] = _b2; _cc2.clear_conversation_context()\n"
+        "            _nc2('set volume to 50', base_dir=_b2); _nc2('en fait mets 30%', base_dir=_b2)\n"
+        "            _ok_fr = _s2['v'] == 30\n"
+        "            _nc2('annule ça', base_dir=_b2); _ok_fr2 = _s2['v'] == 50\n"
+        "            _nc2('set volume to 50', base_dir=_b2); _nc2('вообще-то сделай 30%', base_dir=_b2)\n"
+        "            _ok_ru = _s2['v'] == 30\n"
+        "            _nc2('отмени это', base_dir=_b2); _ok_ru2 = _s2['v'] == 50\n"
+        '            _src2 = _P2(_cc2.__file__).read_text()\n'
+        "            _ok_sec = 'xdg-open' not in _src2 and 'subprocess' not in _src2\n"
+        "            _st2 = _P2(_b2) / 'dialogue_recent.json'\n"
+        '            _mode_ok = _st2.exists() and (_st2.stat().st_mode & 0o777) == 0o600\n'
+        '        finally:\n'
+        '            _scr2(None)\n'
+        '        u119_context_hardening_ok = bool(_ok_fr and _ok_fr2 and _ok_ru and _ok_ru2 and _ok_sec and _mode_ok)\n'
+        '    except Exception:\n'
+        '        u119_context_hardening_ok = False\n'
     )
 
 
@@ -769,6 +801,7 @@ def _run_installed_feature_checks(sc: SerialClient) -> dict[str, Any]:
         "    'u116_web_conversation_ok': bool(u116_web_conversation_ok),\n"
         "    'u117_turn_taking_ok': bool(u117_turn_taking_ok),\n"
         "    'u118_corrections_context_ok': bool(u118_corrections_context_ok),\n"
+        "    'u119_context_hardening_ok': bool(u119_context_hardening_ok),\n"
         "}\n"
         "print('__FEAT_JSON_' + 'START__' + json.dumps(res) + '__FEAT_JSON_' + 'END__')\n"
     )
@@ -1476,6 +1509,7 @@ def main(argv: list[str] | None = None) -> int:
             bool(feat.get("u116_web_conversation_ok")),
             bool(feat.get("u117_turn_taking_ok")),
             bool(feat.get("u118_corrections_context_ok")),
+            bool(feat.get("u119_context_hardening_ok")),
             bool(live_res.get("live_field_kit_ok")),
             bool(feat.get("u93_floating_overlay_ok")) if args.overlay_over_app_screenshot is not None else bool(feat.get("u93_rc_floating_ok")),
         ])

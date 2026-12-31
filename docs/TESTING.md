@@ -118,3 +118,12 @@ SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=
 ```
 
 The bench was frozen before implementation (sha256 `80eb21057c7163fb365570cde022ca393accd75f266f1278c2f0ce4489d9ccfd`). It uses a fake audio runner, so host volume is not changed, and needs no microphone or speech engine. `test_headless_chrome_files_tab_across_viewports` now waits for headless Chrome and its helper processes to exit and tolerates late profile writes during cleanup.
+
+## Conversation context hardening (Upgrade 119 / ADR 0193)
+
+```bash
+python3 tests/bench/context_hardening_bench_u119.py
+SIOS_HOME=$(mktemp -d) SIOS_LLM=mock SIOS_COMFORT=off SIOS_ROOT=$PWD PYTHONPATH=src:tests python3 -m unittest tests.test_context_hardening_u119
+```
+
+The bench was frozen before implementation (sha256 `30e27f6e4f8089332c137f6fa3f1f719f935af4768afc970f1e02486160e8879`). It uses a fake audio runner, needs no microphone or speech engine, starts a second process to check that context is shared, and never assumes a file listing order. The QEMU ISO proof includes `u119_context_hardening_ok`.

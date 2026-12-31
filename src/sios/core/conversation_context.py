@@ -1,18 +1,25 @@
-"""Conversational corrections and short-term context (Upgrade 118, ADR 0192).
+"""Conversational corrections and short-term context (Upgrades 118-119, ADR 0192, ADR 0193).
 
-Keeps a small, bounded record of the last few chat turns in process memory only,
-so follow-ups such as "actually make it 30%", "undo that", "the second one" or
-"open it" amend or refer to what just happened instead of being treated as new,
-unrelated commands. Nothing here is written to disk, and the record is cleared
-when a voice conversation ends.
+Keeps a small, bounded record of the last few chat turns so follow-ups such as
+"actually make it 30%", "undo that", "the second one" or "open it" amend or refer
+to what just happened instead of being treated as new, unrelated commands.
 
-Deterministic rules do the work with SIOS_LLM=mock. When a local LLM is
-available it may resolve a follow-up the rules could not, but its answer is only
-accepted if it maps onto one of the same safe, checked actions.
+The record lives in process memory and is mirrored to one private (0600) file
+under the same SiOS home, so the desktop and web processes of that home share
+it. It expires after a short time and is cleared, for that SiOS home only, when
+a conversation ends. Referenced files and folders are only ever opened through
+the normal chat router and opener; nothing here launches a program itself.
+
+Deterministic rules do the work with SIOS_LLM=mock, in English, French and
+Russian. When a local LLM is available it may resolve a follow-up the rules
+could not, but its answer is only accepted if it maps onto one of the same
+safe, checked actions.
 """
 
 from __future__ import annotations
 
+import fcntl
+import json
 import os
 import re
 import threading
@@ -27,6 +34,10 @@ MAX_CANDIDATES = 12
 
 _LOCK = threading.RLock()
 _CONTEXTS: dict[str, "deque[dict[str, Any]]"] = {}
+_PENDING: dict[str, dict[str, Any]] = {}
+PENDING_TTL_S = 120.0
+_STORE_NAME = "dialogue_recent.json"
+_STORE_LOCK_NAME = "dialogue_recent.lock"
 
 _SECRET_RE = re.compile(
     r"(?:\.ssh|\.gnupg|\.aws|\.kube|\.env\b|id_rsa|id_ed25519|/etc/shadow|keychain|wallet\.dat|credentials)",
@@ -34,7 +45,6 @@ _SECRET_RE = re.compile(
 )
 
 _FOLDERS = ("Documents", "Downloads", "Desktop", "Pictures", "Music", "Videos")
-_FOLDER_PAIRS = {"downloads": "Documents", "documents": "Downloads"}
 
 _POLITE = r"(?:please\s+|ok\s+|okay\s+|hmm\s+|well\s+)?"
 
@@ -114,30 +124,122 @@ def _key(base_dir: Path | str | None) -> str:
         return str(base_dir)
 
 
-def _turns(key: str) -> "deque[dict[str, Any]]":
-    dq = _CONTEXTS.get(key)
-    if dq is None:
-        dq = deque(maxlen=MAX_TURNS)
-        _CONTEXTS[key] = dq
-    now = time.monotonic()
-    while dq and now - float(dq[0].get("t", now)) > CONTEXT_TTL_S:
-        dq.popleft()
+def _store_paths(key: str) -> tuple[Path, Path]:
+    base = Path(key)
+    return base / _STORE_NAME, base / _STORE_LOCK_NAME
+
+
+class _StoreLock:
+    """Exclusive lock on the per-home store so desktop and web processes do not race."""
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+        self.fd: int | None = None
+
+    def __enter__(self) -> "_StoreLock":
+        _store, lock = _store_paths(self.key)
+        try:
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            self.fd = os.open(str(lock), os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(self.fd, fcntl.LOCK_EX)
+        except OSError:
+            if self.fd is not None:
+                os.close(self.fd)
+            self.fd = None
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        if self.fd is not None:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self.fd)
+                self.fd = None
+
+
+def _read_store(key: str) -> dict[str, Any]:
+    store, _lock = _store_paths(key)
+    try:
+        if store.is_symlink() or not store.is_file():
+            return {}
+        raw = json.loads(store.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _write_store(key: str, turns: list[dict[str, Any]], pending: dict[str, Any] | None) -> None:
+    store, _lock = _store_paths(key)
+    if not turns and pending is None:
+        try:
+            store.unlink()
+        except OSError:
+            pass
+        return
+    payload = json.dumps({"turns": turns[-MAX_TURNS:], "pending": pending}, ensure_ascii=False)
+    tmp = store.with_name(store.name + f".{os.getpid()}.tmp")
+    try:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, store)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _fresh_turns(items: Any) -> list[dict[str, Any]]:
+    now = time.time()
+    out: list[dict[str, Any]] = []
+    if isinstance(items, list):
+        for t in items:
+            if isinstance(t, dict) and now - float(t.get("t", 0) or 0) <= CONTEXT_TTL_S:
+                out.append(t)
+    return out[-MAX_TURNS:]
+
+
+def _load(key: str) -> "deque[dict[str, Any]]":
+    """Load this home's shared turns from disk into memory (caller holds the locks)."""
+    turns = _fresh_turns(_read_store(key).get("turns"))
+    dq: "deque[dict[str, Any]]" = deque(turns, maxlen=MAX_TURNS)
+    _CONTEXTS[key] = dq
+    pend = _read_store(key).get("pending")
+    if isinstance(pend, dict):
+        _PENDING[key] = pend
+    else:
+        _PENDING.pop(key, None)
     return dq
+
+
+def _save(key: str) -> None:
+    dq = _CONTEXTS.get(key)
+    turns = _fresh_turns(list(dq) if dq is not None else [])
+    _write_store(key, turns, _PENDING.get(key))
 
 
 def context_size(base_dir: Path | str | None = None) -> int:
     """Number of remembered turns for this SiOS home (bounded by MAX_TURNS)."""
-    with _LOCK:
-        return len(_turns(_key(base_dir)))
+    key = _key(base_dir)
+    with _LOCK, _StoreLock(key):
+        return len(_load(key))
 
 
 def clear_conversation_context(base_dir: Path | str | None = None) -> None:
-    """Forget short-term conversation context (called when a conversation ends)."""
-    with _LOCK:
-        if base_dir is None:
-            _CONTEXTS.clear()
-        else:
-            _CONTEXTS.pop(_key(base_dir), None)
+    """Forget short-term context for one SiOS home only (called when a conversation ends)."""
+    key = _key(base_dir)
+    with _LOCK, _StoreLock(key):
+        _CONTEXTS.pop(key, None)
+        _PENDING.pop(key, None)
+        store, _lock = _store_paths(key)
+        try:
+            if store.is_file() and not store.is_symlink():
+                store.unlink()
+        except OSError:
+            pass
 
 
 def _safe_path(p: str) -> bool:
@@ -182,6 +284,37 @@ def _last_opened_file(turns: "deque[dict[str, Any]]") -> str:
 # --- recording -------------------------------------------------------------
 
 
+_LISTING_HEAD_RE = re.compile(r"^(/[^\n]+?):\s*$")
+
+
+def _listing_candidates(reply: str) -> list[str]:
+    """Files shown by a folder listing such as '/home/alex/Documents:' followed by names."""
+    lines = [ln.strip() for ln in reply.splitlines()]
+    while lines and not lines[0]:
+        lines.pop(0)
+    if not lines:
+        return []
+    m = _LISTING_HEAD_RE.match(lines[0])
+    if not m:
+        return []
+    folder = Path(m.group(1))
+    if not _safe_path(str(folder)):
+        return []
+    out: list[str] = []
+    for ln in lines[1:]:
+        if not ln or ln.startswith("-") or "/" in ln or ln.startswith("."):
+            continue
+        cand = folder / ln
+        try:
+            if not cand.is_file():
+                continue
+        except OSError:
+            continue
+        if _safe_path(str(cand)) and str(cand) not in out:
+            out.append(str(cand))
+    return out[:MAX_CANDIDATES]
+
+
 def _extract_candidates(reply: str, data: dict[str, Any]) -> list[str]:
     found: list[str] = []
     for key in ("hits", "results", "matches", "candidates"):
@@ -196,6 +329,8 @@ def _extract_candidates(reply: str, data: dict[str, Any]) -> list[str]:
             p = m.group(1).strip()
             if _safe_path(p):
                 found.append(p)
+    if not found:
+        found = _listing_candidates(reply or "")
     out: list[str] = []
     for p in found:
         if p not in out:
@@ -220,7 +355,7 @@ def remember_turn(
     if _BYE_RE.match(raw):
         clear_conversation_context(base_dir)
         return
-    turn: dict[str, Any] = {"t": time.monotonic(), "text": raw[:300], "intent": intent}
+    turn: dict[str, Any] = {"t": time.time(), "text": raw[:300], "intent": intent}
     control = data.get("control") if isinstance(data.get("control"), dict) else None
     if intent == "everyday_control_volume" and control is not None:
         prev = control.get("previous") if isinstance(control.get("previous"), dict) else {}
@@ -239,7 +374,11 @@ def remember_turn(
             mutated=bool(control.get("mutated")),
         )
     elif intent == "open_folder":
-        turn.update(kind="folder", folder=str(data.get("folder") or ""), path=str(data.get("path") or ""))
+        folder_path = str(data.get("path") or "")
+        turn.update(kind="folder", folder=str(data.get("folder") or ""), path=folder_path)
+        sibs = _sibling_folders(folder_path)
+        if sibs:
+            turn["siblings"] = sibs
     elif intent.startswith("everyday_control_") and intent.endswith("_proposal"):
         turn.update(kind="risky_proposal", target=str(data.get("target_id") or ""))
     cands = _extract_candidates(reply, data)
@@ -257,8 +396,14 @@ def remember_turn(
     if opened and _safe_path(opened):
         turn["opened_file"] = opened
         turn["kind"] = turn.get("kind") or "open_file"
-    with _LOCK:
-        _turns(_key(base_dir)).append(turn)
+    key = _key(base_dir)
+    with _LOCK, _StoreLock(key):
+        dq = _load(key)
+        dq.append(turn)
+        # A new, unrelated request drops a pending follow-up question (single conversation thread).
+        if intent not in ("conversation_share_confirm", "conversation_share_clarify"):
+            _PENDING.pop(key, None)
+        _save(key)
 
 
 # --- actions ---------------------------------------------------------------
@@ -294,69 +439,75 @@ def _set_level(kind: str, base: Path, *, pct: int | None = None, action: str = "
     }
 
 
-def _open_path(path: str, route: Callable[[str], dict[str, Any]] | None) -> dict[str, Any]:
-    name = Path(path).name or path
-    if route is not None:
-        res = route(f"open {path}")
-        if isinstance(res, dict) and res.get("reply"):
-            data = dict(res.get("data") or {}) if isinstance(res.get("data"), dict) else {}
-            data["resolved_reference"] = path
-            data["conversation_context"] = True
-            res = dict(res)
-            res["data"] = data
-            if "couldn't find" in str(res.get("reply")).lower() or "could not find" in str(res.get("reply")).lower():
-                return _open_direct(path)
-            return res
-    return _open_direct(path)
-
-
-def _open_direct(path: str) -> dict[str, Any]:
-    import subprocess
-
-    name = Path(path).name or path
-    p = Path(path)
-    if not _safe_path(path) or not p.exists():
-        return _reply(f"I can't find {name} anymore.", "conversation_reference_missing")
-    try:
-        subprocess.Popen(
-            ["xdg-open", str(p)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError:
-        return _reply(f"I couldn't open {name} on this PC.", "conversation_reference_missing")
-    return _reply(f"Opening {name}.", "conversation_reference_open", {"resolved_reference": path, "opened_file": name})
-
-
-def _open_folder(folder: str, route: Callable[[str], dict[str, Any]] | None) -> dict[str, Any]:
-    if route is not None and folder.lower() != "documents":
-        res = route(f"open {folder.lower()}")
-        if isinstance(res, dict) and res.get("intent") == "open_folder":
-            return res
-    # "open documents" is read as an app request by the normal router, so open the
-    # user's Documents folder directly (same xdg-open route, no shell).
-    target = Path.home() / folder
-    if folder not in _FOLDERS or not target.is_dir():
-        return _reply(f"I couldn't find your {folder} folder.", "conversation_reference_missing")
-    import subprocess
-
-    try:
-        subprocess.Popen(
-            ["xdg-open", str(target)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError:
-        return _reply(f"I couldn't open your {folder} folder on this PC.", "conversation_reference_missing")
-    return _reply(
-        f"Opening your {folder} folder ({target}).",
-        "open_folder",
-        {"folder": folder, "path": str(target), "read_only": True, "mutated": False},
+def _open_failed(res: dict[str, Any]) -> bool:
+    """True when the normal opener did not open the target (refused, blocked, missing, or only planned)."""
+    reply = str(res.get("reply") or "").lower()
+    intent = str(res.get("intent") or "")
+    data = res.get("data") if isinstance(res.get("data"), dict) else {}
+    if res.get("ok") is False or intent in ("blocked", "friendly_error") or intent.endswith("_proposal") or intent.endswith("_confirm"):
+        return True
+    if data.get("blocked") or data.get("refused") or data.get("pending_proposal") or res.get("pending_proposal"):
+        return True
+    markers = (
+        "couldn't find", "could not find", "isn't in your folders", "blocked", "can't open", "cannot open",
+        "couldn't open", "could not open", "nothing has been installed", "say yes",
     )
+    return any(m in reply for m in markers)
+
+
+def _open_via_router(path: str, route: Callable[[str], dict[str, Any]] | None) -> dict[str, Any]:
+    """Open *path* only through the normal router/opener. Fail closed: never launch anything here."""
+    name = Path(path).name or path
+    if route is None or not _safe_path(path):
+        return _reply(f"I can't open {name} from here.", "conversation_reference_missing")
+    try:
+        res = route(f"open {path}")
+    except Exception:
+        res = None
+    if not isinstance(res, dict) or not res.get("reply"):
+        return _reply(f"I couldn't open {name} on this PC.", "conversation_reference_missing")
+    res = dict(res)
+    data = dict(res.get("data") or {}) if isinstance(res.get("data"), dict) else {}
+    data["conversation_context"] = True
+    if not _open_failed(res):
+        data["resolved_reference"] = path
+    res["data"] = data
+    return res
+
+
+def _open_path(path: str, route: Callable[[str], dict[str, Any]] | None) -> dict[str, Any]:
+    return _open_via_router(path, route)
+
+
+def _sibling_folders(folder_path: str) -> list[str]:
+    """Standard user folders that sit next to *folder_path* (a real listing, recorded for 'the other one')."""
+    if not folder_path or not _safe_path(folder_path):
+        return []
+    parent = Path(folder_path).parent
+    out: list[str] = []
+    for name in _FOLDERS:
+        cand = parent / name
+        try:
+            if cand.is_dir() and not cand.is_symlink() and _safe_path(str(cand)):
+                out.append(str(cand))
+        except OSError:
+            continue
+    return out
+
+
+def _open_folder_path(path: str, route: Callable[[str], dict[str, Any]] | None) -> dict[str, Any]:
+    name = Path(path).name
+    if name not in _FOLDERS:
+        return _reply("I couldn't find that folder.", "conversation_reference_missing")
+    res = _open_via_router(path, route)
+    data = res.get("data") if isinstance(res.get("data"), dict) else {}
+    if data.get("resolved_reference") == path:
+        res = dict(res)
+        data = dict(data)
+        data.update(folder=name, path=path)
+        res["data"] = data
+        res["intent"] = "open_folder"
+    return res
 
 
 def _last_control(turns: "deque[dict[str, Any]]") -> dict[str, Any] | None:
@@ -473,9 +624,14 @@ def _resolve_rules(
                 return _reply("Which one did you mean — " + ", ".join(names) + "? You can say 'the second one'.", "conversation_clarify")
         folder_turn = _last(turns, lambda x: x.get("kind") == "folder")
         if folder_turn is not None:
-            other = _FOLDER_PAIRS.get(str(folder_turn.get("folder") or "").lower())
-            if other:
-                return _open_folder(other, route)
+            sibs = [str(x) for x in (folder_turn.get("siblings") or []) if isinstance(x, str)]
+            here = str(folder_turn.get("path") or "")
+            others = [x for x in sibs if x != here]
+            if len(others) == 1:
+                return _open_folder_path(others[0], route)
+            if len(others) > 1:
+                names = [Path(x).name for x in others[:6]]
+                return _reply("Which folder did you mean — " + ", ".join(names) + "?", "conversation_clarify")
         return None
 
     if _SAME_OTHER_RE.match(raw):
@@ -503,20 +659,98 @@ def _resolve_rules(
             target = cands[0]
         elif opened:
             target = opened
+            if not target.startswith("/"):
+                target = next((c for c in cands if Path(c).name == Path(opened).name), "")
         elif len(cands) > 1:
             names = [Path(c).name for c in cands[:4]]
             return _reply("Which one should I send to " + who + " — " + ", ".join(names) + "?", "conversation_clarify")
-        if not target:
+        if not target or not _safe_path(target):
             return None
         name = Path(target).name
+        _set_pending(base, {"kind": "share", "path": target, "recipient": who, "created": time.time(), "expires": time.time() + PENDING_TTL_S})
         return _reply(
             f"Send {name} to {who}? That would share a file outside this PC, so I'll only do it if you say yes. "
             "Say yes to continue, or no to cancel.",
             "conversation_share_confirm",
             {"resolved_reference": target, "recipient": who, "requires_confirmation": True, "proposed": True},
-            pending=False,
+            pending=True,
         )
     return None
+
+
+
+# --- French / Russian follow-ups (Upgrade 119) ------------------------------
+# Map common French and Russian correction/reference phrasings onto the English
+# forms the rules already understand. Only short follow-ups are translated.
+
+_FR_RU_HINT_RE = re.compile(
+    r"[àâçéèêëîïôùûüœ]|\b(?:en fait|mets|mettez|annule|annulez|ouvre|ouvrez|lequel|laquelle|deuxi[eè]me|premier|premi[eè]re|"
+    r"troisi[eè]me|envoie|envoyez|autre|plut[oô]t|finalement|non|peu|plus|moins|fort|doucement)\b|[а-яё]",
+    re.IGNORECASE,
+)
+
+_FR_RU_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    # corrections with a value
+    (re.compile(r"^(?:(?:non|en fait|plut[oô]t|finalement|attends|d[ée]sol[ée]|pardon)[,!]?\s+)*"
+                r"(?:(?:mets|mettez|mettre|r[eè]gle|r[ée]glez|change|changez|passe|passez)(?:\s+|-)(?:le|la|l'|ça|ca|cela)?\s*(?:[àa]|sur)?\s*|je\s+voulais\s+dire\s+|je\s+voulais\s+)"
+                r"(\d{1,3})\s*(?:%|pour\s*cent)?\s*(?:plut[oô]t|finalement)?\s*[.!?]*$", re.IGNORECASE), "actually make it \\1"),
+    (re.compile(r"^(?:(?:non|en fait|plut[oô]t)[,!]?\s+)+(\d{1,3})\s*(?:%|pour\s*cent)?\s*[.!?]*$", re.IGNORECASE), "actually make it \\1"),
+    (re.compile(r"^(?:(?:нет|вообще-то|вообще то|точнее|лучше|подожди|извини)[,!]?\s+)*"
+                r"(?:(?:сделай|сделайте|поставь|поставьте|измени|измените|установи)\s+(?:это|его|её|ее)?\s*(?:на)?\s*|я\s+имел[а]?\s+в\s+виду\s+)"
+                r"(\d{1,3})\s*(?:%|процентов)?\s*[.!?]*$", re.IGNORECASE), "actually make it \\1"),
+    (re.compile(r"^(?:(?:нет|вообще-то|лучше)[,!]?\s+)+(\d{1,3})\s*(?:%|процентов)?\s*[.!?]*$", re.IGNORECASE), "actually make it \\1"),
+    # undo
+    (re.compile(r"^(?:annule|annulez|annuler)\s+(?:ça|ca|cela|ceci)(?:\s+s'il\s+te\s+pla[iî]t)?\s*[.!?]*$|"
+                r"^(?:oublie|oubliez)\s+(?:ça|ca|cela)\s*[.!?]*$|^(?:laisse|laissez)\s+tomber\s*[.!?]*$|"
+                r"^(?:reviens|revenez)\s+en\s+arri[eè]re\s*[.!?]*$", re.IGNORECASE), "undo that"),
+    (re.compile(r"^(?:отмени|отмените|отменить)\s+(?:это|его)?\s*[.!?]*$|^(?:забудь|забудьте)\s+(?:это)?\s*[.!?]*$|"
+                r"^(?:верни|верните)\s+(?:как\s+было|обратно)\s*[.!?]*$|^неважно\s*[.!?]*$", re.IGNORECASE), "undo that"),
+    # relative
+    (re.compile(r"^(?:un\s+peu\s+)?(?:plus\s+fort|plus\s+haut|plus)\s*[.!?]*$|^(?:un\s+peu\s+)?plus\s+(?:clair|lumineux)\s*[.!?]*$", re.IGNORECASE), "a bit more"),
+    (re.compile(r"^(?:un\s+peu\s+)?(?:moins\s+fort|moins\s+haut|moins|plus\s+doucement|plus\s+bas)\s*[.!?]*$", re.IGNORECASE), "a bit less"),
+    (re.compile(r"^(?:чуть|немного|немножко)?\s*(?:громче|погромче|ярче|поярче|больше|побольше)\s*[.!?]*$", re.IGNORECASE), "a bit more"),
+    (re.compile(r"^(?:чуть|немного|немножко)?\s*(?:тише|потише|темнее|потемнее|меньше|поменьше)\s*[.!?]*$", re.IGNORECASE), "a bit less"),
+    # open it
+    (re.compile(r"^(?:ouvre|ouvrez|ouvrir|montre|montrez)(?:-(?:le|la|les)|\s+(?:le|la|ça|ca|cela|celui-l[àa]|celle-l[àa]))(?:\s+s'il\s+te\s+pla[iî]t)?\s*[.!?]*$", re.IGNORECASE), "open it"),
+    (re.compile(r"^(?:открой|откройте|открыть|покажи|покажите)\s+(?:его|её|ее|это|их)(?:\s+пожалуйста)?\s*[.!?]*$", re.IGNORECASE), "open it"),
+    # the other one
+    (re.compile(r"^(?:non[,!]?\s+)?(?:l'autre|l’autre|l'autre\s+(?:fichier|dossier)|plut[oô]t\s+l'autre|pas\s+celui-l[àa][,!]?\s*(?:l'autre)?|l’autre\s+(?:fichier|dossier))\s*[.!?]*$", re.IGNORECASE), "no, the other one"),
+    (re.compile(r"^(?:нет[,!]?\s+)?(?:друг(?:ой|ую|ое)|друг(?:ой|ую)\s+(?:файл|папку)|не\s+(?:этот|тот|эту)[,!]?\s*(?:друг(?:ой|ую))?)\s*[.!?]*$", re.IGNORECASE), "no, the other one"),
+]
+
+_FR_ORD = {"premier": "first", "première": "first", "premiere": "first", "deuxième": "second", "deuxieme": "second",
+           "second": "second", "seconde": "second", "troisième": "third", "troisieme": "third", "quatrième": "fourth",
+           "dernier": "last", "dernière": "last"}
+_RU_ORD = {"первый": "first", "первую": "first", "второй": "second", "вторую": "second", "третий": "third", "третью": "third",
+           "четвёртый": "fourth", "четвертый": "fourth", "последний": "last", "последнюю": "last"}
+_FR_ORD_RE = re.compile(r"^(?:(?:ouvre|ouvrez|prends|choisis)\s+)?(?:le|la)\s+(premier|première|premiere|deuxième|deuxieme|second|seconde|troisième|troisieme|quatrième|dernier|dernière)(?:\s+(?:fichier|dossier))?\s*[.!?]*$", re.IGNORECASE)
+_RU_ORD_RE = re.compile(r"^(?:(?:открой|откройте|выбери)\s+)?(первый|первую|второй|вторую|третий|третью|четвёртый|четвертый|последний|последнюю)(?:\s+(?:файл|папку))?\s*[.!?]*$", re.IGNORECASE)
+_FR_SEND_RE = re.compile(r"^(?:envoie|envoyez|envoyer|partage|partagez)(?:-(?:le|la)|\s+(?:le|la|ça|ca|cela|celui-l[àa]|ce\s+fichier))\s+(?:à|a)\s+([\w .'-]{1,60}?)\s*[.!?]*$", re.IGNORECASE)
+_RU_SEND_RE = re.compile(r"^(?:отправь|отправьте|отправить|поделись|скинь)\s+(?:это|его|её|ее|этот\s+файл)\s+([\w .'-]{1,60}?)\s*[.!?]*$", re.IGNORECASE)
+_FR_SAME_RE = re.compile(r"^(?:fais\s+)?(?:la\s+)?(?:même|meme)\s+chose\s+(?:pour|avec)\s+l['’]autre(?:\s+fichier)?\s*[.!?]*$", re.IGNORECASE)
+_RU_SAME_RE = re.compile(r"^(?:сделай\s+)?то\s+же\s+самое\s+(?:с|для)\s+друг(?:им|ого)(?:\s+файл(?:ом|а))?\s*[.!?]*$", re.IGNORECASE)
+
+
+def canonical_followup(raw: str) -> str:
+    """Translate a French or Russian follow-up into the English phrasing the rules match."""
+    text = (raw or "").strip()
+    if not text or not _FR_RU_HINT_RE.search(text):
+        return text
+    m = _FR_ORD_RE.match(text)
+    if m:
+        return "the " + _FR_ORD[m.group(1).lower()] + " one"
+    m = _RU_ORD_RE.match(text)
+    if m:
+        return "the " + _RU_ORD[m.group(1).lower()] + " one"
+    m = _FR_SEND_RE.match(text) or _RU_SEND_RE.match(text)
+    if m:
+        return "send that to " + m.group(1).strip()
+    if _FR_SAME_RE.match(text) or _RU_SAME_RE.match(text):
+        return "do the same for the other file"
+    for pat, repl in _FR_RU_PATTERNS:
+        if pat.match(text):
+            return pat.sub(repl, text)
+    return text
 
 
 def _looks_like_followup(raw: str) -> bool:
@@ -585,6 +819,91 @@ def _resolve_with_llm(
     return None
 
 
+
+# --- pending follow-up actions (Upgrade 119) --------------------------------
+
+
+def _set_pending(base: Path, item: dict[str, Any]) -> None:
+    """Register one bounded pending follow-up for this SiOS home (replaces any earlier one)."""
+    key = _key(base)
+    with _LOCK, _StoreLock(key):
+        _load(key)
+        _PENDING[key] = dict(item)
+        _save(key)
+
+
+def _take_pending(base: Path) -> tuple[dict[str, Any] | None, bool]:
+    """Pop the pending follow-up (single use). Returns (item, expired)."""
+    key = _key(base)
+    with _LOCK, _StoreLock(key):
+        _load(key)
+        item = _PENDING.pop(key, None)
+        if item is not None:
+            _save(key)
+    if item is None:
+        return None, False
+    if time.time() > float(item.get("expires", 0) or 0):
+        return None, True
+    return item, False
+
+
+def _peek_pending(base: Path) -> dict[str, Any] | None:
+    key = _key(base)
+    with _LOCK, _StoreLock(key):
+        _load(key)
+        item = _PENDING.get(key)
+    return dict(item) if isinstance(item, dict) else None
+
+
+def _share_confirmed_reply(item: dict[str, Any]) -> dict[str, Any]:
+    """After a yes: SiOS has no way to send a file to a person, so say honestly what is possible."""
+    name = Path(str(item.get("path") or "")).name or "that file"
+    who = str(item.get("recipient") or "them")
+    return _reply(
+        f"I can't send {name} to {who} myself: SiOS has no way to send files to other people. Nothing was sent. "
+        f"What I can do is prepare a copy for sharing that stays on this PC, for example with 'check photo privacy' "
+        f"or a share bundle in Safe Share, and you can then hand it to {who} yourself.",
+        "conversation_share_confirmed",
+        {"resolved_reference": str(item.get("path") or ""), "recipient": who, "sent": False, "mutated": False},
+    )
+
+
+def _resolve_pending_answer(raw: str, base: Path) -> dict[str, Any] | None:
+    """Handle yes/no answers to a pending follow-up question such as 'send that to Alex?'."""
+    if _peek_pending(base) is None:
+        return None
+    try:
+        from sios.core.pending_confirm import classify_confirmation_reply
+
+        kind = classify_confirmation_reply(raw)
+    except Exception:
+        return None
+    if kind == "ambiguous":
+        item = _peek_pending(base) or {}
+        if time.time() > float(item.get("expires", 0) or 0):
+            _take_pending(base)
+            return None
+        name = Path(str(item.get("path") or "")).name
+        return _reply(
+            f"Just to be sure — should I send {name} to {item.get('recipient', 'them')}? Say yes or no.",
+            "conversation_share_clarify",
+            pending=True,
+        )
+    if kind not in ("yes", "no"):
+        return None
+    item, expired = _take_pending(base)
+    if expired:
+        if kind == "yes":
+            return _reply("That question expired, so nothing was sent. Ask me again if you still want it.", "conversation_pending_expired")
+        return None
+    if item is None or item.get("kind") != "share":
+        return None
+    if kind == "no":
+        name = Path(str(item.get("path") or "")).name
+        return _reply(f"Okay, I won't send {name} to {item.get('recipient', 'them')}. Nothing was sent.", "conversation_share_cancelled", {"cancelled": True})
+    return _share_confirmed_reply(item)
+
+
 def resolve_followup(
     text: str,
     *,
@@ -595,7 +914,8 @@ def resolve_followup(
     raw = (text or "").strip()
     if not raw or len(raw) > 200:
         return None
-    base = Path(_key(base_dir))
+    key = _key(base_dir)
+    base = Path(key)
     try:
         from sios.core.pending_confirm import get_pending_proposal
 
@@ -603,12 +923,19 @@ def resolve_followup(
             return None
     except Exception:
         pass
-    with _LOCK:
-        turns = deque(_turns(_key(base_dir)), maxlen=MAX_TURNS)
     try:
-        res = _resolve_rules(raw, turns, base, route)
+        answered = _resolve_pending_answer(raw, base)
+    except Exception:
+        answered = None
+    if answered is not None:
+        return answered
+    canon = canonical_followup(raw)
+    with _LOCK, _StoreLock(key):
+        turns = deque(_load(key), maxlen=MAX_TURNS)
+    try:
+        res = _resolve_rules(canon, turns, base, route)
     except Exception:
         res = None
     if res is None:
-        res = _resolve_with_llm(raw, turns, base, route)
+        res = _resolve_with_llm(canon, turns, base, route)
     return res

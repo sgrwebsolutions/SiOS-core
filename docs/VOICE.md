@@ -155,4 +155,12 @@ SiOS remembers the last few turns of the current conversation, in memory only, a
 - **References:** "the second one", "open it", "no, the other one", "do the same for the other file" and "send that to Alex" refer to files or folders from the previous turns. If several files match, SiOS asks which one. Sending a file always asks for confirmation first.
 - **Safety:** while SiOS is waiting for a yes/no on a risky action, your answer goes to that question first.
 - **Same everywhere:** typed chat, desktop voice and web voice share this logic.
-- **Privacy:** at most 8 turns are kept, they expire after 10 minutes, and they are forgotten when the conversation ends or you say "bye". Nothing is saved to disk.
+- **Privacy:** at most 8 turns are kept, they expire after 10 minutes, and they are forgotten when the conversation ends or you say "bye". Since Upgrade 119 they are also kept in one private local file so the desktop and web screen can share them (see below).
+
+## Conversation Context Hardening (Upgrade 119 / ADR 0193)
+
+- **Safe opens:** when you refer to a file or folder ("open it", "the second one", "the other one"), SiOS opens it only through the normal opener. If that opener refuses or cannot find it, SiOS says so and does not open it another way.
+- **Confirmations that count:** "send that to Alex" asks first. A following "yes" or "do it" confirms, "no" or "cancel" cancels. The question expires after 2 minutes and works only once. SiOS cannot send files to other people, so after "yes" it says that honestly and suggests preparing a local copy for sharing.
+- **Choices from what you saw:** "the second one" and "no, the other one" use the files from the last search or folder listing. After opening a folder, "the other one" uses the folders next to it, and asks which one if there are several.
+- **Shared between desktop and web:** the desktop and the web screen of the same SiOS home share the recent conversation through one private file (readable only by your user) in the SiOS home. It is cleared for that home only when the conversation ends or you say "bye".
+- **French and Russian:** corrections and references also work in French and Russian, for example "en fait mets 30%", "annule ça", "ouvre-le", "вообще-то сделай 30%", "отмени это", "открой его".
