@@ -810,13 +810,6 @@ class Opener:
 
         wine_needed = not self.sys.wine_available()
         wine32_needed = is_32 and not self.sys.wine32_available()
-        if not simulated() and wine_needed:
-            addon_msg = self._prepare_wine_addon()
-            if addon_msg:
-                return Outcome(False, addon_msg)
-            if self._addon_wine_ready():
-                wine_needed = False
-                wine32_needed = is_32 and not self._addon_wine32_ready()
         if wine_needed:
             blocked = self._wine_install_blocked()
             if blocked:
@@ -861,6 +854,11 @@ class Opener:
                 pass
             wine_needed = not self.sys.wine_available()
             wine32_needed = is_32 and not self.sys.wine32_available()
+            if wine_needed:
+                # Background preparation (if any) was joined above; fetch the add-on now if still missing.
+                addon_msg = self._prepare_wine_addon()
+                if addon_msg:
+                    return Outcome(False, addon_msg)
             if wine_needed and self._addon_wine_ready():
                 wine_needed = False
                 wine32_needed = is_32 and not self._addon_wine32_ready()
