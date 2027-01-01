@@ -16,7 +16,6 @@ typo scoring so everyday natural phrasing works reliably offline at < 1 ms media
 
 from __future__ import annotations
 
-import difflib
 from functools import lru_cache
 import re
 from typing import Any
@@ -624,6 +623,8 @@ _SHORT_TYPO_MAP: dict[str, str] = {
 @lru_cache(maxsize=512)
 def _fuzzy_vocab_match(tok: str) -> str | None:
     """Cached fuzzy match for a single 4+ char token against the intent vocabulary."""
+    import difflib
+
     near = difflib.get_close_matches(tok, _ALL_VOCAB, n=1, cutoff=0.80)
     if near and abs(len(near[0]) - len(tok)) <= 2:
         return near[0]

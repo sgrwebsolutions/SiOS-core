@@ -65,6 +65,8 @@ QUIET_TESTS = frozenset({
     "test_onboarding_polish.TestOnboardingPolish.test_defaults_flow_under_90s",
     "test_open_anything_concierge.TestOpenAnythingConcierge.test_cli_open_any_and_fast_import",
     "test_open_anything_u100.OpenAnythingU100Tests.test_py310_ast_and_cli_import_budget",
+    "test_nearby_transfer_u122.NearbyTransferU122Test.test_static_invariants_and_import_speed",
+    "test_wine_spaces_u125.WineSpacesU125Test.test_static_invariants_and_import_speed",
     "test_perf_diet.TestWeakPcPerfDiet.test_08_u102_cli_import_budget",
     "test_planner_u95.TestSharedDialogueMemoryU95.test_dev2_bench_integrity_and_code_hygiene",
     "test_privacy_receipt_and_import.TestPrivacyImportHTTPCLIAndChrome.test_cli_commands_and_import_speed",

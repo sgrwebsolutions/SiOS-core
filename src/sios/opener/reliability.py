@@ -12,11 +12,33 @@ Nothing here launches or installs anything.
 
 from __future__ import annotations
 
+
+class _LazySubprocess:
+    """Load subprocess on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import subprocess as _mod
+
+        return getattr(_mod, name)
+
+
+subprocess = _LazySubprocess()
+
+
+class _LazyZipfile:
+    """Load zipfile on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import zipfile as _mod
+
+        return getattr(_mod, name)
+
+
+zipfile = _LazyZipfile()
+
 import re
 import shutil
-import subprocess
 import time
-import zipfile
 from pathlib import Path
 
 WINE_PREFIX_MIN_FREE = 300 * 1024 * 1024

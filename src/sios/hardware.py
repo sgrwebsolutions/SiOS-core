@@ -7,7 +7,6 @@ import os
 import platform
 import re
 import shutil
-import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -71,6 +70,8 @@ def _read_text(path: str | Path) -> str:
 
 
 def _run(cmd: list[str], timeout: float = 3.0) -> str:
+    import subprocess
+
     try:
         proc = subprocess.run(
             cmd,

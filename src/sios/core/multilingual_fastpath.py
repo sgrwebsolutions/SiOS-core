@@ -8,14 +8,18 @@ the local LLM planner (local_planner.py) with structured JSON output and repair-
 from __future__ import annotations
 
 import re
-import secrets
-import shutil
+# secrets loads only when a chain plan id is made; disk space uses os.statvfs (ADR 0202).
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from sios.core.text_norm import normalize_domain_typos
-from sios.security.guard import is_secret_path
+# sios.security.guard loads on the first path-token check instead of at import (ADR 0202).
+def is_secret_path(path):
+    from sios.security.guard import is_secret_path as _guard_is_secret_path
+
+    return _guard_is_secret_path(path)
 
 _UNSAFE_OR_SECRET_RE = re.compile(
     r"(?:\bsudo\b|\beval\s*\(|\bexec\s*\(|&&|\|\||;|\x60|\$\("
@@ -432,6 +436,8 @@ def _try_normalize_reminder(c: str) -> str | None:
 
 
 def _make_chain_plan(raw_text: str, steps: list[Any]) -> Any:
+    import secrets
+
     from sios.core.task_chain import TaskChainPlan
 
     approval_steps = [
@@ -539,9 +545,10 @@ def try_multilingual_fastpath(
 
     if _DISK_SPACE_RE.search(cleaned):
         try:
-            usage = shutil.disk_usage(home if home.exists() else Path("/"))
-            free_gb = round(usage.free / (1024 ** 3), 1)
-            total_gb = round(usage.total / (1024 ** 3), 1)
+            # Same figures as shutil.disk_usage (free = f_bavail * f_frsize) without loading shutil.
+            st = os.statvfs(home if home.exists() else Path("/"))
+            free_gb = round((st.f_bavail * st.f_frsize) / (1024 ** 3), 1)
+            total_gb = round((st.f_blocks * st.f_frsize) / (1024 ** 3), 1)
             reply = f"You have {free_gb} GB free out of {total_gb} GB on your drive."
             data: dict[str, Any] = {
                 "read_only": True,

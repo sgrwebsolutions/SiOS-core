@@ -14,7 +14,6 @@ import json
 import os
 import re
 import time
-import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -90,6 +89,8 @@ def create_timer(
     now: float | None = None,
 ) -> dict[str, Any]:
     """Create and persist a real countdown timer."""
+    import uuid
+
     dur = int(duration_seconds)
     if dur < MIN_TIMER_SECONDS or dur > MAX_TIMER_SECONDS:
         return {
@@ -130,6 +131,8 @@ def create_reminder(
     now: float | None = None,
 ) -> dict[str, Any]:
     """Create and persist a timed reminder."""
+    import uuid
+
     clean_text = (text or "").strip().strip("'\"")[:160]
     if not clean_text:
         return {"ok": False, "error": "empty_reminder", "message": "Tell me what you'd like to be reminded about."}

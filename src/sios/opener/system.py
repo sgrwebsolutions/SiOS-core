@@ -8,12 +8,23 @@ decisions and the same journal entries.
 
 from __future__ import annotations
 
+
+class _LazySubprocess:
+    """Load subprocess on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import subprocess as _mod
+
+        return getattr(_mod, name)
+
+
+subprocess = _LazySubprocess()
+
 import json
 import os
 import shutil
 import re
 import signal
-import subprocess
 import time
 from pathlib import Path
 from typing import Any

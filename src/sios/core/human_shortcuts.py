@@ -17,14 +17,23 @@ Security invariants:
 from __future__ import annotations
 
 import re
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from sios.core.atomic import read_json_with_recovery, write_atomic_json
 from sios.paths import sios_home
-from sios.security.guard import is_dangerous_command, is_secret_path
+# sios.security.guard loads on the first guard check instead of at import (ADR 0202).
+def is_secret_path(path):
+    from sios.security.guard import is_secret_path as _guard_is_secret_path
+
+    return _guard_is_secret_path(path)
+
+
+def is_dangerous_command(command):
+    from sios.security.guard import is_dangerous_command as _guard_is_dangerous_command
+
+    return _guard_is_dangerous_command(command)
 
 ALLOWED_ACTION_TYPES: frozenset[str] = frozenset(
     {
@@ -361,6 +370,8 @@ def save_shortcut(
     base_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Validate and atomically save (or update) a personal plain-English shortcut."""
+    import uuid
+
     if sentence and not actions:
         parsed = parse_shortcut_request(sentence)
         final_name = (name or parsed["name"]).strip()

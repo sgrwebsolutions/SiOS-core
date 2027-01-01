@@ -16,7 +16,6 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
@@ -65,6 +64,8 @@ def _scrub_text(text: str) -> str:
 
 
 def _run_quick(cmd: list[str], timeout: float = 2.0) -> tuple[int, str]:
+    import subprocess
+
     if not shutil.which(cmd[0]):
         return 127, ""
     try:
@@ -252,6 +253,8 @@ def read_ocr_labels(
     image_bytes: bytes | None = None,
     max_labels: int = 10,
 ) -> list[str]:
+    import subprocess
+
     """Opt-in, strictly in-memory OCR fallback (off by default, never writes to disk)."""
     if not enabled or not image_bytes:
         return []

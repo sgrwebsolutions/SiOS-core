@@ -6,13 +6,23 @@ can reverse them. Deletions go to a trash folder, never straight to rm.
 
 from __future__ import annotations
 
+
+class _LazySubprocess:
+    """Load subprocess on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import subprocess as _mod
+
+        return getattr(_mod, name)
+
+
+subprocess = _LazySubprocess()
+
 import fnmatch
 import json
 import os
 import re
 import shutil
-import subprocess
-import urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -771,6 +781,8 @@ class _DDGLiteParser(HTMLParser):
         self._in_snip = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        import urllib.parse
+
         a = dict(attrs)
         cls = a.get("class") or ""
         if tag == "a" and "result-link" in cls:
@@ -806,6 +818,8 @@ class _DDGParser(HTMLParser):
         self._in_snip = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        import urllib.parse
+
         a = dict(attrs)
         cls = a.get("class") or ""
         if tag == "a" and "result__a" in cls:
@@ -834,6 +848,8 @@ class _DDGParser(HTMLParser):
 
 
 def tool_web_search(args: dict[str, Any]) -> str:
+    import urllib.parse
+
     query = str(args.get("query") or "").strip()
     if not query:
         return "What should I search for?"

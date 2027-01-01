@@ -23,10 +23,21 @@ Implements:
 
 from __future__ import annotations
 
+
+class _LazySubprocess:
+    """Load subprocess on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import subprocess as _mod
+
+        return getattr(_mod, name)
+
+
+subprocess = _LazySubprocess()
+
 import os
 import re
 import shutil
-import subprocess
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable

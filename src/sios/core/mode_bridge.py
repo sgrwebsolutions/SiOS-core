@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -184,6 +183,8 @@ def normalize_mode(value: str | None) -> str:
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    import secrets
+
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(path.parent, 0o700)
@@ -289,6 +290,8 @@ def switch_mode(
     sios_home: Path | str | None = None,
     base_dir: Path | str | None = None,
 ) -> dict[str, Any]:
+    import secrets
+
     """Reversibly switch between Talk, Hybrid, and Manual modes."""
     target = normalize_mode(target_mode)
     base = _resolve_home(sios_home, base_dir)

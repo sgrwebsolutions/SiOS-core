@@ -105,13 +105,14 @@ def _route_cleanup(text: str, low: str, base_dir: Path) -> ChatRouteResult | Non
 
 
 def _has_secret_path_mention(text: str) -> bool:
-    from sios.security.guard import is_secret_path
-
     for raw_tok in text.split():
         tok = raw_tok.strip(".,;:!?()[]{}'\"<>")
         if not tok:
             continue
         if any(ch in tok for ch in ("/", "\\", "~")) or tok.startswith("."):
+            # Load the guard only when a token looks like a path (ADR 0202).
+            from sios.security.guard import is_secret_path
+
             if is_secret_path(tok)[0]:
                 return True
     return False
@@ -1450,8 +1451,8 @@ def _route_interface_mode(text: str, low: str, base_dir: Path) -> ChatRouteResul
 
 def _route_task_planner(text: str, low: str, base_dir: Path) -> ChatRouteResult | None:
     """Route plain-English task plan previews, recent plans, and undo requests (ADR 0100)."""
-    from sios.core.task_planner import build_task_plan, list_recent_plans
-
+    # task_planner (and the security guard it imports) loads only when this route
+    # actually handles the message, so unrelated first replies skip it (ADR 0202).
     if re.search(r"\bundo\s+(my\s+)?(last\s+)?plan\b", low):
         from sios.core.maintenance_actions import preview_task_plan_undo_action
 
@@ -1459,6 +1460,8 @@ def _route_task_planner(text: str, low: str, base_dir: Path) -> ChatRouteResult 
         return _result(reply, "task_plan_undo_preview", "", data)
 
     if re.search(r"\b(show|list|view)\s+(my\s+)?recent\s+plans\b|^recent\s+plans\??$", low):
+        from sios.core.task_planner import list_recent_plans
+
         recent = list_recent_plans(limit=10, base_dir=base_dir)
         if not recent:
             return _result(
@@ -1489,6 +1492,8 @@ def _route_task_planner(text: str, low: str, base_dir: Path) -> ChatRouteResult 
     )
     if not is_plan_trigger:
         return None
+
+    from sios.core.task_planner import build_task_plan
 
     plan = build_task_plan(text, base_dir=base_dir, persist=True)
     step_list = "; ".join(f"{idx}. {s.title}" for idx, s in enumerate(plan.steps, start=1))

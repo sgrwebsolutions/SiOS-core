@@ -9,9 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import os
-import shutil
 import time
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +65,8 @@ def write_atomic_bytes(
     """Atomically write bytes with fsync, .bak preservation, dir fsync, and ENOSPC cleanup."""
     dst = Path(path)
     dst.parent.mkdir(parents=True, exist_ok=True)
+    import uuid
+
     tmp = dst.parent / f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
     try:
         with open(tmp, "wb") as fh:
@@ -81,6 +81,8 @@ def write_atomic_bytes(
                 bak.unlink(missing_ok=True)
             bak_tmp = dst.parent / f".{dst.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.bak.tmp"
             try:
+                import shutil
+
                 shutil.copyfile(dst, bak_tmp)
                 if mode is not None:
                     os.chmod(bak_tmp, mode)

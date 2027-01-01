@@ -22,7 +22,17 @@ from pathlib import Path
 from typing import Any
 
 from sios.core.hardware_tuner import detect_hardware_tier
-from sios.security.guard import check_user_file_access, is_secret_path
+# sios.security.guard loads on the first guard check instead of at import (ADR 0202).
+def is_secret_path(path):
+    from sios.security.guard import is_secret_path as _guard_is_secret_path
+
+    return _guard_is_secret_path(path)
+
+
+def check_user_file_access(*args, **kwargs):
+    from sios.security.guard import check_user_file_access as _guard_check_user_file_access
+
+    return _guard_check_user_file_access(*args, **kwargs)
 
 RUNTIME_BINS: tuple[str, ...] = (
     "wine",

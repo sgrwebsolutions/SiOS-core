@@ -17,11 +17,13 @@ import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sios.config import load_config
 from sios.ants import TIER_FOR_PROFILE
-from sios.ants.signing import Signer, load_or_create
+# signing (and the cryptography package) loads only when identity() is called (ADR 0202).
+if TYPE_CHECKING:
+    from sios.ants.signing import Signer
 from sios.paths import ensure_home, sios_home
 
 LEVELS = ("off", "receive", "full")
@@ -246,6 +248,8 @@ def has_identity() -> bool:
 
 
 def identity() -> Signer:
+    from sios.ants.signing import load_or_create
+
     return load_or_create(hive_dir() / "identity.json")
 
 

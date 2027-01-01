@@ -20,10 +20,20 @@ sios.security.priv_helper.
 
 from __future__ import annotations
 
-import mimetypes
+
+class _LazySubprocess:
+    """Expose subprocess attributes on first use so importing this module stays cheap (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import subprocess as _subprocess
+
+        return getattr(_subprocess, name)
+
+
+subprocess = _LazySubprocess()
+
 import os
 import re
-import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -37,7 +47,11 @@ from sios.core.everyday_controls import (
     has_injected_runner,
 )
 from sios.core.text_norm import normalize_domain_typos
-from sios.security.guard import is_secret_path
+# sios.security.guard loads on the first secret-path check instead of at import (ADR 0202).
+def is_secret_path(path):
+    from sios.security.guard import is_secret_path as _guard_is_secret_path
+
+    return _guard_is_secret_path(path)
 
 _SAFE_PKG_RE = re.compile(r"^[a-z0-9][a-z0-9.+_-]{0,63}$")
 _SAFE_TOKEN_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
@@ -121,6 +135,8 @@ def _resolve_desktop_id(app_name: str) -> str:
 
 
 def _resolve_mime_type(file_type: str) -> str:
+    import mimetypes
+
     ext = (file_type or "").strip().lower().lstrip(".")
     ext = re.sub(r"\s+(?:files?|fichiers?|файлы|файлов)$", "", ext).strip()
     if "/" in ext and re.match(r"^[a-z0-9.+_-]+/[a-z0-9.+_-]+$", ext):

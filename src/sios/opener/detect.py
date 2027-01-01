@@ -3,12 +3,34 @@ fallback, and extension) or an app name (ADR 0024 + ADR 0039)."""
 
 from __future__ import annotations
 
+
+class _LazySubprocess:
+    """Load subprocess on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import subprocess as _mod
+
+        return getattr(_mod, name)
+
+
+subprocess = _LazySubprocess()
+
+
+class _LazyZipfile:
+    """Load zipfile on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import zipfile as _mod
+
+        return getattr(_mod, name)
+
+
+zipfile = _LazyZipfile()
+
 import os
 import re
 import shutil
 import struct
-import subprocess
-import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 

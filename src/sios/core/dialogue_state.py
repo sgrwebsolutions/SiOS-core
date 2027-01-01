@@ -6,8 +6,7 @@ files, plans, and results) in process memory only, so read-only chat never write
 
 from __future__ import annotations
 
-import hashlib
-import json
+# hashlib and json load on first use (dialogue persistence), not on the first chat reply (ADR 0202).
 import os
 import re
 import time
@@ -17,7 +16,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sios.core.assistant_context import AssistantContext, sanitize_context
-from sios.security.guard import is_secret_path
+# sios.security.guard is imported on the first secret-path check, not at
+# module import, so a first chat reply that checks no path does not pay
+# for the guard module (ADR 0202). The check itself is unchanged.
+def is_secret_path(path):
+    from sios.security.guard import is_secret_path as _guard_is_secret_path
+
+    return _guard_is_secret_path(path)
 
 MAX_DIALOGUE_TURNS = 12
 MAX_TURN_FILES = 20
@@ -266,6 +271,8 @@ def _state_key(base_dir: Path | str) -> str:
 
 def dialogue_state_path(base_dir: Path | str) -> Path:
     """Return the private runtime file path for shared short-term dialogue state."""
+    import hashlib
+
     key = _state_key(base_dir)
     xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
     if xdg:
@@ -293,6 +300,8 @@ def _unlink_quiet(path: Path) -> bool:
 
 def _read_shared_file(path: Path, now_ts: float) -> tuple[list[DialogueTurn] | None, bool]:
     """Return (turns_or_none, was_expired). Fail-closed on symlinks or foreign ownership."""
+    import json
+
     try:
         if path.is_symlink() or not path.is_file():
             return None, False
@@ -317,6 +326,8 @@ def _read_shared_file(path: Path, now_ts: float) -> tuple[list[DialogueTurn] | N
 
 def _write_shared_file(path: Path, turns: list[DialogueTurn], now_ts: float) -> None:
     """Atomically write bounded, sanitized dialogue turns with mode 0600."""
+    import json
+
     try:
         parent = path.parent
         parent.mkdir(parents=True, exist_ok=True)

@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
 import shutil
 import threading
 from dataclasses import dataclass, field
@@ -31,7 +30,11 @@ from typing import Any, Callable
 
 from sios.core.assistant_context import AssistantContext, plan_context_rename, sanitize_context
 from sios.core.task_planner import PlanStep, _sanitize_project_name, _unique_destination
-from sios.security.guard import is_secret_path
+# sios.security.guard loads on the first secret-path check instead of at import (ADR 0202).
+def is_secret_path(path):
+    from sios.security.guard import is_secret_path as _guard_is_secret_path
+
+    return _guard_is_secret_path(path)
 
 MAX_CHAIN_STEPS = 8
 DEFAULT_AI_SPLIT_TIMEOUT_S = 2.5
@@ -474,6 +477,8 @@ class TaskChainPlan:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "TaskChainPlan":
+        import secrets
+
         return cls(
             chain_id=str(raw.get("chain_id") or f"chain-{secrets.token_hex(4)}"),
             raw_text=str(raw.get("raw_text") or ""),
@@ -767,6 +772,8 @@ def build_chain_plan(
         if step.params.get("requires_native_approval"):
             approval_ids.append(step.step_id)
         steps.append(step)
+
+    import secrets
 
     return TaskChainPlan(
         chain_id=f"chain-{secrets.token_hex(5)}",

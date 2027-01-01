@@ -18,13 +18,19 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
+# shutil (and the bz2/lzma modules it pulls in) loads only when a rename moves files (ADR 0202).
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from sios.security.guard import is_secret_path
+# sios.security.guard is imported on the first secret-path check, not at
+# module import, so a first chat reply that checks no path does not pay
+# for the guard module (ADR 0202). The check itself is unchanged.
+def is_secret_path(path):
+    from sios.security.guard import is_secret_path as _guard_is_secret_path
+
+    return _guard_is_secret_path(path)
 
 VALID_MODES: frozenset[str] = frozenset({"talk", "hybrid", "manual"})
 VALID_VIEWS: frozenset[str] = frozenset({"home", "hybrid", "manual", "files", "rewind", "working", "ready"})
@@ -232,6 +238,8 @@ def execute_context_rename(
     base_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Execute a confirmed context rename safely with two-phase temp moves and Action Journal undo."""
+    import shutil
+
     if not pairs:
         return {"ok": False, "reply": "There were no files to rename.", "renamed": 0}
 
@@ -371,6 +379,8 @@ def execute_context_move(
     home_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Execute a confirmed batch move and record an undoable Action Journal entry."""
+    import shutil
+
     home = Path(home_dir).expanduser() if home_dir is not None else Path.home()
     moves: list[dict[str, str]] = []
     created_dirs: list[str] = []

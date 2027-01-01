@@ -13,12 +13,23 @@ Encrypted and private folders (~/.gnupg, ~/.ssh, *.ecryptfs, .Private,
 
 from __future__ import annotations
 
+
+class _LazySubprocess:
+    """Load subprocess on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import subprocess as _mod
+
+        return getattr(_mod, name)
+
+
+subprocess = _LazySubprocess()
+
 import fnmatch
 import hashlib
 import os
 import shutil
 import stat
-import subprocess
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone

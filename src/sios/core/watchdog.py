@@ -9,7 +9,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import TYPE_CHECKING, Any, Callable, Literal
 
 from sios.core.atomic import (
     fsync_dir,
@@ -18,7 +18,9 @@ from sios.core.atomic import (
     write_atomic_json,
 )
 from sios.paths import sios_home
-from sios.security.broker import PermissionBroker
+
+if TYPE_CHECKING:
+    from sios.security.broker import PermissionBroker
 
 PressureLevel = Literal["normal", "elevated", "critical"]
 ProbeFn = Callable[[], tuple[bool, str]]

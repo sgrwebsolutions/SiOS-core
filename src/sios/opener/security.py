@@ -12,14 +12,36 @@ Protects SiOS Open Anything against:
 
 from __future__ import annotations
 
+
+class _LazyTarfile:
+    """Load tarfile on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import tarfile as _mod
+
+        return getattr(_mod, name)
+
+
+tarfile = _LazyTarfile()
+
+
+class _LazyZipfile:
+    """Load zipfile on first attribute access (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import zipfile as _mod
+
+        return getattr(_mod, name)
+
+
+zipfile = _LazyZipfile()
+
 import io
 import os
 import re
 import shutil
 import sys
 import struct
-import tarfile
-import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any

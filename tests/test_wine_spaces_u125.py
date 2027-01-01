@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import ast
 import json
-import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -79,25 +76,12 @@ class WineSpacesU125Test(unittest.TestCase):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 span = (node.end_lineno or node.lineno) - node.lineno + 1
                 self.assertLessEqual(span, 250, f"Function {node.name} is {span} lines (>250)")
-        # import sios.cli <= 45 ms (measured in a fresh subprocess)
-        env = os.environ.copy()
-        env["PYTHONPATH"] = str(ROOT / "src")
-        t0 = time.monotonic()
-        proc = subprocess.run([sys.executable, "-c", "import sios.cli"], env=env, capture_output=True, check=False)
-        self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="ignore"))
-        _ = (time.monotonic() - t0)  # subprocess startup includes Python itself; check in-process timing below
-        samples = [
-            float(
-                subprocess.check_output(
-                    [sys.executable, "-c", "import time; t=time.perf_counter(); import sios.cli; print((time.perf_counter()-t)*1000)"],
-                    env=env,
-                    text=True,
-                ).strip()
-            )
-            for _ in range(3)
-        ]
-        best = min(samples)
-        self.assertLessEqual(best, 45.0, f"import sios.cli best of 3 took {best:.1f} ms ({samples}) (>45 ms)")
+        # import sios.cli <= 45 ms: median of repeats, calibrated to machine speed (ADR 0202)
+        sys.path.insert(0, str(ROOT / "tests"))
+        from cli_import_budget import check_cli_import_budget
+
+        ok, detail = check_cli_import_budget(ROOT)
+        self.assertTrue(ok, detail)
 
 
 if __name__ == "__main__":

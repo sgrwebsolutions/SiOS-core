@@ -16,12 +16,23 @@ inject a fake command runner so host settings are never touched.
 
 from __future__ import annotations
 
+
+class _LazySubprocess:
+    """Expose subprocess attributes on first use so importing this module stays cheap (ADR 0202)."""
+
+    def __getattr__(self, name: str):
+        import subprocess as _subprocess
+
+        return getattr(_subprocess, name)
+
+
+subprocess = _LazySubprocess()
+
 import errno
 import json
 import os
 import re
 import shutil
-import subprocess
 import time
 from datetime import datetime
 from pathlib import Path

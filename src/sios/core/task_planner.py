@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -22,12 +21,31 @@ from typing import Any, Callable
 
 from sios.core.atomic import write_atomic_json
 from sios.paths import sios_home
-from sios.security.guard import (
-    ALLOWED_USER_HOME_DIRS,
-    check_user_file_access,
-    has_hidden_component,
-    is_secret_path,
-)
+# sios.security.guard loads on first use instead of at import, so importing the
+# planner for chain splitting on a first chat reply stays cheap (ADR 0202).
+
+def _token_hex(nbytes: int) -> str:
+    import secrets
+
+    return secrets.token_hex(nbytes)
+
+
+def _guard():
+    from sios.security import guard
+
+    return guard
+
+
+def is_secret_path(path):
+    return _guard().is_secret_path(path)
+
+
+def check_user_file_access(*args, **kwargs):
+    return _guard().check_user_file_access(*args, **kwargs)
+
+
+def has_hidden_component(*args, **kwargs):
+    return _guard().has_hidden_component(*args, **kwargs)
 
 HISTORY_FILENAME = "plans_history.json"
 MAX_HISTORY_ENTRIES = 50
@@ -51,7 +69,14 @@ _SENSITIVE_TOKEN_RE = re.compile(
 
 _EXPLICIT_PATH_RE = re.compile(r"(?:~/[^\s\"']+|/[A-Za-z0-9._/\-]+)")
 
-_ALLOWED_LOWER_MAP: dict[str, str] = {name.lower(): name for name in ALLOWED_USER_HOME_DIRS}
+_ALLOWED_LOWER_MAP: dict[str, str] | None = None
+
+
+def _allowed_lower_map() -> dict[str, str]:
+    global _ALLOWED_LOWER_MAP
+    if _ALLOWED_LOWER_MAP is None:
+        _ALLOWED_LOWER_MAP = {name.lower(): name for name in _guard().ALLOWED_USER_HOME_DIRS}
+    return _ALLOWED_LOWER_MAP
 
 
 @dataclass
@@ -289,7 +314,7 @@ def _extract_blocked_path_reason(request: str, home: Path) -> tuple[str, str] | 
 
 def _resolve_allowed_folder(request: str, home: Path) -> tuple[str, Path]:
     low = request.lower()
-    for folder_low, canonical in _ALLOWED_LOWER_MAP.items():
+    for folder_low, canonical in _allowed_lower_map().items():
         if re.search(rf"\b{re.escape(folder_low)}\b", low):
             return canonical, (home / canonical)
     return "Downloads", (home / "Downloads")
@@ -321,7 +346,7 @@ def _safe_folder_entries(folder: Path, home: Path) -> list[Path]:
 
 def _build_blocked_plan(goal: str, target: str, reason: str) -> TaskPlan:
     return TaskPlan(
-        plan_id=f"plan-{secrets.token_hex(6)}",
+        plan_id=f"plan-{_token_hex(6)}",
         goal=goal,
         summary=reason,
         steps=[
@@ -452,7 +477,7 @@ def _build_open_anything_plan(goal: str, target_raw: str, home: Path) -> TaskPla
         ),
     ]
     return TaskPlan(
-        plan_id=f"plan-{secrets.token_hex(6)}",
+        plan_id=f"plan-{_token_hex(6)}",
         goal=goal,
         summary=f"Inspect {clean_target} ({label}) and show the safest way to open it without silent installs.",
         steps=steps,
@@ -525,7 +550,7 @@ def _build_organize_plan(goal: str, low: str, home: Path) -> TaskPlan:
         summary = f"Find the largest files inside {folder_name} without moving or deleting anything."
 
     return TaskPlan(
-        plan_id=f"plan-{secrets.token_hex(6)}",
+        plan_id=f"plan-{_token_hex(6)}",
         goal=goal,
         summary=summary,
         steps=steps,
@@ -569,7 +594,7 @@ def _build_focus_plan(goal: str) -> TaskPlan:
         ),
     ]
     return TaskPlan(
-        plan_id=f"plan-{secrets.token_hex(6)}",
+        plan_id=f"plan-{_token_hex(6)}",
         goal=goal,
         summary="Switch to Talk mode, quiet background self-improvement, and verify system health.",
         steps=steps,
@@ -631,7 +656,7 @@ def _build_workspace_plan(goal: str, project_raw: str, home: Path) -> TaskPlan:
         ),
     ]
     return TaskPlan(
-        plan_id=f"plan-{secrets.token_hex(6)}",
+        plan_id=f"plan-{_token_hex(6)}",
         goal=goal,
         summary=f"Create Documents/{project_name}, save a '{project_name}' workspace preset, and show a summary.",
         steps=steps,
@@ -727,7 +752,7 @@ def build_task_plan(
                 ),
             ]
         plan = TaskPlan(
-            plan_id=f"plan-{secrets.token_hex(6)}",
+            plan_id=f"plan-{_token_hex(6)}",
             goal=goal,
             summary=f"Previewed a safe read-only plan for: {goal}",
             steps=custom_steps,
@@ -752,7 +777,7 @@ def _unique_destination(dest_dir: Path, filename: str) -> Path:
         alt = dest_dir / f"{stem}-{idx}{suffix}"
         if not alt.exists():
             return alt
-    return dest_dir / f"{stem}-{secrets.token_hex(3)}{suffix}"
+    return dest_dir / f"{stem}-{_token_hex(3)}{suffix}"
 
 
 def _exec_organize_by_type(

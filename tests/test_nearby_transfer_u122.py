@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import ast
 import http.client
-import os
 import re
 import socket
 import stat
-import subprocess
 import sys
 import tempfile
 import time
@@ -161,20 +159,12 @@ class NearbyTransferU122Test(unittest.TestCase):
         # Plain-HTTP HTTPConnection must not exist in send_to_people.py
         sp_src = (ROOT / "src/sios/core/send_to_people.py").read_text(encoding="utf-8")
         self.assertNotIn("HTTPConnection(", sp_src)
-        # import sios.cli <= 45 ms
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import time; t0=time.perf_counter(); import sios.cli; print((time.perf_counter()-t0)*1000)",
-            ],
-            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        ms = float(proc.stdout.strip())
-        self.assertLessEqual(ms, 45.0, f"import sios.cli took {ms:.1f} ms")
+        # import sios.cli <= 45 ms: median of repeats, calibrated to machine speed (ADR 0202)
+        sys.path.insert(0, str(ROOT / "tests"))
+        from cli_import_budget import check_cli_import_budget
+
+        ok, detail = check_cli_import_budget(ROOT)
+        self.assertTrue(ok, detail)
 
 
 if __name__ == "__main__":
