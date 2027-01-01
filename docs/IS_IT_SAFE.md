@@ -24,7 +24,7 @@ Ants is an optional network where SiOS computers share improvements directly wit
 
 The weekly privacy receipt lists what your PC sent. Ask SiOS "what did my PC share this week?" or run `sios privacy receipt`. Run `sios privacy verify` to check that the receipt hasn't been altered.
 
-## SiOS 0.2.5 is still a beta
+## SiOS 0.2.6 is still a beta
 
 - The beta is **not digitally signed**. The USB maker checks the download against the official release's **checksum** (a fingerprint that shows the file is identical to the published one) and stops if they don't match.
 - Testing has been mostly in virtual machines. The voice changes have not been tested with a real microphone yet.
@@ -35,4 +35,4 @@ The weekly privacy receipt lists what your PC sent. Ask SiOS "what did my PC sha
 - [Self-improvement](SELF_IMPROVEMENT.md) · [Rewind](REWIND.md) · [Safe updates](SAFE_SIGNED_UPDATES.md)
 - [Ants verification](HIVE.md) · [Ants technical guide](ANTS.md) · [Verification design](adr/0188-adaptive-verification-live-ants-path.md)
 - [Privacy receipt](PRIVACY_PROOF.md) · [Voice privacy](VOICE_PRIVACY.md)
-- [Download 0.2.5 beta](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.5-beta) · [How to test the beta](TESTING.md) · [Security threat model](THREAT_MODEL.md)
+- [Download 0.2.6 beta](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.6-beta) · [How to test the beta](TESTING.md) · [Security threat model](THREAT_MODEL.md)
