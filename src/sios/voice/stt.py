@@ -843,8 +843,8 @@ class STTWorker:
         eff_compute = self.plan.compute_type
         eff_threads = self.plan.threads
         if self.plan.device == "cpu" and eff_compute == "int8":
-            if self.plan.model == "small":
-                eff_threads = max(1, min(4, eff_threads))
+            if self.plan.hardware_class == "strong" and self.plan.model == "small":
+                eff_compute = "float32"
             else:
                 eff_threads = max(1, min(2, eff_threads))
         init_payload = json.dumps(
