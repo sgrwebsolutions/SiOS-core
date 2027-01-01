@@ -501,9 +501,12 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
   };
   const showChatReply = (msg, suggestedTab) => renderReply(msg, suggestedTab, true);
   let currentInterfaceMode = "talk";
+  let interfaceModeRevision = 0;
+  let interfaceModeSave = Promise.resolve();
   const applyInterfaceMode = (mode) => {
     const clean = (mode === "hybrid" || mode === "manual") ? mode : "talk";
     currentInterfaceMode = clean;
+    interfaceModeRevision += 1;
     document.body.dataset.interfaceMode = clean;
     const showDesktop = clean === "manual" || clean === "hybrid";
     const showFloating = clean === "hybrid";
@@ -521,26 +524,33 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
   const setInterfaceMode = async (mode, persist = true) => {
     applyInterfaceMode(mode);
     if (!persist) return;
+    const chosen = currentInterfaceMode;
     const statusEl = $("mode-bridge-status");
-    try {
-      const res = await fetch("/api/mode/switch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: currentInterfaceMode, reason: "web" }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (statusEl && data && data.label) {
-        statusEl.textContent = String(data.label) + " mode";
-        statusEl.hidden = false;
+    // Save changes in the order the user chose them.
+    const save = async () => {
+      try {
+        const res = await fetch("/api/mode/switch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode: chosen, reason: "web" }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (statusEl && data && data.label && chosen === currentInterfaceMode) {
+          statusEl.textContent = String(data.label) + " mode";
+          statusEl.hidden = false;
+        }
+      } catch (_err) {
+        // Offline / local fallback keeps visual mode applied
       }
-    } catch (_err) {
-      // Offline / local fallback keeps visual mode applied
-    }
+    };
+    interfaceModeSave = interfaceModeSave.then(save, save);
+    await interfaceModeSave;
   };
   const setMode = (manual) => {
     setInterfaceMode(manual ? "manual" : "talk", true);
   };
   const loadOverview = async () => {
+    const modeRevision = interfaceModeRevision;
     const res = await fetch(`/api/overview?lang=${encodeURIComponent(currentLang)}`);
     const d = await res.json();
     window.__copy = d.copy;
@@ -560,7 +570,8 @@ body.reduced-motion *, body.weak_pc_still *, html.weak-pc-still * {
     $("ants-badge").classList.toggle("off", !antsEnabled);
     $("ants-text").textContent = d.ants.status_text;
     $("btn-ants-toggle").textContent = antsEnabled ? "Turn Ants OFF (Kill-switch)" : "Turn Ants ON (opt-in)";
-    if (d.interface_mode && d.interface_mode.mode) applyInterfaceMode(d.interface_mode.mode);
+    // A slow overview response must not undo a mode chosen after the request started.
+    if (d.interface_mode && d.interface_mode.mode && modeRevision === interfaceModeRevision) applyInterfaceMode(d.interface_mode.mode);
     $("sig-text").textContent = `Rewind • Resume • Borrow Power • App Maker • Offline • Privacy Receipt (${d.privacy_receipt.total_bytes_sent} B sent, ${d.privacy_receipt.encrypted_pct}% encrypted) • Peripherals • Backup & Phone QR`;
   };
   const renderHybridClarifyChoices = (options) => {

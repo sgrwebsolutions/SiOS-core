@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -354,6 +355,60 @@ class TestGTKQEMUAndHygiene(unittest.TestCase):
         self.assertNotIn("innerHTML", js)
         html = (ROOT / "src/sios/ui/web/index.html").read_text(encoding="utf-8")
         self.assertEqual(html.count('class="cc-tab'), 13)
+
+
+class TestInterfaceModeOverviewRace(unittest.TestCase):
+    def test_stale_overview_does_not_override_chosen_mode(self) -> None:
+        node = shutil.which("node") or shutil.which("nodejs")
+        if not node:
+            self.skipTest("Node.js is required to run the page script")
+        html = (ROOT / "src/sios/ui/web/index.html").read_text(encoding="utf-8")
+        block = html[html.index("  let currentInterfaceMode = "):html.index("  const renderHybridClarifyChoices = ")]
+        script = """
+const assert = require("assert");
+const els = new Map();
+const $ = (id) => {
+  if (!els.has(id)) els.set(id, {classList:{toggle(){},contains(){return false}}, textContent:"", setAttribute(){}});
+  return els.get(id);
+};
+const document = {body:{dataset:{}}, querySelectorAll(){return [];}};
+const window = {};
+const currentLang = "en";
+let antsEnabled = false;
+const pending = [];
+const saved = [];
+const fetch = (url, opts) => {
+  if (url === "/api/mode/switch") {
+    saved.push(JSON.parse(opts.body).mode);
+    return Promise.resolve({json: async () => ({label:"mode"})});
+  }
+  return new Promise(resolve => pending.push(resolve));
+};
+const overview = (mode) => ({json: async () => ({
+  copy:{prompt:"", send:"", breath_btn:"", verify_privacy:""},
+  brain:{}, self_improve:{}, ants:{}, privacy_receipt:{}, interface_mode:{mode}
+})});
+""" + block + """
+(async () => {
+  let p = loadOverview();
+  pending.shift()(overview("manual"));
+  await p;
+  assert.strictEqual(document.body.dataset.interfaceMode, "manual");
+  p = loadOverview();
+  await setInterfaceMode("hybrid");
+  await setInterfaceMode("talk");
+  pending.shift()(overview("manual"));
+  await p;
+  assert.strictEqual(document.body.dataset.interfaceMode, "talk");
+  assert.deepStrictEqual(saved, ["hybrid", "talk"]);
+  p = loadOverview();
+  pending.shift()(overview("hybrid"));
+  await p;
+  assert.strictEqual(document.body.dataset.interfaceMode, "hybrid");
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 class TestHybridModeAndLiveSetupChrome(unittest.TestCase):
