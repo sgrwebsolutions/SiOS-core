@@ -231,6 +231,13 @@ def is_multistep_request(text: str) -> bool:
 
     if _NUMBERED_STEPS_RE.search(s):
         return True
+    try:
+        from sios.core.everyday_vocab import detect_relative_setting
+
+        if detect_relative_setting(text.lower()) is not None and not _SEQUENCER_SPLIT_RE.search(text) and not re.search(r"\b(?:and|et|и)\b", text.lower()):
+            return False
+    except Exception:
+        pass
 
     from sios.core.everyday_tasks import parse_everyday_task
 
@@ -618,6 +625,10 @@ def try_multilingual_fastpath(
                         "path": str(folder_path),
                     },
                 }
+            from sios.core.everyday_vocab import is_folder_list_request
+
+            if is_folder_list_request(cleaned.lower()):
+                return None
             norm_target = _APP_NAME_MAP.get(
                 cleaned_target.lower(),
                 _FOLDER_NAME_MAP.get(cleaned_target.lower(), cleaned_target),

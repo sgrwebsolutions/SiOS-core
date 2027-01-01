@@ -887,8 +887,16 @@ def resolve_dialogue_followup(
                 "tab": "rewind",
                 "data": {"read_only": True, "mutated": False, "proposed": True, "entry_id": eid},
             }
-        from sios.core.maintenance_actions import preview_rewind_action
+        from sios.core.maintenance_actions import execute_rewind_hub_undo_immediate, preview_rewind_action
 
+        rw_reply, rw_data = execute_rewind_hub_undo_immediate(base)
+        if rw_data.get("mutated"):
+            return {
+                "reply": rw_reply,
+                "intent": "rewind_hub_undo_execute",
+                "tab": "rewind",
+                "data": rw_data,
+            }
         reply, intent, data = preview_rewind_action(base, wants_restore=True)
         return {
             "reply": reply,

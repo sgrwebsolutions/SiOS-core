@@ -390,6 +390,8 @@ def _route_health(text: str, low: str, base_dir: Path) -> ChatRouteResult | None
     )
     if not re.search(pat, low):
         return None
+    if re.search(r"\b(?:wi-?fi|wifi|internet|network|connection|router|dns|online)\b|интернет|вайфай|r[eé]seau", low):
+        return None
     from sios.core.watchdog import SelfHealingWatchdog
 
     snap = SelfHealingWatchdog(home=base_dir).collect_snapshot().to_dict()
@@ -5509,6 +5511,10 @@ def route_chat_message(
             if not _skip_everyday and _everyday_should_reconsider(raw, sem):
                 sem = _everyday_or(sem, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
             return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity, input_style=style)
+        if not _skip_everyday:
+            everyday = _everyday_or(None, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
+            if everyday is not None:
+                return _record_chat_continuity_safe(raw, everyday, base, force_record=record_continuity, input_style=style)
         if planner_enabled and not _deterministic_answer_expected(raw):
             ai_res = _route_local_ai_planner(
                 raw,
@@ -5520,8 +5526,6 @@ def route_chat_message(
                 on_progress=on_progress,
             )
             if ai_res is not None:
-                if not _skip_everyday and _planner_answer_is_weak(ai_res):
-                    ai_res = _everyday_or(ai_res, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
                 return _record_chat_continuity_safe(raw, ai_res, base, force_record=record_continuity, input_style=style)
     except _ROUTER_ERRORS as exc:
         from sios.core.human_errors import record_friendly_error
@@ -5542,10 +5546,6 @@ def route_chat_message(
                 "friendly_error": friendly,
             },
         )
-    if not _skip_everyday:
-        everyday = _everyday_or(None, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
-        if everyday is not None:
-            return _record_chat_continuity_safe(raw, everyday, base, force_record=record_continuity, input_style=style)
     return _unhandled()
 
 
@@ -5581,7 +5581,7 @@ def _everyday_or(
     return better if better is not None else fallback
 
 
-_WEAK_INTENTS = frozenset({"human_file_find", "file_recovery_preview", "device_helper", "os_checkup", "voice_comfort", "voice_comfort_profile", "voice_comfort_brief", "continuity_resume", "app_goal_concierge", "app_concierge", "app_delete_preview"})
+_WEAK_INTENTS = frozenset({"human_file_find", "file_recovery_preview", "device_helper", "os_checkup", "live_explainer", "voice_comfort", "voice_comfort_profile", "voice_comfort_brief", "continuity_resume", "app_goal_concierge", "app_concierge", "app_delete_preview"})
 
 
 def _everyday_should_reconsider(raw: str, res: ChatRouteResult) -> bool:
@@ -5609,10 +5609,22 @@ def _everyday_should_reconsider(raw: str, res: ChatRouteResult) -> bool:
         return True
     if res.intent == "human_file_find" and not reply.startswith("No matching files"):
         return False
+    if res.intent == "live_explainer":
+        try:
+            from sios.core.everyday_vocab import is_network_trouble_request
+
+            return is_network_trouble_request(raw.lower())
+        except Exception:
+            return False
+    if res.intent == "file_recovery_preview" and "no recoverable file" in reply.lower():
+        return True
+    if res.intent == "voice_comfort" and re.search(r"\b(?:bigger|larger|smaller|tiny|hard to read)\b", raw.lower()):
+        return True
     if res.intent == "app_goal_concierge":
-        # Only reconsider when the concierge echoed the user's description back as an app name.
+        # Reconsider when the concierge echoed the user's description back as an app name.
         low = raw.strip().lower().rstrip("?.! ")
-        if not reply[:1].islower() or reply.lower().split(" is a good fit")[0].strip() not in low:
+        head = reply.lower().split(" is a good fit")[0].split(" may feel a bit heavy")[0].strip()
+        if not reply[:1].islower() or head not in low:
             return False
     try:
         from sios.core.everyday_smart import looks_everyday
@@ -5665,7 +5677,7 @@ def _deterministic_answer_expected(raw: str) -> bool:
 _EVERYDAY_EARLY_HINTS = (
     "delete", "erase", "remove", "wipe", "clear", "format", "send", "share", "email", "give", "upload", "post",
     "show", "read", "print", "display", "open", "cat", "reveal", "tell", "content", "security", "firewall",
-    "protection", "safety", "antivirus", "fix", "repair", "software", "program", "application", "app",
+    "protection", "safety", "antivirus", "disable", "fix", "repair", "software", "program", "application", "app",
     "efface", "supprime", "envoie", "partage", "mot", "cl", "удали", "сотри", "отформатируй", "отправь",
     "перешли", "парол", "ключ",
 )

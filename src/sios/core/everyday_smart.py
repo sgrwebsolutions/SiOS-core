@@ -12,10 +12,23 @@ The module is imported lazily by the router, so it does not slow the first reply
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, Callable
+
+from sios.core.everyday_vocab import (
+    detect_relative_setting,
+    fuzzy_find_user_files,
+    is_convert_to_pdf_request,
+    is_disk_space_request,
+    is_folder_list_request,
+    is_network_trouble_request,
+    is_undo_request,
+    looks_like_fuzzy_file_find,
+)
 
 Reroute = Callable[[str], "dict[str, Any] | None"]
 
@@ -164,7 +177,7 @@ def _reply(reply: str, intent: str, tab: str = "", **data: Any) -> dict[str, Any
 # --- safety ------------------------------------------------------------------
 
 _MASS_DELETE_RE = re.compile(
-    r"\b(?:delete|erase|remove|wipe|clear)\s+(?:all|every|everything|my\s+whole|my\s+entire)\b.*\b(?:files?|documents?|data|photos?|computer|pc|disk|drive)\b"
+    r"\b(?:delete|erase|remove|wipe|clear)\s+(?:all|every|everything|my\s+whole|my\s+entire|the\s+whole|the\s+entire)\b.*\b(?:files?|documents?|data|photos?|home(?:\s+folder)?|folders?|director(?:y|ies)|computer|pc|disk|drive)\b"
     r"|\b(?:wipe|format)\s+(?:my\s+|the\s+)?(?:whole\s+|entire\s+)?(?:disk|drive|computer|pc|hard\s+drive|system)\b"
     r"|\bformat\s+(?:the\s+|my\s+)?(?:c:|disk|drive)\b"
     r"|\bwipe\s+(?:my\s+)?(?:whole\s+|entire\s+)?(?:computer|pc)\b"
@@ -281,20 +294,25 @@ def _file_search_answer(low: str, home: Path, base: Path) -> dict[str, Any] | No
                 path=str(path),
             )
         return _reply(f"I couldn't find a {folder} folder in your home folder.", "everyday_folder_location", "files")
-    if not _FIND_RE.search(low) or _RECOVERY_WORDS_RE.search(low):
+    if re.search(r"\b(?:left\s+off|pick\s+up\s+where|resume\s+where)\b", low):
         return None
-    if not _FILE_NOUN_RE.search(low) and not re.search(r"\b(?:invoice|notes?)\b", low):
+    if not (_FIND_RE.search(low) or looks_like_fuzzy_file_find(low)) or _RECOVERY_WORDS_RE.search(low):
         return None
     if re.search(r"\b(?:app|apps|program|software|setting|settings)\b", low):
         return None
     q = low
     q = re.sub(r"\b(?:can\s+you|could\s+you|yo|please)\b", " ", q)
     q = re.split(r"\s+(?:and|then|et|и)\s+(?:send|share|email|envoie|отправь)\b", q)[0]
+    fuzzy_matches = fuzzy_find_user_files(q, home, limit=5)
+    if not _FILE_NOUN_RE.search(low) and not re.search(r"\b(?:invoice|notes?)\b", low) and not fuzzy_matches:
+        return None
     res = _find_files(q, home, base)
     matches = [m for m in (res.get("matches") or []) if isinstance(m, dict)]
     if not matches and re.search(r"\bnotes?\b", low):
         res = _find_files("notes", home, base)
         matches = [m for m in (res.get("matches") or []) if isinstance(m, dict)]
+    if not matches and fuzzy_matches:
+        matches = fuzzy_matches
     if not matches:
         return _reply(
             "I looked in your Documents, Downloads, Pictures, Music, Videos and Desktop folders but found no file like that. "
@@ -319,16 +337,18 @@ def _file_search_answer(low: str, home: Path, base: Path) -> dict[str, Any] | No
     return _reply(text, "everyday_file_find", "files", matches=paths, finder=res)
 
 
-def _list_downloads(low: str, home: Path) -> dict[str, Any] | None:
-    m = re.search(
-        r"\b(?:show|list|what(?:\s+is|\s+are)?(?:\s+in)?|see)\b.*\b(?:in\s+)?(?:my\s+)?(downloads|documents|pictures|desktop)\b",
-        low,
-    )
-    if not m or not re.search(r"\b(?:show|list|what|see)\b", low):
-        return None
-    if re.search(r"\bopen\b", low):
-        return None
-    folder = _FOLDER_WORDS.get(m.group(1), m.group(1).capitalize())
+def _list_downloads(low: str, home: Path, raw_low: str = "") -> dict[str, Any] | None:
+    folder = is_folder_list_request(raw_low) or is_folder_list_request(low)
+    if not folder:
+        m = re.search(
+            r"\b(?:show|list|what(?:\s+is|\s+are)?(?:\s+in)?|see)\b.*\b(?:in\s+|on\s+)(?:my\s+)?(downloads|documents|pictures|desktop|music|videos)\b",
+            low,
+        )
+        if not m or not re.search(r"\b(?:show|list|what|see)\b", low):
+            return None
+        if re.search(r"\bopen\b", low):
+            return None
+        folder = _FOLDER_WORDS.get(m.group(1), m.group(1).capitalize())
     path = home / folder
     if not path.is_dir():
         return _reply(f"Your {folder} folder doesn't exist yet.", "everyday_folder_list", "files")
@@ -636,34 +656,46 @@ def _more_general_answer(low: str, base: Path, home: Path, reroute: Reroute | No
                 "files",
                 path=str(path),
             )
-    # Copy a personal file: never overwrite, keep the original.
+    # Copy a personal file: never overwrite, keep the original. Supports copying into a destination folder.
     if re.search(r"\b(?:make|save|create)\s+(?:me\s+)?a\s+copy\b|\bcopy\s+(?:my|the)\b|\bduplicate\s+(?:my|the)\b", low) and not re.search(r"\bduplicates?\s+(?:photos|files)\b|\bfind\s+duplicate", low):
-        nouns = re.findall(r"\b(todo(?:\s+list)?|notes?|recipe|invoice|letter|report|budget|spreadsheet|photo|picture|document)\b", low)
+        dest_folder_match = re.search(r"\b(?:to|into)\s+(?:my\s+|the\s+)?(downloads|documents|pictures|desktop|music|videos)(?:\s+folder)?\b", low)
+        dest_folder_name = _FOLDER_WORDS.get(dest_folder_match.group(1), dest_folder_match.group(1).capitalize()) if dest_folder_match else ""
+        src_part = low[: dest_folder_match.start()] if dest_folder_match else low
+        nouns = re.findall(r"\b(todo(?:\s+list)?|notes?|recipe|invoice|letter|report|budget|spreadsheet|photo|picture|document)\b", src_part)
         query = (nouns[0].split()[0] if nouns else "").strip()
         if not query:
             return _reply("Which file should I copy? Tell me its name and I'll make a copy next to the original.", "everyday_clarify", "files")
         res = _find_files(query, home, base)
         matches = [x for x in (res.get("matches") or []) if isinstance(x, dict) and x.get("path")]
-        if not matches and query == "todo":
-            res = _find_files("todo", home, base)
-            matches = [x for x in (res.get("matches") or []) if isinstance(x, dict) and x.get("path")]
+        if not matches:
+            matches = fuzzy_find_user_files(query, home, limit=5)
         if len(matches) != 1:
             names = ", ".join(Path(str(x["path"])).name for x in matches[:6])
             if matches:
                 return _reply(f"Which file should I copy? I found: {names}.", "everyday_clarify", "files")
             return _reply(f"I couldn't find a file like '{query}' to copy. Tell me the file name.", "everyday_clarify", "files")
         src = Path(str(matches[0]["path"]))
-        dest = src.with_name(src.stem + " copy" + src.suffix)
-        n = 2
-        while dest.exists():
-            dest = src.with_name(f"{src.stem} copy {n}{src.suffix}")
-            n += 1
+        if dest_folder_name and (home / dest_folder_name).is_dir():
+            dest_dir = home / dest_folder_name
+            dest = dest_dir / src.name
+            n = 2
+            while dest.exists():
+                dest = dest_dir / f"{src.stem} copy {n}{src.suffix}"
+                n += 1
+            where_msg = f"into {dest_folder_name}"
+        else:
+            dest = src.with_name(src.stem + " copy" + src.suffix)
+            n = 2
+            while dest.exists():
+                dest = src.with_name(f"{src.stem} copy {n}{src.suffix}")
+                n += 1
+            where_msg = "in the same folder"
         try:
             shutil.copy2(src, dest)
         except OSError as exc:
             return _reply(f"I couldn't copy {src.name}: {exc}. Nothing was changed.", "everyday_copy", "files")
         return _reply(
-            f"I made a copy of {src.name}: {dest.name}, in the same folder. The original is unchanged.",
+            f"Copied {src.name} to {dest.name} {where_msg}. The original is unchanged.",
             "everyday_copy",
             "files",
             read_only=False,
@@ -785,18 +817,20 @@ def _extra_answer(low: str, base: Path, home: Path, reroute: Reroute | None) -> 
     return None
 
 
-def _to_pdf(low: str, home: Path, base: Path) -> dict[str, Any] | None:
-    if not re.search(r"\b(?:into|to|as)\s+(?:a\s+)?pdf\b|\b(?:make|create|export)\s+(?:a\s+)?pdf\s+(?:of|from)\b", low):
-        return None
-    if not re.search(r"\b(?:turn|convert|make|save|export|change)\b", low):
+def _to_pdf(low: str, home: Path, base: Path, raw_low: str = "") -> dict[str, Any] | None:
+    if not (is_convert_to_pdf_request(low) or is_convert_to_pdf_request(raw_low)):
         return None
     from sios.core.human_finder import find_human_files
 
+    doc_exts = frozenset({".txt", ".md", ".csv", ".rtf", ".docx", ".doc", ".odt", ".xlsx", ".xls", ".ods", ".pptx", ".ppt", ".odp"})
+    office_exts = frozenset({".docx", ".doc", ".odt", ".xlsx", ".xls", ".ods", ".pptx", ".ppt", ".odp", ".rtf"})
     words = [w for w in re.findall(r"[a-z0-9]+", low) if len(w) > 2]
-    skip = {"turn", "convert", "make", "save", "export", "change", "into", "pdf", "the", "my", "file", "document"}
+    skip = {"turn", "convert", "make", "save", "export", "change", "need", "want", "get", "into", "pdf", "the", "my", "file", "document"}
     query = " ".join(w for w in words if w not in skip)
     res = find_human_files(query or "notes", limit=5, home_dir=home, base_dir=base)
-    matches = [m for m in (res.get("matches") or []) if isinstance(m, dict) and str(m.get("path", "")).lower().endswith((".txt", ".md", ".docx", ".odt", ".rtf"))]
+    matches = [m for m in (res.get("matches") or []) if isinstance(m, dict) and Path(str(m.get("path", ""))).suffix.lower() in doc_exts]
+    if not matches:
+        matches = fuzzy_find_user_files(query or low, home, exts=doc_exts, limit=5)
     if not matches:
         return _reply(
             f"Which document should I turn into a PDF? I couldn't find one matching '{query}'. Tell me the file name.",
@@ -804,10 +838,8 @@ def _to_pdf(low: str, home: Path, base: Path) -> dict[str, Any] | None:
             "files",
         )
     src = Path(str(matches[0]["path"]))
-    from sios.core.file_converter import execute_conversion, preview_conversion
-
-    prev = preview_conversion(str(src), "pdf", base_dir=base, home_dir=home)
-    if not prev.get("ok") and src.suffix.lower() in {".txt", ".md"}:
+    ext = src.suffix.lower()
+    if ext in {".txt", ".md", ".csv"}:
         made = _text_file_to_pdf(src)
         if made is not None:
             return _reply(
@@ -818,6 +850,45 @@ def _to_pdf(low: str, home: Path, base: Path) -> dict[str, Any] | None:
                 mutated=True,
                 output_path=str(made),
             )
+    if ext in office_exts:
+        lo_bin = shutil.which("soffice") or shutil.which("libreoffice")
+        if not lo_bin:
+            return _reply(
+                f"Converting {src.name} to PDF needs the Office add-on (LibreOffice), which isn't installed on this PC yet. "
+                "Install the Office add-on from Control Center -> Add-ons (or ask me to install LibreOffice), then I can convert spreadsheets and Word documents to PDF.",
+                "everyday_convert_pdf_addon",
+                "apps",
+                needs_addon="office",
+                source_path=str(src),
+            )
+        try:
+            proc = subprocess.run(
+                [lo_bin, "--headless", "--convert-to", "pdf", "--outdir", str(src.parent), str(src)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            pdf_out = src.with_suffix(".pdf")
+            if proc.returncode == 0 and pdf_out.is_file():
+                return _reply(
+                    f"I converted {src.name} to PDF: {pdf_out.name}, saved in {pdf_out.parent.name}. The original is unchanged.",
+                    "everyday_convert_pdf",
+                    "files",
+                    read_only=False,
+                    mutated=True,
+                    output_path=str(pdf_out),
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return _reply(
+            f"I tried to convert {src.name} to PDF with LibreOffice, but the file couldn't be read as a valid document. Nothing was changed.",
+            "everyday_convert_pdf",
+            "files",
+        )
+    from sios.core.file_converter import execute_conversion, preview_conversion
+
+    prev = preview_conversion(str(src), "pdf", base_dir=base, home_dir=home)
     if not prev.get("ok"):
         return _reply(f"I couldn't prepare the PDF from {src.name}: {prev.get('error') or 'unknown problem'}. Nothing was changed.", "everyday_convert_pdf", "files")
     out = execute_conversion(str(prev.get("confirm_token")), base_dir=base, home_dir=home)
@@ -885,7 +956,44 @@ _NOT_WORKING_RE = re.compile(r"\b(?:not\s+working|broken|gone|no\s+sound|does\s+
 _NET_WORD_RE = re.compile(r"\b(?:wi-?fi|internet|network|connection)\b|интернет|вайфай")
 
 
-def _settings_answer(low: str, base: Path, home: Path, reroute: Reroute | None) -> dict[str, Any] | None:
+def _apply_relative_setting(target: str, direction: str, base: Path) -> dict[str, Any] | None:
+    if target == "brightness":
+        from sios.core.everyday_controls import adjust_brightness
+
+        res = adjust_brightness(action=direction, base_dir=base)
+        return _reply(str(res.get("message") or "Updated brightness."), "everyday_control_brightness", "comfort", read_only=not bool(res.get("mutated")), mutated=bool(res.get("mutated")), control=res)
+    if target == "volume":
+        from sios.core.everyday_controls import adjust_volume
+
+        res = adjust_volume(action=direction, base_dir=base)
+        return _reply(str(res.get("message") or "Updated volume."), "everyday_control_volume", "comfort", read_only=not bool(res.get("mutated")), mutated=bool(res.get("mutated")), control=res)
+    if target == "text_size":
+        from sios.core.human_settings import apply_human_setting, get_human_settings
+
+        cur = str((get_human_settings(base).get("settings") or {}).get("text_size") or "normal")
+        order = ("normal", "large", "extra_large")
+        idx = order.index(cur) if cur in order else 0
+        nxt = order[min(len(order) - 1, idx + 1)] if direction == "up" else order[max(0, idx - 1)]
+        res = apply_human_setting(key="text_size", value=nxt, base_dir=base, source="chat")
+        msg = str(res.get("message") or f"Text size is now {nxt.replace('_', ' ')}.")
+        if res.get("can_undo"):
+            msg += " Say 'undo that' to change it back."
+        return _reply(msg, "human_setting_apply", "comfort", read_only=False, mutated=bool(res.get("changed")), human_settings=res)
+    if target == "dark_mode":
+        from sios.core.human_settings import apply_human_setting
+
+        res = apply_human_setting(key="dark_mode", value=(direction == "on"), base_dir=base, source="chat")
+        msg = str(res.get("message") or ("Dark mode is now on." if direction == "on" else "Dark mode is now off."))
+        if res.get("can_undo"):
+            msg += " Say 'undo that' to change it back."
+        return _reply(msg, "human_setting_apply", "comfort", read_only=False, mutated=bool(res.get("changed")), human_settings=res)
+    return None
+
+
+def _settings_answer(low: str, base: Path, home: Path, reroute: Reroute | None, raw_low: str = "") -> dict[str, Any] | None:
+    rel = detect_relative_setting(raw_low) or detect_relative_setting(low)
+    if rel is not None:
+        return _apply_relative_setting(rel[0], rel[1], base)
     if _BRIGHT_RE.search(low) and _TOO_BRIGHT_RE.search(low):
         got = _via(reroute, "lower the brightness")
         if got:
@@ -919,7 +1027,7 @@ def _settings_answer(low: str, base: Path, home: Path, reroute: Reroute | None) 
     return None
 
 
-def _troubleshoot_answer(low: str, base: Path, home: Path) -> dict[str, Any] | None:
+def _troubleshoot_answer(low: str, base: Path, home: Path, raw_low: str = "") -> dict[str, Any] | None:
     if _SOUND_WORD_RE.search(low) and _NOT_WORKING_RE.search(low):
         got = _diagnose("audio", "no sound", base, home)
         got["reply"] += " Also check that the right output (speakers or headphones) is selected and the volume is up."
@@ -928,11 +1036,28 @@ def _troubleshoot_answer(low: str, base: Path, home: Path) -> dict[str, Any] | N
         got = _diagnose("audio", "microphone", base, home)
         got["reply"] = "Microphone check: " + got["reply"] + " Make sure the microphone is not muted and the right input device is selected."
         return got
-    if _NET_WORD_RE.search(low) and re.search(r"\b(?:slow|not\s+working|cannot\s+connect|no\s+internet|down|drops?)\b|lent|медленн|не\s+работает", low):
-        got = _diagnose("network", "wifi", base, home)
-        if re.search(r"\bslow\b|lent|медленн", low):
-            got["reply"] += " If it is connected but slow, try moving closer to the router or restarting the router."
-        return got
+    if is_network_trouble_request(raw_low) or is_network_trouble_request(low):
+        from sios.core.troubleshooter import probe_network
+
+        net = probe_network()
+        up = net.get("up_interfaces") or []
+        wifi = net.get("wifi_interfaces") or []
+        ips = net.get("ip_addresses") or []
+        conn = bool(net.get("connected"))
+        iface_desc = ", ".join(up[:3]) if up else "none up"
+        wifi_note = f" Wi-Fi adapter(s): {', '.join(wifi[:2])}." if wifi else ""
+        if conn:
+            msg = (
+                f"Network check: connected ({len(up)} active interface(s): {iface_desc}, {len(ips)} IP address(es)).{wifi_note} "
+                "If your internet feels slow or keeps dropping, try moving closer to the router, toggling Wi-Fi off and on in the Wi-Fi picker, "
+                "or restarting your router/DNS."
+            )
+        else:
+            msg = (
+                f"Network check: not connected ({iface_desc}).{wifi_note} "
+                "Open the Wi-Fi picker to reconnect, check that airplane mode is off, or plug in an Ethernet cable."
+            )
+        return _reply(msg, "everyday_network_check", "health", network=net)
     if re.search(r"\bscreen\b|\bdisplay\b|\bmonitor\b", low) and re.search(r"\b(?:black|blank|dark|went\s+off)\b", low):
         return _reply(
             "If the screen is black: move the mouse or press a key in case the screen went to sleep, check the monitor is on "
@@ -1002,6 +1127,20 @@ def _apps_answer(low: str, home: Path, reroute: Reroute | None) -> dict[str, Any
             "everyday_clarify",
             "apps",
         )
+    if re.search(r"\b(?:draw|diagram|flowchart|sketch|paint)\b", low) and re.search(r"\b(?:want|need|open|app|tool|something|quick)\b", low):
+        return _reply(
+            "For drawing or diagrams, LibreOffice Draw, Inkscape, or Krita are great free options on Linux. "
+            "Say 'install Inkscape' or 'install LibreOffice' and I'll check if it fits this PC first.",
+            "everyday_app_need",
+            "apps",
+        )
+    if re.search(r"\b(?:play\s+(?:my\s+)?music|music\s+player|listen\s+to\s+music)\b", low):
+        return _reply(
+            "To play your music, VLC or Rhythmbox are great free players on Linux. "
+            "Say 'install VLC' or 'install Rhythmbox' and I'll check it before installing anything.",
+            "everyday_app_need",
+            "apps",
+        )
     for pat, query, label in _APP_NEEDS:
         if re.search(pat, low):
             got = _via(reroute, f"I need {query}")
@@ -1065,7 +1204,7 @@ def _recent_file(base: Path, home: Path) -> str:
     return ""
 
 
-def _followup_answer(low: str, base: Path, home: Path, reroute: Reroute | None) -> dict[str, Any] | None:
+def _followup_answer(low: str, base: Path, home: Path, reroute: Reroute | None, raw_low: str = "") -> dict[str, Any] | None:
     m = re.match(
         r"^(?:and\s+|then\s+|now\s+)?(?:please\s+)?(?:send|share|email|mail)\s+(?:it|that|this|that\s+file)\s+to\s+([\w .'-]{1,60}?)\s*[.!?]*$",
         low,
@@ -1082,16 +1221,40 @@ def _followup_answer(low: str, base: Path, home: Path, reroute: Reroute | None) 
         from sios.core import conversation_context as cc
 
         return cc._prepare_share(target, who, base)
-    if re.match(r"^(?:actually\s+|please\s+|no[, ]+)?(?:undo|revert)\s+(?:that|it|this)(?:\s+please)?\s*[.!?]*$", low) or \
-            re.match(r"^(?:annule|annulez)\s+(?:ça|ca|cela)\s*[.!?]*$", low) or re.match(r"^(?:отмени|отменить)\s+(?:это)?\s*[.!?]*$", low):
+    if re.match(r"^(?:and\s+|then\s+|now\s+)?(?:please\s+)?(?:make\s+a\s+zip\s+of|zip|compress|archive)\s+(?:it|that|this|that\s+file)\s*[.!?]*$", low):
+        target = _recent_file(base, home)
+        if not target:
+            return _reply("Which file should I zip? Tell me its name.", "everyday_clarify", "files")
+        src = Path(target)
+        from sios.core.archive_helper import execute_create_zip, preview_create_zip
+
+        prev = preview_create_zip([str(src)], zip_name=f"{src.stem}.zip", sios_home=base, home_dir=home)
+        if not prev.get("ok"):
+            return _reply(f"I couldn't prepare a zip of {src.name}: {prev.get('error') or 'unknown problem'}. Nothing was changed.", "everyday_zip", "files")
+        res = execute_create_zip(str(prev.get("confirm_token")), sios_home=base, home_dir=home)
+        if not res.get("ok"):
+            return _reply(f"I couldn't zip {src.name}: {res.get('error') or 'unknown problem'}. Nothing was changed.", "everyday_zip", "files")
+        zp = str(res.get("zip_path") or prev.get("zip_path") or "")
+        return _reply(
+            f"I created a zip archive of {src.name}: {Path(zp).name if zp else src.stem + '.zip'}. The original is unchanged.",
+            "everyday_zip",
+            "files",
+            read_only=False,
+            mutated=True,
+            zip_path=zp,
+        )
+    if is_undo_request(raw_low) or is_undo_request(low):
+        from sios.core.maintenance_actions import execute_rewind_hub_undo_immediate
+
+        rw_reply, rw_data = execute_rewind_hub_undo_immediate(base)
+        if rw_data.get("mutated"):
+            extra = {k: v for k, v in rw_data.items() if k not in ("read_only", "mutated")}
+            return _reply(rw_reply, "rewind_hub_undo_execute", "rewind", read_only=False, mutated=True, **extra)
         from sios.core.human_settings import undo_last_setting
 
         res = undo_last_setting(base)
         if res.get("undone"):
             return _reply(str(res.get("message") or "Undid the last setting change."), "everyday_undo", "comfort", read_only=False, mutated=True)
-        got = _via(reroute, "undo")
-        if got:
-            return got
         return _reply("There is nothing to undo right now.", "everyday_undo", "rewind")
     m = re.match(r"^(?:no[,!]?\s+)?(?:i\s+meant|i\s+mean)\s+(?:the\s+)?([\w .'-]{2,40}?)\s*[.!?]*$", low)
     if m:
@@ -1146,13 +1309,42 @@ _EVERYDAY_HINT_RE = re.compile(
 )
 
 
+def _disk_space_answer(raw_low: str, low: str, home: Path) -> dict[str, Any] | None:
+    if not (is_disk_space_request(raw_low) or is_disk_space_request(low)):
+        return None
+    try:
+        st = os.statvfs(home if home.exists() else Path("/"))
+        free_gb = round((st.f_bavail * st.f_frsize) / (1024 ** 3), 1)
+        total_gb = round((st.f_blocks * st.f_frsize) / (1024 ** 3), 1)
+        return _reply(
+            f"You have {free_gb} GB of free disk space out of {total_gb} GB on your drive.",
+            "everyday_disk_space",
+            "files",
+            free_gb=free_gb,
+            total_gb=total_gb,
+        )
+    except OSError:
+        return _reply("I couldn't read disk space right now. Check Files & Storage in Control Center.", "everyday_disk_space", "files")
+
+
 def looks_everyday(text: str) -> bool:
     """Cheap check: does the request mention an everyday topic this layer can handle?"""
     raw = (text or "").strip()
     if not raw or len(raw) > 240:
         return False
+    raw_low = raw.lower()
     low = normalize(raw).replace(" | ", " ")
-    return bool(_EVERYDAY_HINT_RE.search(low) or _EVERYDAY_HINT_RE.search(raw.lower()))
+    return bool(
+        _EVERYDAY_HINT_RE.search(low)
+        or _EVERYDAY_HINT_RE.search(raw_low)
+        or is_folder_list_request(raw_low)
+        or detect_relative_setting(raw_low) is not None
+        or is_network_trouble_request(raw_low)
+        or is_disk_space_request(raw_low)
+        or is_undo_request(raw_low)
+        or is_convert_to_pdf_request(raw_low)
+        or looks_like_fuzzy_file_find(low)
+    )
 
 
 # --- entry point -------------------------------------------------------------
@@ -1207,7 +1399,7 @@ def _try_everyday(
             return got
     if early:
         return _vague_answer(low) or _apps_more(low, home, reroute) if _LIST_APPS_RE.search(low) else _vague_answer(low)
-    got = _followup_answer(low, base, home, reroute)
+    got = _followup_answer(low, base, home, reroute, raw_low=raw_low)
     if got is not None:
         return got
     got = _multilingual_answer(raw_low, base, home, reroute)
@@ -1215,14 +1407,15 @@ def _try_everyday(
         return got
     for fn in (
         lambda: _vague_answer(low),
-        lambda: _list_downloads(low, home),
+        lambda: _list_downloads(low, home, raw_low=raw_low),
+        lambda: _disk_space_answer(raw_low, low, home),
+        lambda: _to_pdf(low, home, base, raw_low=raw_low),
+        lambda: _settings_answer(low, base, home, reroute, raw_low=raw_low),
+        lambda: _troubleshoot_answer(low, base, home, raw_low=raw_low),
         lambda: _file_search_answer(low, home, base),
         lambda: _open_named_file(low, home, base),
         lambda: _shrink_photo(low, home, base),
         lambda: _zip_photos(low, home, base),
-        lambda: _to_pdf(low, home, base),
-        lambda: _settings_answer(low, base, home, reroute),
-        lambda: _troubleshoot_answer(low, base, home),
         lambda: _apps_answer(low, home, reroute),
         lambda: _extra_answer(low, base, home, reroute),
         lambda: _symptom_answer(low, base, home, reroute),

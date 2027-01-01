@@ -72,7 +72,8 @@ _LESS_RE = re.compile(
 )
 _UNDO_RE = re.compile(
     r"^" + _POLITE + r"(?:undo\s+(?:that|it|this)|never\s*mind(?:\s+that)?|forget\s+(?:that|it)|"
-    r"take\s+(?:that|it)\s+back|revert\s+(?:that|it)|cancel\s+that)\s*[.!?]*$",
+    r"take\s+(?:that|it)\s+back|revert\s+(?:that|it)|cancel\s+that|"
+    r"(?:change|put|switch|set)\s+(?:it|that|this)\s+back)\s*[.!?]*$",
     re.IGNORECASE,
 )
 _OTHER_ONE_RE = re.compile(
@@ -561,6 +562,22 @@ def _resolve_rules(
     if _UNDO_RE.match(raw):
         ctrl = _last_control(turns)
         if ctrl is None or ctrl.get("previous") is None or not ctrl.get("mutated"):
+            try:
+                from sios.core.maintenance_actions import execute_rewind_hub_undo_immediate
+
+                rw_reply, rw_data = execute_rewind_hub_undo_immediate(base)
+                if rw_data.get("mutated"):
+                    return {
+                        "ok": True,
+                        "action": "reply",
+                        "intent": "rewind_hub_undo_execute",
+                        "reply": rw_reply,
+                        "data": rw_data,
+                        "handled_by": "conversation_context",
+                        "pending_proposal": False,
+                    }
+            except Exception:
+                pass
             return None
         prev = int(ctrl["previous"])
         out = _set_level(str(ctrl["kind"]), base, pct=prev)
