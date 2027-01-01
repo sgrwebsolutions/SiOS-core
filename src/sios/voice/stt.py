@@ -314,6 +314,14 @@ def _cached_faster_whisper_models() -> set[str]:
         Path.home() / ".cache" / "huggingface" / "hub",
         stt_models_dir(),
     ]
+    try:
+        from sios.voice.stt_addon import stt_addon_model_root
+
+        addon_root = stt_addon_model_root()
+        if addon_root is not None:
+            roots.append(addon_root)
+    except Exception:
+        pass
     for root in roots:
         if not root.is_dir():
             continue
@@ -545,6 +553,51 @@ def _detect_lang_voted(mdl, audio_arr, supported, preferred=""):
     return best_l, avg[best_l]
 
 
+def _prep_audio(audio, sr=16000):
+    if audio.size < 400:
+        return audio
+    x = audio - float(np.mean(audio))
+    n = int(x.size)
+    spec = np.fft.rfft(x)
+    freqs = np.fft.rfftfreq(n, 1.0 / sr)
+    hp = np.clip((freqs - 50.0) / 70.0, 0.0, 1.0)
+    x_hp = np.fft.irfft(spec * hp, n).astype(np.float32)
+    frame = 800
+    n_frames = n // frame
+    if n_frames >= 4:
+        frames = x_hp[: n_frames * frame].reshape(n_frames, frame)
+        rms_f = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
+        noise_est = float(np.percentile(rms_f, 15))
+        sig_est = float(np.percentile(rms_f, 85))
+        snr_est = sig_est / (noise_est + 1e-9)
+        if snr_est < 10.0 and noise_est > 0.006:
+            win_len = 512
+            hop = 160
+            win = np.hanning(win_len).astype(np.float32)
+            pad_len = ((n - win_len) // hop + 2) * hop + win_len - n
+            xp = np.pad(x_hp, (0, max(0, pad_len)))
+            num_f = (xp.size - win_len) // hop + 1
+            idx = np.arange(win_len)[None, :] + np.arange(num_f)[:, None] * hop
+            segs = xp[idx] * win[None, :]
+            S = np.fft.rfft(segs, axis=1)
+            power = np.abs(S) ** 2
+            noise_p = np.percentile(power, 15, axis=0, keepdims=True)
+            gain = np.maximum(0.25, 1.0 - 0.80 * (noise_p / (power + 1e-10)))
+            segs_clean = np.fft.irfft(S * gain, n=win_len, axis=1).astype(np.float32) * win[None, :]
+            out = np.zeros(xp.size, dtype=np.float32)
+            wsum = np.zeros(xp.size, dtype=np.float32)
+            w2 = win * win
+            for i in range(num_f):
+                st = i * hop
+                out[st:st + win_len] += segs_clean[i]
+                wsum[st:st + win_len] += w2
+            x_hp = (out[:n] / np.maximum(wsum[:n], 1e-6)).astype(np.float32)
+    peak = float(np.max(np.abs(x_hp))) if x_hp.size else 0.0
+    if 0.01 < peak < 0.65:
+        x_hp = x_hp * min(0.85 / peak, 3.0)
+    return x_hp
+
+
 def _seg_metrics(segs_list):
     if not segs_list:
         return 0.0, 0.0, 0.0
@@ -648,6 +701,8 @@ for line in sys.stdin:
         sys.stdout.flush()
         continue
 
+    if audio.size > 0 and rms > 0.003 and bool(req.get("denoise", True)):
+        audio = _prep_audio(audio)
     lang = req.get("language") or None
     lid_prob = None
     if lang is None and audio.size > 0:
@@ -657,14 +712,13 @@ for line in sys.stdin:
             pass
     hw_map = req.get("hotwords_by_lang") or {}
     eff_hw = (hw_map.get(lang) if (lang and isinstance(hw_map, dict)) else None) or req.get("hotwords") or None
-    short_clip = audio.size <= int(20.0 * 16000)
     segs_iter, info = model.transcribe(
         audio,
         language=lang,
         beam_size=int(req.get("beam_size", 3)),
         temperature=0.0,
         vad_filter=bool(req.get("vad_filter", False)),
-        without_timestamps=bool(req.get("without_timestamps", short_clip)),
+        without_timestamps=bool(req.get("without_timestamps", False)),
         condition_on_previous_text=False,
         repetition_penalty=1.1,
         no_repeat_ngram_size=3,
@@ -676,6 +730,15 @@ for line in sys.stdin:
     )
     segs_list = list(segs_iter)
     text = " ".join(s.text.strip() for s in segs_list).strip()
+    avg_lp, max_cr, mean_nsp = _seg_metrics(segs_list)
+    candidates = []
+    if text:
+        candidates.append({
+            "text": text,
+            "avg_logprob": avg_lp,
+            "compression_ratio": max_cr,
+            "no_speech_prob": mean_nsp,
+        })
     if not text and audio.size > 0 and rms > 0.005 and not bool(req.get("vad_filter", False)):
         # Non-silent audio decoded to nothing: retry once with VAD trimming (deterministic).
         segs2_iter, info2 = model.transcribe(
@@ -684,6 +747,7 @@ for line in sys.stdin:
             beam_size=int(req.get("beam_size", 3)),
             temperature=0.0,
             vad_filter=True,
+            without_timestamps=False,
             condition_on_previous_text=False,
             no_speech_threshold=float(req.get("no_speech_threshold", 0.75)),
             initial_prompt=None,
@@ -693,7 +757,43 @@ for line in sys.stdin:
         text2 = " ".join(s.text.strip() for s in segs2_list).strip()
         if text2:
             segs_list, text, info = segs2_list, text2, info2
-    avg_lp, max_cr, mean_nsp = _seg_metrics(segs_list)
+            avg_lp, max_cr, mean_nsp = _seg_metrics(segs_list)
+            candidates.append({
+                "text": text,
+                "avg_logprob": avg_lp,
+                "compression_ratio": max_cr,
+                "no_speech_prob": mean_nsp,
+            })
+    elif bool(req.get("collect_candidates", True)) and audio.size > 0 and rms > 0.005 and (
+        avg_lp < -0.72 or len(text.split()) <= 1
+    ):
+        # Low-confidence or single-word decode: gather a second hypothesis without hotwords for rescoring.
+        segs_alt_iter, _ = model.transcribe(
+            audio,
+            language=lang,
+            beam_size=max(4, int(req.get("beam_size", 3))),
+            temperature=0.0,
+            vad_filter=False,
+            without_timestamps=False,
+            condition_on_previous_text=False,
+            repetition_penalty=1.1,
+            no_repeat_ngram_size=3,
+            compression_ratio_threshold=2.2,
+            log_prob_threshold=None,
+            no_speech_threshold=min(0.85, float(req.get("no_speech_threshold", 0.75)) + 0.05),
+            initial_prompt=None,
+            hotwords=None if eff_hw else eff_hw,
+        )
+        segs_alt = list(segs_alt_iter)
+        text_alt = " ".join(s.text.strip() for s in segs_alt).strip()
+        if text_alt and text_alt != text:
+            lp_a, cr_a, nsp_a = _seg_metrics(segs_alt)
+            candidates.append({
+                "text": text_alt,
+                "avg_logprob": lp_a,
+                "compression_ratio": cr_a,
+                "no_speech_prob": nsp_a,
+            })
     det_lang = getattr(info, "language", "") or (lang or "en")
     det_prob = lid_prob if lid_prob is not None else float(getattr(info, "language_probability", 0.0) or 0.0)
     sys.stdout.write(json.dumps({
@@ -705,6 +805,7 @@ for line in sys.stdin:
         "compression_ratio": max_cr,
         "no_speech_prob": mean_nsp,
         "rms": round(rms, 5),
+        "candidates": candidates,
     }) + "\n")
     sys.stdout.flush()
 """
@@ -727,15 +828,23 @@ class STTWorker:
             raise RuntimeError("faster-whisper Python runtime not found")
         hf_cache = _models_in(Path.home() / ".cache" / "huggingface" / "hub")
         local_cache = _models_in(stt_models_dir())
-        # Models downloaded into the SiOS model dir are not in the HF cache; load them
-        # from download_root, offline when they are already present there.
+        addon_root: Path | None = None
+        if self.plan.model == "small" and self.plan.model not in hf_cache and self.plan.model not in local_cache:
+            try:
+                from sios.voice.stt_addon import stt_addon_model_root
+
+                addon_root = stt_addon_model_root()
+            except Exception:
+                addon_root = None
+        # Models downloaded into the SiOS model dir or stt-small add-on are not in the HF cache.
         use_hf_cache = self.plan.model in hf_cache
-        in_local = (not use_hf_cache) and self.plan.model in local_cache
+        in_local = (not use_hf_cache) and (self.plan.model in local_cache or addon_root is not None)
+        eff_download_root = "" if use_hf_cache else str(addon_root or stt_models_dir())
         eff_compute = self.plan.compute_type
         eff_threads = self.plan.threads
         if self.plan.device == "cpu" and eff_compute == "int8":
-            if self.plan.hardware_class == "strong" and self.plan.model == "small":
-                eff_compute = "float32"
+            if self.plan.model == "small":
+                eff_threads = max(1, min(4, eff_threads))
             else:
                 eff_threads = max(1, min(2, eff_threads))
         init_payload = json.dumps(
@@ -744,7 +853,7 @@ class STTWorker:
                 "device": self.plan.device,
                 "compute_type": eff_compute,
                 "threads": eff_threads,
-                "download_root": "" if use_hf_cache else str(stt_models_dir()),
+                "download_root": eff_download_root,
                 "local_files_only": self.local_files_only or use_hf_cache or in_local,
                 "lid_model": "tiny" if (self.plan.model != "tiny" and "tiny" in (hf_cache | local_cache)) else "",
                 "lid_root": "" if "tiny" in hf_cache else str(stt_models_dir()),
@@ -827,14 +936,17 @@ class STTWorker:
                 device=self.plan.device,
                 in_memory=True,
             )
+        from sios.voice.asr_enhance import build_stt_hotwords, rescore_stt_hypotheses
         from sios.voice.wake import wake_hotwords_for_phrase
 
         eff_lang = language if language is not None else self.plan.language
         eff_hotwords = hotwords
         hw_by_lang: dict[str, str] = {}
-        if eff_hotwords is None and use_wake_hotwords:
+        if eff_hotwords is None:
             hw_langs = (eff_lang,) if eff_lang else configured_languages
-            hw_by_lang = {lg: wake_hotwords_for_phrase(wake_phrase, languages=(lg,)) for lg in hw_langs}
+            for lg in hw_langs:
+                wk = wake_hotwords_for_phrase(wake_phrase, languages=(lg,)) if use_wake_hotwords else ""
+                hw_by_lang[lg] = build_stt_hotwords(lg, wake_phrase=wk)
             if eff_lang:
                 eff_hotwords = hw_by_lang.get(eff_lang)
 
@@ -852,12 +964,21 @@ class STTWorker:
                     preferred_language=preferred_language,
                     no_speech_threshold=0.75,
                 )
-                text = str(data.get("text", "")).strip()
-                avg_lp = float(data.get("avg_logprob", 0.0) or 0.0)
-                max_cr = float(data.get("compression_ratio", 0.0) or 0.0)
-                mean_nsp = float(data.get("no_speech_prob", 0.0) or 0.0)
+                raw_cands = data.get("candidates")
+                det_lang = _infer_language_fallback(str(data.get("text", "")).strip(), str(data.get("language", "")))
+                if isinstance(raw_cands, list) and len(raw_cands) > 1:
+                    best_c = rescore_stt_hypotheses(raw_cands, language=det_lang)
+                    text = str(best_c.get("text", "")).strip()
+                    avg_lp = float(best_c.get("avg_logprob", 0.0) or 0.0)
+                    max_cr = float(best_c.get("compression_ratio", 0.0) or 0.0)
+                    mean_nsp = float(best_c.get("no_speech_prob", 0.0) or 0.0)
+                else:
+                    text = str(data.get("text", "")).strip()
+                    avg_lp = float(data.get("avg_logprob", 0.0) or 0.0)
+                    max_cr = float(data.get("compression_ratio", 0.0) or 0.0)
+                    mean_nsp = float(data.get("no_speech_prob", 0.0) or 0.0)
                 rms = float(data.get("rms", 0.0) or 0.0)
-                det_lang = _infer_language_fallback(text, str(data.get("language", "")))
+                det_lang = _infer_language_fallback(text, det_lang)
                 det_prob = float(data.get("language_probability", 0.0) or 0.0)
                 q_ok, q_reason = check_stt_quality(
                     text,

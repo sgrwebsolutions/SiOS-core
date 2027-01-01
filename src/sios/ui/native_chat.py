@@ -409,6 +409,7 @@ def _handle_native_chat_uncorrected(
     enable_ai_planner: bool = True,
     ai_backend_factory: Any = None,
     llm_planner_fn: Any = None,
+    stt_confidence: float | None = None,
 ) -> dict[str, Any]:
     """Process one native GTK4 Breath desktop prompt through the shared backend."""
     raw = (text or "").strip()
@@ -520,6 +521,9 @@ def _handle_native_chat_uncorrected(
 
 
 
+_VOICE_CLARIFY_PENDING: dict[str, dict[str, Any]] = {}
+
+
 def handle_native_chat(
     text: str,
     *,
@@ -534,6 +538,7 @@ def handle_native_chat(
     enable_ai_planner: bool = True,
     ai_backend_factory: Any = None,
     llm_planner_fn: Any = None,
+    stt_confidence: float | None = None,
 ) -> dict[str, Any]:
     """Process one native GTK4 Breath desktop prompt through the shared backend.
 
@@ -555,6 +560,29 @@ def handle_native_chat(
     )
     base = Path(base_dir) if base_dir is not None else sios_home()
     raw = (text or "").strip()
+    if input_style == "voice":
+        try:
+            from sios.voice.asr_enhance import classify_clarify_reply
+
+            _vc = _VOICE_CLARIFY_PENDING.get(str(base))
+            if _vc is not None:
+                if time.time() - float(_vc.get("ts", 0.0)) > 60.0:
+                    _VOICE_CLARIFY_PENDING.pop(str(base), None)
+                else:
+                    verdict = classify_clarify_reply(raw)
+                    if verdict == "yes":
+                        _VOICE_CLARIFY_PENDING.pop(str(base), None)
+                        raw = str(_vc.get("suggested_text") or "")
+                        text = raw
+                    elif verdict in ("no", "silence"):
+                        _VOICE_CLARIFY_PENDING.pop(str(base), None)
+                        cancel_msg = {
+                            "fr": "D'accord, je ne fais rien.",
+                            "ru": "Хорошо, ничего не делаю.",
+                        }.get(str(_vc.get("lang") or lang), "Okay, I won't do anything.")
+                        return {"intent": "voice_clarify_cancelled", "reply": cancel_msg, "ok": True}
+        except Exception:
+            pass
     if raw and input_style == "voice":
         try:
             from sios.core.spoken_normalize import normalize_spoken_transcript
@@ -580,6 +608,37 @@ def handle_native_chat(
         except Exception:
             follow = None
     res = follow if follow is not None else _handle_native_chat_uncorrected(text, **kwargs)
+    if input_style == "voice" and raw and isinstance(res, dict):
+        rep_low = str(res.get("reply") or "").lower()
+        is_generic = "i can check this machine, list or read files" in rep_low
+        low_conf = stt_confidence is not None and stt_confidence < -0.75
+        if (is_generic or (low_conf and res.get("intent") == "agent_chat")) and not res.get("pending_proposal"):
+            try:
+                from sios.voice.asr_enhance import suggest_spoken_clarification
+
+                sugg = suggest_spoken_clarification(
+                    raw,
+                    language=lang,
+                    home_dir=Path(home_dir) if home_dir is not None else Path.home(),
+                )
+                if sugg:
+                    res = dict(
+                        res,
+                        intent="voice_clarify_confirm",
+                        reply=sugg["prompt"],
+                        pending_proposal={
+                            "kind": "voice_clarify",
+                            "suggested_text": sugg["suggested_text"],
+                            "lang": lang,
+                        },
+                    )
+                    _VOICE_CLARIFY_PENDING[str(base)] = {
+                        "suggested_text": sugg["suggested_text"],
+                        "lang": lang,
+                        "ts": time.time(),
+                    }
+            except Exception:
+                pass
     if input_style == "voice" and isinstance(res, dict) and res.get("pending_proposal"):
         reply = str(res.get("reply") or "")
         if reply and "silence" not in reply.lower() and "rien" not in reply.lower():
