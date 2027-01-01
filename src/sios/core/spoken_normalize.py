@@ -74,6 +74,142 @@ _COMMAND_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bпотеши\b", re.I), "потише"),
 )
 
+_EN_NUMBERS = {
+    w: i for i, w in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+        "fifteen sixteen seventeen eighteen nineteen".split()
+    )
+}
+_EN_NUMBERS.update({w: 20 + 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())})
+_FR_NUMBERS = {
+    w: i for i, w in enumerate(
+        "zéro un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize".split()
+    )
+}
+_FR_NUMBERS.update({w: 10 * (i + 2) for i, w in enumerate(["vingt", "trente", "quarante", "cinquante", "soixante"])})
+_FR_NUMBERS["une"] = 1
+_RU_NUMBERS = {w: i for i, w in enumerate("ноль один два три четыре пять шесть семь восемь девять десять".split())}
+_RU_NUMBERS.update({w: 11 + i for i, w in enumerate(
+    "одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать".split()
+)})
+_RU_NUMBERS.update({w: 20 + 10 * i for i, w in enumerate(
+    "двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто".split()
+)})
+_RU_NUMBERS.update({"одна": 1, "одно": 1, "две": 2, "одну": 1, "одного": 1, "двух": 2, "трёх": 3,
+                    "трех": 3, "четырёх": 4, "четырех": 4, "пяти": 5, "шести": 6, "семи": 7, "восьми": 8,
+                    "девяти": 9, "десяти": 10, "двадцати": 20, "тридцати": 30, "сорока": 40,
+                    "пятидесяти": 50, "шестидесяти": 60, "семидесяти": 70, "восьмидесяти": 80,
+                    "девяноста": 90, "ста": 100})
+_NUMBER_TABLES = (
+    (_EN_NUMBERS, "hundred", "and"),
+    (_FR_NUMBERS, "cent", "et"),
+    (_RU_NUMBERS, "", ""),
+)
+_WORD_RE = re.compile(r"[A-Za-zÀ-ÿА-Яа-яЁё]+")
+_UNIT_AFTER_RE = re.compile(
+    r"\s*(?:%|percent\b|per\s+cent\b|pour\s*cent\b|процент\w*"
+    r"|seconds?\b|minutes?\b|hours?\b|seconds?\b|ms\b|milliseconds?\b"
+    r"|secondes?\b|heures?\b|секунд\w*|минут\w*|час(?:а|ов)?\b"
+    r"|megabytes?\b|gigabytes?\b|mb\b|gb\b|points?\b|steps?\b)",
+    re.IGNORECASE,
+)
+_SETTING_CONTEXT_RE = re.compile(
+    r"\b(?:volume|brightness|screen|sound|audio|text|font|zoom|luminosit[ée]|son|volume|"
+    r"громкост\w*|звук\w*|яркост\w*|экран\w*)\b",
+    re.IGNORECASE,
+)
+_SETTING_BEFORE_RE = re.compile(r"\b(?:to|at|by|à|a|до|на)\s*$", re.IGNORECASE)
+
+
+def _parse_number_words(words: list[str]) -> int | None:
+    """Parse one cardinal number from 0 to 100 in English, French or Russian."""
+    best = None
+    for table, _hundred, connector in _NUMBER_TABLES:
+        if words in (["one", "hundred"], ["a", "hundred"], ["hundred"]) and table is _EN_NUMBERS:
+            return 100
+        if words == ["cent"] and table is _FR_NUMBERS:
+            return 100
+        if words == ["сто"] and table is _RU_NUMBERS:
+            return 100
+        if table is _FR_NUMBERS and words[:2] == ["quatre", "vingt"]:
+            tail = words[2:]
+            if not tail:
+                return 80
+            if len(tail) == 1 and tail[0] in table and 1 <= table[tail[0]] <= 16:
+                return 80 + table[tail[0]]
+            if len(tail) == 2 and tail[0] == "dix" and tail[1] in ("sept", "huit", "neuf"):
+                return 90 + table[tail[1]]
+            continue
+        vals = []
+        ok = True
+        for i, w in enumerate(words):
+            if w == connector and 0 < i < len(words) - 1 and table is _FR_NUMBERS:
+                continue
+            if w not in table:
+                ok = False
+                break
+            vals.append(table[w])
+        if not ok or not vals:
+            continue
+        if len(vals) == 1:
+            best = vals[0]
+        elif len(vals) == 2 and vals[0] >= 20 and vals[0] % 10 == 0:
+            if 1 <= vals[1] <= 9 or (table is _FR_NUMBERS and vals[0] == 60 and 10 <= vals[1] <= 16):
+                best = vals[0] + vals[1]
+        elif len(vals) == 3 and table is _FR_NUMBERS and vals[:2] == [60, 10] and vals[2] in (7, 8, 9):
+            best = 70 + vals[2]
+        elif len(vals) == 2 and table is _FR_NUMBERS and words[0] == "dix" and words[1] in ("sept", "huit", "neuf"):
+            best = 10 + vals[1]
+        if best is not None:
+            return best
+    return best
+
+
+def _convert_number_words(text: str) -> str:
+    """Turn spoken cardinal numbers into digits in numeric settings, percentages and durations."""
+    tokens = list(_WORD_RE.finditer(text))
+    setting = bool(_SETTING_CONTEXT_RE.search(text))
+    pieces: list[str] = []
+    pos = 0
+    i = 0
+    while i < len(tokens):
+        chosen = None
+        for n in range(min(4, len(tokens) - i), 0, -1):
+            group = tokens[i:i + n]
+            if any(text[a.end():b.start()] not in (" ", "-") for a, b in zip(group, group[1:])):
+                continue
+            start, end = group[0].start(), group[-1].end()
+            if (start and (text[start - 1].isalnum() or text[start - 1] in "_/.")) or (
+                end < len(text) and (text[end].isalnum() or text[end] in "_/")
+            ):
+                continue
+            value = _parse_number_words([t.group(0).lower() for t in group])
+            if value is None:
+                continue
+            unit = _UNIT_AFTER_RE.match(text, end)
+            targeted = setting and bool(_SETTING_BEFORE_RE.search(text[:start])) and (
+                not text[end:].strip(" .!?") or bool(unit)
+            )
+            if unit or targeted:
+                # French "un"/"une" is also an article; only a percentage or duration makes it numeric.
+                chosen = (n, start, end, value, unit)
+                break
+        if chosen is None:
+            i += 1
+            continue
+        n, start, end, value, unit = chosen
+        replacement = str(value)
+        if unit and unit.group(0).strip().lower() in ("per cent", "percent", "%"):
+            replacement += " percent"
+            end = unit.end()
+        pieces.append(text[pos:start])
+        pieces.append(replacement)
+        pos = end
+        i += n
+    pieces.append(text[pos:])
+    return "".join(pieces)
+
+
 _FR_SOUND_RE = re.compile(r"\b(?:il\s+n['’]y\s+a\s+plus\s+de\s+son|il\s+y\s+a\s+plus\s+de\s+son|plus\s+de\s+son|pas\s+de\s+son|il\s+n['’]y\s+a\s+plus\s+de\s+sang)\b", re.I)
 _RU_SOUND_RE = re.compile(r"\bпропал\s+звук\b|\bнет\s+звука\b", re.I)
 
@@ -167,6 +303,7 @@ def normalize_spoken_transcript(text: str) -> str:
     out = _apply_self_correction(out)
     out = _apply_pairs(out, _HOMOPHONES)
     out = _apply_pairs(out, _COMMAND_FIXES)
+    out = _convert_number_words(out)
     if _FR_SOUND_RE.search(out):
         out = "pas de son"
     elif _RU_SOUND_RE.search(out):

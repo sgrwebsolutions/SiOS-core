@@ -53,6 +53,23 @@ class SpokenNormalizeTests(unittest.TestCase):
         self.assertEqual(normalize_spoken_transcript("Rename the to-do file to shopping list."), "Rename the todo file to shopping list.")
         self.assertEqual(normalize_spoken_transcript("Actually and do that."), "Actually undo that.")
 
+    def test_number_words_in_settings_and_durations(self) -> None:
+        cases = {
+            "set the volume to fifty percent": "set the volume to 50 percent",
+            "set brightness to twenty five percent": "set brightness to 25 percent",
+            "set the volume to one hundred": "set the volume to 100",
+            "set a timer for ten minutes": "set a timer for 10 minutes",
+            "mets le volume à cinquante pour cent": "mets le volume à 50 pour cent",
+            "mets le volume à quatre-vingt-dix": "mets le volume à 90",
+            "установи громкость на двадцать пять процентов": "установи громкость на 25 процентов",
+            "уменьши громкость до двадцати процентов": "уменьши громкость до 20 процентов",
+            "open the first one": "open the first one",
+            "I want two copies": "I want two copies",
+        }
+        for spoken, expected in cases.items():
+            with self.subTest(spoken=spoken):
+                self.assertEqual(normalize_spoken_transcript(spoken), expected)
+
     def test_unrelated_text_unchanged(self) -> None:
         for text in ("what time is it", "switch to dark mode", "I want two copies", "send it to Alex"):
             self.assertEqual(normalize_spoken_transcript(text), text)
