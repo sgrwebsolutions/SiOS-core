@@ -7,7 +7,7 @@ You should almost never need to think about technical details.
 
 **Wondering about safety and privacy?** Read [Is SiOS safe?](docs/IS_IT_SAFE.md), a two-minute explanation of self-improvement and the optional sharing network.
 
-**Current public beta:** [SiOS 0.2.4 beta](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.4-beta). Download the USB maker for Windows, Intel Mac or Linux there. It downloads and checks the image for you. See [how to test](docs/TESTING.md).
+**Current public beta:** [SiOS 0.2.5 beta](https://github.com/sgrwebsolutions/SiOS-core/releases/tag/v0.2.5-beta). Download the USB maker for Windows, Intel Mac or Linux there. It downloads and checks the image for you. See [how to test](docs/TESTING.md).
 
 ## Try SiOS as an App on Existing Linux PCs
 
@@ -249,7 +249,7 @@ See [docs/audit/self-audit-u96.md](docs/audit/self-audit-u96.md) for the full ev
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit
 - [docs/MODELS.md](docs/MODELS.md) — local models and offline import
-- [docs/TESTING.md](docs/TESTING.md) — how to test the SiOS 0.2.4 beta (USB, install, field report)
+- [docs/TESTING.md](docs/TESTING.md) — how to test the SiOS 0.2.5 beta (USB, install, field report)
 - [docs/INSTALLER.md](docs/INSTALLER.md) — USB installer concept and ISO path
 - [docs/OPEN_ANYTHING.md](docs/OPEN_ANYTHING.md) — open anything
 - [docs/NO_LAG.md](docs/NO_LAG.md) — no-lag comfort-budget resource scheduler
