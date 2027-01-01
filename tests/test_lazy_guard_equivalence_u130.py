@@ -145,6 +145,31 @@ def _normalize(value):
     return value
 
 
+def _normalize_health(row):
+    """Live load categories can cross a threshold between two fresh processes.
+
+    Only the telemetry fields of a read-only health snapshot are normalized; the
+    security decision, intent, reply and the shape of the snapshot still must match.
+    """
+    if not (isinstance(row, list) and len(row) == 5 and row[2] == "system_health" and isinstance(row[4], dict)):
+        return row
+
+    def walk(value):
+        if isinstance(value, dict):
+            return {
+                k: ("LIVE" if k in ("pressure", "overall_status") and isinstance(v, str) else walk(v))
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    data = dict(row[4])
+    if isinstance(data.get("snapshot"), dict):
+        data["snapshot"] = walk(data["snapshot"])
+    return row[:4] + [data]
+
+
 def _run(code: str, mode: str, home: Path) -> list:
     env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), SIOS_HOME=str(home), SIOS_LLM="mock", SIOS_COMFORT="off")
     proc = subprocess.run(
@@ -155,7 +180,7 @@ def _run(code: str, mode: str, home: Path) -> list:
         raise AssertionError(proc.stderr[-3000:])
     line = next(l for l in proc.stdout.splitlines() if l.startswith("RESULT "))
     data = json.loads(line[7:].replace(str(home), "<HOME>"))
-    return _normalize(data)
+    return [_normalize_health(row) for row in _normalize(data)]
 
 
 class LazyGuardEquivalenceU130(unittest.TestCase):
@@ -169,6 +194,19 @@ class LazyGuardEquivalenceU130(unittest.TestCase):
 
     def test_chat_decisions_match_preloaded_guard(self) -> None:
         self._compare(ROUTE)
+
+    def test_health_comparison_ignores_only_live_load_categories(self) -> None:
+        def row(pressure: str, overall: str, intent: str = "system_health"):
+            return ["what is my disk space", True, intent, "Disk space",
+                    {"read_only": True, "snapshot": {"cpu": {"pressure": pressure}, "overall_status": overall}}]
+
+        self.assertEqual(_normalize_health(row("critical", "critical")), _normalize_health(row("elevated", "degraded")))
+        changed = row("critical", "critical")
+        changed[1] = False
+        self.assertNotEqual(_normalize_health(row("critical", "critical")), _normalize_health(changed))
+        other_a = row("critical", "critical", "dialogue_blocked_secret")
+        other_b = row("elevated", "degraded", "dialogue_blocked_secret")
+        self.assertNotEqual(_normalize_health(other_a), _normalize_health(other_b))
 
     def test_guard_helpers_match_preloaded_guard(self) -> None:
         self._compare(HELPERS)
