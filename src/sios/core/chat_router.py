@@ -5584,9 +5584,30 @@ def _everyday_or(
 _WEAK_INTENTS = frozenset({"human_file_find", "file_recovery_preview", "device_helper", "os_checkup", "live_explainer", "voice_comfort", "voice_comfort_profile", "voice_comfort_brief", "continuity_resume", "app_goal_concierge", "app_concierge", "app_delete_preview"})
 
 
+def _misspelled_file_action_reconsider(raw: str, res: ChatRouteResult) -> bool:
+    """Let the everyday layer handle a mistyped file-action verb captured by another route."""
+    intent = str(res.intent or "")
+    data = res.data if isinstance(res.data, dict) else {}
+    # Never override a refusal, a blocked security decision, or an action that already changed something.
+    if any(k in intent for k in ("refus", "block", "reject", "denied", "safety")) or data.get("blocked") or data.get("mutated"):
+        return False
+    # Ordinary read-only questions and very short messages cannot be mistyped file commands with an object.
+    text = (raw or "").strip()
+    if not text or len(text) > 240 or " " not in text:
+        return False
+    try:
+        from sios.core.file_action_typos import correct_file_action_typo
+
+        return correct_file_action_typo(text) is not None
+    except Exception:
+        return False
+
+
 def _everyday_should_reconsider(raw: str, res: ChatRouteResult) -> bool:
     """True when a loose route answered with a capability that everyday understanding may correct."""
     reply = res.reply or ""
+    if _misspelled_file_action_reconsider(raw, res):
+        return True
     if res.intent not in _WEAK_INTENTS:
         # A route that could not do what was asked is weak too, whatever its name.
         low_reply = reply.lower()

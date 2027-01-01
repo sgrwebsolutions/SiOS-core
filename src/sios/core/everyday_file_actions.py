@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from sios.core.atomic import write_atomic_bytes
+from sios.core.file_action_typos import correct_file_action_typo
 from sios.core.everyday_vocab import (
     FOLDER_SYNONYMS,
     STANDARD_FOLDERS,
@@ -208,7 +209,7 @@ def _check_safe_path(path: Path, home: Path, *, allow_top_dir: bool = False) -> 
 
 def check_file_action_safety(raw: str, home: Path) -> dict[str, Any] | None:
     """Early fail-closed safety check for destructive/system/secret file actions."""
-    text = (raw or "").strip()
+    text = correct_file_action_typo(raw) or (raw or "").strip()
     low = text.lower()
     if _MASS_HOME_RE.search(low):
         return {
@@ -752,11 +753,12 @@ def undo_everyday_file_action(entry_id: str | None = None, *, sios_home: Path | 
 
 def looks_like_file_action(raw: str) -> bool:
     """Fast check for chat_router reconsideration."""
-    return bool(_FILE_ACTION_VERB_RE.search((raw or "").lower()))
+    return bool(_FILE_ACTION_VERB_RE.search((raw or "").lower())) or correct_file_action_typo(raw) is not None
 
 
 def try_everyday_file_action(raw: str, low: str, home: Path, base: Path) -> dict[str, Any] | None:
     """Parse and execute a talk-to-your-PC file action (EN/FR/RU) with fail-closed safety."""
+    raw = correct_file_action_typo(raw) or raw
     safety = check_file_action_safety(raw, home)
     if safety is not None:
         return safety

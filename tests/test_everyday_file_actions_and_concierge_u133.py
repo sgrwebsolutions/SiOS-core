@@ -360,6 +360,56 @@ class TestEverydayFileActionsBehaviouralU133(unittest.TestCase):
                 self.assertNotIn("outside_link.txt", names)
                 self.assertNotIn("secret_link.txt", names)
 
+    def test_misspelled_file_action_verbs_are_reconsidered_from_other_routes(self) -> None:
+        from sios.core import chat_router
+
+        cases = (
+            ("mvoe report.txt to Desktop", "Documents/report.txt", "Desktop/report.txt", False),
+            ("renmae report.txt to final_report.txt", "Documents/report.txt", "Documents/final_report.txt", False),
+            ("could you duplciate report.txt", "Documents/report.txt", "Documents/report_copy.txt", True),
+            ("please copyy report.txt to Downloads", "Documents/report.txt", "Downloads/report.txt", True),
+        )
+        for prompt, src, dst, keep_src in cases:
+            for intent in ("live_explainer", "system_health"):
+                with self.subTest(prompt=prompt, intent=intent), tempfile.TemporaryDirectory() as td:
+                    home, base = self._make_real_home(td)
+                    before = self._snapshot(home)
+
+                    def grabbing_route(raw: str, low: str, base_dir: Path):
+                        return chat_router._result("An unrelated explanation.", intent, "", {"read_only": True, "mutated": False})
+
+                    with mock.patch.object(chat_router, "_ROUTES", (grabbing_route,)):
+                        res = chat_router.route_chat_message(prompt, base_dir=base, home_dir=home, enable_ai_planner=False)
+                    self.assertTrue(res.handled, res)
+                    self.assertEqual((home / dst).read_bytes() if (home / dst).exists() else None, before[src], res.reply)
+                    self.assertEqual((home / src).exists(), keep_src)
+                    undo = chat_router.route_chat_message("undo that", base_dir=base, home_dir=home, enable_ai_planner=False)
+                    self.assertTrue(undo.handled, undo.reply)
+                    self.assertEqual(self._snapshot(home), before)
+
+    def test_misspelled_file_actions_keep_safety_and_unrelated_routes(self) -> None:
+        from sios.core import chat_router
+        from sios.core.file_action_typos import correct_file_action_typo
+
+        with tempfile.TemporaryDirectory() as td:
+            home, base = self._make_real_home(td)
+            before = self._snapshot(home)
+            for prompt in ("mvoe /etc/hosts to Desktop", "mvoe my ~/.ssh/id_ed25519 key to Downloads", "deleet my home folder"):
+                res = chat_router.route_chat_message(prompt, base_dir=base, home_dir=home, enable_ai_planner=False)
+                self.assertFalse((res.data or {}).get("mutated", False), res.reply)
+                self.assertEqual(self._snapshot(home), before, prompt)
+
+            res = chat_router.route_chat_message("deleet report.txt", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertIn("trash", res.reply.lower())
+            self.assertEqual(self._snapshot(home), before)
+
+            refused = chat_router._result("Refused.", "safety_refuse", "", {"blocked": True})
+            self.assertFalse(chat_router._everyday_should_reconsider("mvoe report.txt to Desktop", refused))
+            explain = chat_router._result("Your PC is fine.", "live_explainer", "", {})
+            self.assertFalse(chat_router._everyday_should_reconsider("explain why my pc is busy", explain))
+            self.assertIsNone(correct_file_action_typo("movie report.txt"))
+            self.assertIsNone(correct_file_action_typo("remote report.txt"))
+
 
 if __name__ == "__main__":
     unittest.main()

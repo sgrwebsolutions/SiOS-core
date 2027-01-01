@@ -1426,6 +1426,16 @@ def _try_everyday(
             return got
     if early:
         return _vague_answer(low) or _apps_more(low, home, reroute) if _LIST_APPS_RE.search(low) else _vague_answer(low)
+    from sios.core.file_action_typos import correct_file_action_typo
+
+    corrected = correct_file_action_typo(raw)
+    if corrected is not None:
+        try:
+            got = _try_u133_file_action(corrected, low, home, base)
+        except Exception:
+            return _reply("I couldn't complete that file action. Check your files before trying again.", "everyday_file_error", "files")
+        if got is not None:
+            return got
     got = _followup_answer(low, base, home, reroute, raw_low=raw_low)
     if got is not None:
         return got

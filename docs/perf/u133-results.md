@@ -44,3 +44,12 @@ and scored once at the end with zero tuning on it.
 - `chat_first`: median **117.8 ms** (no regression vs U132 118.0–120.7 ms)
 - `chat_warm`: median **6.0 ms**
 - `index` (300 files): median **38.2 ms**
+
+## Follow-up after the frozen scoring
+
+The f10 gap was fixed afterwards as a general class: a misspelled leading file-action
+verb (EN/FR/RU) is detected by edit distance, and requests captured by other routes
+such as `live_explainer` are reconsidered by the everyday layer. Existing refusals
+and safety checks still apply. Regression tests use other misspellings, such as
+`mvoe`, `renmae` and `duplciate`. The frozen heldout6 headline above remains the
+original single scoring run (33/34) and does not count this later fix.
