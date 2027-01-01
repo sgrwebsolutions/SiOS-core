@@ -701,7 +701,7 @@ for line in sys.stdin:
         sys.stdout.flush()
         continue
 
-    if audio.size > 0 and rms > 0.003 and bool(req.get("denoise", True)):
+    if audio.size > 0 and rms > 0.003 and bool(req.get("denoise", False)):
         audio = _prep_audio(audio)
     lang = req.get("language") or None
     lid_prob = None
@@ -712,13 +712,14 @@ for line in sys.stdin:
             pass
     hw_map = req.get("hotwords_by_lang") or {}
     eff_hw = (hw_map.get(lang) if (lang and isinstance(hw_map, dict)) else None) or req.get("hotwords") or None
+    short_clip = audio.size <= int(20.0 * 16000)
     segs_iter, info = model.transcribe(
         audio,
         language=lang,
         beam_size=int(req.get("beam_size", 3)),
         temperature=0.0,
         vad_filter=bool(req.get("vad_filter", False)),
-        without_timestamps=bool(req.get("without_timestamps", False)),
+        without_timestamps=bool(req.get("without_timestamps", short_clip)),
         condition_on_previous_text=False,
         repetition_penalty=1.1,
         no_repeat_ngram_size=3,
@@ -894,9 +895,13 @@ class STTWorker:
         configured_languages: tuple[str, ...],
         preferred_language: str,
         no_speech_threshold: float = 0.75,
+        denoise: bool = False,
+        collect_candidates: bool = True,
     ) -> dict[str, Any]:
         req: dict[str, Any] = {
             "cmd": "transcribe",
+            "denoise": denoise,
+            "collect_candidates": collect_candidates,
             "pcm_b64": base64.b64encode(pcm_bytes).decode("ascii"),
             "language": language,
             "beam_size": beam_size,
@@ -936,17 +941,15 @@ class STTWorker:
                 device=self.plan.device,
                 in_memory=True,
             )
-        from sios.voice.asr_enhance import build_stt_hotwords, rescore_stt_hypotheses
+        from sios.voice.asr_enhance import rescore_stt_hypotheses
         from sios.voice.wake import wake_hotwords_for_phrase
 
         eff_lang = language if language is not None else self.plan.language
         eff_hotwords = hotwords
         hw_by_lang: dict[str, str] = {}
-        if eff_hotwords is None:
+        if eff_hotwords is None and use_wake_hotwords:
             hw_langs = (eff_lang,) if eff_lang else configured_languages
-            for lg in hw_langs:
-                wk = wake_hotwords_for_phrase(wake_phrase, languages=(lg,)) if use_wake_hotwords else ""
-                hw_by_lang[lg] = build_stt_hotwords(lg, wake_phrase=wk)
+            hw_by_lang = {lg: wake_hotwords_for_phrase(wake_phrase, languages=(lg,)) for lg in hw_langs}
             if eff_lang:
                 eff_hotwords = hw_by_lang.get(eff_lang)
 

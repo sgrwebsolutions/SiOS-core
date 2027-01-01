@@ -607,7 +607,7 @@
     "src/sios/voice/pipeline.py": "4c36161f205e8c4e42df9f3cef006aa6194670de444e12880418519fdb038a72",
     "src/sios/voice/progress.py": "f00aaedf03e18164262da6b71b529b30e52b8596c3fbc0c2bfb52f5fa7d52d08",
     "src/sios/voice/resident_tts.py": "61c0ccf4b9d85809a8c8f2526bb164fffc31887a5d6d17f98df014acd00a6ce8",
-    "src/sios/voice/stt.py": "ca7fad1dc41fa01d0179d228b78716f66f18751f795fb6b8ebab80f39fed41a4",
+    "src/sios/voice/stt.py": "67facda0f3c0e57c4e8b111fe6be0fb5612469b311203c9a21a1942bb0ba6f94",
     "src/sios/voice/tts.py": "0db86beb6305a2f9dff3b700c46daa1c62fe554cf5883bfd8adb8c0df0988aa0",
     "src/sios/voice/vad.py": "8c04b2771d1989f438d139f6b57be99a5089617291ab8559314d69153cbaf525",
     "src/sios/voice/wake.py": "b9cc8ad4084a53728680d1c1574dc515d6e89beb30cb60fee3989ff8d5c5ea20"
