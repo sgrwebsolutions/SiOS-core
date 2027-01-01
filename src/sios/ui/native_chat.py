@@ -99,9 +99,58 @@ def detect_mode_switch_intent(text: str) -> str | None:
     return None
 
 
+def _spoken_language_with_memory(text: str, base: Path, lang: str) -> str:
+    """Remember the language of recent voice turns; reuse it for short ambiguous ones."""
+    try:
+        from sios.core.spoken_normalize import detect_text_language, language_with_recent_fallback
+
+        mem = base / "spoken_recent_language.txt"
+        recent = mem.read_text(encoding="utf-8").strip() if mem.is_file() else None
+        chosen = language_with_recent_fallback(text, recent)
+        detected = detect_text_language(text)
+        words = len(text.split())
+        if detected in ("fr", "ru") or (detected == "en" and words >= 3):
+            try:
+                base.mkdir(parents=True, exist_ok=True)
+                mem.write_text(detected, encoding="utf-8")
+            except OSError:
+                pass
+        if lang in ("", "en") and chosen in ("fr", "ru"):
+            return chosen
+        return lang
+    except Exception:
+        return lang
+
+
+def shorten_for_speech(text: str) -> str:
+    """Make a reply easy to listen to: say file names instead of long paths, and
+    summarise long lists instead of reading every item aloud."""
+    out = text or ""
+    # /home/alex/Documents/report.pdf -> report.pdf (in Documents)
+    def _path(m: re.Match[str]) -> str:
+        parts = [p for p in m.group(0).split("/") if p]
+        if len(parts) < 2:
+            return m.group(0)
+        name = parts[-1]
+        parent = parts[-2]
+        return name
+
+    out = re.sub(r"(?:~|/(?:home|tmp|Users|media|mnt|opt|var))(?:/[^\s/,;:()]+)+", _path, out)
+    # Long comma-separated lists: keep the first three items and say how many more.
+    def _list(m: re.Match[str]) -> str:
+        items = [i.strip() for i in m.group(0).split(",") if i.strip()]
+        if len(items) <= 4:
+            return m.group(0)
+        return ", ".join(items[:3]) + f", and {len(items) - 3} more"
+
+    out = re.sub(r"[^,;:]+(?:,\s+[^,;:]+){4,}", _list, out)
+    return out
+
+
 def prepare_speech_text(text: str, max_chars: int = DEFAULT_SPEECH_MAX_CHARS) -> str:
     """Return a clean, speakable portion of *text* without ever chopping mid-word."""
     cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    cleaned = shorten_for_speech(cleaned)
     if not cleaned:
         return ""
     limit = max(80, int(max_chars))
@@ -506,6 +555,18 @@ def handle_native_chat(
     )
     base = Path(base_dir) if base_dir is not None else sios_home()
     raw = (text or "").strip()
+    if raw and input_style == "voice":
+        try:
+            from sios.core.spoken_normalize import normalize_spoken_transcript
+
+            raw = normalize_spoken_transcript(raw) or raw
+            from sios.core.spoken_normalize import repair_spoken_file_names
+
+            raw = repair_spoken_file_names(raw, Path(home_dir) if home_dir is not None else Path.home()) or raw
+            text = raw
+            lang = _spoken_language_with_memory(raw, base, lang)
+        except Exception:
+            pass
 
     def _route_plain(rewritten: str) -> dict[str, Any]:
         return _handle_native_chat_uncorrected(rewritten, **kwargs)
@@ -519,6 +580,14 @@ def handle_native_chat(
         except Exception:
             follow = None
     res = follow if follow is not None else _handle_native_chat_uncorrected(text, **kwargs)
+    if input_style == "voice" and isinstance(res, dict) and res.get("pending_proposal"):
+        reply = str(res.get("reply") or "")
+        if reply and "silence" not in reply.lower() and "rien" not in reply.lower():
+            spoken_hint = {
+                "fr": " Dites oui ou non. Si vous ne dites rien, je ne fais rien.",
+                "ru": " Скажите да или нет. Если вы промолчите, я ничего не сделаю.",
+            }.get(lang, " Say yes or no. If you say nothing, I won't do it.")
+            res = dict(res, reply=reply.rstrip() + spoken_hint)
     if raw:
         try:
             from sios.core.conversation_context import remember_turn

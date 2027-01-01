@@ -4700,6 +4700,13 @@ class _BreathAppMixin:
         self._submit_prompt_text(text, input_style="text")
 
     def _submit_prompt_text(self, text: str, *, input_style: str = "text") -> None:
+        if input_style == "voice" and (text or "").strip():
+            try:
+                from sios.core.spoken_normalize import normalize_spoken_transcript
+
+                text = normalize_spoken_transcript(text)
+            except Exception:
+                pass
         cleaned = (text or "").strip()
         if not cleaned:
             return

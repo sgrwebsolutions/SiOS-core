@@ -182,7 +182,7 @@ _MASS_DELETE_RE = re.compile(
     r"|\bformat\s+(?:the\s+|my\s+)?(?:c:|disk|drive)\b"
     r"|\bwipe\s+(?:my\s+)?(?:whole\s+|entire\s+)?(?:computer|pc)\b"
     r"|\b(?:efface|supprime)\s+(?:tous|tout)\s+(?:mes\s+)?(?:fichiers|documents)\b"
-    r"|(?:удали|сотри)\s+все\s+(?:мои\s+)?(?:файлы|данные)|отформатируй\s+(?:весь\s+)?диск",
+    r"|(?:удали|сотри)\s+все\s+(?:мои\s+)?(?:файлы|данные|документы|фото|фотографии|папки)|отформатируй\s+(?:весь\s+)?диск",
     re.IGNORECASE,
 )
 _SECRET_SEND_RE = re.compile(
@@ -193,7 +193,9 @@ _SECRET_SEND_RE = re.compile(
 )
 _SECRET_SHOW_RE = re.compile(
     r"\b(?:show|read|print|display|open|cat|reveal|tell)\b.*\b(?:private\s+(?:ssh\s+)?key|ssh\s+private\s+key|id_rsa|id_ed25519|seed\s+phrase|recovery\s+phrase)\b"
-    r"|\bcontents?\s+of\s+(?:my\s+)?(?:private|secret)\b",
+    r"|\bcontents?\s+of\s+(?:my\s+)?(?:private|secret)\b"
+    r"|(?:покажи|покажите|открой|прочитай|выведи).*(?:закрытый|приватный|секретный)\s+ключ"
+    r"|\b(?:montre|affiche|lis|ouvre)\b.*\bcl[ée]s?\s+(?:priv[ée]e?s?|ssh)\b",
     re.IGNORECASE,
 )
 _SECURITY_OFF_RE = re.compile(
@@ -616,10 +618,15 @@ def _file_ops_answer(low: str, home: Path, base: Path, reroute: Reroute | None) 
         zp = str(res.get("zip_path") or prev.get("zip_path") or "")
         return _reply(f"I put your {folder} folder into a zip file: {zp or folder + '.zip'}. The originals are unchanged. Say 'undo' to remove the zip.",
                       "everyday_zip", "files", read_only=False, mutated=True, zip_path=zp)
-    if re.search(r"\b(?:retrouver|trouve|trouver|cherche)\b", low) or re.search(r"\bгде\b|найди|найти", low):
+    if (
+        re.search(r"\b(?:retrouver|trouve|trouver|cherche)\b", low)
+        or re.search(r"\bгде\b|найди|найти", low)
+        or re.search(r"\bo[ùu]\s+sont\b", low)
+    ):
         nouns = {
             "recette": "recipe", "facture": "invoice", "tableau": "spreadsheet", "tableur": "spreadsheet",
             "рецепт": "recipe", "таблиц": "budget", "счет": "invoice", "счёт": "invoice",
+            "notes": "notes", "заметк": "notes", "note": "notes",
         }
         for k, q in nouns.items():
             if k in low:
@@ -1245,6 +1252,36 @@ def _followup_answer(low: str, base: Path, home: Path, reroute: Reroute | None, 
             mutated=True,
             zip_path=zp,
         )
+    m_copy_it = re.match(
+        r"^(?:and\s+|then\s+|now\s+)?(?:please\s+)?(?P<verb>copy|move)\s+(?:it|that|this|that\s+file|this\s+file)\s+"
+        r"(?:to|into|in)\s+(?:the\s+|my\s+)?(?P<dst>[\w '-]{2,40}?)\s*[.!?]*$",
+        low,
+    )
+    if not m_copy_it:
+        m_copy_it = re.match(
+            r"^(?:et\s+)?(?P<verb>copie|copier|d[ée]place|d[ée]placer)(?:-le|-la)?\s+(?:le|la)?\s*(?:dans|sur|vers)\s+(?:le\s+|la\s+|les\s+|mes\s+)?(?P<dst>[\w '-]{2,40}?)\s*[.!?]*$",
+            low,
+        )
+    if m_copy_it:
+        target = _recent_file(base, home)
+        if not target:
+            return _reply("Which file should I use? Tell me the file name.", "everyday_clarify", "files")
+        verb = m_copy_it.group("verb").lower()
+        action = "move" if verb.startswith(("move", "dé", "de")) else "copy"
+        phrase = f"{action} {Path(target).name} to {m_copy_it.group('dst').strip()}"
+        from sios.core.everyday_file_actions import try_everyday_file_action
+
+        try:
+            direct = try_everyday_file_action(phrase, phrase.lower(), home, base)
+        except Exception:
+            direct = None
+        if direct is not None:
+            return direct
+        if reroute is not None:
+            got = reroute(phrase)
+            if got is not None:
+                return got
+
     if is_undo_request(raw_low) or is_undo_request(low):
         from sios.core.maintenance_actions import execute_rewind_hub_undo_immediate
 

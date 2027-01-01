@@ -260,6 +260,17 @@ def _resolve_folder_token(phrase: str, home: Path) -> Path | None:
         cand = base_dir / phrase.strip().strip(".,!?\"'")
         if cand.is_dir() and not cand.is_symlink():
             return cand
+    # Misheard folder name ("gut payments" for Documents): accept only a clear phonetic winner.
+    try:
+        from sios.core.spoken_normalize import phonetic_similarity
+
+        joined = re.sub(r"[^a-z]", "", low)
+        if len(joined) >= 5:
+            scored = sorted(((phonetic_similarity(joined, f.lower()), f) for f in STANDARD_FOLDERS), reverse=True)
+            if scored and scored[0][0] >= 0.6 and (len(scored) < 2 or scored[0][0] - scored[1][0] >= 0.2):
+                return home / scored[0][1]
+    except Exception:
+        pass
     return None
 
 
@@ -267,6 +278,85 @@ def _enrich_query_for_finder(query: str) -> str:
     low = (query or "").lower()
     extra = [en for foreign, en in _MULTILINGUAL_FILE_HINTS if foreign in low]
     return f"{query} {' '.join(extra)}".strip() if extra else query
+
+
+
+def _prefer_modifier_match(query: str, matches: list[dict[str, Any]]) -> dict[str, Any]:
+    """Prefer a candidate whose name contains a distinguishing modifier spoken in the query.
+
+    Example: "holiday copy photo" should pick holiday_copy.jpg over holiday.jpg.
+    "copy" as the command verb is not part of the query passed here.
+    """
+    q = set(re.findall(r"[a-z0-9]+", (query or "").lower()))
+    modifiers = {"copy", "copie", "копия", "backup", "old", "new", "final", "draft"}
+    wanted = q & modifiers
+    if not wanted:
+        return matches[0]
+    for m in matches:
+        name_tokens = set(re.findall(r"[a-z0-9]+", str(m.get("name", "")).lower()))
+        if wanted & name_tokens:
+            return m
+    return matches[0]
+
+
+def _phonetic_file_match(query: str, home: Path, *, allow_dirs: bool = False) -> Path | None:
+    """Match a misheard file or folder name by sound against the user's standard folders.
+
+    Joins adjacent spoken words ("budge it", "in voice") and compares a light phonetic
+    key with file-name tokens. Returns a match only when it is clearly better than the rest.
+    """
+    from sios.core.spoken_normalize import phonetic_similarity
+
+    words = re.findall(r"[a-zA-Z]{2,}", query or "")
+    if not words:
+        return None
+    spans: list[str] = []
+    for i in range(len(words)):
+        spans.append(words[i])
+        if i + 1 < len(words):
+            spans.append(words[i] + words[i + 1])
+        if i + 2 < len(words):
+            spans.append(words[i] + words[i + 1] + words[i + 2])
+    spans = [s for s in spans if len(s) >= 4]
+    if not spans:
+        return None
+    best: tuple[float, Path] | None = None
+    second = 0.0
+    for folder in STANDARD_FOLDERS:
+        root = home / folder
+        if not root.is_dir() or root.is_symlink():
+            continue
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries[:500]:
+            if entry.name.startswith(".") or entry.is_symlink():
+                continue
+            if entry.is_dir() and not allow_dirs:
+                continue
+            if not (entry.is_file() or entry.is_dir()):
+                continue
+            tokens = re.findall(r"[a-zA-Z]{3,}", entry.stem)
+            score = 0.0
+            for tok in tokens:
+                for span in spans:
+                    sim = phonetic_similarity(span, tok)
+                    if sim > score:
+                        score = sim
+            if score < 0.8:
+                continue
+            if best is None or score > best[0]:
+                if best is not None:
+                    second = max(second, best[0])
+                best = (score, entry)
+            else:
+                second = max(second, score)
+    if best is None:
+        return None
+    if second and best[0] - second < 0.05 and best[0] < 0.99:
+        return None
+    return best[1]
 
 
 def _resolve_target_file(
@@ -303,9 +393,13 @@ def _resolve_target_file(
     enriched = _enrich_query_for_finder(cleaned)
     matches = fuzzy_find_user_files(enriched, home, exts=exts, limit=3)
     if matches:
-        p = Path(matches[0]["path"])
+        chosen = _prefer_modifier_match(cleaned, matches)
+        p = Path(chosen["path"])
         if p.exists():
             return p
+    phonetic = _phonetic_file_match(cleaned, home, allow_dirs=allow_dirs)
+    if phonetic is not None:
+        return phonetic
     # Fallback: check recent zip or continuity file if pronoun-like words appeared
     if _PRONOUN_RE.search(cleaned):
         last = get_last_file_action_target(base)
@@ -896,7 +990,7 @@ def try_everyday_file_action(raw: str, low: str, home: Path, base: Path) -> dict
 
     # 7. Copy <file> to/into <folder> (EN/FR/RU + typo 'coppy')
     m_copy = re.match(
-        r"^(?:copy|coppy|cp|copie|copier|скопируй|скопировать)\s+(?P<src>.+?)\s+(?:into|to|in|dans|vers|в|на)\s+(?P<dst>.+?)[.!?]*$",
+        r"^(?:copy|coppy|cp|copie|copier|скопируй|скопировать)\s+(?P<src>.+?)\s+(?:into|to|in|dans|vers|sur|в|на)\s+(?P<dst>.+?)[.!?]*$",
         low_clean,
         re.IGNORECASE,
     )
@@ -906,9 +1000,22 @@ def try_everyday_file_action(raw: str, low: str, home: Path, base: Path) -> dict
         if src is not None and dst_dir is not None:
             return _do_copy(src, dst_dir, home, base)
 
+    # 7b. Put <file> on/in <folder> ("put the recipe file on the desktop") = move there.
+    m_put_on = re.match(
+        r"^(?:put|place)\s+(?P<src>.+?)\s+(?:on|onto|in|into|inside)\s+(?P<dst>(?:the\s+|my\s+)?[\w '-]+?)[.!?]*$",
+        low_clean,
+        re.IGNORECASE,
+    )
+    if m_put_on and not re.search(r"\b(?:folder|directory)\s+(?:called|named)\b", low_clean, re.I):
+        dst_dir = _resolve_folder_token(m_put_on.group("dst"), home)
+        if dst_dir is not None:
+            src = _resolve_target_file(m_put_on.group("src"), home, base)
+            if src is not None and src.is_file():
+                return _do_move(src, dst_dir, home, base)
+
     # 8. Move <file> to/into <folder> (EN/FR/RU)
     m_move = re.match(
-        r"^(?:move|mv|d[ée]place|d[ée]placer|перемести|переместить|перенеси)\s+(?P<src>.+?)\s+(?:into|to|in|dans|vers|в|на)\s+(?P<dst>.+?)[.!?]*$",
+        r"^(?:move|mv|d[ée]place|d[ée]placer|перемести|переместить|перенеси)\s+(?P<src>.+?)\s+(?:into|to|in|dans|vers|sur|в|на)\s+(?P<dst>.+?)[.!?]*$",
         low_clean,
         re.IGNORECASE,
     )
