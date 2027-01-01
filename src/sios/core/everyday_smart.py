@@ -303,6 +303,8 @@ def _file_search_answer(low: str, home: Path, base: Path) -> dict[str, Any] | No
     q = low
     q = re.sub(r"\b(?:can\s+you|could\s+you|yo|please)\b", " ", q)
     q = re.split(r"\s+(?:and|then|et|и)\s+(?:send|share|email|envoie|отправь)\b", q)[0]
+    if re.match(r"^find\s+[a-z0-9_.-]+$", low.strip()):
+        return None
     fuzzy_matches = fuzzy_find_user_files(q, home, limit=5)
     if not _FILE_NOUN_RE.search(low) and not re.search(r"\b(?:invoice|notes?)\b", low) and not fuzzy_matches:
         return None
