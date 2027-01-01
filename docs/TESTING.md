@@ -185,3 +185,10 @@ python3 -m unittest tests.test_weak_pc_u128
 The QEMU proof also runs a u128 probe: the idle nearby service exits, core
 preview exports stay available without being imported by the nearby service,
 and the summon file watch is present.
+
+The Wine part of the QEMU proof waits for temporary guest CPU pressure to settle
+(up to 120 s) if the background add-on download was deferred by the comfort
+budget, then retries the normal background preparation with all safety checks
+intact. Under TCG, the opener can return before Wine has printed its output or
+shown a window. The proof therefore waits up to 120 s for the console output and
+up to 120 s for the GUI window. Both are still required for the proof to pass.

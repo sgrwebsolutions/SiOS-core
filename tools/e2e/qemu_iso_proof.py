@@ -1369,8 +1369,28 @@ try:
         if _saved_home is not None:
             os.environ["SIOS_HOME"] = _saved_home
         _tb = time.monotonic()
+        from sios.comfort.sensors import sample as _sample_comfort
+        _initial_reading = _sample_comfort()
+        u126["comfort_before_fetch"] = {"reading": _initial_reading.to_dict(), "allowed": list(_wr._comfort_allows(_initial_reading, None, base))}
         _prep = _wr.prepare_windows_support(base, background=True)
         _wr.join_windows_support(base, timeout=1500.0)
+        # Preceding desktop probes send input and briefly load the weak VM.
+        # Retry only a normal background preparation that was deferred before downloading.
+        u126["deferred_prepare_retries"] = 0
+        if not _ap.addon_installed(base) and not _wr.read_windows_support_state(base):
+            _settle_deadline = time.monotonic() + 120.0
+            while time.monotonic() < _settle_deadline and not _ap.addon_installed(base):
+                time.sleep(5.0)
+                _allowed, _why = _ap.should_fetch_addon(base, permission=_wr._permission_default, installed=lambda: False)
+                u126["deferred_prepare_reason"] = _why
+                if not _allowed and not _why.startswith("paused"):
+                    break
+                if _allowed:
+                    u126["deferred_prepare_retries"] += 1
+                    _prep = _wr.prepare_windows_support(base, background=True)
+                    _wr.join_windows_support(base, timeout=1500.0)
+                    if _wr.read_windows_support_state(base) or u126["deferred_prepare_retries"] >= 3:
+                        break
         u126["background_fetch_s"] = round(time.monotonic() - _tb, 2)
         u126["background_prepare"] = _prep
         u126["state_after_fetch"] = _wr.read_windows_support_state(base)
@@ -1543,6 +1563,58 @@ def _u126_start_addon_server() -> tuple[str, Any]:
     return f"SIOS_ADDON_BASE_URL=http://10.0.2.2:{port} ", httpd
 
 
+def _u124_console_result_snippet() -> str:
+    return """# Wine may still be starting when the opener returns. Wait for the first app's
+# actual output before launching anything else (same approach as the 32-bit probe).
+_console_wait_start = time.monotonic()
+log1 = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+while "SIOS_WINE_CONSOLE_OK 42" not in log1 and time.monotonic() - _console_wait_start < 120.0:
+    time.sleep(0.5)
+    log1 = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+p1 = base / "opener" / "wine" / "hello-console" / "prefix"
+res["console"] = {
+    "ok": bool(r1.ok),
+    "strategy": r1.strategy,
+    "reply": r1.reply,
+    "time_s": dt1,
+    "prefix_exists": p1.exists(),
+    "prefix_mb": dir_mb(p1),
+    "output_captured": "SIOS_WINE_CONSOLE_OK 42" in log1,
+    "output_wait_s": round(time.monotonic() - _console_wait_start, 2),
+    "log_tail": log1[-2000:],
+    "no_raw_error": "traceback" not in (r1.reply or "").lower(),
+}
+"""
+
+
+def _u124_gui_result_snippet() -> str:
+    return """if shutil.which("xdotool") and os.environ.get("DISPLAY"):
+    _gui_wait_start = time.monotonic()
+    while True:
+        pr = subprocess.run(["xdotool", "search", "--name", "SiOS Wine Proof Window"], capture_output=True, text=True, check=False)
+        ids = [ln.strip() for ln in (pr.stdout or "").splitlines() if ln.strip()]
+        if ids:
+            win_ids = ids
+            break
+        if time.monotonic() - _gui_wait_start >= 120.0:
+            break
+        time.sleep(0.5)
+res["gui"] = {
+    "ok": bool(r2.ok),
+    "strategy": r2.strategy,
+    "reply": r2.reply,
+    "time_s": dt2,
+    "prefix_exists": p2.exists(),
+    "prefix_mb": dir_mb(p2),
+    "window_appeared": bool(win_ids),
+    "window_ids": win_ids,
+    "log_tail": log_path.read_text(encoding="utf-8", errors="replace")[-2000:] if log_path.exists() else "",
+    "space_mode": (r2.details.get("settings") or {}).get("space_mode"),
+    "no_raw_error": "traceback" not in (r2.reply or "").lower(),
+}
+"""
+
+
 def _u124_real_wine_and_offline_probe(sc: SerialClient, workdir: Path) -> dict[str, Any]:
     """Upgrade 124 (ADR 0197): real offline detection + real Wine run through SiOS Open Anything in VM."""
     import base64
@@ -1667,18 +1739,7 @@ t0 = time.monotonic()
 r1 = opener.open("/tmp/u124-bins/hello_console.exe")
 dt1 = round(time.monotonic() - t0, 2)
 log_path = base / "opener" / "logs" / "wine.log"
-log1 = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
-p1 = base / "opener" / "wine" / "hello-console" / "prefix"
-res["console"] = {{
-    "ok": bool(r1.ok),
-    "strategy": r1.strategy,
-    "reply": r1.reply,
-    "time_s": dt1,
-    "prefix_exists": p1.exists(),
-    "prefix_mb": dir_mb(p1),
-    "output_captured": "SIOS_WINE_CONSOLE_OK 42" in log1,
-    "no_raw_error": "traceback" not in (r1.reply or "").lower(),
-}}
+{_u124_console_result_snippet()}
 
 # Ensure xdotool is available via approved allowlist for real GUI window verification
 if not shutil.which("xdotool"):
@@ -1690,26 +1751,7 @@ r2 = opener.open("/tmp/u124-bins/hello_gui.exe")
 dt2 = round(time.monotonic() - t0, 2)
 p2 = base / "opener" / "wine" / "hello-gui" / "prefix"
 win_ids = []
-if shutil.which("xdotool") and os.environ.get("DISPLAY"):
-    for _ in range(10):
-        pr = subprocess.run(["xdotool", "search", "--name", "SiOS Wine Proof Window"], capture_output=True, text=True, check=False)
-        ids = [ln.strip() for ln in (pr.stdout or "").splitlines() if ln.strip()]
-        if ids:
-            win_ids = ids
-            break
-        time.sleep(0.5)
-res["gui"] = {{
-    "ok": bool(r2.ok),
-    "strategy": r2.strategy,
-    "reply": r2.reply,
-    "time_s": dt2,
-    "prefix_exists": p2.exists(),
-    "prefix_mb": dir_mb(p2),
-    "window_appeared": bool(win_ids),
-    "window_ids": win_ids,
-    "space_mode": (r2.details.get("settings") or {{}}).get("space_mode"),
-    "no_raw_error": "traceback" not in (r2.reply or "").lower(),
-}}
+{_u124_gui_result_snippet()}
 
 # 3c. Well-known open-source portable Windows app (jq 1.7.1) with pinned SHA-256
 jq_path = Path("/tmp/u124-bins/jq-windows-amd64.exe")
