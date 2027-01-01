@@ -9,6 +9,7 @@ Upgrades 131–133 made typed everyday requests work well. Spoken requests arriv
 ## Decision
 - Add `sios.core.spoken_normalize`, used only when `input_style == "voice"`, so typed chat is unchanged.
   - Remove fillers (EN/FR/RU) and repeated false starts.
+  - Convert spoken number words (EN/FR/RU) to digits in settings values, percentages and durations.
   - Apply self-corrections: keep the command after the last correction marker ("copy the, no, move …"), and carry the setting name over when the correction uses a pronoun ("turn the brightness up no wait turn it down").
   - Fix homophones in context ("too the desktop", trailing "down to", "write now", "to-do", "and do that" for "undo that") and common misheard command words, including French and Russian verb forms.
   - Repair misheard file names by sound against the user's standard folders, only in file-related requests, never rewriting the leading verb, and never swallowing a preposition.
@@ -20,4 +21,4 @@ Upgrades 131–133 made typed everyday requests work well. Spoken requests arriv
 - Language: short ambiguous voice turns can fall back to the language of recent voice turns, stored locally in the SiOS home.
 
 ## Consequences
-Spoken scores on the frozen bench rose clearly (see docs/perf/u134-results.md). The fresh held-out spoken set improved less, because several of its requests were not understood even when typed; those gaps are listed there. Voice audio stays local and is never uploaded.
+Spoken scores on the frozen main bench rose clearly (see docs/perf/u134-results.md). The separate held-out spoken set improved much less, mainly because the small base speech-recognition model still mishears or drops entire short phrases. Voice audio stays local and is never uploaded.

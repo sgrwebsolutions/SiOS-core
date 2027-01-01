@@ -181,3 +181,6 @@ SiOS remembers the last few turns of the current conversation, in memory only, a
 - **Short pairing code & QR:** say "show my pairing code" (French: "montre mon code de jumelage", Russian: "покажи код сопряжения") or press "Show Pairing Code" in Control Center. Confirm the same 6-digit single-use code on both PCs.
 - **Opt-in discovery:** say "turn on nearby device discovery" / "turn off nearby device discovery" (off by default; never auto-pairs).
 - **Persistent service:** one-time share links and an enabled inbox survive SiOS UI restarts via the per-user `sios-nearby.service` daemon.
+
+## Spoken Everyday Requests (Upgrade 134 / ADR 0206)
+Voice transcripts are normalized before routing: fillers and repeated false starts are removed, self-corrections keep the corrected request, contextual homophones and number words are rewritten, and misheard file names are matched by sound against files in the standard user folders. Typed messages do not go through this normalizer. A short ambiguous voice turn can use the language of recent voice turns, remembered locally in the SiOS home. Spoken confirmations accept yes and no in English, French and Russian; silence or an ambiguous answer does not perform the action. Spoken replies name files instead of reading full paths and summarise long lists. Results: [docs/perf/u134-results.md](perf/u134-results.md).
