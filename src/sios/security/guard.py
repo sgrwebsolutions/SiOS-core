@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-import ipaddress
 import os
 import re
 import shlex
-import socket
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
+
+# ipaddress, socket and urllib.request (which pulls in ssl, http.client and
+# email) are only needed for URL/SSRF checks. They load on first use so the
+# first chat reply, which only needs the secret-path checks, does not pay for
+# them (ADR 0201). Module __getattr__ still exposes them as attributes.
 
 from sios.paths import sios_home
 
@@ -311,8 +312,17 @@ def check_user_file_access(
 
 
 
-_SANDBOX_PROXY_NET = ipaddress.ip_network("198.18.0.0/15")
-_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_NETS: dict[str, Any] = {}
+
+
+def _net(name: str) -> Any:
+    """Reserved network constants, built on first URL check."""
+    if not _NETS:
+        import ipaddress
+
+        _NETS["sandbox"] = ipaddress.ip_network("198.18.0.0/15")
+        _NETS["cgnat"] = ipaddress.ip_network("100.64.0.0/10")
+    return _NETS[name]
 _LOOPBACK_ALIAS_DOMAINS = (
     "localtest.me",
     "lvh.me",
@@ -330,11 +340,13 @@ def _is_loopback_alias_host(host: str) -> bool:
 
 
 def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    import ipaddress
+
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    if isinstance(ip, ipaddress.IPv4Address) and ip in _SANDBOX_PROXY_NET:
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _net("sandbox"):
         return False
-    if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NET:
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _net("cgnat"):
         return True
     return bool(
         ip.is_loopback
@@ -348,6 +360,9 @@ def _is_non_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
 
 def _parse_numeric_or_short_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     """Parse standard IPv4/IPv6 plus integer (2130706433), short (127.1), hex (0x7f000001), and octal IPv4."""
+    import ipaddress
+    import socket
+
     h = host.strip("[]")
     try:
         return ipaddress.ip_address(h)
@@ -392,6 +407,8 @@ def validate_safe_url(url: str, *, allow_private: bool = False, resolve_dns: boo
             return True, "ok"
 
         if resolve_dns:
+            import socket
+
             try:
                 infos = socket.getaddrinfo(host, None)
             except (socket.gaierror, OSError) as exc:
@@ -406,27 +423,44 @@ def validate_safe_url(url: str, *, allow_private: bool = False, resolve_dns: boo
     return True, "ok"
 
 
-class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Re-verify every HTTP redirect hop against validate_safe_url to prevent redirect-to-metadata SSRF."""
+_REDIRECT_HANDLER: list[Any] = []
 
-    def __init__(self, *, allow_private: bool = False) -> None:
-        super().__init__()
-        self.allow_private = allow_private
 
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
-        ok, why = validate_safe_url(newurl, allow_private=self.allow_private)
-        if not ok:
-            raise urllib.error.URLError(f"Blocked unsafe redirect: {why}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+def _redirect_handler_class() -> Any:
+    """Build SafeRedirectHandler on first use (urllib.request loads lazily, ADR 0201)."""
+    if _REDIRECT_HANDLER:
+        return _REDIRECT_HANDLER[0]
+    import urllib.error
+    import urllib.request
+
+    class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        """Re-verify every HTTP redirect hop against validate_safe_url to prevent redirect-to-metadata SSRF."""
+
+        def __init__(self, *, allow_private: bool = False) -> None:
+            super().__init__()
+            self.allow_private = allow_private
+
+        def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+            ok, why = validate_safe_url(newurl, allow_private=self.allow_private)
+            if not ok:
+                raise urllib.error.URLError(f"Blocked unsafe redirect: {why}")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    _REDIRECT_HANDLER.append(SafeRedirectHandler)
+    return SafeRedirectHandler
 
 
 def safe_urlopen(req: urllib.request.Request | str, *, timeout: float = 10.0, allow_private: bool = False) -> Any:
     """Open an HTTP(S) URL while validating the initial target AND every redirect hop."""
+    import urllib.error
+    import urllib.request
+
     url = req.full_url if isinstance(req, urllib.request.Request) else str(req)
     ok, why = validate_safe_url(url, allow_private=allow_private)
     if not ok:
         raise urllib.error.URLError(f"Blocked unsafe URL: {why}")
-    opener = urllib.request.build_opener(SafeRedirectHandler(allow_private=allow_private))
+    handler_cls = _redirect_handler_class()
+    opener = urllib.request.build_opener(handler_cls(allow_private=allow_private))
     return opener.open(req, timeout=timeout)
 
 
@@ -452,3 +486,22 @@ def enforce_untrusted_action_gate(
             return True, "allowed after explicit user confirmation"
         return False, "Blocked: untrusted content cannot trigger destructive or outbound actions without explicit user confirmation."
     return True, "safe read-only action"
+
+
+def __getattr__(name: str) -> Any:
+    """Expose the lazily loaded network modules as module attributes (PEP 562)."""
+    if name in {"ipaddress", "socket"}:
+        import importlib
+
+        value = importlib.import_module(name)
+    elif name == "SafeRedirectHandler":
+        value = _redirect_handler_class()
+    elif name in {"urllib"}:
+        import urllib.request  # noqa: F401
+        import urllib
+
+        value = urllib
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = value
+    return value

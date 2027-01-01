@@ -12,9 +12,7 @@ import os
 import re
 import shutil
 import subprocess
-import urllib.error
 import urllib.parse
-import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -847,6 +845,10 @@ def tool_web_search(args: dict[str, Any]) -> str:
         ("https://html.duckduckgo.com/html/?", _DDGParser),
     ):
         url = base + urllib.parse.urlencode({"q": query})
+        # Loaded on first web lookup only: urllib.request pulls in ssl and http.client (ADR 0201).
+        import urllib.error
+        import urllib.request
+
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) SiOS"})
         try:
             with urllib.request.urlopen(req, timeout=12) as resp:

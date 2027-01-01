@@ -5487,7 +5487,7 @@ def route_chat_message(
         sem = _route_semantic_fallback(raw, base)
         if sem is not None:
             return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity, input_style=style)
-        if planner_enabled:
+        if planner_enabled and not _legacy_shell_fallthrough(raw):
             ai_res = _route_local_ai_planner(
                 raw,
                 base=base,
@@ -5519,6 +5519,18 @@ def route_chat_message(
             },
         )
     return _unhandled()
+
+
+# Phrases the Breath shell answers itself once the router returns unhandled
+# (Open Anything card, Ants privacy card). The open-anything and semantic routes
+# already decline the legacy "open VLC.dmg" phrase for that reason; the local AI
+# planner must decline these too, otherwise it answers (slowly, when a local
+# model is running) and the shell card is never shown (ADR 0201).
+_LEGACY_SHELL_FALLTHROUGH = frozenset({"open vlc.dmg", "prove my privacy on ants", "which brain am i using"})
+
+
+def _legacy_shell_fallthrough(raw: str) -> bool:
+    return " ".join((raw or "").lower().split()).rstrip(".!?") in _LEGACY_SHELL_FALLTHROUGH
 
 
 def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
