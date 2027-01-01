@@ -119,7 +119,7 @@ class TestBoundedLatencyAndStillThinking(unittest.TestCase):
         std_b, _, _, _ = planner_budget_for_tier(tier="standard", ram_mb=8192)
         self.assertEqual(nano_b, PLANNER_TIER_BUDGETS_S["nano"])
         self.assertEqual(lite_b, 4.0)
-        self.assertEqual(std_b, 6.0)
+        self.assertEqual(std_b, 4.0)
 
     def test_timeout_returns_graceful_fallback_with_options_and_skips_repair(self) -> None:
         calls = 0

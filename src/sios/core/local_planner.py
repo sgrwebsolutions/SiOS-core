@@ -48,12 +48,12 @@ from sios.core.task_planner import PlanStep, _sanitize_project_name
 from sios.core.multilingual_fastpath import _canonical_folder, has_unsafe_or_secret_tokens, is_multistep_request
 from sios.security.guard import is_secret_path
 
-DEFAULT_LOCAL_PLANNER_TIMEOUT_S = 6.0
+DEFAULT_LOCAL_PLANNER_TIMEOUT_S = 4.0
 PLANNER_TIER_BUDGETS_S: dict[str, float] = {
     "nano": 4.0,
     "lite": 4.0,
-    "standard": 6.0,
-    "performance": 7.0,
+    "standard": 4.0,
+    "performance": 4.0,
 }
 PLANNER_TIER_MAX_TOKENS: dict[str, int] = {
     "nano": 140,

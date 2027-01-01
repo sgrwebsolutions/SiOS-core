@@ -5487,7 +5487,7 @@ def route_chat_message(
         sem = _route_semantic_fallback(raw, base)
         if sem is not None:
             return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity, input_style=style)
-        if planner_enabled and not _legacy_shell_fallthrough(raw):
+        if planner_enabled and not _deterministic_answer_expected(raw):
             ai_res = _route_local_ai_planner(
                 raw,
                 base=base,
@@ -5521,16 +5521,41 @@ def route_chat_message(
     return _unhandled()
 
 
-# Phrases the Breath shell answers itself once the router returns unhandled
-# (Open Anything card, Ants privacy card). The open-anything and semantic routes
-# already decline the legacy "open VLC.dmg" phrase for that reason; the local AI
-# planner must decline these too, otherwise it answers (slowly, when a local
-# model is running) and the shell card is never shown (ADR 0201).
-_LEGACY_SHELL_FALLTHROUGH = frozenset({"open vlc.dmg", "prove my privacy on ants", "which brain am i using"})
+# Requests the deterministic rules or the Breath shell already answer without AI.
+# The local AI planner only runs for text nothing deterministic recognised; it must
+# not take over a clear "open <file with a known extension>" request (the
+# open-anything route declines the legacy bare "open VLC.dmg" so the shell can show
+# its Open Anything card) or a phrase the Breath shell answers with its own card
+# (Ants privacy proof, active brain). Otherwise the planner answers slowly when a
+# local model is running and the deterministic card is never shown (ADR 0201).
+_OPEN_REQUEST_VERB_RE = re.compile(
+    r"\b(?:open|launch|run|start|execute|install|extract|unpack|show|view|play"
+    r"|ouvrir|ouvre|ouvrez|lancer|lance|lancez|d[ée]marrer|d[ée]marre|ex[ée]cuter|ex[ée]cute|installer|installe)"
+    r"\b|открыть|открой|откройте|запустить|запусти|запустите|установить|установи",
+    re.IGNORECASE,
+)
+_SHELL_CARD_RE = re.compile(
+    r"prove my privacy|ants privacy|prouve ma vie priv|докажи мою приватность"
+    r"|which brain|model scout|quel cerveau|какой мозг",
+    re.IGNORECASE,
+)
 
 
-def _legacy_shell_fallthrough(raw: str) -> bool:
-    return " ".join((raw or "").lower().split()).rstrip(".!?") in _LEGACY_SHELL_FALLTHROUGH
+def _clear_file_open_request(raw: str) -> bool:
+    """True for a short request that names a file with a known extension and asks to open it."""
+    text = (raw or "").strip()
+    if not text or len(text) > 120 or chr(10) in text:
+        return False
+    if _OPEN_FILE_EXT_RE.search(text) is None:
+        return False
+    return _OPEN_REQUEST_VERB_RE.search(text) is not None
+
+
+def _deterministic_answer_expected(raw: str) -> bool:
+    """True when a deterministic card or route owns this request, so the AI planner is skipped."""
+    if _clear_file_open_request(raw):
+        return True
+    return _SHELL_CARD_RE.search(raw or "") is not None
 
 
 def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:

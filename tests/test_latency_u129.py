@@ -73,12 +73,20 @@ class LazyNetworkImportsTests(unittest.TestCase):
 
 class LegacyShellFallthroughTests(unittest.TestCase):
     def test_shell_owned_phrases_stay_unhandled_without_mock_backend(self) -> None:
-        from sios.core.chat_router import _legacy_shell_fallthrough
+        from sios.core.chat_router import _deterministic_answer_expected
 
-        for phrase in ("open VLC.dmg", "Prove my privacy on Ants", "which brain am I using?"):
-            self.assertTrue(_legacy_shell_fallthrough(phrase), phrase)
-        for phrase in ("open VLC.dmg please", "explain quantum tunneling", "create folder Notes"):
-            self.assertFalse(_legacy_shell_fallthrough(phrase), phrase)
+        for phrase in (
+            "open VLC.dmg",
+            "Prove my privacy on Ants",
+            "which brain am I using?",
+            "open setup.exe",
+            "please open Report.pdf",
+            "launch Foo.AppImage",
+            "peux-tu ouvrir Notes.docx",
+        ):
+            self.assertTrue(_deterministic_answer_expected(phrase), phrase)
+        for phrase in ("explain quantum tunneling", "create folder Notes", "tell me about pdf files"):
+            self.assertFalse(_deterministic_answer_expected(phrase), phrase)
 
     def test_planner_is_not_called_for_shell_owned_phrases(self) -> None:
         from sios.core.chat_router import route_chat_message
@@ -94,6 +102,10 @@ class LegacyShellFallthroughTests(unittest.TestCase):
             for phrase in ("open VLC.dmg", "prove my privacy on Ants", "which brain am I using?"):
                 res = route_chat_message(phrase, base_dir=base, llm_planner_fn=fake_llm)
                 self.assertFalse(res.handled, (phrase, res.intent))
+            for phrase in ("open setup.exe", "please open Report.pdf", "launch Foo.AppImage"):
+                res = route_chat_message(phrase, base_dir=base, llm_planner_fn=fake_llm)
+                self.assertTrue(res.handled, phrase)
+                self.assertEqual(res.intent, "open_anything", (phrase, res.intent))
             self.assertEqual(calls, [])
             other = route_chat_message("explain quantum tunneling", base_dir=base, llm_planner_fn=fake_llm)
             self.assertTrue(other.handled)
@@ -139,6 +151,36 @@ class LegacyShellFallthroughTests(unittest.TestCase):
                     os.environ.pop("SIOS_HOME", None)
                 else:
                     os.environ["SIOS_HOME"] = old
+
+
+class PlannerBudgetTests(unittest.TestCase):
+    def test_planner_budget_is_bounded_on_every_tier(self) -> None:
+        from sios.core.local_planner import (
+            DEFAULT_LOCAL_PLANNER_TIMEOUT_S,
+            PLANNER_TIER_BUDGETS_S,
+            planner_budget_for_tier,
+        )
+
+        self.assertLessEqual(DEFAULT_LOCAL_PLANNER_TIMEOUT_S, 4.0)
+        for tier in ("nano", "lite", "standard", "performance", "unknown-tier"):
+            budget, _tokens, _tier, _ram = planner_budget_for_tier(tier=tier, ram_mb=8192)
+            self.assertLessEqual(budget, 4.0, tier)
+        self.assertTrue(all(v <= 4.0 for v in PLANNER_TIER_BUDGETS_S.values()))
+
+    def test_slow_planner_returns_within_budget(self) -> None:
+        import time
+
+        from sios.core.local_planner import propose_local_ai_plan
+
+        def slow(_prompt: str) -> tuple[str, float]:
+            time.sleep(8.0)
+            return "{}", 8.0
+
+        t0 = time.perf_counter()
+        res = propose_local_ai_plan("explain quantum tunneling", llm_fn=slow, use_cache=False)
+        elapsed = time.perf_counter() - t0
+        self.assertLess(elapsed, 5.0, elapsed)
+        self.assertTrue(res.timed_out)
 
 
 if __name__ == "__main__":
