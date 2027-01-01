@@ -12,7 +12,7 @@
     "src/sios/core/atomic.py": "d7184b9686e4f22da90af23681ad7e4378be7fe3a05672966c56d693ebcf1794",
     "src/sios/core/batch_renamer.py": "efa2ff1fc696d8876d8699140535e79c59b28fa02c9e741f06aea9f2aacee7ab",
     "src/sios/core/boot_safety_sentinel.py": "4a33f786a0733fda2bc11194816799ab71e196d584cf2c750020b214d2b69a92",
-    "src/sios/core/chat_router.py": "8cb92b524aba2c398bbdd190e3cc2707ba7e235bf80d77f693e61580420ef6e1",
+    "src/sios/core/chat_router.py": "942c167277c958ee99fc3adae12c667c44f195af29cdf5458976ecccf2a9d482",
     "src/sios/core/clipboard_vault.py": "c67ccc7334a750d49ea59e3a3ae384ab1e771fe4901a88b7c29aae1d0aea9225",
     "src/sios/core/command_palette.py": "c2ba1b962497e3c91a5f2f3b8fdda03a6257a50c857b9f5c4e45017a70215e3e",
     "src/sios/core/compat_runner.py": "3404a70ce3404949e7d787c2c4e5f17321e01a0f227a47786168d06898a5aaf5",

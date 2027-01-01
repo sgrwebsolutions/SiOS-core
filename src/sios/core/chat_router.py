@@ -5584,6 +5584,17 @@ def _everyday_or(
 _WEAK_INTENTS = frozenset({"human_file_find", "file_recovery_preview", "device_helper", "os_checkup", "live_explainer", "voice_comfort", "voice_comfort_profile", "voice_comfort_brief", "continuity_resume", "app_goal_concierge", "app_concierge", "app_delete_preview"})
 
 
+_NON_FILE_ACTION_FIRST_WORDS = frozenset((
+    "adjust am are bonjour brighten browse calculate change check close decrease did dim disable "
+    "display do does download enable explain find forget get give go good hello help hi how "
+    "i increase install is launch list look lower make merci montre mute my open ou ouvre où "
+    "play print que quel quelle raise read remember remind restore run save search see send "
+    "set share show start stop switch take tell the this trouve turn undo uninstall unmute what "
+    "when where which who why will write you время где запусти как когда кто найди открой "
+    "покажи почему расскажи что"
+).split())
+
+
 def _misspelled_file_action_reconsider(raw: str, res: ChatRouteResult) -> bool:
     """Let the everyday layer handle a mistyped file-action verb captured by another route."""
     intent = str(res.intent or "")
@@ -5594,6 +5605,9 @@ def _misspelled_file_action_reconsider(raw: str, res: ChatRouteResult) -> bool:
     # Ordinary read-only questions and very short messages cannot be mistyped file commands with an object.
     text = (raw or "").strip()
     if not text or len(text) > 240 or " " not in text:
+        return False
+    # Ordinary questions and commands skip loading the typo-correction module.
+    if text.split(None, 1)[0].lower() in _NON_FILE_ACTION_FIRST_WORDS:
         return False
     try:
         from sios.core.file_action_typos import correct_file_action_typo
