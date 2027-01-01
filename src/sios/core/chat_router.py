@@ -5317,6 +5317,7 @@ def route_chat_message(
     ai_backend_factory: Any = None,
     llm_planner_fn: Any = None,
     _from_followup: bool = False,
+    _skip_everyday: bool = False,
 ) -> ChatRouteResult:
     """Route one glass-bar message to live local subsystem data.
 
@@ -5334,6 +5335,11 @@ def route_chat_message(
         if pending_res is not None:
             return _record_chat_continuity_safe(raw, pending_res, base, force_record=record_continuity, input_style=style)
 
+        if not _skip_everyday and _everyday_early_possible(low):
+            safety = _route_everyday_smart(raw, base, home_dir, early=True, lang=lang, lan_url=lan_url, input_style=style,
+                                           confirm_fn=confirm_fn, context=context, on_progress=on_progress)
+            if safety is not None:
+                return _record_chat_continuity_safe(raw, safety, base, force_record=record_continuity, input_style=style)
         def _reroute_followup(rewritten: str) -> dict[str, Any] | None:
             sub = route_chat_message(
                 rewritten,
@@ -5453,14 +5459,23 @@ def route_chat_message(
                 on_progress=on_progress,
             )
             if multi_res is not None:
+                if not _skip_everyday and _planner_answer_is_weak(multi_res):
+                    multi_res = _everyday_or(multi_res, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
                 return _record_chat_continuity_safe(raw, multi_res, base, force_record=record_continuity, input_style=style)
         phone = _route_phone(raw, low, base, lan_url)
         if phone is not None:
             return _record_chat_continuity_safe(raw, phone, base, force_record=record_continuity, input_style=style)
+        weak: ChatRouteResult | None = None
         for route in _ROUTES:
             res = route(raw, low, base, home_dir=home_dir) if route is _route_open_anything else route(raw, low, base)
             if res is not None:
+                if not _skip_everyday and _everyday_should_reconsider(raw, res):
+                    weak = res
+                    break
                 return _record_chat_continuity_safe(raw, res, base, force_record=record_continuity, input_style=style)
+        if weak is not None:
+            chosen = _everyday_or(weak, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
+            return _record_chat_continuity_safe(raw, chosen, base, force_record=record_continuity, input_style=style)
         shortcut = _route_personal_shortcut(raw, low, base)
         if shortcut is not None:
             return _record_chat_continuity_safe(raw, shortcut, base, force_record=record_continuity, input_style=style)
@@ -5491,6 +5506,8 @@ def route_chat_message(
             return _record_chat_continuity_safe(raw, fp_res, base, force_record=record_continuity, input_style=style)
         sem = _route_semantic_fallback(raw, base)
         if sem is not None:
+            if not _skip_everyday and _everyday_should_reconsider(raw, sem):
+                sem = _everyday_or(sem, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
             return _record_chat_continuity_safe(raw, sem, base, force_record=record_continuity, input_style=style)
         if planner_enabled and not _deterministic_answer_expected(raw):
             ai_res = _route_local_ai_planner(
@@ -5503,6 +5520,8 @@ def route_chat_message(
                 on_progress=on_progress,
             )
             if ai_res is not None:
+                if not _skip_everyday and _planner_answer_is_weak(ai_res):
+                    ai_res = _everyday_or(ai_res, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
                 return _record_chat_continuity_safe(raw, ai_res, base, force_record=record_continuity, input_style=style)
     except _ROUTER_ERRORS as exc:
         from sios.core.human_errors import record_friendly_error
@@ -5523,7 +5542,84 @@ def route_chat_message(
                 "friendly_error": friendly,
             },
         )
+    if not _skip_everyday:
+        everyday = _everyday_or(None, raw, base, home_dir, lang, lan_url, style, confirm_fn, context, on_progress)
+        if everyday is not None:
+            return _record_chat_continuity_safe(raw, everyday, base, force_record=record_continuity, input_style=style)
     return _unhandled()
+
+
+def _planner_answer_is_weak(res: ChatRouteResult) -> bool:
+    """True for local-planner fallbacks/clarifications that everyday understanding may answer better."""
+    return res.intent in {"local_ai_plan_fallback", "local_ai_plan_clarify"} or "Unsupported capability" in (res.reply or "")
+
+
+def _everyday_or(
+    fallback: ChatRouteResult | None,
+    raw: str,
+    base: Path,
+    home_dir: Path | str | None,
+    lang: str,
+    lan_url: str,
+    style: str,
+    confirm_fn: Any,
+    context: Any,
+    on_progress: Any,
+) -> ChatRouteResult | None:
+    """Return the everyday-layer answer when it has one, otherwise *fallback*."""
+    better = _route_everyday_smart(raw, base, home_dir, lang=lang, lan_url=lan_url, input_style=style,
+                                   confirm_fn=confirm_fn, context=context, on_progress=on_progress)
+    if (
+        better is not None
+        and fallback is not None
+        and fallback.intent == "human_file_find"
+        and better.intent == "everyday_file_find"
+        and not (better.data or {}).get("matches")
+    ):
+        # Both searches found nothing: keep the existing finder answer and its intent.
+        return fallback
+    return better if better is not None else fallback
+
+
+_WEAK_INTENTS = frozenset({"human_file_find", "file_recovery_preview", "device_helper", "os_checkup", "voice_comfort", "voice_comfort_profile", "voice_comfort_brief", "continuity_resume", "app_goal_concierge", "app_concierge", "app_delete_preview"})
+
+
+def _everyday_should_reconsider(raw: str, res: ChatRouteResult) -> bool:
+    """True when a loose route answered with a capability that everyday understanding may correct."""
+    reply = res.reply or ""
+    if res.intent not in _WEAK_INTENTS:
+        # A route that could not do what was asked is weak too, whatever its name.
+        low_reply = reply.lower()
+        failed = low_reply.startswith(("i couldn't find", "could not read", "i could not"))
+        # A capability description or a cleanup preview does not answer a how-to or a status question.
+        low_raw = raw.lower()
+        if res.intent == "doc_reader_help" and re.search(r"\bhow\s+(?:do|can|to)\b", low_raw):
+            failed = True
+        if res.intent == "storage_cleanup" and re.search(r"\b(?:space|full|storage)\b", low_raw) and not re.search(r"\b(?:clean|cleanup|clean\s+up|free\s+up|delete|remove)\b", low_raw):
+            failed = True
+        if not failed:
+            return False
+        try:
+            from sios.core.everyday_smart import looks_everyday
+
+            return looks_everyday(raw)
+        except Exception:
+            return False
+    if "Unsupported capability" in reply:
+        return True
+    if res.intent == "human_file_find" and not reply.startswith("No matching files"):
+        return False
+    if res.intent == "app_goal_concierge":
+        # Only reconsider when the concierge echoed the user's description back as an app name.
+        low = raw.strip().lower().rstrip("?.! ")
+        if not reply[:1].islower() or reply.lower().split(" is a good fit")[0].strip() not in low:
+            return False
+    try:
+        from sios.core.everyday_smart import looks_everyday
+
+        return looks_everyday(raw)
+    except Exception:
+        return False
 
 
 # Requests the deterministic rules or the Breath shell already answer without AI.
@@ -5563,6 +5659,76 @@ def _deterministic_answer_expected(raw: str) -> bool:
     return _SHELL_CARD_RE.search(raw or "") is not None
 
 
+
+# Words that any early everyday answer (safety refusal, vague "fix it", installed-app list) must contain.
+# Lets ordinary first replies skip importing the everyday layer.
+_EVERYDAY_EARLY_HINTS = (
+    "delete", "erase", "remove", "wipe", "clear", "format", "send", "share", "email", "give", "upload", "post",
+    "show", "read", "print", "display", "open", "cat", "reveal", "tell", "content", "security", "firewall",
+    "protection", "safety", "antivirus", "fix", "repair", "software", "program", "application", "app",
+    "efface", "supprime", "envoie", "partage", "mot", "cl", "удали", "сотри", "отформатируй", "отправь",
+    "перешли", "парол", "ключ",
+)
+
+
+def _everyday_early_possible(low: str) -> bool:
+    return any(h in low for h in _EVERYDAY_EARLY_HINTS)
+
+
+def _route_everyday_smart(
+    raw: str,
+    base: Path,
+    home_dir: Path | str | None,
+    *,
+    lang: str,
+    lan_url: str,
+    input_style: str,
+    confirm_fn: Any,
+    context: Any,
+    on_progress: Any,
+    early: bool = False,
+) -> ChatRouteResult | None:
+    """Everyday-request layer (ADR 0203): casual, vague, multilingual and follow-up asks."""
+    try:
+        from sios.core.everyday_smart import try_everyday, try_everyday_early
+    except ImportError:
+        return None
+
+    def _reroute(phrase: str) -> dict[str, Any] | None:
+        sub = route_chat_message(
+            phrase,
+            base_dir=base,
+            lang=lang,
+            lan_url=lan_url,
+            record_continuity=False,
+            input_style=input_style,
+            confirm_fn=confirm_fn,
+            context=context,
+            home_dir=home_dir,
+            on_progress=on_progress,
+            enable_ai_planner=False,
+            _from_followup=True,
+            _skip_everyday=True,
+        )
+        if not sub.handled:
+            return None
+        return {"reply": sub.reply, "intent": sub.intent, "tab": sub.suggested_tab, "data": dict(sub.data)}
+
+    try:
+        fn = try_everyday_early if early else try_everyday
+        got = fn(raw, base_dir=base, home_dir=home_dir, reroute=_reroute)
+    except Exception:
+        return None
+    if not got or not str(got.get("reply") or "").strip():
+        return None
+    return _result(
+        str(got.get("reply") or ""),
+        str(got.get("intent") or "everyday_smart"),
+        str(got.get("tab") or ""),
+        dict(got.get("data") or {}),
+    )
+
+
 def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
     """Offline semantic NLU fallback for everyday natural phrasings missed by rigid regexes."""
     from sios.core.multilingual_fastpath import is_multistep_request
@@ -5587,6 +5753,10 @@ def _route_semantic_fallback(raw: str, base: Path) -> ChatRouteResult | None:
         return None
     step = res["steps"][0]
     if step.get("status") == "unmatched":
+        return None
+    step_data = step.get("data") if isinstance(step.get("data"), dict) else {}
+    if step_data.get("error") == "unsupported_capability" or str(step.get("summary") or "").startswith("Unsupported capability"):
+        # An internal "unsupported" message is never a useful answer; let later routes or the agent try.
         return None
     tab_map = {
         "file_recovery": "rewind",

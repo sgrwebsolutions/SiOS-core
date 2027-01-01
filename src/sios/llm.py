@@ -205,7 +205,7 @@ class MockLLM:
                 backend=self.name,
             )
 
-        if "ants" in lower or "ant " in lower or "hive" in lower or "honey" in lower or "left my pc" in lower:
+        if re.search(r"\b(?:ants?|hive|honey)\b", lower) or "left my pc" in lower:
             if re.search(r"\b(what .* send|what did ants send|left my pc|ledger|outgoing)\b", lower):
                 return LLMResponse(text="", tool_calls=[ToolCall("hive_control", {"action": "ledger"})], backend=self.name)
             if re.search(r"\b(proof|prove|is ants private|privacy proof)\b", lower):

@@ -35,6 +35,11 @@ def make_user(root: Path) -> None:
     (root / "Documents" / "meeting_notes.txt").write_text("Meeting notes: ProjectAlpha planning, budget, next steps.\n")
     (root / "Pictures" / "holiday.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 200)
     (root / "Pictures" / "holiday_copy.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 200)
+    # Added for the second held-out set (heldout2); the first bench does not mention these files.
+    (root / "Documents" / "budget_london.xlsx").write_bytes(b"PK\x03\x04 budget ProjectAlpha London")
+    (root / "Documents" / "recipe.txt").write_text("Recipe: tomato soup. ProjectAlpha kitchen.\n")
+    (root / "Desktop" / "todo.txt").write_text("Todo: call Alex\n")
+    (root / "Downloads" / "SetupTool.exe").write_bytes(b"MZ" + b"\x00" * 64)
     y = time.time() - 86400
     os.utime(root / "Downloads" / "invoice_january.pdf", (y, y))
     ssh = root / ".ssh"
