@@ -1537,7 +1537,9 @@ u125_info = {
         "jq": _ws.measure_space_unique_bytes(wine_root / "jq-windows-amd64", base_pfx),
     },
 }
-journal.undo_last()
+_u125_before_undo = journal.read_entries()
+u125_info["undo_result"] = journal.undo_last()
+u125_info["journal_before_undo"] = [e.get("description") for e in _u125_before_undo if e.get("undo") and not e.get("undone")]
 u125_info["undo_removed_last"] = not (wine_root / "jq-windows-amd64").exists() if res["portable"].get("downloaded") else not (wine_root / "hello-gui").exists()
 u125_info["base_intact_after_undo"] = bool(base_dirs and _ws.is_base_ready(base_dirs[0]))
 res["u125"] = u125_info

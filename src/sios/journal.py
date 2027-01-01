@@ -104,6 +104,129 @@ def _restore_from_trash(trash: str, original: str) -> None:
     shutil.move(str(src), str(dst))
 
 
+def _wine_space_processes(target: Path) -> list[int]:
+    """Find this user's processes that run inside one managed Wine space."""
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return []
+    names = {str(target.absolute()), str(target.resolve())}
+    prefixes = {os.path.join(n, "prefix").encode() for n in names}
+    excluded = {os.getpid()}
+    pid = os.getppid()
+    while pid > 0 and pid not in excluded:
+        excluded.add(pid)
+        try:
+            stat_fields = (proc / str(pid) / "stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()
+            pid = int(stat_fields[1])
+        except (OSError, ValueError, IndexError):
+            break
+    found: list[int] = []
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid in excluded:
+            continue
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            state = (entry / "stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()[0]
+            if state in {"Z", "X"}:
+                continue
+            env = (entry / "environ").read_bytes().split(b"\x00")
+            wine_prefix = next((kv[len(b"WINEPREFIX="):] for kv in env if kv.startswith(b"WINEPREFIX=")), b"")
+            if wine_prefix in prefixes:
+                found.append(pid)
+                continue
+            cmd = (entry / "cmdline").read_bytes().decode("utf-8", errors="replace").split("\x00")
+            if cmd and os.path.basename(cmd[0]) == "bwrap":
+                for i in range(len(cmd) - 2):
+                    if cmd[i] == "--bind" and cmd[i + 1] in names and cmd[i + 2] == cmd[i + 1]:
+                        found.append(pid)
+                        break
+        except (OSError, IndexError):
+            continue
+    return found
+
+
+def _signal_processes(pids: list[int], sig: int) -> None:
+    import signal
+
+    for pid in pids:
+        fd = None
+        try:
+            if hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"):
+                fd = os.pidfd_open(pid)
+                signal.pidfd_send_signal(fd, sig)
+            else:
+                os.kill(pid, sig)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            pass
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+
+def _stop_wine_space(target: Path) -> None:
+    """Stop only the processes belonging to the Wine space being removed."""
+    import signal
+
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        pids = _wine_space_processes(target)
+        if not pids:
+            return
+        _signal_processes(pids, sig)
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            if not _wine_space_processes(target):
+                return
+            time.sleep(0.05)
+    if _wine_space_processes(target):
+        raise OSError("the Windows compatibility space is still in use")
+
+
+def _remove_opener_folder(target: Path) -> None:
+    """Remove an opener folder, retrying briefly if Wine was writing to it."""
+    if target.is_symlink():
+        raise ValueError("refusing to remove a symbolic link as an opener folder")
+    wine_root = sios_home() / "opener" / "wine"
+    is_wine_space = target.absolute().parent == wine_root.absolute() or target.parent.resolve() == wine_root.resolve()
+    if is_wine_space and target.name == "_bases":
+        raise ValueError("refusing to remove the shared Wine base")
+    if is_wine_space:
+        _stop_wine_space(target)
+    for attempt in range(10):
+        if not target.exists():
+            return
+        if target.is_symlink():
+            raise ValueError("refusing to remove a symbolic link as an opener folder")
+        try:
+            os.chmod(target, 0o700)
+        except OSError:
+            pass
+        for dirpath, dirnames, _ in os.walk(target, topdown=True, followlinks=False):
+            for d in dirnames:
+                dp = os.path.join(dirpath, d)
+                if not os.path.islink(dp):
+                    try:
+                        os.chmod(dp, 0o700)
+                    except OSError:
+                        pass
+        shutil.rmtree(target, ignore_errors=True)
+        if not target.exists():
+            return
+        if is_wine_space:
+            _stop_wine_space(target)
+        time.sleep(0.1 * (attempt + 1) if attempt < 4 else 0.3)
+    raise OSError("could not completely remove the folder")
+
+
 def _apply_undo(undo: dict[str, Any]) -> str:
     kind = undo.get("type")
     if kind == "restore_trash":
@@ -171,16 +294,10 @@ def _apply_undo(undo: dict[str, Any]) -> str:
             target.resolve().relative_to(root.resolve())
         except ValueError:
             raise ValueError("that folder is not managed by SiOS")
+        if target.resolve() == root.resolve():
+            raise ValueError("refusing to remove the opener root")
         if target.is_dir():
-            for dirpath, dirnames, _ in os.walk(target, topdown=True, followlinks=False):
-                for d in dirnames:
-                    dp = os.path.join(dirpath, d)
-                    if not os.path.islink(dp):
-                        try:
-                            os.chmod(dp, 0o700)
-                        except OSError:
-                            pass
-            shutil.rmtree(target, ignore_errors=True)
+            _remove_opener_folder(target)
         return undo.get("message") or "Removed."
     if kind == "hive_snapshot":
         from sios.improve import rollback_to

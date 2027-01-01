@@ -29,3 +29,16 @@ and U129 is 24076bd. Weak VM: 2 vCPU, 2 GiB, TCG.
 The VM first-reply metric still shows the cost that moved from the router import
 to the first reply. Import plus first reply on the VM is about the same as the
 baseline (2147 vs 2150 ms).
+
+## Final weak-VM recheck, 7 repetitions per boot
+
+| Metric | Baseline | U129 |
+| --- | --- | --- |
+| Cold rules chat, first reply | 1627.4 ms [1402.8-1779.4] | 1769.5 ms [1652.3-2025.9] |
+| Router import | 634.7 ms [595.2-666.5] | 242.9 ms [231.4-278.7] |
+| Import + first reply, median of paired sums | 2259.5 ms [2006.3-2414.1] | 2010.4 ms [1890.5-2304.6] |
+| Mock agent first reply | 1889.8 ms [1796.5-1954.2] | 1907.2 ms [1787.3-2330.0] |
+| Indexing 300 files | 852.2 ms [803.1-993.9] | 854.1 ms [790.5-958.8] |
+
+The first reply alone remains slower than the baseline. Import plus first reply
+is faster with U129.

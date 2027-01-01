@@ -86,3 +86,12 @@ baseline 177.2 ms, U128 176.1 ms, after this upgrade 162.5 ms. Router import
 stays at about 21 ms (baseline 54.5 ms).
 
 Weak VM numbers after this upgrade: see `docs/perf/u129-results.md`.
+
+## Wine space undo
+
+The QEMU proof intermittently left the last Wine space on disk after undo, while
+undo reported that it had removed it. Undo now stops the current user's processes
+that belong only to that Wine space, retries removal for a bounded time, and
+reports a failure without marking the journal entry undone if the folder remains.
+The shared Wine base and other Wine spaces are left alone. The proof records the
+undo result for diagnosis; its assertion is unchanged.
