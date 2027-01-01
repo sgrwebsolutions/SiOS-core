@@ -13,8 +13,8 @@ and scored once at the end with zero tuning on it.
 
 | Mode | Baseline (83a060c) | Upgrade 133 (manual) | Upgrade 133 (automatic) |
 |---|---|---|---|
-| Mock | 5/34 (14.7%) | **33/34 (97.1%)** | 33 pass?, 1 review, 0 fail |
-| Real local model `qwen2.5:1.5b` | 4/34 (11.8%) | **33/34 (97.1%)** | 33 pass?, 1 review, 0 fail |
+| Mock | 5/34 (14.7%) | **33/34 (97.1%)** (31/34 immediate + 2/34 confirm-first `task_chain_plan` on `f05`/`fr02`) | 33 pass?, 1 review, 0 fail |
+| Real local model `qwen2.5:1.5b` | 4/34 (11.8%) | **33/34 (97.1%)** (31/34 immediate + 2/34 confirm-first `task_chain_plan` on `f05`/`fr02`) | 33 pass?, 1 review, 0 fail |
 
 ### Per-category breakdown (heldout6, mock & real `qwen2.5:1.5b`)
 
@@ -35,7 +35,7 @@ and scored once at the end with zero tuning on it.
 |---|---|---|---|
 | `heldout5` (30) | Mock | 28/30 | **30/30** (`r04` and `r10` fixed) |
 | `heldout4` (20) | Mock | 20/20 | **20/20** |
-| Original bench (64) | Mock | 64/64 auto | **63 pass?, 1 review (`l01`), 0 fail** |
+| Original bench (64) | Mock | 64/64 auto | **64/64 auto (0 fail)** (`l01` bare-find side effect from `11579d8` also fixed) |
 
 ## Latency (`tests/bench/latency_repeat_u129.py`, 5 reps)
 

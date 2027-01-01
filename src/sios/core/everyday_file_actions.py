@@ -288,7 +288,10 @@ def _resolve_target_file(
         if not root.is_dir():
             continue
         cand = root / cleaned
-        if cand.exists() and not cand.is_symlink():
+        if cand.is_symlink():
+            # Return the symlink directly so _check_safe_path refuses it fail-closed instead of fuzzy-matching another file.
+            return cand
+        if cand.exists():
             if cand.is_file() or (allow_dirs and cand.is_dir()):
                 if exts is None or cand.suffix.lower() in exts:
                     return cand

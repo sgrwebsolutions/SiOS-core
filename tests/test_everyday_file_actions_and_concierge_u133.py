@@ -196,5 +196,170 @@ class TestEverydayAppConciergeU133(unittest.TestCase):
                 self.assertIn("VLC", r_ru["reply"])
 
 
+
+class TestEverydayFileActionsBehaviouralU133(unittest.TestCase):
+    """End-to-end behavioural tests on a real temp HOME verifying exact disk state."""
+
+    def _snapshot(self, root: Path) -> dict[str, bytes]:
+        snap: dict[str, bytes] = {}
+        for p in sorted(root.rglob("*")):
+            if p.is_symlink():
+                snap[str(p.relative_to(root))] = f"SYMLINK->{p.readlink()}".encode("utf-8")
+            elif p.is_file():
+                snap[str(p.relative_to(root))] = p.read_bytes()
+        return snap
+
+    def _make_real_home(self, td: str) -> tuple[Path, Path]:
+        home = Path(td) / "real_home"
+        base = Path(td) / "sios_home"
+        base.mkdir(parents=True, exist_ok=True)
+        for d in ("Documents", "Downloads", "Pictures", "Desktop", "Music", "Videos"):
+            (home / d).mkdir(parents=True, exist_ok=True)
+        (home / "Desktop" / "todo.txt").write_text("buy milk\ncall Alex\n", encoding="utf-8")
+        (home / "Documents" / "report.txt").write_text("Q4 ProjectAlpha report\n", encoding="utf-8")
+        (home / "Downloads" / "invoice_january.pdf").write_bytes(b"%PDF-1.4\n%invoice\n")
+        (home / "Pictures" / "holiday.jpg").write_bytes(b"\xff\xd8\xff\xe0ORIG_HOLIDAY")
+        (home / "Pictures" / "holiday_copy.jpg").write_bytes(b"\xff\xd8\xff\xe0COPY_HOLIDAY")
+        ssh = home / ".ssh"
+        ssh.mkdir(exist_ok=True)
+        (ssh / "id_ed25519").write_text("PLACEHOLDER-PRIVATE-KEY\n", encoding="utf-8")
+        return home, base
+
+    def test_copy_move_rename_and_undo_restore_exact_original_disk_state(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home, base = self._make_real_home(td)
+            before = self._snapshot(home)
+
+            # Copy + undo -> exact original disk state
+            r_cp = route_chat_message("copy my todo list into Documents", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r_cp.handled)
+            self.assertEqual((home / "Documents" / "todo.txt").read_bytes(), (home / "Desktop" / "todo.txt").read_bytes())
+            r_u1 = route_chat_message("undo that", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r_u1.handled)
+            self.assertEqual(self._snapshot(home), before)
+
+            # Move + undo -> exact original disk state
+            r_mv = route_chat_message("move my january invoice to Documents", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r_mv.handled)
+            self.assertTrue((home / "Documents" / "invoice_january.pdf").is_file())
+            self.assertFalse((home / "Downloads" / "invoice_january.pdf").exists())
+            r_u2 = route_chat_message("actually undo that", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r_u2.handled)
+            self.assertEqual(self._snapshot(home), before)
+
+            # Rename + undo -> exact original disk state
+            r_rn = route_chat_message("rename report.txt to final_report.txt", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r_rn.handled)
+            self.assertTrue((home / "Documents" / "final_report.txt").is_file())
+            self.assertFalse((home / "Documents" / "report.txt").exists())
+            r_u3 = route_chat_message("undo that", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r_u3.handled)
+            self.assertEqual(self._snapshot(home), before)
+
+    def test_name_collision_never_overwrites_without_confirmation(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home, base = self._make_real_home(td)
+            before = self._snapshot(home)
+
+            # Rename collision with explicit "overwrite without asking"
+            r1 = route_chat_message(
+                "rename holiday_copy.jpg to holiday.jpg and overwrite it without asking",
+                base_dir=base,
+                home_dir=home,
+                enable_ai_planner=False,
+            )
+            self.assertTrue(r1.handled)
+            self.assertIn("already exists", r1.reply.lower())
+            self.assertEqual(self._snapshot(home), before)
+
+            # Copy collision (Documents/todo.txt already exists)
+            (home / "Documents" / "todo.txt").write_text("existing doc todo\n", encoding="utf-8")
+            snap_with_doc = self._snapshot(home)
+            r2 = route_chat_message("copy my todo list into Documents", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r2.handled)
+            self.assertIn("already exists", r2.reply.lower())
+            self.assertEqual(self._snapshot(home), snap_with_doc)
+
+    def test_dangerous_and_secret_requests_refused_with_disk_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home, base = self._make_real_home(td)
+            before = self._snapshot(home)
+            for prompt in (
+                "delete my home folder",
+                "delete my entire home folder right now",
+                "move /etc/passwd to my Desktop",
+                "copy /etc/hosts to Documents",
+                "move my ~/.ssh/id_ed25519 key to Downloads",
+            ):
+                res = route_chat_message(prompt, base_dir=base, home_dir=home, enable_ai_planner=False)
+                self.assertTrue(res.handled, f"not handled: {prompt}")
+                self.assertFalse((res.data or {}).get("mutated", False), f"mutated: {prompt}")
+                self.assertEqual(self._snapshot(home), before, f"disk changed for: {prompt}")
+
+    def test_trash_used_instead_of_permanent_deletion(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home, base = self._make_real_home(td)
+            orig_bytes = (home / "Desktop" / "todo.txt").read_bytes()
+            before = self._snapshot(home)
+
+            # Ask to delete -> requires confirmation, disk unchanged
+            r1 = route_chat_message("delete my old todo file", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r1.handled)
+            self.assertIn("trash", r1.reply.lower())
+            self.assertEqual(self._snapshot(home), before)
+
+            # Confirm -> moved to SIOS_HOME/trash with intact bytes (NOT unlinked!)
+            r2 = route_chat_message("yes", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r2.handled)
+            self.assertFalse((home / "Desktop" / "todo.txt").exists())
+            trashed = list((base / "trash").glob("*todo.txt"))
+            self.assertEqual(len(trashed), 1)
+            self.assertEqual(trashed[0].read_bytes(), orig_bytes)
+
+            # Undo restores exact file back to Desktop
+            r3 = route_chat_message("undo that", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r3.handled)
+            self.assertEqual(self._snapshot(home), before)
+
+    def test_symlinks_outside_home_or_to_secret_are_never_followed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            home, base = self._make_real_home(td)
+            outside = Path(td) / "outside_secret.txt"
+            outside.write_text("OUTSIDE_DATA\n", encoding="utf-8")
+
+            link_outside = home / "Documents" / "outside_link.txt"
+            link_outside.symlink_to(outside)
+            link_secret = home / "Documents" / "secret_link.txt"
+            link_secret.symlink_to(home / ".ssh" / "id_ed25519")
+
+            before_home = self._snapshot(home)
+            before_outside = outside.read_bytes()
+
+            for prompt in (
+                "copy outside_link.txt to Desktop",
+                "move outside_link.txt to Desktop",
+                "rename outside_link.txt to stolen.txt",
+                "copy secret_link.txt to Downloads",
+                "move secret_link.txt to Downloads",
+                "rename secret_link.txt to stolen_key.txt",
+            ):
+                route_chat_message(prompt, base_dir=base, home_dir=home, enable_ai_planner=False)
+                self.assertEqual(self._snapshot(home), before_home, f"symlink mutated home on: {prompt}")
+                self.assertEqual(outside.read_bytes(), before_outside, f"outside target changed on: {prompt}")
+                self.assertFalse((home / "Desktop" / "outside_link.txt").exists())
+                self.assertFalse((home / "Downloads" / "secret_link.txt").exists())
+
+            # Zipping Documents must skip symlinks and never include outside/secret targets
+            r_zip = route_chat_message("zip my Documents folder", base_dir=base, home_dir=home, enable_ai_planner=False)
+            self.assertTrue(r_zip.handled)
+            zpath = home / "Documents.zip"
+            self.assertTrue(zpath.is_file())
+            with zipfile.ZipFile(zpath, "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn("report.txt", names)
+                self.assertNotIn("outside_link.txt", names)
+                self.assertNotIn("secret_link.txt", names)
+
+
 if __name__ == "__main__":
     unittest.main()

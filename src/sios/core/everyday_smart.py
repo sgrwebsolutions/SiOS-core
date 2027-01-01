@@ -1293,7 +1293,7 @@ def _multilingual_answer(raw_low: str, base: Path, home: Path, reroute: Reroute 
     for pat, canon in _ML_RULES:
         if re.search(pat, raw_low):
             if canon == "find pdf":
-                return _file_search_answer("find pdf", home, base)
+                return _file_search_answer("find my pdf", home, base)
             if canon == "no sound":
                 return _diagnose("audio", "no sound", base, home)
             if canon == "I need a video editor":
