@@ -170,6 +170,27 @@ def _normalize_health(row):
     return row[:4] + [data]
 
 
+_CLOCK_TEXT = re.compile('[0-9]{1,2}:[0-9]{2}(:[0-9]{2})? \\(([^()]+?), [0-9]{4}-[0-9]{2}-[0-9]{2}\\)')
+
+
+def _normalize_clock(row):
+    """Two processes can straddle a minute boundary; keep every other part of the time reply."""
+    if not (isinstance(row, list) and len(row) == 5 and row[0] == "what time is it"
+            and row[2] == "everyday_calc" and isinstance(row[4], dict)):
+        return row
+
+    def walk(value):
+        if isinstance(value, str):
+            return _CLOCK_TEXT.sub(lambda m: "<TIME> (" + m.group(2) + ", <DATE>)", value)
+        if isinstance(value, dict):
+            return {k: walk(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [walk(v) for v in value]
+        return value
+
+    return row[:3] + [walk(row[3]), walk(row[4])]
+
+
 def _run(code: str, mode: str, home: Path) -> list:
     env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), SIOS_HOME=str(home), SIOS_LLM="mock", SIOS_COMFORT="off")
     proc = subprocess.run(
@@ -180,7 +201,7 @@ def _run(code: str, mode: str, home: Path) -> list:
         raise AssertionError(proc.stderr[-3000:])
     line = next(l for l in proc.stdout.splitlines() if l.startswith("RESULT "))
     data = json.loads(line[7:].replace(str(home), "<HOME>"))
-    return [_normalize_health(row) for row in _normalize(data)]
+    return [_normalize_clock(_normalize_health(row)) for row in _normalize(data)]
 
 
 class LazyGuardEquivalenceU130(unittest.TestCase):
@@ -207,6 +228,20 @@ class LazyGuardEquivalenceU130(unittest.TestCase):
         other_a = row("critical", "critical", "dialogue_blocked_secret")
         other_b = row("elevated", "degraded", "dialogue_blocked_secret")
         self.assertNotEqual(_normalize_health(other_a), _normalize_health(other_b))
+
+    def test_time_comparison_ignores_only_clock_changes(self) -> None:
+        def row(t: str, tz: str = "UTC"):
+            value = f"{t} ({tz}, 2027-01-01)"
+            return ["what time is it", True, "everyday_calc", f"Current local time: {value}.",
+                    {"read_only": True, "calc": {"kind": "timezone", "result": value, "timezone": tz}}]
+
+        a = _normalize_clock(row("23:59"))
+        self.assertEqual(a, _normalize_clock(row("00:00")))
+        self.assertIn("<TIME> (UTC, <DATE>)", a[3])
+        self.assertNotEqual(a, _normalize_clock(row("23:59", "Europe/London")))
+        changed = row("23:59")
+        changed[1] = False
+        self.assertNotEqual(a, _normalize_clock(changed))
 
     def test_guard_helpers_match_preloaded_guard(self) -> None:
         self._compare(HELPERS)
