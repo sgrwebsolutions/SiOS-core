@@ -558,7 +558,7 @@
     "src/sios/ui/me_card.py": "4630cda271dc4e79e1503b670308ec40559fd7a33bbf8611f2f286692a710a83",
     "src/sios/ui/memory_api.py": "2ab73e474a242073ac77fcad101eaa35772c32a754c39480f56daa32a67becd4",
     "src/sios/ui/models_voice_api.py": "177ce43b1515d30ee8c1f36eaabbbf694b769e8955ba908dcb169eff9328a1c7",
-    "src/sios/ui/native_chat.py": "a8c1241f478978b3eaae5995a1993bb87beca1d4db774c14b6cf382214a6b13b",
+    "src/sios/ui/native_chat.py": "c303ba5a760763aa7b199a03cb146aad9d547a1b009f9a0d6e0f3f9042dc72ee",
     "src/sios/ui/notes_dupes_api.py": "b208ee352c3456f417b1065336ba36f9b75ba05e7eb6f928a78124cfdf5f7e8f",
     "src/sios/ui/offline_card.py": "37055436559eeaae73a75c55e8409bc3b063d8e5ecc4675d53f0601f7659c0bc",
     "src/sios/ui/orchestrator_api.py": "79ede4316744244f7667223d1305ec80f8f7b8989c245b1bda6aa97d6e988e5a",
