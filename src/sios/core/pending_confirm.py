@@ -55,6 +55,7 @@ ALLOWED_CHAT_CONFIRM_ACTIONS: frozenset[str] = frozenset(
         "task_chain_execute",
         "context_rename_execute",
         "context_move_execute",
+        "everyday_file_confirm",
     }
 )
 
@@ -1145,6 +1146,16 @@ def execute_pending_proposal(
             "reply": str(res.get("reply") or "Done."),
             "data": {"read_only": not bool(res.get("ok")), "mutated": bool(res.get("ok")), **res},
         }
+
+    if action == "everyday_file_confirm":
+        from sios.core.everyday_file_actions import execute_confirmed_file_action
+
+        home_raw = proposal.meta.get("home_dir")
+        return execute_confirmed_file_action(
+            proposal,
+            base,
+            home_dir=Path(str(home_raw)) if home_raw else None,
+        )
 
     if action == "context_move_execute":
         from sios.core.assistant_context import execute_context_move

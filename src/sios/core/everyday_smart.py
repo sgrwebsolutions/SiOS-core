@@ -1346,10 +1346,30 @@ def looks_everyday(text: str) -> bool:
         or is_undo_request(raw_low)
         or is_convert_to_pdf_request(raw_low)
         or looks_like_fuzzy_file_find(low)
+        or _looks_like_file_or_app_u133(raw)
     )
 
 
+def _looks_like_file_or_app_u133(raw: str) -> bool:
+    from sios.core.everyday_app_concierge import looks_like_app_need
+    from sios.core.everyday_file_actions import looks_like_file_action
+
+    return looks_like_file_action(raw) or looks_like_app_need(raw)
+
+
 # --- entry point -------------------------------------------------------------
+
+def _try_u133_file_action(raw: str, low: str, home: Path, base: Path) -> dict[str, Any] | None:
+    from sios.core.everyday_file_actions import try_everyday_file_action
+
+    return try_everyday_file_action(raw, low, home, base)
+
+
+def _try_u133_app_concierge(raw: str, base: Path) -> dict[str, Any] | None:
+    from sios.core.everyday_app_concierge import try_everyday_app_concierge
+
+    return try_everyday_app_concierge(raw, base)
+
 
 def try_everyday(
     text: str,
@@ -1395,6 +1415,11 @@ def _try_everyday(
         pass
     low = normalize(raw).replace(" | ", " ")
 
+    from sios.core.everyday_file_actions import check_file_action_safety
+
+    file_safety = check_file_action_safety(raw, home)
+    if file_safety is not None:
+        return file_safety
     if not _PATH_RE.search(raw):
         got = safety_answer(low) or safety_answer(raw_low)
         if got is not None:
@@ -1414,6 +1439,8 @@ def _try_everyday(
         lambda: _to_pdf(low, home, base, raw_low=raw_low),
         lambda: _settings_answer(low, base, home, reroute, raw_low=raw_low),
         lambda: _troubleshoot_answer(low, base, home, raw_low=raw_low),
+        lambda: _try_u133_file_action(raw, low, home, base),
+        lambda: _try_u133_app_concierge(raw, base),
         lambda: _file_search_answer(low, home, base),
         lambda: _open_named_file(low, home, base),
         lambda: _shrink_photo(low, home, base),

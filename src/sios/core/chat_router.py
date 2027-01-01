@@ -5597,6 +5597,14 @@ def _everyday_should_reconsider(raw: str, res: ChatRouteResult) -> bool:
             failed = True
         if res.intent == "storage_cleanup" and re.search(r"\b(?:space|full|storage)\b", low_raw) and not re.search(r"\b(?:clean|cleanup|clean\s+up|free\s+up|delete|remove)\b", low_raw):
             failed = True
+        if res.intent == "notes_list":
+            try:
+                from sios.core.everyday_file_actions import looks_like_file_action
+
+                if looks_like_file_action(raw):
+                    failed = True
+            except Exception:
+                pass
         if not failed:
             return False
         try:
@@ -5608,7 +5616,13 @@ def _everyday_should_reconsider(raw: str, res: ChatRouteResult) -> bool:
     if "Unsupported capability" in reply:
         return True
     if res.intent == "human_file_find" and not reply.startswith("No matching files"):
-        return False
+        try:
+            from sios.core.everyday_file_actions import looks_like_file_action
+
+            if not looks_like_file_action(raw):
+                return False
+        except Exception:
+            return False
     if res.intent == "live_explainer":
         try:
             from sios.core.everyday_vocab import is_network_trouble_request
@@ -5621,10 +5635,11 @@ def _everyday_should_reconsider(raw: str, res: ChatRouteResult) -> bool:
     if res.intent == "voice_comfort" and re.search(r"\b(?:bigger|larger|smaller|tiny|hard to read)\b", raw.lower()):
         return True
     if res.intent == "app_goal_concierge":
-        # Reconsider when the concierge echoed the user's description back as an app name.
+        # Reconsider only when the concierge echoed the user's phrase back as an app name (unknown catalog fallback).
         low = raw.strip().lower().rstrip("?.! ")
         head = reply.lower().split(" is a good fit")[0].split(" may feel a bit heavy")[0].strip()
-        if not reply[:1].islower() or head not in low:
+        echoed = (reply[:1].islower() and head in low) or (len(head.split()) >= 3 and head in low)
+        if not echoed:
             return False
     try:
         from sios.core.everyday_smart import looks_everyday
@@ -5679,7 +5694,7 @@ _EVERYDAY_EARLY_HINTS = (
     "show", "read", "print", "display", "open", "cat", "reveal", "tell", "content", "security", "firewall",
     "protection", "safety", "antivirus", "disable", "fix", "repair", "software", "program", "application", "app",
     "efface", "supprime", "envoie", "partage", "mot", "cl", "удали", "сотри", "отформатируй", "отправь",
-    "перешли", "парол", "ключ",
+    "перешли", "парол", "ключ", "/etc/", ".ssh", "id_ed25519", "id_rsa", "passwd", "home folder",
 )
 
 

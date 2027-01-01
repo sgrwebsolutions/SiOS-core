@@ -77,6 +77,7 @@ SOURCE_LABELS: dict[str, str] = {
     "model_lifecycle": "Local Model Lifecycle & Transfer",
     "old_os_migration": "Optional Old-OS Migration",
     "boot_safety_sentinel": "Boot-Safety Sentinel & Ledger",
+    "everyday_file_actions": "Everyday File Actions",
 }
 VALID_REWIND_SOURCES: tuple[str, ...] = tuple(SOURCE_LABELS.keys())
 
@@ -1000,6 +1001,39 @@ def _collect_offline_catchup(base: Path) -> list[dict[str, Any]]:
     return out
 
 
+def _collect_everyday_file_actions(base: Path) -> list[dict[str, Any]]:
+    raw = _read_json_safe(base / "everyday_file_actions_history.json")
+    if not isinstance(raw, dict):
+        return []
+    entries = raw.get("entries")
+    if not isinstance(entries, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        eid = str(item.get("id") or "").strip()
+        if not eid:
+            continue
+        ts_val = item.get("ts")
+        if isinstance(ts_val, (int, float)) and ts_val > 0:
+            ts_str = datetime.fromtimestamp(float(ts_val), tz=timezone.utc).isoformat()
+        else:
+            ts_str = str(item.get("timestamp") or "")
+        out.append(
+            {
+                "entry_id": eid,
+                "source": "everyday_file_actions",
+                "source_label": SOURCE_LABELS["everyday_file_actions"],
+                "summary": str(item.get("summary") or "File action"),
+                "timestamp": ts_str,
+                "reversible": not bool(item.get("undone")),
+                "batch_id": eid,
+            }
+        )
+    return out
+
+
 def list_rewind_timeline(
     limit: int = 25,
     *,
@@ -1010,6 +1044,7 @@ def list_rewind_timeline(
     cap = max(1, min(int(limit or 25), 200))
 
     collectors = (
+        _collect_everyday_file_actions,
         _collect_boot_safety_sentinel,
         _collect_old_os_migration,
         _collect_model_lifecycle,
@@ -1291,6 +1326,10 @@ def _dispatch_subsystem_undo(
         from sios.core.boot_safety_sentinel import undo_sentinel_action
 
         return undo_sentinel_action(bid or eid, sios_home=base)
+    if src == "everyday_file_actions":
+        from sios.core.everyday_file_actions import undo_everyday_file_action
+
+        return undo_everyday_file_action(bid or eid, sios_home=base)
     return None
 
 
